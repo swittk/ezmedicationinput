@@ -29,6 +29,7 @@ import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
+import { siteLabelKeepingSource } from "../body-site-target";
 import { siteReferenceWording, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { hasNativeRouteWording, resolveSigWordingLocale } from "../i18n";
 
@@ -889,9 +890,10 @@ function applyAdministrationSite(
   // Retain the complete concept while sharing the interchange site selector.
   const targetCode = selectPreferredSiteCoding(a.target);
   const siteReference = a.siteReference as (typeof a.siteReference & { _display?: FhirR6PrimitiveElement });
-  const siteReferenceText = siteReference
-    ? siteReferenceWording(siteReference, resolveSigWordingLocale(options?.locale, options?.i18n))
-    : undefined;
+  const wordingLocale = siteReference && resolveSigWordingLocale(options?.locale, options?.i18n);
+  let siteReferenceText = siteReference ? siteReferenceWording(siteReference, wordingLocale!) : undefined;
+  if (siteReferenceText && siteReference!.display)
+    siteReferenceText = siteLabelKeepingSource(siteReference!.display, siteReferenceText, wordingLocale!);
   if(a.target){
     const changedCode=base?.site?.coding?.code!==targetCode?.code ||
       (base?.site?.coding?.system??SNOMED_SYSTEM)!==(targetCode?.system??SNOMED_SYSTEM);

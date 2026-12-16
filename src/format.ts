@@ -57,11 +57,19 @@ export function calendarExclusionOwnsWeekdayDisplay(clause: CanonicalSigClause):
 /** Companion-only method wording may be the sole description of a local
  * technique. Keep the source visible when the target language is absent. */
 export function methodDisplayWording(
-  coding: { _display?: FhirR6PrimitiveElement; i18n?: Record<string, string> } | undefined, locale: string
+  coding: { _display?: FhirR6PrimitiveElement; i18n?: Record<string, string>;
+    code?: string; system?: string; display?: string } | undefined, locale: string
 ): { text: string; retained?: boolean } | undefined {
   if (!coding) return undefined;
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
-  if (selected) return { text: selected };
+  if (selected) {
+    // A bare verb cannot replace a local Coding whose display also restricts
+    // the technique or placement. Registered method codes keep their labels.
+    const display = coding.display?.trim();
+    return display && display !== selected && resolveMedicationInstructionAction(selected) &&
+      !resolveMedicationInstructionAction(display) && !resolveMedicationInstructionActionByMethod(coding)
+      ? { text: display } : { text: selected };
+  }
   const source = firstTranslationContent(coding._display);
   return source ? { text: source, retained: true } : undefined;
 }

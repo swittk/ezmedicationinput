@@ -25,7 +25,7 @@ import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../l
 import { localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
+import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
@@ -915,6 +915,7 @@ function formatSite(
     const sourceSite = resolveBodySitePhrase(authored, undefined, { allowTerminalModifierInheritance: true });
     text = bodySiteTextWithInheritedLaterality(text, undefined, sourceSite?.resolutionCanonical,
       getInstructionActionLocaleAdapter(locale)) ?? text;
+    if (text) text = siteLabelKeepingSource(authored, text, wordingLocale);
     if (sourceSite?.nominalModifiers?.length && text) {
       const translatedSite = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
       if (translatedSite?.resolutionCanonical === sourceSite.resolutionCanonical) {

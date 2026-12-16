@@ -1,6 +1,6 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, stockClinicFrequencyDisplay, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
-import { bodySiteTextWithInheritedLaterality, bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
+import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -1882,7 +1882,7 @@ function formatSiteThai(
   const codingLabel = wholeSite === undefined && localizedValue(clause.site?.coding?.i18n, wordingLocale);
   // A Coding translation owns just its nominal. A separate landmark,
   // qualifier or focus restriction must still pass through whole-site rendering.
-  const authoredTranslation = wholeSite ?? (codingLabel && (!text || text === clause.site?.coding?.display ||
+  const chosenTranslation = wholeSite ?? (codingLabel && (!text || text === clause.site?.coding?.display ||
     resolvedSite?.coding?.code && resolvedSite.coding.code === codingCode &&
     !resolvedSite.features.qualifier && !resolvedSite.spatialRelation && !resolvedSite.nominalModifiers?.length)
     ? codingLabel : undefined);
@@ -1895,6 +1895,9 @@ function formatSiteThai(
   const selectedSuffix = selectedLaterality?.localeSuffixes.th?.[0] ?? "";
   const unqualifiedBaseTranslation = selectedSuffix && baseTranslation?.endsWith(selectedSuffix)
     ? baseTranslation.slice(0, -selectedSuffix.length) : baseTranslation;
+  // The stock unqualified anatomy has its own side composition below.
+  const authoredTranslation = chosenTranslation && text && chosenTranslation !== unqualifiedBaseTranslation
+    ? siteLabelKeepingSource(text, chosenTranslation, wordingLocale) : chosenTranslation;
   const nominalBaseTranslation = resolvedSite?.nominalModifiers?.length
     ? THAI_SITE_DEFINITION_TRANSLATIONS[resolvedSite.resolutionCanonical] ??
       THAI_SITE_TRANSLATIONS[resolvedSite.resolutionCanonical] : undefined;

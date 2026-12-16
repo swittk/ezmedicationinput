@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, FhirPeriodUnit, RouteCode,
+  fromFhirDosage, AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, FhirPeriodUnit, RouteCode,
   parseSig, parseSigAsync, formatSig, formatSigBatch, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, buildInstructionGraphExtension, parseInstructionGraphExtension,
   realizeInstructionGraph, type CanonicalInstructionGraph, type FhirR6Dosage,
@@ -4649,5 +4649,31 @@ describe("review691 retained activity, boundary, and location facts", () => {
         .toBe(allocation === "per-target" ? 2 : 1);
     }
     expect(JSON.stringify(source)).toBe(saved);
+  });
+});
+
+describe("a supplied label cannot shorten its source", () => {
+  const translated = (lang: string, content: string) => ({ extension: [{
+    url: "http://hl7.org/fhir/StructureDefinition/translation",
+    extension: [{ url: "lang", valueCode: lang }, { url: "content", valueString: content }] }] });
+  const read = (dosage: object, locale: string) => fromFhirDosage(dosage as never, { locale }).longText;
+  const doseAndRate = [{ doseQuantity: { value: 1, unit: "drop" } }];
+
+  it("keeps a site restriction beside an anatomy-only regional label", () => {
+    expect(read({ doseAndRate, site: { text: "left eye where irritated",
+      _text: translated("en-GB", "left eye") } }, "en-GB")).toContain("left eye where irritated");
+  });
+
+  it.each(["text", "coding"])("keeps the source side of a translated site %s", owner => {
+    const label = translated("th", "เปลือกตา");
+    const site = owner === "text" ? { text: "left lower eyelid", _text: label }
+      : { coding: [{ system: "urn:clinic", code: "lid", display: "left lower eyelid", _display: label }] };
+    expect(read({ doseAndRate, site }, "th")).toContain("เปลือกตา (left lower eyelid)");
+  });
+
+  it.each([["en-GB", "Apply"], ["th", "ทา"]])("keeps a local method restriction beside a %s verb", (locale, verb) => {
+    expect(read({ doseAndRate, method: { coding: [{ system: "urn:clinic", code: "a",
+      display: "Apply to intact skin only", _display: translated(locale, verb) }] } }, locale))
+      .toContain("Apply to intact skin only");
   });
 });

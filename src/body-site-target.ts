@@ -460,6 +460,21 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
 
 /** A broader selected anatomy may omit a side already owned by its source head.
  * Explicit selected laterality and unrelated anatomy retain their own authority. */
+export function siteLabelKeepingSource(source: string, label: string, locale: string): string {
+  const full = source.trim().toLowerCase(), short = label.trim().toLowerCase();
+  if (!full || !short || full === short) return label;
+  // A label that is only part of its own source omits a restriction or side.
+  const at = full.indexOf(short);
+  if (at >= 0 && (!at || full[at - 1] === " ") &&
+      (at + short.length === full.length || full[at + short.length] === " ")) return source;
+  // A translated nominal without the source's side keeps the source beside it.
+  const side = splitBodySiteLaterality(full);
+  if (!side) return label;
+  const language = locale.toLowerCase().split("-")[0];
+  const words = language === "en" ? [full.slice(0, full.indexOf(" "))] : side.localeSuffixes[language];
+  return !words?.length || words.some(word => short.indexOf(word) >= 0) ? label : label + " (" + source + ")";
+}
+
 export function bodySiteTextWithInheritedLaterality(
   text: BodySiteDefinition["text"], selectedCoding: BodySiteDefinition["coding"],
   sourceHead: string | undefined,
