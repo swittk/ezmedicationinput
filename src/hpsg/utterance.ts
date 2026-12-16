@@ -25625,19 +25625,20 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // becoming another Amount or supplying another clock.
     return left;
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
-      left.lastMeasuredPhase?.dose && right.stage === "scalar-source" &&
+      left.lastMeasuredPhase && right.stage === "scalar-source" &&
       (right.receiving?.kind === "scalar-modifier" || right.receiving?.kind === "scalar-recipient") &&
       !right.receiving.coordinationMarker) {
-    const final = left.lastMeasuredPhase, timing = right.receiving, course = timing.selectedCourseRange;
+    const final = left.lastMeasuredPhase, amount = final.dose;
+    const timing = right.receiving, course = timing.selectedCourseRange;
     const cadence = timing.selectedCadenceRange ?? (timing.kind === "scalar-modifier" ? timing.cadenceRange : undefined);
     // These original observations belong to the final measured phase.
     // It has no occupied Course from the prior administration.
-    if (course && timing.recurring &&
+    if (amount && course && timing.recurring &&
         timing.dimensions === (ScalarModifierDimension.Course | ScalarModifierDimension.Cadence) &&
         (timing.kind !== "scalar-modifier" || !timing.route && !timing.procedureSchedule && timing.courseStartOnly) &&
         !(final.occupied & ScalarModifierDimension.Course) &&
-        final.dose.end <= context.tokens[split].sourceStart &&
-        (timing.kind !== "scalar-recipient" || timing.siteRange && final.dose.end <= timing.siteRange.start &&
+        amount.end <= context.tokens[split].sourceStart &&
+        (timing.kind !== "scalar-recipient" || timing.siteRange && amount.end <= timing.siteRange.start &&
           timing.siteRange.end <= course.start) &&
         course.start >= context.tokens[split].sourceStart && (cadence
           ? course.end <= cadence.start && cadence.end <= context.tokens[end - 1].sourceEnd
