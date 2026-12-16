@@ -1,6 +1,6 @@
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { civilPhaseIntervalDaughter, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
+import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { framesStartingAt, selectedActionValenceAt } from "./procedural-context";
 import { closedAdviceAmount } from "./action-scope";
 import { isElapsedRepeatReference, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
@@ -1840,7 +1840,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
         ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
-        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(hasFrontedPhase ? ["relativeInterval"] : [])]) ||
+        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(hasFrontedPhase || selectedElapsedStart(sign.synsem) ? ["relativeInterval"] : [])]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
@@ -1971,6 +1971,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           }
         }
       }
+      // The same selected administration has an authored elapsed-start
+      // argument. Keep its measured Amount available while the native
+      // adjunct binds that outstanding interval; do not close it here.
+      if (!guarded && binding && !binding.preparation && hold.target.dose && pending.quantity &&
+          isElapsedRepeatReference(pending) && pending.relation === AdviceRelation.In &&
+          !pending.quantity.range && !pending.quantity.comparator && fixedElapsedStartUnit(pending.quantity.unit) &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) continue;
       // An explicitly unresolved interval has no Clock value. The
       // original Time daughter still discharges its exact Action extent.
       const range = hold.clockWindowRange;

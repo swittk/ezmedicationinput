@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+
+const settings = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+
+describe("elapsed start and local recurrence have independent native roles", () => {
+  it.each([
+    ["Take 1 tablet in 6 hours", 1, ["06:00"]],
+    ["Take 1 tablet in 3 hours every 5 hours", 1, ["03:00", "08:00", "13:00"]],
+    ["Instill 2 drops in the right eye in 2 hours every 4 hours", 2, ["02:00", "06:00", "10:00"]],
+  ] as const)("keeps the amount and occurrence timing in %s", (text, amount, times) => {
+    const result = parseSig(text);
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const copy = JSON.parse(JSON.stringify(wire));
+      const rows = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity?.value).toBe(amount);
+      expect(nextDueDoses(copy, { ...settings, limit: times.length })).toEqual(
+        times.map(time => "2027-01-01T" + time + ":00+00:00"));
+    }
+  });
+
+  it("keeps a delayed predecessor and an independently scheduled track across a dated replacement", () => {
+    const text = "Instill 1 drop OD in 6 hours every 6 hours, then instill 2 drops OD on 2027-01-02 at 08:00; instill 1 drop OS daily at 09:00";
+    const result = parseSig(text);
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const copy = JSON.parse(JSON.stringify(wire));
+      const opts = { ...settings, from: "2027-01-02T00:00:00Z" };
+      expect(nextDueDoses(copy, { ...opts, limit: 5 })).toEqual([
+        "2027-01-02T00:00:00+00:00", "2027-01-02T06:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T09:00:00+00:00",
+        "2027-01-03T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: copy, ...opts, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(5);
+    }
+  });
+
+  it("does not turn an infusion's duration into its delay", () => {
+    const result = parseSig("Infuse 100 mL over 6 hours every 24 hours");
+    for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const copy = JSON.parse(JSON.stringify(wire));
+      const row = importCanonicalCourse(copy).stages[0].administrations[0];
+      expect(row.schedule?.recurrence).toMatchObject({ occurrenceDuration: 6, occurrenceDurationUnit: "h", period: 24, periodUnit: "h" });
+      expect(nextDueDoses(copy, { ...settings, limit: 2 })).toEqual([
+        "2027-01-01T00:00:00+00:00", "2027-01-02T00:00:00+00:00"
+      ]);
+    }
+  });
+});

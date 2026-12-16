@@ -34,6 +34,31 @@ export function intrinsicElapsedPoint(s: HpsgSynsem): NativeElapsedPoint | undef
   return { relation: interval.relation, measure, range: interval.sourceRange };
 }
 
+/** The original elapsed IN daughter locates the start of this schedule,
+ * independently of recurrence. It supplies no civil or procedure origin. */
+export function fixedElapsedStartUnit(unit: string | undefined): boolean {
+  return unit === FhirPeriodUnit.Second || unit === FhirPeriodUnit.Minute || unit === FhirPeriodUnit.Hour;
+}
+
+export function selectedElapsedStart(s: HpsgSynsem): HpsgDurationComplement | undefined {
+  const schedule = s.head.schedule, measure = schedule?.relativeAdministrationInterval;
+  if (!measure || !schedule || schedule.attachmentClass === "procedure" ||
+      schedule.administrationOffsetMinutes === undefined || schedule.phaseStartReference ||
+      schedule.treatmentStartOffsetDays !== undefined ||
+      !fixedElapsedStartUnit(measure.unit))
+    return;
+  let selected: HpsgDurationComplement | undefined;
+  for (const value of s.valence.temporal?.durations ?? []) if (value.kind === "relative-interval") {
+    if (selected || value.relation !== AdviceRelation.In || value.treatmentOrigin || value.phaseOrigin ||
+        value.selectedScope === "procedure") return;
+    selected = value;
+  }
+  const open = s.valence.relativeInterval;
+  if (!selected || open && (open.relation !== selected.relation ||
+      open.sourceRange.start !== selected.sourceRange.start || open.sourceRange.end !== selected.sourceRange.end)) return;
+  return selected;
+}
+
 export function elapsedPointSelects(point: NativeElapsedPoint, argument: AdviceArgument): boolean {
   const span = argument.span, quantity = argument.quantity;
   return !!span && !!quantity && argument.relation === point.relation &&
