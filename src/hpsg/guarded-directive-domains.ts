@@ -1711,18 +1711,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           (!method || method.headClass !== "administration" || method.procedureHead && !binding || method.doseReference) ||
         action.force === AdviceForce.Warning || action.force === AdviceForce.Caution ||
         !hold.requiresNegation || selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
-    // An unselected negative target cannot forbid the same positive
-    // Method from owning its registered paired Site. No recipient is split
-    // here; the original Site and Amount still choose their own allocation.
-    for (const argument of action.args) {
-      if (argument.role !== AdviceArgumentRole.Site || (argument.administrationTargetCount ?? 1) === 1) continue;
-      const site = valence.site, range = argument.span;
-      if (!argument.coding?.code || !range ||
-          site && (site.administrationTargetCount !== argument.administrationTargetCount ||
-            site.range?.start !== range.start || site.range.end !== range.end ||
-            site.coding?.code !== argument.coding.code || site.coding?.system !== argument.coding.system ||
-            !site.actionOwner || selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action))) return;
-    }
+    // A retained latent recipient proof cannot choose a per-target
+    // interpretation. That Site keeps its original collective scope.
+    for (const argument of action.args)
+      if (argument.role === AdviceArgumentRole.Site &&
+          (argument.administrationTargetCount ?? 1) !== 1) return;
     if (!hold.targetComplete) {
       // One measured Action may select several ordered Time arguments.
       // Its latent target stays open through the last selected endpoint.
