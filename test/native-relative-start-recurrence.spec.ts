@@ -5,10 +5,10 @@ const settings = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00
 
 describe("elapsed start and local recurrence have independent native roles", () => {
   it.each([
-    ["Take 1 tablet in 6 hours", 1, ["06:00"]],
-    ["Take 1 tablet in 3 hours every 5 hours", 1, ["03:00", "08:00", "13:00"]],
-    ["Instill 2 drops in the right eye in 2 hours every 4 hours", 2, ["02:00", "06:00", "10:00"]],
-  ] as const)("keeps the amount and occurrence timing in %s", (text, amount, times) => {
+    ["Take 1 tablet in 6 hours", 1, ["06:00"], undefined],
+    ["Take 1 tablet in 3 hours every 5 hours", 1, ["03:00", "08:00", "13:00"], undefined],
+    ["Instill 2 drops in the right eye in 2 hours every 4 hours", 2, ["02:00", "06:00", "10:00"], "1290032005"],
+  ] as const)("keeps the amount and occurrence timing in %s", (text, amount, times, siteCode) => {
     const result = parseSig(text);
     expect(result.meta.leftoverText).toBeFalsy();
     for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
@@ -16,6 +16,7 @@ describe("elapsed start and local recurrence have independent native roles", () 
       const rows = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
       expect(rows).toHaveLength(1);
       expect(rows[0].amounts?.[0]?.quantity?.value).toBe(amount);
+      if (siteCode) expect(rows[0].target?.coding?.[0]?.code).toBe(siteCode);
       expect(nextDueDoses(copy, { ...settings, limit: times.length })).toEqual(
         times.map(time => "2027-01-01T" + time + ":00+00:00"));
     }

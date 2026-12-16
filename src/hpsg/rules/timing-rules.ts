@@ -1,4 +1,3 @@
-import { selectedElapsedStart } from "../duration-valence";
 import { hardConditionDelimiter } from "../condition-source";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { weeklyWeekdayFromSurface } from "../lexical-classes";
@@ -2320,7 +2319,7 @@ function fixedIntervalMinutes(value: number, unit: FhirPeriodUnit): number | und
 /** A relation plus a fixed interval denotes a delayed administration, not
  * the length of treatment. The lexical sign owns the complete constituent so
  * generic connector, site and bare-duration analyses cannot split it apart. */
-function relativeAdministrationIntervalSign(
+export function relativeAdministrationIntervalSign(
   context: HpsgClauseContext,
   start: number,
   firstLower: string,
@@ -2439,20 +2438,6 @@ function relativeAdministrationIntervalSign(
     },
     score: 32 + tokens.length
   });
-}
-
-const elapsedStartEnds = new WeakMap<HpsgClauseContext, Map<number, number | undefined>>();
-/** Observe the endpoint of the original elapsed-start daughter at this
- * already selected boundary. Reuse it across equivalent Action prefixes. */
-export function registeredElapsedStartEndAt(context: HpsgClauseContext, at: number): number | undefined {
-  let ends = elapsedStartEnds.get(context);
-  if (ends?.has(at)) return ends.get(at);
-  const token = context.tokens[at];
-  const source = token && relativeAdministrationIntervalSign(context, at, normalizeTokenLower(token));
-  const end = source && selectedElapsedStart(source.synsem)?.sourceRange.end;
-  if (!ends) elapsedStartEnds.set(context, ends = new Map());
-  ends.set(at, end);
-  return end;
 }
 
 function precedingLeadingRelativeAdministrationInterval(

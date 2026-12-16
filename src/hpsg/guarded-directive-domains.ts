@@ -31,7 +31,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, registeredElapsedStartEndAt, weekdayNominalAt } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, relativeAdministrationIntervalSign, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1720,6 +1720,20 @@ function pendingDimensionalDuration(sign: HpsgSign, context: HpsgClauseContext |
 
 /** A measured Action may still owe its original anatomical recipient.
  * Certify the pending Amount/Site order without filling either slot. */
+const elapsedStartEnds = new WeakMap<HpsgClauseContext, Map<number, number | undefined>>();
+/** Observe the endpoint of the original elapsed-start daughter at this
+ * already selected boundary. Reuse it across equivalent Action prefixes. */
+function registeredElapsedStartEndAt(context: HpsgClauseContext, at: number): number | undefined {
+  let ends = elapsedStartEnds.get(context);
+  if (ends?.has(at)) return ends.get(at);
+  const token = context.tokens[at];
+  const source = token && relativeAdministrationIntervalSign(context, at, normalizeTokenLower(token));
+  const end = source && selectedElapsedStart(source.synsem)?.sourceRange.end;
+  if (!ends) elapsedStartEnds.set(context, ends = new Map());
+  ends.set(at, end);
+  return end;
+}
+
 function isFixedElapsedStartArgument(argument: AdviceFrame["args"][number]): boolean {
   return isElapsedRepeatReference(argument) && argument.relation === AdviceRelation.In &&
     !argument.quantity?.range && !argument.quantity?.comparator && fixedElapsedStartUnit(argument.quantity?.unit);
