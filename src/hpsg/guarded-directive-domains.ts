@@ -2644,6 +2644,10 @@ type ScalarConstraintFields = Omit<ScalarUnificationConstraint, "kind" | "key" |
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | undefined {
+  // An authored elapsed point and an earlier Immediate are different
+  // scheduling origins. They cannot both modify one measured head;
+  // the existing Utterance relation joins the corresponding members.
+  if (left.immediate && right.elapsedClosed || right.immediate && left.elapsedClosed) return;
   const earlier = left.boundedEventMeasure, later = right.boundedEventMeasure;
   if (earlier?.kind === "supply" && !earlier.compoundEventEnd || later?.kind === "demand") return;
   const demand = earlier?.kind === "demand" ? earlier : undefined;
