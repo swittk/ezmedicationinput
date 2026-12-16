@@ -30,7 +30,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { weekdayNominalAt } from "./rules/timing-rules";
+import { durationNominalAt, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1408,6 +1408,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly repeatModifier?: number;
   readonly elapsedPoint?: NativeElapsedPoint;
   readonly elapsedDemand?: AdviceFrame["args"][number];
+  readonly elapsedClosed?: true;
   readonly repeatSlots?: number;
   readonly repeatCoordination?: true;
   readonly courseResult?: TextRange;
@@ -1853,6 +1854,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     action = actions[0];
   } else if (directives?.length || valence.instructionCoordinations?.length) return;
   let eventMeasure: BoundedEventMeasure | undefined;
+  let elapsedDemand: AdviceFrame["args"][number] | undefined;
   // The installed lexical reader retains the positive owner's latent target.
   // A completed target needs no source completion and cannot select a clinical
   // withholding operation without negating this same administration Action.
@@ -1940,6 +1942,21 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         }
       }
       if (pending?.span?.end !== action.span.end) return;
+      if (!guarded && binding && !binding.preparation && binding.argument.span?.end === end &&
+          !head.schedule && context?.clinicalCache.immediateSuccessors?.has(sign.span.start) &&
+          isElapsedRepeatReference(pending) && !pending.quantity?.range && !pending.quantity?.comparator) {
+        const endpoint = exactSourceTokenIndex(context.tokens, "ends", pending.span.end);
+        if (endpoint >= sign.span.end) {
+          const after = endpoint + 1;
+          const course = after < context.limit ? durationNominalAt(context.tokens, after, context.limit) : undefined;
+          if (!pendingRepeatIndication(context, after) &&
+              !course?.synsem.valence.temporal?.durations?.some(child => child.kind === "duration" &&
+                child.relation === AdviceRelation.For)) {
+            elapsedDemand = pending;
+            continue;
+          }
+        }
+      }
       // An explicitly unresolved interval has no Clock value. The
       // original Time daughter still discharges its exact Action extent.
       const range = hold.clockWindowRange;
@@ -2028,6 +2045,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (elapsedDemand) return withElapsedDemand(result, elapsedDemand);
   if (eventMeasure) result = withBoundedEventMeasure(result, eventMeasure);
   else if (context && !action && !cont.coordinationMarker) {
     const codedActivity = scalarActivityTime(sign.synsem);
@@ -3275,7 +3293,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ClosedPoint = 4194304
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152
 }
 
 // These flags record candidate roles only. The adjacent source must
@@ -3320,9 +3338,7 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
       cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, action.span.end),
       RepeatFields.Head | RepeatFields.Antecedent);
     if (end < elapsedArgument.span.start) {
-      const key = base.key + "|elapsed-demand|" + elapsedArgument.relation + "|" + elapsedArgument.quantity!.value +
-        "|" + elapsedArgument.quantity!.unit + "|" + elapsedArgument.span.start;
-      return { ...base, elapsedDemand: elapsedArgument, key, countFreeKey: key };
+      return withElapsedDemand(base, elapsedArgument);
     }
   }
   if (action.span.end !== end) {
@@ -3347,6 +3363,12 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0) |
       (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : 0) |
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
+}
+
+function withElapsedDemand(value: ScalarUnificationConstraint, demand: AdviceFrame["args"][number]): ScalarUnificationConstraint {
+  const key = value.key + "|elapsed-demand|" + demand.relation + "|" + demand.quantity!.value +
+    "|" + demand.quantity!.unit + "|" + demand.span!.start + "|" + demand.span!.end;
+  return { ...value, elapsedDemand: demand, key, countFreeKey: key };
 }
 
 function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
@@ -3379,9 +3401,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
         a.pendingEnd !== end || pendingRepeatIndication(context, rightEnd)) return;
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify") return;
-    return repeatState(scalarConstraint(schema.motherType, a.traits | b.traits, false, true, false, false,
-      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
-      RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.ClosedPoint);
+    const selected = scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, false, false,
+      a.clause, 1, a.owned + b.owned, a.scopeOwner, a.sourceWidth + b.sourceWidth, false);
+    const course = a.repeatSlots ? repeatState(selected, RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Elapsed) : selected;
+    const key = course.key + "|closed-elapsed-point";
+    return { ...course, elapsedClosed: true, key, countFreeKey: key };
   }
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Peer) return;
   if (a.repeatSlots && dependentRepeat(a.repeatSlots) && b.kind === "scalar-unification" &&
@@ -3927,7 +3951,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
 
-      if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && a.repeatSlots ||
+      if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && (a.repeatSlots || a.elapsedDemand) ||
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {
         return repeatJoin(a, b, context, end);
       }

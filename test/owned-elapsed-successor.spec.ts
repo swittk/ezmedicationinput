@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+
+const start = "2026-10-21T01:00:00+00:00";
+const query = { from: "2026-10-21T01:00:00Z", orderedAt: "2026-10-21T01:00:00Z",
+  timeZone: "UTC", limit: 4, durationValue: 2, durationUnit: "d" as const };
+
+function freshViews(text: string) {
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText ?? "").toBe("");
+  return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+    JSON.parse(JSON.stringify(parsed.fhirNext))];
+}
+
+describe("the selected elapsed dependency owns its independently measured successor", () => {
+  it.each([
+    ["Take 1 tablet now then take 2 tablets after 6 hours", "tab", 360, "07:00"],
+    ["Take 1 tablet now then inject 2 mL after 6 hours", "mL", 360, "07:00"],
+    ["กิน 1 เม็ดทันที แล้วกิน 2 เม็ดหลัง 2 ชั่วโมง", "tab", 120, "03:00"]
+  ] as const)("keeps both authored amounts and the elapsed endpoint in %s", (source, unit, delay, clock) => {
+    for (const view of freshViews(source)) {
+      const course = importCanonicalCourse(view);
+      expect(course.stages).toHaveLength(2);
+      const [first, successor] = course.stages.map(stage => {
+        expect(stage.administrations).toHaveLength(1);
+        return stage.administrations[0];
+      });
+      expect(first.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(first.delayMinutes).toBeUndefined();
+      expect(successor.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit });
+      expect(successor.delayMinutes).toBe(delay);
+      expect(nextDueDoses(view, query)).toEqual([start, "2026-10-21T" + clock + ":00+00:00"]);
+      if (unit === "tab") expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(3);
+    }
+  });
+});

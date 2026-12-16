@@ -20983,15 +20983,16 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
   };
 }
 
-function scheduledRepeatSlots(slots: number | undefined): boolean {
-  return slots === RepeatFields.Scheduled || !!(slots && slots & (RepeatFields.ClosedInterval | RepeatFields.ClosedPoint));
+function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  const slots = source.repeatSlots;
+  return !!source.elapsedClosed || slots === RepeatFields.Scheduled || !!(slots && slots & RepeatFields.ClosedInterval);
 }
 
 function projectIndependentActions(input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
-  if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.repeatSlots) {
+  if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
-    const marker = scheduledRepeatSlots(scalar.repeatSlots) ? 8 : 0;
+    const marker = selectedSuccessorTime(scalar) ? 8 : 0;
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
       nativeConstraints: { administration, juxtaposition: !!marker, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
@@ -23000,7 +23001,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
 
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
-  if (source.repeatSlots) return projectIndependentActions(source, start);
+  if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(source, start);
   if (source.calendarHold === "dated" || source.calendarHold === "conditioned") {
     const open = source.calendarHold === "dated";
     const slots = UtteranceRole.BeforeIndependent |
@@ -23386,7 +23387,7 @@ interface MeasuredRepeatObservation extends HpsgActiveConstraint {
 
 function measuredRepeatObservation(active: HpsgActiveConstraint | undefined): MeasuredRepeatObservation | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
-  if (source?.kind !== "scalar-unification" && source?.kind !== "guarded-scalar" || !source.repeatSlots) return;
+  if (source?.kind !== "scalar-unification" && source?.kind !== "guarded-scalar" || !source.repeatSlots && !source.elapsedClosed) return;
   return { stage: "measured-repeat", source, key: "measured-repeat:" + source.key };
 }
 
@@ -23394,7 +23395,7 @@ function repeatPhaseObservation(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance" || right.stage !== "measured-repeat" ||
-      !scheduledRepeatSlots(right.source.repeatSlots)) return;
+      !selectedSuccessorTime(right.source)) return;
   if (state.members === 1 && state.pending &&
       (left.stage === "implicit-delimiter" || left.stage === "sequence-marker" || left.stage === "conjunction-marker"))
     return right;
