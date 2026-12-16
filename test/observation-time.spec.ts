@@ -91,7 +91,11 @@ it.each(["Take 1 tablet 1-2 hours after clinic check BID", "รับประ�
     for (const dosage of views(source)) {
       const first = importCanonicalCourse(dosage).stages[0].administrations[0];
       expect(first.syntax?.instructionGraph?.actions.some(a => a.predicate.semanticClass === "observe")).toBeFalsy();
-      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+      expect(first.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(first.provisionalSchedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(first.schedule).toBeUndefined();
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(expect.objectContaining({ code: "timing-required" }));
     }
   });
 

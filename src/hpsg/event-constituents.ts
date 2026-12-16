@@ -1,5 +1,5 @@
 import { EventEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
-import { containingRanges } from "./source-ranges";
+import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
 import { compileDaughterPlan, overlapKeys, type CompiledDaughterPlan } from "./daughter-relation";
 import { NativePortIndex, observedOwners, type NativeObservedPort, type NativePortClass } from "./native-relation-admission";
 import { canPlanNativeUnification } from "./native-unification-context";
@@ -189,28 +189,6 @@ function source(context: HpsgClauseContext, start: number, end: number): string 
 function sourceRange(context: HpsgClauseContext, start: number, end: number): TextRange {
   return { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
 }
-// Source positions are not token ordinals. Both lexical and phrase
-// selection require the first exact occurrence, including on a miss.
-const sourcePositions = new WeakMap<HpsgClauseContext["tokens"], {
-  starts: Map<number, number>; ends: Map<number, number>; next: number
-}>();
-
-function sourcePosition(context: HpsgClauseContext, side: "starts" | "ends", offset: number): number {
-  const tokens = context.tokens;
-  let positions = sourcePositions.get(tokens);
-  if (!positions) sourcePositions.set(tokens, positions = { starts: new Map(), ends: new Map(), next: 0 });
-  const { starts, ends } = positions;
-  const prior = positions[side].get(offset);
-  if (prior !== undefined) return prior;
-  while (positions.next < tokens.length) {
-    const index = positions.next++, token = tokens[index];
-    if (!starts.has(token.sourceStart)) starts.set(token.sourceStart, index);
-    if (!ends.has(token.sourceEnd)) ends.set(token.sourceEnd, index);
-    if ((side === "starts" ? token.sourceStart : token.sourceEnd) === offset) return index;
-  }
-  return -1;
-}
-
 function available(context: HpsgClauseContext, start: number, end: number): boolean {
   if (end > context.limit) return false;
   for (let index = start; index < end; index++)
@@ -395,7 +373,7 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
         argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
     if ((!substance && !material && !governedObject && !governedActivity) ||
         argument.span?.start !== context.tokens[start].sourceStart) continue;
-    const last = sourcePosition(context, "ends", argument.span.end);
+    const last = exactSourceTokenIndex(context.tokens, "ends", argument.span.end);
     if (last < start || !available(context, start, last + 1)) continue;
     // The preliminary action frame retains unknown Activity text as provenance;
     // that extent is not a closed nominal daughter. Registered Activity lexemes
@@ -1698,8 +1676,8 @@ function combineEventLeftWithClinicalRight(
         }
         const directive = directives.get(action);
         const link = index ? links[index - 1] : undefined;
-        const start = sourcePosition(context, "starts", action.span.start);
-        const last = sourcePosition(context, "ends", action.span.end);
+        const start = exactSourceTokenIndex(context.tokens, "starts", action.span.start);
+        const last = exactSourceTokenIndex(context.tokens, "ends", action.span.end);
         if (!directive?.activityForm || directive.explicit || directive.dependent || action.args.length ||
             action.polarity === AdvicePolarity.Negate || action.span.start !== directive.head.start ||
             action.span.end !== directive.head.end || start < right.span.start || last < start ||

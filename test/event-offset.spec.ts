@@ -856,6 +856,28 @@ describe("ranged bounded-event constituent retention", () => {
       }
     });
 
+  it.each(["; then take", ". Take"])(
+    "does not turn the first authored window into a bare anchor across %s", link => {
+      const phrase = "within 30-60 minutes before meals";
+      const source = "Take 1 tablet " + phrase + " BID" + link + " 2 tablets at 20:00 daily.";
+      const parsed = parsePublicSig(source);
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const administrations = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(administrations).toHaveLength(2);
+        const [window, evening] = administrations;
+        expect(window.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(window.provisionalSchedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(window.schedule).toBeUndefined();
+        expect(evening.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+        expect(evening.schedule?.recurrence?.clocks?.map(clock => clock.slice(0, 5))).toEqual(["20:00"]);
+        const output = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+        expect(output.split(phrase)).toHaveLength(2);
+        const due = nextDueDoses(input, { ...timing, limit: 4 });
+        expect(due.every(time => time.includes("T20:00:00"))).toBe(true);
+      }
+    });
+
   it("keeps PRN and the maximum beside one retained ranged event", () => {
     const source = "Take 1 tablet within 30 to 60 minutes before meals BID as needed for pain max 2 tablets per day";
     const parsed = parsePublicSig(source);

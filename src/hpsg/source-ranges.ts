@@ -1,6 +1,28 @@
+import type { LexToken } from "../lexer/token-types";
 import type { TextRange } from "../types";
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor } from "./source-history";
+
+// Source positions are not token ordinals. Both lexical and phrase
+// selection require the first exact occurrence, including on a miss.
+const sourcePositions = new WeakMap<readonly LexToken[], {
+  starts: Map<number, number>; ends: Map<number, number>; next: number
+}>();
+
+export function exactSourceTokenIndex(tokens: readonly LexToken[], side: "starts" | "ends", offset: number): number {
+  let positions = sourcePositions.get(tokens);
+  if (!positions) sourcePositions.set(tokens, positions = { starts: new Map(), ends: new Map(), next: 0 });
+  const { starts, ends } = positions;
+  const prior = positions[side].get(offset);
+  if (prior !== undefined) return prior;
+  while (positions.next < tokens.length) {
+    const index = positions.next++, token = tokens[index];
+    if (!starts.has(token.sourceStart)) starts.set(token.sourceStart, index);
+    if (!ends.has(token.sourceEnd)) ends.set(token.sourceEnd, index);
+    if ((side === "starts" ? token.sourceStart : token.sourceEnd) === offset) return index;
+  }
+  return -1;
+}
 
 /** Priority search tree on authored ranges. Each node keeps the farthest
  * end, removed from both subtrees. A query descends at most one split path

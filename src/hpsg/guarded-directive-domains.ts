@@ -1,3 +1,4 @@
+import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter } from "./duration-valence";
 import { framesStartingAt } from "./procedural-context";
 import { closedAdviceAmount } from "./action-scope";
@@ -1351,14 +1352,8 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
   const measureStart = durationRange?.start ?? source.sourceStart;
   let measureToken = boundary;
   if (measureStart !== source.sourceStart) {
-    let lo = boundary, hi = context.limit;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (context.tokens[mid].sourceStart < measureStart) lo = mid + 1;
-      else hi = mid;
-    }
-    if (context.tokens[lo]?.sourceStart !== measureStart) return;
-    measureToken = lo;
+    measureToken = exactSourceTokenIndex(context.tokens, "starts", measureStart);
+    if (measureToken < boundary || measureToken >= context.limit) return;
   }
   const measure = eventOffsetQuantityAt(context, measureToken);
   if (!measure || measure.minutes !== undefined && time?.role !== AdviceArgumentRole.Activity) return;
@@ -1876,6 +1871,21 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (compound) {
           eventMeasure = compound;
           continue;
+        }
+        const amount = binding.argument.span;
+        if (amount && amount.end < end && !cont.eventSelections?.length) {
+          const amountLast = exactSourceTokenIndex(context.tokens, "ends", amount.end);
+          const opener = amountLast + 1;
+          if (amountLast >= sign.span.start && opener < sign.span.end) {
+            const unfinished = compoundEventDemand(context, opener, action, amount.end);
+            // A lexical prefix may already contain the measure. That
+            // prefix still owes the exact compound Event, so a bare
+            // anchor cannot close its original timing in another phase.
+            if (unfinished?.compoundEventEnd && unfinished.end === end && unfinished.compoundEventEnd > end) {
+              eventMeasure = unfinished;
+              continue;
+            }
+          }
         }
       }
       let pending: AdviceFrame["args"][number] | undefined;
