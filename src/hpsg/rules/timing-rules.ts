@@ -1,3 +1,4 @@
+import { hardConditionDelimiter } from "../condition-source";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { weeklyWeekdayFromSurface } from "../lexical-classes";
 import { preserveSelectedActionOrigin } from "../action-binding";
@@ -2689,7 +2690,12 @@ function closedPeriodCadence(context: HpsgClauseContext, action: ActionValenceSe
   if (!amount || tokens[at + 1]?.sourceStart !== amount.start) return false;
   let next = at + 1;
   while (next < end && tokens[next].sourceEnd <= amount.end) next++;
-  return next < end && tokens[next - 1].sourceEnd === amount.end && closedCadenceNominalEnd(context, next) === end;
+  if (next >= end || tokens[next - 1].sourceEnd !== amount.end) return false;
+  const cadenceEnd = closedCadenceNominalEnd(context, next);
+  // The registered punctuation belongs to the outer period link, not
+  // to the closed Cadence that proves this independent phase.
+  return cadenceEnd === end || cadenceEnd !== undefined && cadenceEnd + 1 === end &&
+    hardConditionDelimiter(tokens[cadenceEnd]);
 }
 
 function inPeriodSeries(context: HpsgClauseContext, start: number): boolean {
@@ -2713,7 +2719,21 @@ function inPeriodSeries(context: HpsgClauseContext, start: number): boolean {
       const boundary = series[i].start;
       if (!action || action.frame.args.some(arg => arg.span && arg.span.end > boundary)) local = false;
     }
-    cache.periodSeries = { starts, kind, local };
+    let completePhases: { open: Int32Array; close: Int32Array } | undefined;
+    if (kind === "independent" && local) {
+      const open = new Int32Array(context.limit), close = new Int32Array(context.limit);
+      let start = 0;
+      for (let i = 1; i <= series.length; i++) {
+        const header = series[i]?.tokenStart;
+        const end = header === undefined ? context.limit : hardConditionDelimiter(context.tokens[header - 1]) ? header - 1 : header;
+        open.fill(start, start, end);
+        close.fill(end, start, end);
+        start = end;
+      }
+      completePhases = { open, close };
+    }
+    cache.periodSeries = { starts, kind, local, completePhases };
+
   }
   return cache.periodSeries.starts.has(start);
 }

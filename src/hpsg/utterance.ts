@@ -1,3 +1,4 @@
+import { hardConditionDelimiter } from "./condition-source";
 import type { HpsgInstructionRelationMarker } from "./signature";
 import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
@@ -26605,8 +26606,14 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // Amount and cadence already has a unique local owner. Match the
     // prefix extension used by juxtaposed, including packed daughters.
     const series = context.clinicalCache.periodSeries;
-    if (series?.kind === "independent" && series.local && series.starts.has(_split) &&
-        (_start !== 0 || end !== context.limit && !series.starts.has(end))) return;
+    const sealed = series?.completePhases;
+    if (sealed && sealed.open[_start] !== sealed.open[end - 1]) {
+      // Closed labelled phases have no open cross-boundary arguments.
+      // Only the original ordered prefix receives the next whole phase.
+      // Punctuation is the next phase's actual selector, not a merger
+      // of its cadence or Amount with the preceding phase.
+      if (_start !== 0 || _split !== sealed.open[end - 1] || end !== sealed.close[end - 1]) return;
+    }
     const left = leftInput as UtteranceConstraint, right = rightInput as UtteranceConstraint;
     const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
     // Native observations also describe a transported foreign constituent.
