@@ -2500,7 +2500,7 @@ export function closedAdviceAmount(target: HpsgSynsem, frame: AdviceFrame): bool
 }
 
 export function amountIsPredicateScopedAdvice(target: HpsgSynsem, frames: readonly AdviceFrame[],
-  predicate?: HpsgConditionFeature): boolean {
+  predicate: HpsgSynsem["valence"]["instructionCondition"]): boolean {
   return !!predicate?.clinicalCondition && !predicate.clinicalGuard && !predicate.prnReading &&
     !predicate.alternative && frames.length === 1 && predicate.sourceEnd <= frames[0].span.start &&
     closedAdviceAmount(target, frames[0]);
