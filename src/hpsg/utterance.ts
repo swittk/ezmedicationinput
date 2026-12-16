@@ -1,3 +1,4 @@
+import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { hardConditionDelimiter } from "./condition-source";
 import type { HpsgInstructionRelationMarker } from "./signature";
@@ -2118,7 +2119,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // preceding phrase selects the scope; generic clause unification cannot.
   // A delimited onset is also postposed. It still needs the preceding
   // administration and cannot discharge on the next method to its right.
-  const type = calendar || course || instruction || support ? "head-marker-phrase" : "utterance-adjunct-phrase";
+  const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
+    ? "head-marker-phrase" : "utterance-adjunct-phrase";
   return { type, boundary: Boolean(anatomical || negative), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
@@ -23345,6 +23347,7 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly signedMemberMarker?: ScalarCoordinationReceivingRead["marker"];
   readonly followingPredicate?: ScopePredicateConstraint;
   readonly trailingAlternative?: ConditionalLinkObservation;
+  readonly authoredScope?: TextRange;
 }
 
 function conditionalLinkObservation(sign: HpsgSign): ConditionalLinkObservation | undefined {
@@ -23421,15 +23424,38 @@ interface MarkedDirectiveObservation extends HpsgActiveConstraint {
   readonly featureBound: number;
   readonly selectedPosition?: true;
   readonly signedTarget?: true;
+  readonly authoredScope?: TextRange;
+}
+
+/** The selected opaque administration row is an adjunct, not a second
+ * administration. Its actual authored span is the entire dependency. */
+function closedAuthoredAdministrationAdjunct(sign: HpsgSign): TextRange | undefined {
+  if (!sign.tokens.length || sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
+  const {head, valence, cont, nonlocal} = sign.synsem, rows = valence.instructions;
+  if (rows?.length !== 1 || rows[0].attachment !== "administration" || rows[0].frames?.length ||
+      !onlyDefinedFields(head, []) || !onlyDefinedFields(valence, ["instructions"]) ||
+      !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, []) ||
+      rows[0].evidence?.length !== 1 || rows[0].evidence[0].rule !== AUTHORED_PROHIBITION_RULE ||
+      rows[0].evidence[0].spans?.length !== 1) return;
+  const span = rows[0].evidence[0].spans[0], offset = sign.construction?.kind === "head-marker" &&
+    sign.construction.leftType === "connector-sign" ? 1 : 0;
+  if (span.start === sign.tokens[offset]?.sourceStart &&
+      span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return span;
 }
 
 function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
   if (sign.type !== "utterance-adjunct-phrase" ||
       sign.construction?.kind !== "head-marker" || sign.construction.leftType !== "connector-sign" ||
-      head.dose || head.method || !valence.instructionActions?.length ||
-      !selectedDirectiveClosure(sign).closed) return;
-  const actions = valence.instructionActions, action = actions[0];
+      head.dose || head.method || !selectedDirectiveClosure(sign).closed) return;
+  const authoredScope = closedAuthoredAdministrationAdjunct(sign);
+  if (authoredScope) {
+    const read = markedDirectiveBound(2 * sign.tokens.length + 4);
+    return { ...read, authoredScope, key: read.key + ":authored:" + authoredScope.start + ":" + authoredScope.end };
+  }
+  const actions = valence.instructionActions;
+  if (!actions?.length) return;
+  const action = actions[0];
   if (!cont.scopeClosed) {
     const withholding = valence.instructionWithholding;
     const warning = !withholding?.length && action.force === AdviceForce.Warning &&
@@ -24879,6 +24905,25 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
+      left.authoredScope && right.stage === "pending-scalars" && right.hasAmountSource) {
+    const link = right.marker.stage === "conjunction-marker" ? right.marker.receiving?.marker.sourceRange
+      : right.marker.pending.sourceRange;
+    if (link && left.authoredScope.end <= link.start && link.start === context.tokens[split].sourceStart)
+      // The scoped row still belongs to the first measured member; the
+      // selected overt/linking source introduces the second actual Amount.
+      return { stage: "closed-directive-pair", hasAmountSource: true,
+        key: "closed-directive-pair:amount:2" };
+  }
+  if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
+      left.authoredScope && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-administration" && right.receiving.bound &&
+      right.receiving.doseRange && !right.source.directiveScope && !right.receiving.guarded &&
+      left.authoredScope.end <= right.receiving.doseRange.start)
+    // The registered ordinary join has already selected two disjoint
+    // measured members. Retain their current interface across either
+    // grouping of the intervening connector and the later Action.
+    return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount:2" };
   if (right.stage === "closed-procedural-conjunct") {
     if (left.stage === "conjunction-marker" && !right.pending && state.members === 1 &&
         state.pending?.kind === "coordination" && !state.pending.implicit && !state.pending.condition &&
@@ -25913,6 +25958,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       right.stage === "marked-directive-observation" && !state.pending) {
     const receipt = receivedDirective(state, left.source, right);
     const read = left.receiving;
+    if (receipt && right.authoredScope && read?.kind === "scalar-administration" &&
+        read.doseRange && read.doseRange.end <= right.authoredScope.start)
+      return { ...receipt, authoredScope: right.authoredScope,
+        key: receipt.key + ":authored:" + right.authoredScope.start + ":" + right.authoredScope.end };
     if (receipt && read?.kind === "scalar-administration" && read.doseRange && read.literalAmount !== undefined &&
         read.timed && (receipt.signedTarget && read.incoming?.coordination === "conjunction" ||
           !read.bound && !read.requiredSite && !read.withholdingTarget && !read.unmeasured &&
@@ -26233,6 +26282,12 @@ export function utteranceCurrentQuery(
           end: sign.tokens[sign.tokens.length - 1].sourceEnd };
         return { stage: "instruction-text", featureBound: 1, authoredInstruction,
           key: "authored-instruction:" + authoredInstruction.start + ":" + authoredInstruction.end };
+      }
+      // Keep the actual signed-row attachment through marked and raw
+      // observation instead of reducing it to an unscoped prose fragment.
+      if (sign.type === "utterance-adjunct-phrase" && closedAuthoredAdministrationAdjunct(sign)) {
+        const authored = markedDirectiveObservation(sign);
+        if (authored) return authored;
       }
       if (valence.instructions?.length === 1 &&
           !valence.instructions[0].frames?.length && valence.instructions[0].attachment === "administration" &&

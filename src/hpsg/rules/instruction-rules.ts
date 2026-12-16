@@ -3250,13 +3250,15 @@ function negativeCoordinateTail(context: HpsgClauseContext, first: AdviceFrame,
   return tail;
 }
 
+export const AUTHORED_PROHIBITION_RULE = "hpsg.lex.instruction.authoredProhibition";
+
 function opaqueSourceInstruction(
-  context: HpsgClauseContext, tokens: Token[], separators: Token[], pendingEvent = false
+  context: HpsgClauseContext, tokens: Token[], separators: Token[], pendingEvent = false, prohibition = false
 ): HpsgSign {
   const range = rangeFromTokens(tokens)!;
   const text = context.state.input.slice(range.start, range.end);
   const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
-    evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+    evidence: [{ rule: prohibition && !pendingEvent ? AUTHORED_PROHIBITION_RULE : "hpsg.lex.instruction", lexicalCategory: "instruction",
       ...(pendingEvent ? { clinicalKind: "unresolved" as const } : {}), spans: [{ ...range, text }] }] };
   return lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
     tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction],
@@ -3297,7 +3299,7 @@ function opaqueNegativeDirective(
     if (resolveMedicationInstructionConcept(nominal, context.options) ||
         resolveMedicationInstructionConcept(context.tokens.slice(unknown, end).map(normalizeTokenLower).join(" "), context.options)) continue;
     const instruction = (members: Token[], pendingEvent = false) => {
-      const sign = opaqueSourceInstruction(context, members, separators, pendingEvent);
+      const sign = opaqueSourceInstruction(context, members, separators, pendingEvent, true);
       if (disjunct) sign.prohibitedAlternative = disjunct;
       return sign;
     };
@@ -3997,6 +3999,12 @@ function matchLicensedInstructionBody(
       !consumed.length && selectedFrame && firstTime?.role === AdviceArgumentRole.Time && firstTime.span &&
       firstTime.span.start < range.end && range.end < firstTime.span.end
       ? selectedInstructionTimes(context, selectedFrame, bodyStart, selectedInstruction) : undefined;
+    if (opaqueNegative && !hasStructuredInstruction && instructions.length === 1) {
+      const original = instructions[0], evidence = original.evidence;
+      if (evidence?.length === 1 && evidence[0].spans?.length === 1 &&
+          evidence[0].spans[0].start === range.start && evidence[0].spans[0].end === range.end)
+        instructions[0] = { ...original, evidence: [{ ...evidence[0], rule: AUTHORED_PROHIBITION_RULE }] };
+    }
     const head = lexicalSign({
       type: "instruction-sign",
       rule: "hpsg.lex.instruction",
