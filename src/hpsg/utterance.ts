@@ -23339,6 +23339,7 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly hasAmountSource?: true;
   readonly hasClosedUndosedMethod?: true;
   readonly orderedProcedureEnd?: number;
+  readonly lastMeasuredPhase?: OpenMeasuredPhase;
   readonly frontedActivity?: TextRange;
   readonly frontedActivitySite?: TextRange;
   readonly alternativeTail?: TextRange;
@@ -25438,7 +25439,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // member cannot supply or change the next Amount; its actual scope
     // stays on its own original edge.
     if (measured || literal || terminal || unmeasured)
-      return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
+      return { stage: "closed-directive-pair", hasAmountSource: true,
+        lastMeasuredPhase: right.dose ? right : undefined,
+        key: "closed-directive-pair:amount" + (right.dose ? ":" + openMeasuredPhaseQuery(right).key : "") };
   }
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
       left.source.localProcedureActivity === "bound" &&
@@ -25615,6 +25618,29 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // A postposed actual date refines its selected member without
     // becoming another Amount or supplying another clock.
     return left;
+  if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
+      left.lastMeasuredPhase?.dose && right.stage === "scalar-source" &&
+      (right.receiving?.kind === "scalar-modifier" || right.receiving?.kind === "scalar-recipient") &&
+      !right.receiving.coordinationMarker) {
+    const final = left.lastMeasuredPhase, timing = right.receiving, course = timing.selectedCourseRange;
+    const cadence = timing.selectedCadenceRange ?? (timing.kind === "scalar-modifier" ? timing.cadenceRange : undefined);
+    // These original observations belong to the final measured phase.
+    // It has no occupied Course from the prior administration.
+    if (course && timing.recurring &&
+        timing.dimensions === (ScalarModifierDimension.Course | ScalarModifierDimension.Cadence) &&
+        (timing.kind !== "scalar-modifier" || !timing.route && !timing.procedureSchedule && timing.courseStartOnly) &&
+        !(final.occupied & ScalarModifierDimension.Course) &&
+        final.dose.end <= context.tokens[split].sourceStart &&
+        (timing.kind !== "scalar-recipient" || timing.siteRange && final.dose.end <= timing.siteRange.start &&
+          timing.siteRange.end <= course.start) &&
+        course.start >= context.tokens[split].sourceStart && (cadence
+          ? course.end <= cadence.start && cadence.end <= context.tokens[end - 1].sourceEnd
+          : timing.kind === "scalar-modifier" && timing.pairedCadence && course.end < context.tokens[end - 1].sourceEnd)) {
+      const retained = { ...final, occupied: final.occupied | timing.dimensions };
+      return { ...left, lastMeasuredPhase: retained,
+        key: "closed-directive-pair:amount:" + openMeasuredPhaseQuery(retained).key };
+    }
+  }
   if (!state.pending && state.members === 2 && (right.stage === "closed-directive-pair" ||
       right.stage === "open-alternative-pair" && !right.outerPending &&
         context.tokens[split - 1].sourceEnd <= right.alternative.pending.sourceRange.start) &&
