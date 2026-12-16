@@ -1432,12 +1432,11 @@ export function parseQuantityArgument(
     // A count with an attributive strength still has a measured
     // presentation. Its complete Amount prevents a trailing cadence from
     // being swallowed by an otherwise untyped procedural Object.
-    const strength = !qualified?.rawUnit && parts[afterNumber]?.productStrength === "attributive";
-    let unitStart = strength || POST_QUANTITY_MODIFIERS.has(modifier) ? afterNumber + 1 : afterNumber;
-    // The same selected unit connectors belong to the amount in the action
-    // frame and in the clinical dose sign.
+    let unitStart = POST_QUANTITY_MODIFIERS.has(modifier) ? afterNumber + 1 : afterNumber;
     if (DOSE_UNIT_CONNECTORS.has(unitStart === afterNumber ? modifier : key(parts[unitStart])))
       unitStart = doseUnitIndexAfter(quantityContext, unitStart) ?? unitStart;
+    if (!qualified?.rawUnit && parts[unitStart]?.productStrength === "attributive")
+      unitStart = doseUnitIndexAfter(quantityContext, unitStart + 1) ?? unitStart + 1;
     const compactUnit = qualified?.rawUnit ? normalizeUnit(qualified.rawUnit, options) : undefined;
     const unitMatch = qualified?.rawUnit
       ? compactUnit ? { unit: compactUnit, endExclusive: numberIndex + 1 } : undefined

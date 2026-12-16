@@ -5055,9 +5055,23 @@ describe("Dose, schedule and wording across clinical representations", () => {
     expect(parsed.meta.canonical.course!.stages[1].administrations[0].amounts[0].range)
       .toMatchObject({ low: { value: 1, unit: "tab" }, high: { value: 2.5, unit: "tab" } });
   });
-  it("preserves the fraction beside a governed product strength", () => {
-    expect(parseSig("Take half of the 5 mg tablet daily").meta.canonical.course!.stages[0].administrations[0].amounts[0].quantity)
-      .toMatchObject({ value: 0.5, unit: "tab" });
+  it.each(["Take half of the 5 mg tablet daily", "Before exercising, half a 5 mg tablet",
+    "Take 1/2 of the 5 mg tablet before exercising", "Before exercising, 0.5 of the 5 mg tablet",
+    "Take half of the 5 mg tablet before exercising"])("keeps the fraction separate from strength in %s", source => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 0.5, unit: "tab" });
+      if (source.includes("exercising"))
+        expect(members[0].schedule?.recurrence?.activityTiming).toMatchObject([{ relation: "before", activity: { text: "exercise" } }]);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview.match(/5 mg/gu)).toHaveLength(1);
+        expect(preview.match(locale === "en" ? /tablets?/gu : /เม็ด/gu)).toHaveLength(1);
+      }
+    }
   });
   it.each(["en", "th"])("retains qualified companion-only wording in %s", locale => {
     const method = "Insert high into the vagina", site = "lower conjunctival sac of the left eye";

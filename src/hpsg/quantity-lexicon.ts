@@ -169,9 +169,11 @@ export function medicationAmountAt(
     // Admit the full presentation as an amount boundary. Leave projection
     // of both count and strength to the strength-qualified dose rule, even
     // for a range, so a plain range sign cannot discard the strength.
-    if (!pairedConnector && context.tokens[numericIndex + 1]?.productStrength === "attributive" &&
-        quantityTokenAvailable(context, numericIndex + 1))
-      return directDoseUnitAfter(context, numericIndex + 2);
+    const presentation = number && number.value > 0 && number.value < 1
+      ? doseUnitIndexAfter(context, numericIndex + 1) : numericIndex + 1;
+    if (!pairedConnector && presentation !== undefined && context.tokens[presentation]?.productStrength === "attributive" &&
+        quantityTokenAvailable(context, presentation))
+      return directDoseUnitAfter(context, presentation + 1);
     const unit = directDoseUnitAfter(context, numericIndex + 1);
     if (!unit) return undefined;
     if (range) return { end: unit.end, unit: unit.unit, range: range.range };

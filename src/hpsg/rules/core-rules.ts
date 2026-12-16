@@ -1108,6 +1108,8 @@ function explicitScalarDoseLexicalEnd(
         MILLION_DOSE_MULTIPLIER_TOKENS.has(normalizeTokenLower(tokens[number.numericIndex])))
       cursor = number.numericIndex + 1;
   }
+  if (fraction || numeratorValue !== undefined && numeratorValue > 0 && numeratorValue < 1)
+    cursor = doseUnitIndexAfter({ tokens, options, limit }, cursor) ?? cursor;
   if (cursor < limit && tokens[cursor].productStrength === "attributive") cursor++;
   return directDoseUnitAfter({ tokens, options, limit }, cursor)?.end;
 }
