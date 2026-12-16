@@ -24472,6 +24472,17 @@ function scalarMemberTransport(state: UtteranceConstraint,
   "join" | "retain" | "retain-right" | "incompatible" | undefined {
   const closed = !state.pending && state.members > 1;
   const one = !state.pending && state.members === 1;
+  if (closed && right.stage === "scalar-members" && right.hasAmountSource && right.hasIndependentLink &&
+      !right.trailingAlternative && left.stage === "scalar-source" && !left.source.members) {
+    const adjunct = left.receiving;
+    const site = adjunct?.kind === "scalar-recipient" && adjunct.siteRange && !adjunct.dimensions;
+    const cadence = adjunct?.kind === "scalar-modifier" && adjunct.dimensions === ScalarModifierDimension.Cadence &&
+      !adjunct.procedureSchedule && adjunct.initialCadenceRange;
+    if ((site || cadence) && !adjunct?.coordinationMarker)
+      // The existing adjunct equation selects the local Site or Cadence
+      // within this independently linked body. It adds no Amount or link.
+      return "retain-right";
+  }
   if (one && left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
       right.stage === "terminal-directive-observation" && right.precedingAmount) {
     const prior = left.receiving.body, marker = left.receiving.marker;
@@ -25401,7 +25412,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       : { ...left, trailingAlternative: right }) as P;
   if (right.stage === "instruction-text" && right.separatedText &&
       context.tokens[split - 1].sourceEnd <= right.separatedText.start &&
-      (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
+      (state.pending && state.members > 0 && left.stage === "pending-scalars" &&
         left.hasAmountSource && retainsScalarMemberMarker(active, left.marker) ||
        !state.pending && state.members > 1 && left.stage === "scalar-members" &&
         (!("multiple" in left) || left.multiple) && left.hasAmountSource))

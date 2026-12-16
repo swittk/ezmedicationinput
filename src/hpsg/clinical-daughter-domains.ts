@@ -1208,6 +1208,20 @@ function clockChoiceNeed(starts: Daughters, members: readonly Administration[], 
   return found ? need : undefined;
 }
 
+/** A selected Site can occupy the same lexical entrance as a Method.
+ * Match the actual neighboring Amount, not a surface name for the Site. */
+function siteMeasureEntrance(starts: Daughters, start: number): HpsgSign | undefined {
+  let site: HpsgSign | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign?.synsem.valence.site?.range || sign.synsem.head.dose ||
+        !starts[sign.span.end]?.some(({ sign: next }) => next?.synsem.head.dose?.unit &&
+          !next.synsem.head.dose.actionBinding?.preparation)) continue;
+    if (site) return;
+    site = sign;
+  }
+  return site;
+}
+
 function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number,
   unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[]) {
   const { limit } = context;
@@ -1217,6 +1231,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   let mixed = false, groupedCalendar = false, partition = false, sharedAmount = false;
   let openCourse: HpsgSign | undefined;
   let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
+  let competingOpaque: HpsgSign[] | undefined;
   let event: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>["combine"] | undefined;
   function eventMother(left: HpsgSign, right: HpsgSign) {
     return (event ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine)(left, right);
@@ -1235,7 +1250,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     return false;
   }
   function opensMember(start: number): boolean {
-    return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit);
+    return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit) ||
+      !!unify && !inputs && !!siteMeasureEntrance(starts, start);
   }
   for (;;) {
     const member: Administration = { start: at, end: at, marker, link: relation, daughters: [] };
@@ -1806,6 +1822,19 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       member.accompaniment = medium;
     }
     member.time = time;
+    if (competingOpaque) {
+      // The opening Site and the actual Amount consume exactly that
+      // opaque alternative's source. A typed local cadence then closes
+      // the member. Neither reading exports an unresolved dependency.
+      if (!dose || openArgument(member)) return;
+      for (const rival of competingOpaque) {
+        const literal = rival.synsem.valence.instructions?.[0]?.evidence?.[0]?.spans;
+        if (literal?.length !== 1 || literal[0].start !== context.tokens[member.start].sourceStart ||
+            literal[0].end !== dose.tokens[dose.tokens.length - 1].sourceEnd ||
+            dose.span.end !== rival.span.end) return;
+      }
+      competingOpaque = undefined;
+    }
     members.push(member);
     inputs?.push(member);
     if (member.prn || member.daughters.some(d => d.synsem.valence.temporal?.recurrenceRanges?.length ||
@@ -1858,12 +1887,23 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     }
     for (const { sign } of starts[at]!) if (sign && sign !== marker &&
         (sign.span.end !== marker.span.end || sign.type !== "event-coordinator-sign")) {
+      if (unify && !inputs && relation === "independent" && sign.type === "instruction-sign" &&
+          sign.span.end > marker.span.end && siteMeasureEntrance(starts, marker.span.end)) {
+        const s = sign.synsem, text = s.valence.instructions?.[0];
+        if (text?.attachment === "administration" && !text.frames?.length &&
+            !Object.keys(s.head).length && Object.keys(s.valence).length === 1 &&
+            s.cont.clauseKind === "administration" && Object.keys(s.cont).length === 1 &&
+            !sign.warnings?.length && !s.nonlocal?.scopeRequirements?.length) {
+          (competingOpaque ??= []).push(sign);
+          continue;
+        }
+      }
       if (!inputs || sign.span.end >= marker.span.end) return;
       (member.competing ??= []).push(sign);
     }
     at = marker.span.end;
   }
-  if (inputs) return;
+  if (inputs || competingOpaque) return;
   // A competing Time still needs the full attachment ranking when
   // another member already selects the Substance lexically.
   if (selectedMedium && members.some(m => m.accompaniment && m.accompaniment.span.start === m.time?.span.start)) return;
@@ -2594,6 +2634,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
   }
   if (!starts[begin]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
+  if (unify && begin && siteMeasureEntrance(starts, 0)?.span.end === begin) begin = intro = 0;
   const lexical = lexicalArguments(context, starts, begin, unify);
   const measured = lexical ? undefined : measuredArguments(context, starts, begin);
   const closed = lexical ?? (!measured && unify ? selectedPatientArguments(context, starts, begin) : undefined);
