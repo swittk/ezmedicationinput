@@ -25,7 +25,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { normalizeTokenLower } from "./lexical-classes";
+import { coordinationConnectorKind, normalizeTokenLower } from "./lexical-classes";
 import { weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
@@ -2241,7 +2241,12 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
  * supply a conjunct of a selected signed target without becoming a dose. */
 /** Signed projection begins at the actual complete explicit Directive.
  * The registered coordination equation, not this read, selects its peer. */
-function explicitProhibitionSource(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | undefined): ScalarUnificationConstraint | undefined {
+  // A complete negative clause with no adjacent authored alternative
+  // keeps its own ordinary receiver; this sparse lexical role is for the
+  // connector immediately next to its original selected Directive.
+  const next = context?.tokens[sign.span.end];
+  if (!next || coordinationConnectorKind(normalizeTokenLower(next)) !== "disjunction") return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   const first = sign.tokens[0], last = sign.tokens[sign.tokens.length - 1];
@@ -2663,7 +2668,7 @@ export function guardedScalarConstraint(sign: HpsgSign, context?: HpsgClauseCont
 }
 
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign) ?? ancillaryDirectiveOperand(sign, options);
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? ancillaryDirectiveOperand(sign, options);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
