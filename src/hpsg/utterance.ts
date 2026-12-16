@@ -21442,6 +21442,7 @@ interface ScalarAdministrationReceivingRead {
   readonly boundPrn?: TextRange;
   readonly localPrnOnly?: true;
   readonly boundCourse?: TextRange;
+  readonly selectedCourseOrigin?: TextRange;
   readonly boundCourseResult?: TextRange;
   readonly boundOccurrenceRange?: TextRange;
   readonly boundStatedCount?: TextRange;
@@ -21547,7 +21548,6 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     read.doseRange?.end, Number(read.indicationEligible), Number(read.guarded),
     read.indicationRange?.start, read.indicationRange?.end, read.left, right, Number(juxtaposition)].join("|") +
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
-    (read.relativeStart ? "|relative-start:" + read.relativeStart.start + ":" + read.relativeStart.end : "") +
     (read.clinicalQuantity ? "|clinical-quantity" : "") +
     (read.localPrnOnly ? "|local-prn" : "") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
@@ -21560,6 +21560,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (!read.bound && !read.unmeasured && read.clockRange
       ? "|clock:" + read.clockRange.start + ":" + read.clockRange.end : "") +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
+    (read.selectedCourseOrigin ? "|course-origin:" + read.selectedCourseOrigin.start + ":" + read.selectedCourseOrigin.end : "") +
     (read.boundCourseResult ? "|course-result:" + read.boundCourseResult.start + ":" + read.boundCourseResult.end : "") +
     (read.bound ? "|selected-dose:" + (cadence?.start ?? "") + ":" + (cadence?.end ?? "") + ":" + (prn?.start ?? "") + ":" + (prn?.end ?? "") + ":" + (course?.start ?? "") + ":" + (course?.end ?? "") + ":" + (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.eventChoiceRange?.start ?? "") + ":" + (read.eventChoiceRange?.end ?? "") + ":" + (read.activityRange?.start ?? "") + ":" + (read.activityRange?.end ?? "") + ":" +
@@ -21844,6 +21845,14 @@ function selectedOccurrenceBoundRange(synsem: HpsgSynsem, scope: "medication" | 
 
 /** One independently authored course, not a displacement, a phase
  * onset, or a second target. The original scheduled value stays in D. */
+function isCourseStartOnly(schedule: HpsgSynsem["head"]["schedule"]): boolean {
+  return schedule?.boundsStart !== undefined && schedule.boundsEnd === undefined && schedule.duration === undefined;
+}
+function courseAcceptsDuration(origin: TextRange | undefined, tail: TextRange | undefined,
+  tailIsOrigin: boolean | undefined): boolean {
+  return !!origin && !!tail && !tailIsOrigin && origin.end <= tail.start;
+}
+
 function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
   const schedule = synsem.head.schedule, durations = synsem.valence.temporal?.durations;
   if (schedule?.duration === undefined) {
@@ -21982,6 +21991,8 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
       !sign.synsem.valence.instructionConditionAntecedents?.some(row => row.clinicalGuard || !row.prnReading?.enabled)
       ? true : undefined,
     boundCourse: bound ? selectedScalarCourseRange(sign.synsem) : undefined,
+    selectedCourseOrigin: bound && isCourseStartOnly(sign.synsem.head.schedule)
+      ? selectedScalarCourseRange(sign.synsem) : undefined,
     boundOccurrenceRange: bound ? selectedOccurrenceBoundRange(sign.synsem) : undefined,
     boundStatedCount: bound ? selectedScalarCount(sign.synsem)?.range : undefined,
     boundDosePeriodMaxRange: bound ? selectedDoseLimitRange(sign, "maxDosePerPeriod") : undefined,
@@ -22048,6 +22059,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
       read.statedCount.range.start + ":" + read.statedCount.range.end : "") + (read.eventChoice ? "|event-choice" : "") +
     (read.productRoute ? "|product-route" : "") +
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
+    (read.relativeStart ? "|relative-start:" + read.relativeStart.start + ":" + read.relativeStart.end : "") +
     (read.authoredQualifier ? "|authored-qualifier:" + read.authoredQualifier.start + ":" + read.authoredQualifier.end : "") +
     (read.civilPhase ? "|civil-phase:" + read.civilPhase.start + ":" + read.civilPhase.end : "") +
     (read.selectedCourseResult ? "|course-result:" + read.selectedCourseResult.start + ":" + read.selectedCourseResult.end : "") +
@@ -22232,8 +22244,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     frontedCourse: frontedDuration(sign.synsem), initialCadenceRange, selectedCadenceRange,
     eventCadence: independentEvent && cadence && !selectedCadenceRange && cadenceSpan &&
       cadenceSpan.start === independentEvent.start && cadenceSpan.end === independentEvent.end ? true : undefined,
-    courseStartOnly: head.schedule?.boundsStart !== undefined && head.schedule.boundsEnd === undefined &&
-      head.schedule.duration === undefined ? true : undefined,
+    courseStartOnly: isCourseStartOnly(head.schedule) ? true : undefined,
     selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange, openOccurrenceRange,
     independentPhaseOrigin: timing?.independentPhaseOrigin ? true : undefined,
     dosePeriodMaxRange, doseAdminMaxRange, statedCount, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end);
@@ -22904,8 +22915,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   // A start date and its duration or end date occupy complementary
   // parts of one course. Retain the original span of both daughters.
   const datedCourse = overlap === ScalarModifierDimension.Course && !coordinationMarker &&
-    left.courseStartOnly && !right.courseStartOnly && left.selectedCourseRange && right.selectedCourseRange &&
-    left.selectedCourseRange.end <= right.selectedCourseRange.start;
+    left.courseStartOnly && courseAcceptsDuration(left.selectedCourseRange, right.selectedCourseRange, right.courseStartOnly);
   const nextClock = overlap === ScalarModifierDimension.Time && !coordinationMarker &&
     leftTime?.clock && right.nextDayEvent && leftTime.clock.end <= right.nextDayEvent.start;
   if (overlap && !nextClock && !datedCourse && !joinsOpenTimes && !clockPair && !eventToClock && !independentEvent && !cadencePair && !signedDays && !unsignedDays && !doseLimitOverlap) return;
@@ -23217,12 +23227,13 @@ interface OpenMeasuredPhase {
   readonly dose?: TextRange;
   readonly link: TextRange;
   readonly occupied: number;
+  readonly courseOrigin?: TextRange;
 }
 interface OpenMeasuredPhaseQuery extends HpsgActiveConstraint, OpenMeasuredPhase {}
 
 function openMeasuredPhaseQuery(body: OpenMeasuredPhase): OpenMeasuredPhaseQuery {
   return { ...body, key: "open-measured-phase:" + [
-    body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied
+    body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end
   ].join(":") };
 }
 
@@ -23233,7 +23244,8 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
   if (dose.kind === "scalar-modifier" && !dose.coordinationMarker &&
       dose.dimensions & (ScalarModifierDimension.Time | ScalarModifierDimension.Cadence) &&
       observesPendingScalarTiming(dose))
-    return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
+    return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions,
+      courseOrigin: dose.courseStartOnly ? dose.selectedCourseRange : undefined };
   if (dose.kind === "scalar-administration" && dose.unmeasured && dose.directiveClosed &&
       !dose.bound && !dose.doseRange && !dose.guarded && !dose.incoming && !dose.outgoing &&
       !dose.unmeasuredObject && !dose.unmeasuredSite && !dose.requiredSite && !dose.requiredTime &&
@@ -23246,7 +23258,8 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
   // A clinical/timing guard with an outstanding dependency is not that port.
   if (dose.kind !== "scalar-administration" || !dose.bound || dose.guarded && !dose.localPrnOnly ||
       !dose.doseRange || pending.sourceRange.end > dose.doseRange.start) return;
-  return { stage: "open-measured-phase", dose: dose.doseRange, link: pending.sourceRange, occupied: dose.dimensions };
+  return { stage: "open-measured-phase", dose: dose.doseRange, link: pending.sourceRange, occupied: dose.dimensions,
+    courseOrigin: dose.selectedCourseOrigin };
 }
 
 function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body: OpenMeasuredPhase,
@@ -23268,12 +23281,20 @@ function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body:
     return { ...body, occupied: body.occupied | adjunct.dimensions };
   }
   if (adjunct.kind !== "scalar-modifier" || adjunct.coordinationMarker || adjunct.procedureSchedule ||
-      adjunct.route || !adjunct.dimensions ||
-      (body.occupied & adjunct.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax))) return;
+      adjunct.route || !adjunct.dimensions) return;
+  const conflict = body.occupied & adjunct.dimensions &
+    ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
+  // An initial calendar origin and a following duration are two
+  // complementary ports of the same Course, also after Then.
+  const completesCourse = conflict === ScalarModifierDimension.Course &&
+    courseAcceptsDuration(body.courseOrigin, adjunct.selectedCourseRange, adjunct.courseStartOnly);
+  if (conflict && !completesCourse) return;
   const licensed = pendingScalarTimingFields(adjunct) |
     (adjunct.initialIndicationRange ? ScalarModifierDimension.Prn : 0);
   if (licensed !== adjunct.dimensions) return;
-  return { ...body, occupied: body.occupied | licensed };
+  return { ...body, occupied: body.occupied | licensed,
+    courseOrigin: licensed & ScalarModifierDimension.Course
+      ? adjunct.courseStartOnly ? adjunct.selectedCourseRange : undefined : body.courseOrigin };
 }
 
 interface UtteranceScopePredicateCurrent {
@@ -23959,11 +23980,13 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     !!cadence && !!owner.read.boundCadence && (owner.read.boundCadence.end <= cadence.start ||
       context.clinicalCache.periodSeries?.local && cadence.end <= owner.read.boundCadence.start);
   const previousClock = owner.read.clockRange;
+  const completesCourse = !marker && nonLimitOverlap === ScalarModifierDimension.Course &&
+    courseAcceptsDuration(owner.read.selectedCourseOrigin, course, time.courseStartOnly);
   const joinsClocks = !marker && nonLimitOverlap === ScalarModifierDimension.Time && owner.read.bound &&
     !!owner.read.doseRange && !!previousClock && !!clock && time.independentClock &&
     !event && !eventChoice && !priorEvent && !owner.read.eventChoiceRange && previousClock.end <= clock.start;
 
-  if (!observed || observed !== time.dimensions || nonLimitOverlap && !joinsCadence && !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) && !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents || joinsClocks || immediateModifier))) return;
+  if (!observed || observed !== time.dimensions || nonLimitOverlap && !joinsCadence && !completesCourse && !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) && !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents || joinsClocks || immediateModifier))) return;
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||
@@ -23978,7 +24001,8 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     lastDayStart: day?.lastDay ?? priorDay,
     boundCadence: joinsCadence ? undefined : cadence ?? owner.read.boundCadence,
     boundPrn: prn ?? owner.read.boundPrn,
-    boundCourse: course ?? owner.read.boundCourse,
+    boundCourse: completesCourse ? unionTextRanges(owner.read.selectedCourseOrigin, course) : course ?? owner.read.boundCourse,
+    selectedCourseOrigin: course ? time.courseStartOnly ? course : undefined : owner.read.selectedCourseOrigin,
     boundOccurrenceRange: time.occurrenceBoundRange ?? owner.read.boundOccurrenceRange,
     boundStatedCount: time.statedCount?.range ?? owner.read.boundStatedCount,
     boundDosePeriodMaxRange: unionTextRanges(owner.read.boundDosePeriodMaxRange, time.dosePeriodMaxRange),
@@ -24932,6 +24956,27 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && state.members === 1 &&
+      left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier" &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration") {
+    const onset = left.receiving, dose = right.receiving, origin = onset.selectedCourseRange;
+    if (onset.courseStartOnly && origin && !onset.coordinationMarker && !onset.route &&
+        !onset.procedureSchedule && onset.dimensions === ScalarModifierDimension.Course &&
+        dose.bound && dose.directiveClosed && !dose.requiredSite && !dose.guarded && dose.doseRange &&
+        origin.end <= dose.doseRange.start &&
+        (!dose.boundCourse || courseAcceptsDuration(origin, dose.boundCourse, !!dose.selectedCourseOrigin))) {
+      // The original fronted origin supplies the missing Course boundary
+      // for this measured member, not another regimen or administration.
+      const combined = scalarAdministrationReceiving(context, { ...dose,
+        dimensions: dose.dimensions | ScalarModifierDimension.Course,
+        boundCourse: unionTextRanges(origin, dose.boundCourse),
+        selectedCourseOrigin: dose.boundCourse ? undefined : origin }, start, end);
+      const receipt = terminalDirectiveBound(left.source.features + right.source.features + 4);
+      return { ...receipt, selectedAdministration: combined,
+        key: receipt.key + ":administration:" + combined.key };
+    }
+  }
+
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
       left.receiving?.kind === "scalar-modifier" && !left.receiving.coordinationMarker &&
       !left.receiving.route && !left.receiving.procedureSchedule &&
@@ -26466,11 +26511,13 @@ export function utteranceCurrentQuery(
             (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
             carriesDelimitedTime(active, left.stage === "implicit-delimiter" ? left.end : context.tokens[split - 1].sourceEnd,
               right.marker.receiving?.marker)) return right;
-        if (left.stage === "sequence-marker" && (right.stage === "bound-amount-owner" || right.stage === "scalar-source") &&
+        if (left.stage === "sequence-marker" && (right.stage === "bound-amount-owner" || right.stage === "scalar-source" ||
+            right.stage === "terminal-directive-observation" && right.selectedAdministration && !right.outerPending) &&
             isConstructedUtterance(active)) {
           const state = active as UtteranceConstraint;
           const body = openMeasuredPhase(state.pending, state.members,
-            right.stage === "bound-amount-owner" ? right.read : right.receiving);
+            right.stage === "bound-amount-owner" ? right.read :
+              right.stage === "terminal-directive-observation" ? right.selectedAdministration : right.receiving);
           if (body) return openMeasuredPhaseQuery(body);
         }
         if (left.stage === "open-measured-phase" && left.dose && right.stage === "scope-predicate" &&
@@ -26665,11 +26712,13 @@ export function utteranceCurrentQuery(
             (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
             carriesDelimitedTime(active, left.stage === "implicit-delimiter" ? left.end : left.pending.sourceRange.end,
               right.marker.receiving.marker)) return right;
-        if (left.stage === "sequence-marker" && (right.stage === "bound-amount-owner" || right.stage === "scalar-source") &&
+        if (left.stage === "sequence-marker" && (right.stage === "bound-amount-owner" || right.stage === "scalar-source" ||
+            right.stage === "terminal-directive-observation" && right.selectedAdministration && !right.outerPending) &&
             isConstructedUtterance(active)) {
           const state = active as UtteranceConstraint;
           const body = openMeasuredPhase(state.pending, state.members,
-            right.stage === "bound-amount-owner" ? right.read : right.receiving);
+            right.stage === "bound-amount-owner" ? right.read :
+              right.stage === "terminal-directive-observation" ? right.selectedAdministration : right.receiving);
           if (body) return body;
         }
         if (left.stage === "open-measured-phase" && left.dose && right.stage === "scope-predicate" &&
