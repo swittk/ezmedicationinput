@@ -79,7 +79,8 @@ import {
   abbreviatedRouteDoseUnit, ROUTE_SITE_PREPOSITIONS,
   ROUTE_GOVERNORS,
   SITE_ANCHORS,
-  SITE_FILLERS
+  SITE_FILLERS,
+  LATERAL_MODIFIER_WORDS
 } from "../lexical-classes";
 import {
   cloneMethodCoding,
@@ -440,6 +441,12 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
   if (span !== 1) return false;
   const token = context.tokens[start];
   if (!token || !SITE_ANCHORS.has(normalizeTokenLower(token))) return false;
+  // With inherited anatomy, a governed side is a Site, as in "in the right".
+  if (context.inheritedSite) {
+    let next = start + 1;
+    while (next < context.limit && SITE_FILLERS.has(normalizeTokenLower(context.tokens[next]))) next++;
+    if (next < context.limit && LATERAL_MODIFIER_WORDS.has(normalizeTokenLower(context.tokens[next]))) return true;
+  }
   const maxEnd = Math.min(context.limit, start + 7);
   for (let end = start + 2; end <= maxEnd; end += 1) {
     const following = context.tokens.slice(start + 1, end);

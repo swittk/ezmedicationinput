@@ -395,7 +395,7 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
         (_, verb) => " " + verb + (plural ? "" : "s"));
     },
     absentStateName: text => /^(?:only\s+if\s+|if\s+)?(.+?)\s+(?:is|are)\s+absent[.]?$/iu.exec(text)?.[1] ??
-      /^no\s+(.+?)[.]?$/iu.exec(text)?.[1],
+      /^(?:only\s+if\s+|if\s+)?(?:no|without|(?:in\s+(?:the\s+)?)?(?:absence|lack)\s+of)\s+(.+?)[.]?$/iu.exec(text)?.[1],
     qualifiesFindingWording(text, finding) {
       const phrase = text.trim().toLowerCase(), nominal = finding.trim().toLowerCase();
       if (!nominal || nominal === phrase) return false;

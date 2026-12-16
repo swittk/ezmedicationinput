@@ -862,6 +862,8 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     if (!abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
         !resolved?.spatialRelation?.targetCoding && (!modifierNominal || modifierNominal.site !== resolved) &&
         displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part))) &&
+        // A governed side can complete the coordinated daughter's selected anatomy.
+        !(displayTokens.length === 1 && inheritedLateralSite(context, displayTokens[0])) &&
         !resolveSymptomDefinition(sourceText, context.options?.symptomMap, context.options?.prnReasonMap)) return signs;
     const inherited = !resolved?.definition && !resolved?.coding && !resolved?.siteI18n &&
       !resolved?.spatialRelation && displayTokens.length === 1
@@ -1070,8 +1072,13 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
-    if (start === 0 && context.inheritedSite &&
-        explicitDoseLexicalEnd(context.tokens, start + 1, context.options, context.limit) !== undefined) {
+    // The inherited anatomy's side may lead its amount ("right 2 drops") or
+    // close it before timing ("2 drops right daily").
+    if (context.inheritedSite && (start === 0
+        ? explicitDoseLexicalEnd(context.tokens, start + 1, context.options, context.limit) !== undefined
+        : (start + 1 === context.limit || scheduleStarts(context, start + 1) &&
+            !resolveActionRelationSurfaceCandidates(normalizeTokenLower(context.tokens[start + 1])).length) &&
+          explicitDoseLexicalEnd(context.tokens, 0, context.options, context.limit) === start)) {
       const definition = inheritedLateralSite(context, first);
       if (definition) {
         const sourceText = joinTokenText([first]), range = rangeFromTokens([first]);

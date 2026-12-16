@@ -1873,6 +1873,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 }
               }
             }
+            // A side governed by "in the" has no Site nominal of its own.
+            // Admit it only when the contextual daughter expands that side.
+            let governedSide = false;
+            if (mayInheritSite && !lateralTarget && !selectedSite) {
+              for (let cursor = site.rightIndex; cursor < tokens.length && tokens[cursor].sourceStart < end; cursor++) {
+                if (!LATERAL_MODIFIER_WORDS.has(lexeme(tokens[cursor]))) continue;
+                lateralTarget = tokens[cursor];
+                governedSide = true;
+                break;
+              }
+            }
             if (lateralTarget) {
               const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
               const anatomy = left.clause.site;
@@ -1883,11 +1894,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 const target = contextual.clause.site;
                 // A configured daughter can supply a local name or coding. Compare it
                 // with the actual expansion of this side, not a second stock lookup.
-                const side = (uncodedHead || !target?.coding?.code) &&
+                const side = (governedSide || uncodedHead || !target?.coding?.code) &&
                   BODY_SITE_LATERALITIES.find(entry => entry.textPrefix === lexeme(lateralTarget));
                 const expanded = side && lateralBodySiteDefinition(anatomy, side.code, options?.siteCodeMap);
                 if (contextual.complete && contextual.hasDose && target && (
-                    !uncodedHead && target.coding?.code ||
+                    !governedSide && !uncodedHead && target.coding?.code ||
                     expanded && target.text === expanded.text && target.text !== anatomy.text &&
                       target.coding?.code === expanded.coding?.code && target.coding?.system === expanded.coding?.system)) {
                   inheritedSiteProbe = { probe: contextual, site: anatomy };

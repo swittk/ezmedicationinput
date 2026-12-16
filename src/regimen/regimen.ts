@@ -1371,8 +1371,11 @@ export function expandRegimenAdjustmentPhases(
     if (!target?.localException) continue;
     delete target.localException;
     target.allocationUnresolved = true;
-    clause.provisionalSchedule = clause.schedule;
-    delete clause.schedule;
+    // An unresolved timing constituent may already own the provisional cadence.
+    if (clause.schedule) {
+      clause.provisionalSchedule = clause.schedule;
+      delete clause.schedule;
+    }
     clause.patientInstruction ??= state.input;
     state.warnings.push('Unresolved medication-condition target: confirm which administration the instruction refers to.');
   }
