@@ -60,8 +60,8 @@ function registeredTranslation(locale: string, i18n?: Record<string, string>): b
 function untranslatedWording(value: Wording | undefined, locale: string, kind: Kind = "concept",
   i18n?: Record<string, string>, sourceLocale?: string, selectedCoding?: FhirCoding): boolean {
   if (!value) return false;
-  if (kind === "method" && value._text) {
-    const selected = methodTextWording(value, locale);
+  if (kind === "method" && (value._text || selectedCoding?._display)) {
+    const selected = methodTextWording({ text: value.text, _text: value._text, coding: selectedCoding }, locale);
     if (selected) return !!selected.retained &&
       (selected.text !== value.text?.trim() || !compatibleLocale(getPrimitiveLanguage(value._text) ?? sourceLocale, locale));
   }
@@ -98,7 +98,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   let complete = false;
   let prnWhole: Readonly<SymptomDefinition> | null | undefined;
   if (kind === "advice") {
-    complete = adviceUsesStockWording(value);
+    complete = adviceUsesStockWording(!text && coding?.display ? { ...value, text: coding.display } : value);
     definition = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
   } else if (kind === "prn") {
     prnWhole = resolveWholePrnSymptom(text || coding?.display?.trim(), readDefaultSymptomDefinition) ?? null;
@@ -711,7 +711,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   let graphOwnsAdviceWording: ReturnType<typeof createInstructionGraphAdviceWordingChecker> | undefined;
   for (let i = 0; i < (a.additionalInstructions?.length ?? 0); i++) {
     const row = a.additionalInstructions![i], selected = syntax?.additionalInstructions?.[i];
-    if (!untranslatedWording(row, locale, "advice", selected?.i18n, sourceLocale)) continue;
+    const adviceLocale = graph && row.text && compatibleLocale(sourceLocale, locale) &&
+      instructionSourceRange(graph, row.text) ? sourceLocale : undefined;
+    if (!untranslatedWording(row, locale, "advice", selected?.i18n, adviceLocale)) continue;
     if (graph?.actions.length && selected &&
       (graphOwnsAdviceWording ??= createInstructionGraphAdviceWordingChecker(graph, locale))(selected)) continue;
     // Only selected grammar/row-graph evidence licenses frames as whole wording.

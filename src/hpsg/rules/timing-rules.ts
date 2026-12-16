@@ -1227,6 +1227,8 @@ export function recurrenceFillsSpan(context: HpsgClauseContext, start: number, e
   // in either case so a bare event or a following direction cannot bridge.
   if (context.tokens[start] && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[start]))) {
     if (weekdayNominalAt(bounded, start)?.end === end) return true;
+    if (start + 2 < end && ALTERNATE_INTERVAL_QUANTITIES.has(normalizeTokenLower(context.tokens[start + 1])) &&
+        weekdayNominalAt(bounded, start + 2)?.end === end) return true;
     if (RECURRING_EVENT_RULE.match(bounded, start).some(sign =>
       sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === last
     )) return true;
@@ -2847,8 +2849,7 @@ function measuredEventOffsetSign(
   // cannot independently establish an executable offset.
   if (priorArms?.length) {
     const first = Math.min(...priorArms);
-    if (tokensAvailable(context, first, events.next - first) &&
-        eventOffsetQuantityAt(context, first)?.minutes === undefined) return undefined;
+    if (tokensAvailable(context, first, events.next - first)) return undefined;
   }
   const { timings, members: eventTokens } = events;
   const schedule = eventOffsetSchedule(quantity, timings);

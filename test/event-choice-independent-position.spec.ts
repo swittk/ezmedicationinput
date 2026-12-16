@@ -1500,6 +1500,9 @@ describe("FULL6267172150 provider and continuation ownership", () => {
     try {
       for (const [source, amount, clocks] of [
         ["Take 1 tablet at 08:00/20 hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1 tablet at 08:00/20hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1 tablet at 08:00/ 20hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1 tablet at 8hours-local/20 hours-local", 1, ["08:00:00", "20:00:00"]],
         ["Take 1 tablet at octoclock/20 hours-local", 1, ["08:00:00", "20:00:00"]],
         ["Take 1 tablet at 08:00 / 20 hours-local", 1, ["08:00:00", "20:00:00"]],
         ["Take 1/2 tablet at 20 hours-local", 0.5, ["20:00:00"]]

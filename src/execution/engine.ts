@@ -1843,6 +1843,7 @@ function codedDailyPositions(member: CanonicalAdministration, repeat: CanonicalR
 function requireConsistentPositions(member: CanonicalAdministration, options?: NextDueDoseOptions): void {
   const recurrence = member.schedule?.recurrence;
   let config: NextDueDoseConfig | undefined;
+  let datedOffset = false;
   const conflict = dailyClockConflict(member, recurrence?.anchors?.length
     ? anchor => {
         config ??= resolveExecutionConfig(options ?? {}, options?.timeZone ?? options?.config?.timeZone ?? "UTC");
@@ -1853,12 +1854,12 @@ function requireConsistentPositions(member: CanonicalAdministration, options?: N
           : expandTiming(anchor, config, recurrence);
         const entry = resolved[0];
         if (resolved.length !== 1 || entry.dayShift) return undefined;
-        // Civil coincidence is necessary. The clock walk verifies actual
-        // instants before spending the daily allowance on each source day.
+        // A civil mismatch can coincide across a UTC offset transition.
+        if (entry.elapsedOffsetMinutes && recurrence.clocks?.length) datedOffset = true;
         if (entry.elapsedOffsetMinutes && !Number.isInteger(entry.elapsedOffsetMinutes * SECONDS_PER_MINUTE)) return undefined;
         return entry.time;
       } : undefined);
-  if (conflict) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", formatDailyPositionConflict(conflict));
+  if (conflict && !(datedOffset && conflict === "mixed")) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", formatDailyPositionConflict(conflict));
 }
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */
@@ -3676,11 +3677,11 @@ function firstExplicitOpening(
   let earliestPartial: Date | null = null;
   let clipped = false;
   for (const event of events) {
-    if (allowLaterPartial && /^\d{4}(?:-\d{2})?$/u.test(event)) {
+    if (allowLaterPartial && !acceptDate && /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/u.test(event)) {
       // The calendar lower bound can disprove interference with the first
       // precise appointment. It is never an administration or a phase start.
       const floor = calendarBoundaryDate(zone, Number(event.slice(0, 4)),
-        event.length === 4 ? 1 : Number(event.slice(5)), 1, 0, 0, 0);
+        event.length === 4 ? 1 : Number(event.slice(5, 7)), event.length === 10 ? Number(event.slice(8)) : 1, 0, 0, 0);
       if (!floor) return null;
       if (expiredBefore) {
         const end = resolveRepeatBoundsEndExclusive({ calendarWindow: { end: event } }, zone);
@@ -7385,7 +7386,34 @@ function prnExecutionInput(
         detail, !!independent && !sharedDay, maximumSupply);
       if (prepared !== item) (members ??= step.administrations.slice())[j] = prepared;
     }
-    if (members) (stages ??= input.stages.slice())[i] = { ...step, administrations: members };
+    if (members) {
+      // Resolve a split administration's allowance before any clock opens its ledger.
+      let limits: Map<string, { max: number; perCycle: boolean }> | undefined;
+      for (const member of members) {
+        const repeat = member.schedule?.recurrence, shared = repeat?.sharedCount;
+        if (!repeat || !shared?.sameAdministration || !member.asNeeded) continue;
+        const cycle = (member as PrnCycleMember)[cycleDailyMaximum];
+        const cap = repeat.occurrenceCap as AdmissionCap | undefined;
+        const max = cycle ?? cap?.[prnDailyMaximum] ??
+          (cap?.period === 1 && cap.periodUnit === DurationUnit.Day ? cap.max : undefined);
+        if (max !== undefined && max < (limits?.get(shared.groupId)?.max ?? Infinity))
+          (limits ??= new Map()).set(shared.groupId, { max, perCycle: cycle !== undefined });
+      }
+      if (limits) for (let j = 0; j < members.length; j++) {
+        const member = members[j], repeat = member.schedule?.recurrence, shared = repeat?.sharedCount;
+        if (!repeat || !shared?.sameAdministration || !member.asNeeded) continue;
+        const limit = limits.get(shared.groupId);
+        if (!limit) continue;
+        const cap = repeat.occurrenceCap;
+        const occurrenceCap: AdmissionCap = cap && (cap.period !== 1 || cap.periodUnit !== DurationUnit.Day)
+          ? { ...cap, [prnDailyMaximum]: limit.max } : { max: limit.max, period: 1, periodUnit: DurationUnit.Day };
+        const execution: PrnCycleMember = limit.perCycle ? { ...member, [cycleDailyMaximum]: limit.max }
+          : { ...member, schedule: { ...member.schedule, recurrence: { ...repeat, occurrenceCap } } };
+        if (detail) detail.owners.set(execution, dueOwner(detail, member));
+        members[j] = execution;
+      }
+      (stages ??= input.stages.slice())[i] = { ...step, administrations: members };
+    }
   }
   return stages ? { ...input, stages } : input;
 }

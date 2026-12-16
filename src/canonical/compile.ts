@@ -29,7 +29,7 @@ import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
-import { getPrimitiveTranslation } from "../fhir-translations";
+import { siteReferenceWording, getPrimitiveTranslation } from "../fhir-translations";
 import { hasNativeRouteWording, resolveSigWordingLocale } from "../i18n";
 
 const quantity = (
@@ -887,8 +887,7 @@ function applyAdministrationSite(
   const targetCode = selectPreferredSiteCoding(a.target);
   const siteReference = a.siteReference as (typeof a.siteReference & { _display?: FhirR6PrimitiveElement });
   const siteReferenceText = siteReference
-    ? getPrimitiveTranslation(siteReference._display,
-      resolveSigWordingLocale(options?.locale, options?.i18n)) ?? siteReference.display
+    ? siteReferenceWording(siteReference, resolveSigWordingLocale(options?.locale, options?.i18n))
     : undefined;
   if(a.target){
     const changedCode=base?.site?.coding?.code!==targetCode?.code ||

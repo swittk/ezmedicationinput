@@ -272,7 +272,14 @@ export function localizedTemporalInstruction(
     (instruction.text === undefined || instruction.text === coding.display ||
       coding.display !== undefined && sameCompleteTemporalInstructionLabel(instruction.text, coding.display)
       ? localizedValue(coding.i18n, locale) : undefined);
-  const suppliedText = instruction.text ?? coding.display;
+  let suppliedText = instruction.text ?? coding.display;
+  if (!suppliedText && coding.i18n) for (const language in coding.i18n) {
+    const label = coding.i18n[language];
+    if (label && !isRegisteredTemporalInstructionText(label, concept, language)) {
+      suppliedText = label;
+      break;
+    }
+  }
   // A concept identifies the time head, not every authored qualification.
   // Keep complete supplied wording when exact registered wording does not cover it.
   if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {

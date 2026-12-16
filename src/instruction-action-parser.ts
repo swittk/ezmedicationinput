@@ -5387,7 +5387,7 @@ export function alternativeDoseClock(
   const start = cadenceNominalEnd({ tokens: parts, options }, at) ?? at;
   if (start >= end) return;
   const clock = elapsedClockAt(parts, start, actionArgumentRelation(key(parts[start])), text, 0, options);
-  if (!clock || clock.end !== end) return;
+  if (!clock || semanticArgumentBounds(parts, start, clock.end).endExclusive !== end) return;
   const times: string[] = [];
   for (const time of clock.clockAlternatives ?? clock.temporalAdjuncts) {
     if (!time.normalized) return;

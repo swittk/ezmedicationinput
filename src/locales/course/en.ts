@@ -147,7 +147,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
       : `1 cycle total; repeat-cycle interval: ${interval}.`;
     const iterations = count === undefined ? "" : ` for ${count} cycles total, including the first cycle`;
     return exact
-      ? pause ? `Then stop for ${pause}. Repeat this schedule every ${interval}${iterations}.`
+      ? pause ? `Then stop for ${pause}. Repeat this schedule every ${interval} from each cycle start${iterations}.`
         : `Repeat this schedule every ${interval}${iterations} (offsets are measured from each cycle start).`
       : `Repeat-cycle interval: ${interval}${iterations}.`;
   },

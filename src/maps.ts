@@ -116,7 +116,15 @@ export function genericTreatmentStartDisplay(coding: FhirCoding | FhirR6Coding):
 }
 
 export function stockRouteLabel(route: RouteCode, text: string): boolean {
-  const key = normalizeLoosePhraseKey(text), stock = DEFAULT_ROUTE_SYNONYMS[key];
+  const key = normalizeLoosePhraseKey(text);
+  if (stockRouteKey(route, key)) return true;
+  const split = key.indexOf(" ");
+  return split > 0 && lexicalVocabulary.routeGovernors.indexOf(key.slice(0, split)) >= 0 &&
+    stockRouteKey(route, key.slice(split + 1));
+}
+
+function stockRouteKey(route: RouteCode, key: string): boolean {
+  const stock = DEFAULT_ROUTE_SYNONYMS[key];
   const localized = lexicalVocabulary.routeLexicon.labels as Record<string, readonly string[]>;
   return (localized[route]?.indexOf(key) ?? -1) >= 0 || stock?.code === route && stock.text === ROUTE_TEXT[route] ||
     key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase();

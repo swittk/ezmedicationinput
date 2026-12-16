@@ -1253,7 +1253,7 @@ export function resolveBodySiteLexeme(
   // The exact registered nominal can provide English wording without replacing
   // its authored target text or a caller's English synonym. Opaque longer labels
   // and independently supplied coding never enter this selected lexical path.
-  const englishNominal = directDefinition?.i18n?.en;
+  const englishNominal = localizedValue(directDefinition?.i18n, "en");
   const englishFeatures = englishNominal && features.kind === "nominal" &&
     inferMedicationLocale(finalDisplayText) !== "en"
     ? { ...features, text: englishNominal } : features;

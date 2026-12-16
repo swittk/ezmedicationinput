@@ -2254,9 +2254,10 @@ export function translatedArgument(
     else for (const option of arg.clockAlternatives ?? []) {
       const bounds: string[] = [];
       for (const limit of option.and?.length ? [option, ...option.and] : [option]) {
-        const selectedTime: AdviceArgument = { role: AdviceArgumentRole.Time, text: limit.time,
-          normalized: limit.time, relation: limit.relation, quantity: limit.quantity };
-        const time = limit.quantity ? translatedQuantity(limit.quantity, locale) : limit.time;
+        const clock = /^\d{2}:\d{2}:00$/u.test(limit.time) ? limit.time.slice(0, 5) : limit.time;
+        const selectedTime: AdviceArgument = { role: AdviceArgumentRole.Time, text: clock,
+          normalized: clock, relation: limit.relation, quantity: limit.quantity };
+        const time = limit.quantity ? translatedQuantity(limit.quantity, locale) : clock;
         // An extension-only lead is unknown. Keep the typed relation and
         // clock under review without treating this as a zero-minute offset.
         if (limit.quantity && !time) {
@@ -3597,7 +3598,8 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     if (!words && !adapter.joinConditionOperands) words = resolveCourseLanguage(locale);
     const parts: string[] = [];
     for (const operand of condition.operands) {
-      const text = realizeCodedCondition(operand, locale, words, retainSourceWording);
+      const text = realizeCodedCondition(operand, locale, words, retainSourceWording) ||
+        (!("operator" in operand) && (operand.coding?.code || operand.codings?.[0]?.code));
       if (!text) return undefined;
       parts.push("operator" in operand && operand.operator !== condition.operator ? "(" + text + ")" : text);
     }

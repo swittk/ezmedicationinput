@@ -1596,7 +1596,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const fallbackPatientInstruction = formatPatientInstructionSentence(instructionPreview.patient, !clause.instructionGraph);
     const hasExplicitMethod = hasExplicitAdministrationMethod(clause);
     if (
-      !authoredPrimary && !hasCalendarQualifiers && !schedule.clockWindow && roundTrip &&
+      !authoredPrimary && !hasCalendarQualifiers && !schedule.clockWindow && !administrationTimingNote && roundTrip &&
       (!hasExplicitMethod || primaryGraphAction && !needsCurrentPrimary) && graphSourceMatchesLocale &&
       clause.instructionGraph?.sourceText.trim() && !instructionGraphSourceConflictsWithDose(clause, options) &&
       (!condition || clause.sourceProjectionVerified !== false)

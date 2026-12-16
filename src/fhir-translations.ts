@@ -238,6 +238,13 @@ export function firstTranslationContent(
   return undefined;
 }
 
+export function siteReferenceWording(
+  reference: { display?: string; _display?: FhirR6PrimitiveElement }, locale: string
+): string | undefined {
+  return getPrimitiveTranslation(reference._display, locale) ?? (reference.display?.trim() ||
+    firstTranslationContent(reference._display));
+}
+
 export function getPrimitiveTranslation(
   element: FhirR6PrimitiveElement | undefined,
   locale: string | undefined,

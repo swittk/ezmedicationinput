@@ -15,7 +15,7 @@ import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClau
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
-import { getMedicationInstructionAction, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
+import { getMedicationInstructionAction, resolveMedicationInstructionAction, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { flattenLocaleAliases, localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "./medication-condition";
@@ -92,9 +92,9 @@ function includesMethodHead(
 /** A translated verb alone cannot replace a whole method that also
  * specifies placement or technique. Share the selection with the audit. */
 export function methodTextWording(
-  method: { text?: string; _text?: FhirR6PrimitiveElement } | undefined, locale: string
+  method: { text?: string; _text?: FhirR6PrimitiveElement; coding?: { code?: string; system?: string; display?: string; _display?: FhirR6PrimitiveElement } } | undefined, locale: string
 ): { text: string; retained?: boolean } | undefined {
-  if (!method?._text?.extension?.length) return;
+  if (!method?._text?.extension?.length && !method?.coding?._display?.extension?.length) return;
   const action = method.text && resolveMedicationInstructionAction(method.text);
   if (action) {
     const qualified = (label: string) => {
@@ -111,6 +111,15 @@ export function methodTextWording(
       return includesMethodHead(label, method.text!, action);
     });
     if (source) return { text: source, retained: true };
+    const display = method.coding?._display;
+    if (display && !method.coding?.display?.trim() && resolveMedicationInstructionActionByMethod(method.coding)?.code === action.code) {
+      const translated = getPrimitiveTranslation(display, locale, label =>
+        qualified(label) && !resolveMedicationInstructionAction(label));
+      if (translated) return { text: translated };
+      const retained = firstTranslationContent(display, label =>
+        qualified(label) && includesMethodHead(label, method.text!, action));
+      if (retained) return { text: retained, retained: true };
+    }
   }
   const text = getPrimitiveTranslation(method._text, locale);
   const scalar = method.text?.trim();

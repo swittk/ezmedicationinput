@@ -1470,7 +1470,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // A known time unit owns the range even when its following activity is
       // opaque. It cannot supply an omitted-unit medication amount.
       if (!unit && following && mapIntervalUnit(normalizeTokenLower(following))) return [];
-      const separated = rangedNumber.numericIndex !== start;
+      const separated = context.tokens[start].kind !== LexKind.NumberRange;
       // A separated range needs its medication unit to distinguish it from
       // another numeric constituent; compact ranges already own their bounds.
       if (!separated || unit) {

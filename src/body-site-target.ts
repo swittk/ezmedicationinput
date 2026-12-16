@@ -1,5 +1,5 @@
 import { getDoseUnitKind } from "./unit-lexicon";
-import { BODY_SITE_ATTRIBUTIVE_LATERALITY } from "./hpsg/lexical-classes";
+import { BODY_SITE_ATTRIBUTIVE_LATERALITY, BODY_SITE_PARTITIVE_CONNECTORS, DOSE_NUMBER_WORDS } from "./hpsg/lexical-classes";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { hasCustomLocaleDetector } from "./locale-detection";
 import { hasCustomSiteCoordination } from "./advice-locale-adapter";
@@ -846,5 +846,11 @@ function inferredBodySiteTargetCount(
   // A paired alias can share a singular code. Its placement wording is
   // not part of the registered anatomy but must stay in the visible label.
   if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return undefined;
-  return bodySiteWordingIncludesTarget(text, { code: coding.code }, undefined, 2) ? 2 : undefined;
+  if (!bodySiteWordingIncludesTarget(text, { code: coding.code }, undefined, 2)) return undefined;
+  // A singular selection from a paired anatomy does not prescribe both sides.
+  const words = normalizeBodySiteKey(text).split(" ");
+  for (let i = 1; i < words.length; i++)
+    if (BODY_SITE_PARTITIVE_CONNECTORS.has(words[i]) &&
+        (words[i - 1] === "1" || DOSE_NUMBER_WORDS.get(words[i - 1]) === 1)) return undefined;
+  return 2;
 }

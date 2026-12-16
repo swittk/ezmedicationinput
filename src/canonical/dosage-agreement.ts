@@ -37,7 +37,7 @@ import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
-import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
+import { genericTreatmentStartDisplay, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
 import { localizedValue } from "../localization";
@@ -328,6 +328,13 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
   }, state);
 }
 
+function boundaryMeaning(boundary: CanonicalBoundary) {
+  const concept = boundary.contextCode;
+  if (boundary.anchor === "treatment-start" && !concept?.text?.trim() && !concept?.i18n &&
+      concept?.coding?.length === 1 && genericTreatmentStartDisplay(concept.coding[0])) return undefined;
+  return concept;
+}
+
 function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBoundary | undefined,
   state?: ComparisonState, path = "boundary"): boolean {
   return equivalent(left, right, (a, b) => {
@@ -341,7 +348,7 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
     return !firstDifference(a, b, path, {
       provenance: false, displacement: (x, y) => sameDuration(x, y, state, comparisonPath(state, path, "displacement")),
       displacementRange: (x, y) => sameDurationRange(x, y, state, comparisonPath(state, path, "displacementRange")),
-      anchor: resolved ? false : undefined, contextCode: resolved ? false : sameConcept,
+      anchor: resolved ? false : undefined, contextCode: resolved ? false : () => sameConcept(boundaryMeaning(a), boundaryMeaning(b)),
       contextReference: resolved ? false : undefined, contextDefinition: resolved ? false : undefined,
       contextPath: resolved ? false : undefined,
       description: (x, y) => x === y || resolved || (a.anchor !== "unresolved" && a.anchor !== "coded-event")
@@ -1500,7 +1507,9 @@ function canonicalCourseDifference(
       const conflict = administrationDifference(first, translated, memberPath, wording) ?? (state
         ? retainedMetadataDifference(first.provenance?.data, translated.provenance?.data, memberPath, state, ADMINISTRATION_WIRE_FIELDS)
         : compareModifiers(first.provenance?.data, translated.provenance?.data, memberPath) ??
-          compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, comparisonPath(state, memberPath, "schedule")));
+          compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, comparisonPath(state, memberPath, "schedule")) ??
+          compareModifiers(first.provisionalSchedule?.provenance, translated.provisionalSchedule?.provenance,
+            comparisonPath(state, memberPath, "provisionalSchedule")));
       if (conflict) {
         if (!state || conflict.reason === "different-meaning") return conflict;
         // Unpaired wording leaves this member uncertain, but cannot hide a

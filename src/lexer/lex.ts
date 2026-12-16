@@ -4,7 +4,7 @@ import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken, parseClockAt, attachedNumberUnitAt, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
-  DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
+  FREQUENCY_ADVERB_UNITS_DATA, FREQUENCY_SIMPLE_WORDS_DATA, DOSE_UNIT_CONNECTORS, DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
   INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
 import { getUnitCategory } from "../utils/units";
 import { getDoseUnitKind } from "../unit-lexicon";
@@ -364,8 +364,17 @@ function compactRangeUpperSurface(surface: SurfaceToken, upper: string): Surface
 
 /** Reuse the selected provider on the one adjacent lexical atom. Source offsets
  * are local to this bounded input; only its recognized lexical facts are read. */
-function boundedLocaleTokens(token: LexToken, input: string, locale: string): LexToken[] {
+function boundedLocaleTokens(token: LexToken, input: string, locale: string, expand = false): LexToken[] {
   const source = input.slice(token.sourceStart, token.sourceEnd);
+  if (expand && /^\d+\p{L}/u.test(source)) {
+    const parts: LexToken[] = [];
+    pushTextToken(parts, { original: source, lower: source.toLowerCase(), index: token.surfaceIndices[0],
+      start: 0, end: source.length, kind: SurfaceTokenKind.Text }, source);
+    if (parts.length > 1) {
+      const expanded = applyLocaleLexicon(parts, source, locale);
+      if (expanded[1]?.clockSuffixLength) return expanded;
+    }
+  }
   return applyLocaleLexicon([{ ...token, sourceStart: 0, sourceEnd: source.length,
     sourceText: source }], source, locale);
 }
@@ -421,7 +430,7 @@ function hasClockListContext(
 
 function completeClockOperand(token: LexToken, input: string, locale: string): boolean {
   if (parseClockToken(token)) return true;
-  const parts = boundedLocaleTokens(token, input, locale);
+  const parts = boundedLocaleTokens(token, input, locale, true);
   const clock = parseClockAt(parts, 0);
   return !!clock && clock.tokens.length === parts.length;
 }
@@ -1010,7 +1019,7 @@ function tryNumericSlashToken(
       const rawClock = quantity ? undefined : parseClockToken(token);
       const separated = quantity || rawClock ? undefined
         : separatedSlashFractionDose(following, surfaces, index + 2, input, locale, options);
-      const localized = quantity || rawClock || separated ? undefined : boundedLocaleTokens(token, input, locale);
+      const localized = quantity || rawClock || separated ? undefined : boundedLocaleTokens(token, input, locale, true);
       const localizedDose = localizedSlashDose(localized, token.sourceStart, surfaces, amountEnd, input, locale, options);
       const continued = localizedDose ? undefined : continuedSlashDose(localized, token.sourceStart, surfaces,
         index + 2, input, locale, options, adjacent === true ? undefined : adjacent);
@@ -1094,7 +1103,7 @@ function tryNumericSlashToken(
         nextIndex = numericContinuation.nextIndex;
       }
       const rawClock = quantity ? undefined : parseClockToken(token);
-      const localized = quantity || rawClock ? undefined : boundedLocaleTokens(token, input, locale);
+      const localized = quantity || rawClock ? undefined : boundedLocaleTokens(token, input, locale, true);
       const localizedDose = operand === parts.length - 1
         ? localizedSlashDose(localized, start, surfaces, index + 1, input, locale, options) : undefined;
       if (localizedDose) quantity = slashOperandSourceOffsets(localizedDose, start);
@@ -1168,6 +1177,8 @@ function tryNumericSlashToken(
       // The provider may only recognize the original word. Keep its isolated
       // clock reading when promoting the token, but leave a suffix-dependent
       // operand in its original category for the complete locale pass.
+      else if (attached && localized && attached.tokens.length === localized.length)
+        tokens.push(...slashOperandSourceOffsets(localized, start));
       else if (adjacentMeridiem) tokens.push(token);
       else if (!rawClock && clockToken?.canonical)
         tokens.push({ ...token, kind: LexKind.TimeLike, canonical: clockToken.canonical });
@@ -1456,10 +1467,13 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
       const upper = additiveDoseContinuationAt(tokens, cursor, tokens.length, whole.high, false);
       if (upper) {
         // Leave a written scale token for the range reader, which scales
-        // both bounds. Only a measured dose licenses the compact extension.
+        // both bounds. A following cadence also closes an unmeasured range.
         const scale = millionDoseNumberAt(tokens, upper.numericIndex, tokens.length, upper.value);
         const unitIndex = (scale?.numericIndex ?? upper.numericIndex) + 1;
-        if (doseUnitAfterAttributiveStrength(tokens, unitIndex, options)) {
+        const following = tokens[unitIndex];
+        const word = following && (following.canonical ?? following.lower);
+        if (doseUnitAfterAttributiveStrength(tokens, unitIndex, options) ||
+            word && (FREQUENCY_ADVERB_UNITS_DATA.has(word) || FREQUENCY_SIMPLE_WORDS_DATA[word] !== undefined)) {
           tokens[output - 1] = completeDoseLexeme(whole, tokens, cursor, upper.numericIndex, input, upper.value);
           cursor = upper.numericIndex;
           continue;
@@ -1547,7 +1561,12 @@ export function lexInput(
       // An additive count ends on its fraction, even when the last
       // token alone is a word or the denominator of a written fraction.
       const last = previous.canonical ?? previous.lower;
-      const beforeNoun = !connector && (previous.kind === LexKind.NumberRange || doseNumberValue(previous) !== undefined ||
+      let countIndex = output.length - 1;
+      while (countIndex > 0 && DOSE_UNIT_CONNECTORS.has(output[countIndex].canonical ?? output[countIndex].lower))
+        countIndex--;
+      const partitive = countIndex < output.length - 1 &&
+        DOSE_FRACTION_WORDS.has(output[countIndex].canonical ?? output[countIndex].lower);
+      const beforeNoun = partitive || !connector && (previous.kind === LexKind.NumberRange || doseNumberValue(previous) !== undefined ||
         DOSE_FRACTION_WORDS.has(last) || DOSE_FRACTION_DENOMINATOR_WORDS.has(last) &&
         (doseNumberValue(output[output.length - 2]) !== undefined || completesMixedCount(output)));
       const countEnd = output.length - (connector ? 1 : 0);

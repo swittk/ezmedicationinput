@@ -4619,6 +4619,10 @@ describe("C40 known timing and complete authored clinical wording", () => {
         expect(member.schedule).toBeUndefined();
         expect(nextDueDoses(input, query)).toEqual([]);
       }
+      else {
+        expect(member.provisionalSchedule).toBeUndefined();
+        expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00"]);
+      }
     }
   });
   it.each([false, true])("M02 M03 preserve supplied Timing wording and audit, Thai translation=%s", translated => {
@@ -4897,6 +4901,7 @@ describe("C41 condition and independent wording owners", () => {
       expect(member.predicate).toMatchObject({ kind: "state", name: "pain", text, expected });
       expect(th.split(text)).toHaveLength(2);
       expect(th).not.toContain("ไม่ ไม่มี");
+      expect(th).not.toContain("เว้นแต่" + text);
       expect(en).not.toContain("not ไม่มี");
       expect(C41.evaluateMedicationCondition(member.predicate!, { pain: true })).toBe(expected);
       expect(C41.evaluateMedicationCondition(member.predicate!, { pain: false })).toBe(!expected);

@@ -2,7 +2,7 @@ import { formatCycleScheduleWarning } from "./i18n";
 import { deserializeCanonicalContext } from "./fhir";
 import { nativeTargetVocabulary } from "./body-site-target";
 import { normalizedPrnReasonText } from "./prn";
-import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
+import { siteReferenceWording, firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5, hasUneditedSingleMemberHeader } from "./adapters/r5-course";
@@ -1240,8 +1240,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   const missingSite = !dosage.site?.text && !dosage.site?.coding?.some(coding => coding.code);
   const siteReference = dosage.siteReference;
   if (missingSite && siteReference &&
-      (getPrimitiveTranslation(siteReference._display, resolveSigWordingLocale(options?.locale, options?.i18n)) ??
-        siteReference.display)) return true;
+      siteReferenceWording(siteReference, resolveSigWordingLocale(options?.locale, options?.i18n))) return true;
   if (dosage.modifierExtension?.some(extension => extension.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL ||
       extension.url === DOSAGE_DETAILS_R5_URL &&
       extension.extension?.some(child => child.url === "timingOffsets" || missingSite &&

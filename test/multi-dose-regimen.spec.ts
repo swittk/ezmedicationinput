@@ -1009,7 +1009,7 @@ describe("ordinary typed active and rest cycle presentation", () => {
       expect(getQuantityDurationUnit(activeLength!)).toBe("d");
       expect(course.instruction).toBe(source);
       expect.soft(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days.");
+        .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days from each cycle start.");
       expect.soft(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 21 วัน. จากนั้นเว้นยา 7 วัน แล้วทำซ้ำทุก 28 วัน (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
       expect(JSON.stringify(view)).toBe(before);
@@ -1041,7 +1041,7 @@ describe("detached nominal duration preserves the active medication course", () 
       const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
       if (repeats) {
         expect(course.cycleInterval).toMatchObject({ value: 28, unit: "d" });
-        expect(en).toBe("Take 1 tablet orally once daily for 24 days. Then stop for 4 days. Repeat this schedule every 28 days.");
+        expect(en).toBe("Take 1 tablet orally once daily for 24 days. Then stop for 4 days. Repeat this schedule every 28 days from each cycle start.");
         expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 24 วัน. จากนั้นเว้นยา 4 วัน แล้วทำซ้ำทุก 28 วัน (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
       } else {
         expect(course.cycleInterval).toBeUndefined();
@@ -1071,7 +1071,7 @@ describe("ordinary cycle pause scope", () => {
     const native = parseProductionSig(source).meta.canonical.course!;
     const counted = { ...native, cycleCount: 3 };
     expect(formatSig(counted, "long", { realizationMode: "normalized" }))
-      .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days for 3 cycles total, including the first cycle.");
+      .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days from each cycle start for 3 cycles total, including the first cycle.");
     const monthly: CanonicalCourse = { ...native, cycleInterval: { value: 1, unit: "mo" } };
     const text = formatSig(monthly, "long", { realizationMode: "normalized" });
     expect(text).toContain("Repeat this schedule every 1 month");

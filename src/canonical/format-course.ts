@@ -393,7 +393,7 @@ export function boundaryContextCoding(boundary: CanonicalBoundary | undefined, l
 /** Select whole-boundary wording independently of its executable position. */
 function boundaryDescriptionText(boundary: CanonicalBoundary | undefined, locale?: string): string | undefined {
   return getPrimitiveTranslation(boundary?.provenance?._text as FhirR6PrimitiveElement | undefined, locale) ??
-    boundary?.description;
+    boundary?.description ?? firstTranslationContent(boundary?.provenance?._text as FhirR6PrimitiveElement | undefined);
 }
 
 /** Keep independent wording after the complete calendar window. External
