@@ -8,6 +8,7 @@ const registry = resolve(app, "hpsg/native-combination-registry.ts");
 const incidence = resolve(app, "hpsg/daughter-role-incidence.ts");
 const signature = resolve(app, "hpsg/signature.ts");
 const daughterCompiler = resolve(app, "hpsg/daughter-relation.ts");
+const selectedOperands = resolve(app, "hpsg/selected-operands.ts");
 const trustedDaughterDispatchers = new Set(["compileDaughterPlan", "publishAdmittedChartDaughter", "publishNominatedDaughter", "sameRegisteredDaughterProduction"]);
 
 function literalProperty(node, checker) {
@@ -65,19 +66,723 @@ function missingScheduledPositionReceipts(program, checker) {
   return rejected;
 }
 
+/* Registered partner-selection provenance.
+ *
+ * Every pair handed to the shared native-daughter boundary -- the named
+ * registeredNativeDaughter entry and the compiled/ordered plan.combine
+ * methods -- needs a registered origin:
+ *   - a fixed pair (neither operand derives from an enumeration binding);
+ *   - a sequential fold (left and right share an origin or one origin
+ *     depends on the other);
+ *   - partners selected by a registered native combination provider
+ *     (the strategies in native-combination-registry.ts and the closed
+ *     product reducers in closed-native-product.ts).
+ * Independent iteration origins crossing the boundary form an unrestricted
+ * all-pairs product. Provenance follows bound operand symbols, enclosing
+ * loops/callbacks and helper parameter flow, never loop or helper names.
+ */
+const registeredPartnerProviderFiles = new Set([
+  resolve(app, "hpsg/closed-native-product.ts"),
+  registry
+]);
+const boundaryImplementationFiles = new Set([daughterCompiler, selectedOperands]);
+
+function unregisteredPartnerEnumerations(program, checker) {
+  const rejected = [];
+  const reported = new Set();
+  const sourceFiles = program.getSourceFiles().filter(file =>
+    !file.isDeclarationFile && /\.tsx?$/.test(file.fileName) &&
+    !relative(app, resolve(file.fileName)).startsWith(".."));
+
+  function fail(node, message) {
+    if (reported.has(node)) return;
+    reported.add(node);
+    const file = node.getSourceFile();
+    const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+    rejected.push(relative(root, resolve(file.fileName)) + ":" + (line + 1) + ":" + (character + 1) + ": " + message);
+  }
+  function unaliasLocal(symbol) { return unalias(symbol, checker); }
+  function isFunctionLike(node) {
+    return ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) || ts.isMethodDeclaration(node);
+  }
+  function isFromFile(node, fileName) {
+    return resolve(node.getSourceFile().fileName) === fileName;
+  }
+  function isAssignmentOperator(kind) {
+    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+  }
+  function unwrapExpression(expr) {
+    while (expr && (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) ||
+        ts.isTypeAssertionExpression(expr) || ts.isNonNullExpression(expr) ||
+        ts.isSatisfiesExpression(expr)))
+      expr = expr.expression;
+    return expr;
+  }
+  const calleeSymbolCache = new Map();
+  function calleeSymbol(call) {
+    if (calleeSymbolCache.has(call)) return calleeSymbolCache.get(call) ?? undefined;
+    let symbol;
+    if (ts.isIdentifier(call.expression))
+      symbol = unaliasLocal(checker.getSymbolAtLocation(call.expression));
+    else if (ts.isPropertyAccessExpression(call.expression))
+      symbol = unaliasLocal(checker.getSymbolAtLocation(call.expression.name));
+    calleeSymbolCache.set(call, symbol ?? null);
+    return symbol;
+  }
+  function isBoundaryCombineSymbol(symbol) {
+    return unaliasLocal(symbol)?.declarations?.some(declaration => {
+      const file = resolve(declaration.getSourceFile().fileName);
+      if (file !== daughterCompiler && file !== selectedOperands) return false;
+      return !(ts.isMethodSignature(declaration) && ts.isInterfaceDeclaration(declaration.parent) &&
+        declaration.parent.name?.text === "PhraseBody");
+    }) === true;
+  }
+  function isBoundaryCombineProperty(expr) {
+    if (ts.isPropertyAccessExpression(expr) && expr.name.text === "combine")
+      return isBoundaryCombineSymbol(checker.getSymbolAtLocation(expr.name));
+    if (ts.isElementAccessExpression(expr) && literalProperty(expr.argumentExpression, checker) === "combine")
+      return isBoundaryCombineSymbol(checker.getPropertyOfType(checker.getTypeAtLocation(expr.expression), "combine"));
+    return false;
+  }
+  function boundaryFromCalleeExpression(expr) {
+    expr = unwrapExpression(expr);
+    if (!expr) return false;
+    if (isBoundaryCombineProperty(expr)) return true;
+    if (ts.isBinaryExpression(expr)) {
+      const kind = expr.operatorToken.kind;
+      if (isAssignmentOperator(kind)) return boundaryFromCalleeExpression(expr.right);
+      if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken ||
+          kind === ts.SyntaxKind.QuestionQuestionToken)
+        return boundaryFromCalleeExpression(expr.left) || boundaryFromCalleeExpression(expr.right);
+      return false;
+    }
+    if (ts.isConditionalExpression(expr))
+      return boundaryFromCalleeExpression(expr.whenTrue) || boundaryFromCalleeExpression(expr.whenFalse);
+    return false;
+  }
+  function isRegisteredDaughterCall(call) {
+    const symbol = calleeSymbol(call);
+    return symbol?.declarations?.some(declaration =>
+      ts.isFunctionDeclaration(declaration) && declaration.name?.text === "registeredNativeDaughter" &&
+      isFromFile(declaration, daughterCompiler)) === true;
+  }
+  const boundaryKindCache = new Map();
+  function boundaryKind(call) {
+    if (boundaryKindCache.has(call)) return boundaryKindCache.get(call);
+    let kind;
+    if (isRegisteredDaughterCall(call)) kind = "daughter";
+    else if (boundaryFromCalleeExpression(call.expression)) kind = "combine";
+    boundaryKindCache.set(call, kind);
+    return kind;
+  }
+  function pairArguments(call, kind) {
+    return kind === "daughter" ? [call.arguments[2], call.arguments[3]] : [call.arguments[0], call.arguments[1]];
+  }
+  function isRegistryStrategyRun(call) {
+    const callee = call.expression;
+    if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "run") return false;
+    const strategy = callee.expression;
+    if (!ts.isPropertyAccessExpression(strategy) || !ts.isIdentifier(strategy.expression)) return false;
+    const symbol = unaliasLocal(checker.getSymbolAtLocation(strategy.expression));
+    return symbol?.declarations?.some(declaration =>
+      resolve(declaration.getSourceFile().fileName) === registry) === true;
+  }
+  const callbackProviderCache = new Map();
+  function isRegisteredCallbackProvider(call) {
+    if (callbackProviderCache.has(call)) return callbackProviderCache.get(call);
+    const provider = isRegistryStrategyRun(call) || isProviderSymbol(calleeSymbol(call));
+    callbackProviderCache.set(call, provider);
+    return provider;
+  }
+  const providerSymbolCache = new Map();
+  const functionInfoBySymbolCache = new Map();
+  function functionInfoForSymbol(symbol, seen) {
+    symbol = unaliasLocal(symbol);
+    if (!symbol) return undefined;
+    if (functionInfoBySymbolCache.has(symbol)) return functionInfoBySymbolCache.get(symbol);
+    if (seen?.has(symbol)) return undefined;
+    const active = seen ?? new Set();
+    active.add(symbol);
+    let result;
+    for (const declaration of symbol.declarations ?? []) {
+      if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) {
+        result = infoFor(declaration);
+        break;
+      }
+      if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+        if (isFunctionLike(declaration.initializer)) {
+          result = infoFor(declaration.initializer);
+          break;
+        }
+        const init = unwrapExpression(declaration.initializer);
+        if (init && ts.isIdentifier(init)) {
+          result = functionInfoForSymbol(unaliasLocal(checker.getSymbolAtLocation(init)), active);
+          if (result) break;
+        }
+      }
+    }
+    functionInfoBySymbolCache.set(symbol, result);
+    return result;
+  }
+  /** A callback provider is either declared by the registry/closed product
+   * module or delegates one of its callback parameters into such a provider.
+   * A local loop helper that merely invokes a callback directly is not one. */
+  function isProviderSymbol(symbol, visiting = new Set()) {
+    symbol = unaliasLocal(symbol);
+    if (!symbol) return false;
+    if (providerSymbolCache.has(symbol)) return providerSymbolCache.get(symbol);
+    if (visiting.has(symbol)) return false;
+    visiting.add(symbol);
+    let provider = symbol.declarations?.some(declaration =>
+      registeredPartnerProviderFiles.has(resolve(declaration.getSourceFile().fileName))) === true;
+    if (!provider) {
+      for (const declaration of symbol.declarations ?? []) {
+        if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) continue;
+        const init = unwrapExpression(declaration.initializer);
+        if (ts.isIdentifier(init)) {
+          const target = unaliasLocal(checker.getSymbolAtLocation(init));
+          if (target && target !== symbol && isProviderSymbol(target, visiting)) {
+            provider = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!provider) {
+      const info = functionInfoForSymbol(symbol);
+      const body = info?.node.body;
+      if (body && !boundaryImplementationFiles.has(resolve(info.node.getSourceFile().fileName))) {
+        const params = new Set(info.params.flat());
+        let forwarded = false;
+        function scan(node) {
+          if (forwarded) return;
+          if (node !== body && isFunctionLike(node)) return;
+          if (ts.isCallExpression(node)) {
+            let calleeProvider = isRegistryStrategyRun(node);
+            if (!calleeProvider) {
+              const callee = calleeSymbol(node);
+              if (callee && callee !== symbol) calleeProvider = isProviderSymbol(callee, visiting);
+            }
+            if (calleeProvider) {
+              for (const argument of node.arguments) {
+                const arg = unwrapExpression(argument);
+                if (!arg || !ts.isIdentifier(arg)) continue;
+                const argSymbol = unaliasLocal(checker.getSymbolAtLocation(arg));
+                if (argSymbol && params.has(argSymbol)) {
+                  forwarded = true;
+                  return;
+                }
+              }
+            }
+          }
+          ts.forEachChild(node, scan);
+        }
+        scan(body);
+        provider = forwarded;
+      }
+    }
+    visiting.delete(symbol);
+    providerSymbolCache.set(symbol, provider);
+    return provider;
+  }
+
+  function mentionsCombineMember(expr) {
+    expr = unwrapExpression(expr);
+    if (!expr) return false;
+    if (ts.isPropertyAccessExpression(expr)) return expr.name.text === "combine";
+    if (ts.isElementAccessExpression(expr))
+      return ts.isStringLiteralLike(expr.argumentExpression) && expr.argumentExpression.text === "combine";
+    if (ts.isBinaryExpression(expr)) {
+      const kind = expr.operatorToken.kind;
+      if (isAssignmentOperator(kind) || kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+          kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.QuestionQuestionToken)
+        return mentionsCombineMember(expr.left) || mentionsCombineMember(expr.right);
+      return false;
+    }
+    if (ts.isConditionalExpression(expr))
+      return mentionsCombineMember(expr.whenTrue) || mentionsCombineMember(expr.whenFalse);
+    return false;
+  }
+  function simpleCalleeName(expr) {
+    if (ts.isIdentifier(expr)) return expr.text;
+    if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.name)) return expr.name.text;
+    return undefined;
+  }
+
+  const callsByCalleeName = new Map();
+  const boundaryCandidates = [];
+  const importAliasesByOriginal = new Map();
+  const functionAliasesByOriginal = new Map();
+  function addCalleeName(name, call) {
+    let calls = callsByCalleeName.get(name);
+    if (!calls) callsByCalleeName.set(name, calls = []);
+    calls.push(call);
+  }
+  for (const file of sourceFiles) {
+    function collect(node) {
+      if (ts.isCallExpression(node)) {
+        const name = simpleCalleeName(node.expression);
+        if (name) addCalleeName(name, node);
+        if ((ts.isIdentifier(node.expression) && node.expression.text === "registeredNativeDaughter") ||
+            mentionsCombineMember(node.expression)) boundaryCandidates.push(node);
+      } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        const init = unwrapExpression(node.initializer);
+        if (init && ts.isIdentifier(init)) {
+          let aliases = functionAliasesByOriginal.get(init.text);
+          if (!aliases) functionAliasesByOriginal.set(init.text, aliases = []);
+          aliases.push({ name: node.name.text, target: init });
+        }
+      } else if (ts.isImportSpecifier(node) && node.propertyName && ts.isIdentifier(node.propertyName)) {
+        let list = importAliasesByOriginal.get(node.propertyName.text);
+        if (!list) importAliasesByOriginal.set(node.propertyName.text, list = []);
+        list.push(node);
+      }
+      ts.forEachChild(node, collect);
+    }
+    collect(file);
+  }
+  const uniqueBoundaryCandidates = [...new Set(boundaryCandidates)];
+
+  function bindingIdentifiers(name) {
+    const out = [];
+    function visit(node) {
+      if (!node) return;
+      if (ts.isIdentifier(node)) out.push(node);
+      else if (ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node))
+        for (const element of node.elements)
+          if (ts.isBindingElement(element)) visit(element.name);
+    }
+    visit(name);
+    return out;
+  }
+  function symbolsOfName(name) {
+    const out = [];
+    for (const id of bindingIdentifiers(name)) {
+      const symbol = unaliasLocal(checker.getSymbolAtLocation(id));
+      if (symbol) out.push(symbol);
+    }
+    return out;
+  }
+  function updateSymbolsIn(node) {
+    const out = [];
+    function scan(current) {
+      if (!current || isFunctionLike(current)) return;
+      if (ts.isBinaryExpression(current) && isAssignmentOperator(current.operatorToken.kind) &&
+          ts.isIdentifier(current.left)) {
+        const symbol = unaliasLocal(checker.getSymbolAtLocation(current.left));
+        if (symbol) out.push(symbol);
+      }
+      if ((ts.isPrefixUnaryExpression(current) || ts.isPostfixUnaryExpression(current)) &&
+          (current.operator === ts.SyntaxKind.PlusPlusToken || current.operator === ts.SyntaxKind.MinusMinusToken) &&
+          ts.isIdentifier(current.operand)) {
+        const symbol = unaliasLocal(checker.getSymbolAtLocation(current.operand));
+        if (symbol) out.push(symbol);
+      }
+      ts.forEachChild(current, scan);
+    }
+    scan(node);
+    return out;
+  }
+  const loopBindingsCache = new Map();
+  function loopBindings(loop) {
+    let cached = loopBindingsCache.get(loop);
+    if (cached) return cached;
+    const bindings = [];
+    if (ts.isForOfStatement(loop) || ts.isForInStatement(loop)) {
+      const init = loop.initializer;
+      if (ts.isVariableDeclarationList(init)) {
+        for (const declaration of init.declarations)
+          for (const symbol of symbolsOfName(declaration.name)) bindings.push(symbol);
+      } else if (ts.isIdentifier(init)) {
+        const symbol = unaliasLocal(checker.getSymbolAtLocation(init));
+        if (symbol) bindings.push(symbol);
+      }
+    } else if (ts.isForStatement(loop)) {
+      const init = loop.initializer;
+      if (init && ts.isVariableDeclarationList(init)) {
+        for (const declaration of init.declarations)
+          for (const symbol of symbolsOfName(declaration.name)) bindings.push(symbol);
+      } else if (init && ts.isBinaryExpression(init) && ts.isIdentifier(init.left)) {
+        const symbol = unaliasLocal(checker.getSymbolAtLocation(init.left));
+        if (symbol) bindings.push(symbol);
+      }
+      if (loop.condition) bindings.push(...updateSymbolsIn(loop.condition));
+      if (loop.incrementor) bindings.push(...updateSymbolsIn(loop.incrementor));
+    } else if (ts.isWhileStatement(loop) || ts.isDoStatement(loop)) {
+      bindings.push(...updateSymbolsIn(loop.expression));
+      bindings.push(...updateSymbolsIn(loop.statement));
+    }
+    loopBindingsCache.set(loop, bindings);
+    return bindings;
+  }
+  const callbackParametersCache = new Map();
+  function callbackParameters(fn) {
+    let cached = callbackParametersCache.get(fn);
+    if (cached) return cached;
+    const out = [];
+    for (const param of fn.parameters ?? []) out.push(symbolsOfName(param.name));
+    callbackParametersCache.set(fn, out);
+    return out;
+  }
+  function originKey(file, node, kind) {
+    return resolve(file.fileName) + ":" + node.pos + ":" + node.end + ":" + kind;
+  }
+  function nearestFunction(node) {
+    for (let current = node.parent; current; current = current.parent)
+      if (isFunctionLike(current)) return current;
+    return undefined;
+  }
+  function functionInfo(node) {
+    const params = [];
+    for (const param of node.parameters ?? []) params.push(symbolsOfName(param.name));
+    return { node, params, writes: new Map(), writesScanned: false, names: undefined };
+  }
+  const infoByFunction = new Map();
+  function infoFor(node) {
+    let info = infoByFunction.get(node);
+    if (!info) infoByFunction.set(node, info = functionInfo(node));
+    return info;
+  }
+  function scanFunctionWrites(info) {
+    if (info.writesScanned) return info.writes;
+    info.writesScanned = true;
+    const body = info.node.body;
+    if (!body) return info.writes;
+    const add = (symbol, expression) => {
+      let list = info.writes.get(symbol);
+      if (!list) info.writes.set(symbol, list = []);
+      list.push(expression);
+    };
+    function scan(node) {
+      if (node !== body && isFunctionLike(node)) return;
+      if (ts.isVariableDeclaration(node) && node.initializer) {
+        for (const id of bindingIdentifiers(node.name)) {
+          const symbol = unaliasLocal(checker.getSymbolAtLocation(id));
+          if (symbol) add(symbol, node.initializer);
+        }
+      } else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind) &&
+          ts.isIdentifier(node.left)) {
+        const symbol = unaliasLocal(checker.getSymbolAtLocation(node.left));
+        if (symbol) add(symbol, node.right);
+      }
+      ts.forEachChild(node, scan);
+    }
+    scan(body);
+    return info.writes;
+  }
+  function paramOf(info, symbol) {
+    for (let i = 0; i < info.params.length; i++) if (info.params[i].includes(symbol)) return i;
+    return -1;
+  }
+  function expressionDeps(expression, info, origins, file) {
+    const result = { origins: new Set(), params: new Set() };
+    if (!expression) return result;
+    const visited = new Set();
+    function walk(node, fromWrite = false) {
+      if (!node || isFunctionLike(node) || ts.isTypeNode(node)) return;
+      if (ts.isIdentifier(node)) {
+        const symbol = unaliasLocal(checker.getSymbolAtLocation(node));
+        if (!symbol) return;
+        const active = origins.get(symbol);
+        if (active) for (const key of active) result.origins.add(key);
+        if (info) {
+          const index = paramOf(info, symbol);
+          if (index >= 0) result.params.add(index);
+          if (!visited.has(symbol)) {
+            visited.add(symbol);
+            for (const write of scanFunctionWrites(info).get(symbol) ?? []) walk(write, true);
+          }
+        }
+        return;
+      }
+      if (ts.isPropertyAccessExpression(node)) { walk(node.expression, fromWrite); return; }
+      if (ts.isElementAccessExpression(node)) {
+        walk(node.expression, fromWrite);
+        walk(node.argumentExpression, fromWrite);
+        return;
+      }
+      if (ts.isCallExpression(node)) {
+        // A local assigned from a call is a fixed result of that call, not
+        // itself an iteration origin for the next boundary operand.
+        if (fromWrite) return;
+        if (ts.isPropertyAccessExpression(node.expression)) walk(node.expression.expression);
+        else if (!ts.isIdentifier(node.expression)) walk(node.expression);
+        for (const argument of node.arguments) walk(argument);
+        return;
+      }
+      if (ts.isPropertyAssignment(node)) { walk(node.initializer, fromWrite); return; }
+      if (ts.isShorthandPropertyAssignment(node)) { walk(node.name, fromWrite); return; }
+      if (ts.isSpreadElement(node) || ts.isSpreadAssignment(node)) { walk(node.expression, fromWrite); return; }
+      if (ts.isConditionalExpression(node)) {
+        walk(node.condition, fromWrite);
+        walk(node.whenTrue, fromWrite);
+        walk(node.whenFalse, fromWrite);
+        return;
+      }
+      if (ts.isBinaryExpression(node)) {
+        walk(node.left, fromWrite);
+        walk(node.right, fromWrite);
+        return;
+      }
+      if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ||
+          ts.isAwaitExpression(node) || ts.isVoidExpression(node) ||
+          ts.isTypeOfExpression(node) || ts.isDeleteExpression(node)) {
+        walk(node.operand ?? node.expression, fromWrite);
+        return;
+      }
+      if (ts.isTemplateExpression(node)) {
+        walk(node.head, fromWrite);
+        for (const span of node.templateSpans) { walk(span.expression, fromWrite); walk(span.literal, fromWrite); }
+        return;
+      }
+      if (ts.isNewExpression(node)) {
+        if (fromWrite) return;
+        walk(node.expression);
+        for (const argument of node.arguments ?? []) walk(argument);
+        return;
+      }
+      if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node)) {
+        for (const element of node.properties ?? node.elements) walk(element, fromWrite);
+        return;
+      }
+      ts.forEachChild(node, child => {
+        if (!ts.isTypeNode(child) && !isFunctionLike(child)) walk(child, fromWrite);
+      });
+    }
+    walk(expression);
+    return result;
+  }
+  function incomparable(left, right, dependencies) {
+    if (!left.size || !right.size) return false;
+    const dependsOn = (origin, target, seen = new Set()) => {
+      if (seen.has(origin)) return false;
+      seen.add(origin);
+      for (const dependency of dependencies.get(origin) ?? []) {
+        if (dependency === target || dependsOn(dependency, target, seen)) return true;
+      }
+      return false;
+    };
+    for (const a of left) for (const b of right) {
+      if (a === b || dependsOn(a, b) || dependsOn(b, a)) continue;
+      return true;
+    }
+    return false;
+  }
+  const activeOriginsCache = new Map();
+  function activeOrigins(call, file) {
+    let cached = activeOriginsCache.get(call);
+    if (cached) return cached;
+    const origins = new Map(), dependencies = new Map();
+    const add = (symbols, key) => {
+      for (const symbol of symbols) {
+        let set = origins.get(symbol);
+        if (!set) origins.set(symbol, set = new Set());
+        set.add(key);
+      }
+    };
+    const frames = [];
+    let previous = call;
+    for (let current = call.parent; current; previous = current, current = current.parent) {
+      if (ts.isForOfStatement(current) || ts.isForInStatement(current) || ts.isForStatement(current) ||
+          ts.isWhileStatement(current) || ts.isDoStatement(current)) {
+        frames.push({ callback: false, depExpr: current,
+          groups: [{ key: originKey(file, current, "loop"), symbols: loopBindings(current) }] });
+      } else if (ts.isCallExpression(current) && isFunctionLike(previous) &&
+          current.arguments.includes(previous) && !isRegisteredCallbackProvider(current)) {
+        frames.push({ callback: true, depExpr: current,
+          groups: callbackParameters(previous).map((symbols, index) => ({
+            key: originKey(file, previous, "callback") + ":" + index, symbols
+          })) });
+      }
+    }
+    frames.reverse();
+    const fnNode = nearestFunction(call);
+    const info = fnNode ? infoFor(fnNode) : undefined;
+    for (const frame of frames) {
+      const expressions = frame.callback ? [frame.depExpr]
+        : ts.isForStatement(frame.depExpr) ? [
+            ...(frame.depExpr.condition ? [frame.depExpr.condition] : []),
+            ...(frame.depExpr.initializer && !ts.isVariableDeclarationList(frame.depExpr.initializer) ? [frame.depExpr.initializer] : []),
+            ...(frame.depExpr.incrementor ? [frame.depExpr.incrementor] : [])
+          ]
+        : frame.depExpr.expression ? [frame.depExpr.expression] : [];
+      const depends = new Set();
+      for (const expression of expressions) {
+        const deps = expressionDeps(expression, info, origins, file);
+        for (const origin of deps.origins) depends.add(origin);
+      }
+      for (const group of frame.groups) {
+        dependencies.set(group.key, depends);
+        add(group.symbols, group.key);
+      }
+    }
+    const result = { origins, dependencies };
+    activeOriginsCache.set(call, result);
+    return result;
+  }
+
+  function baseFunctionNames(info) {
+    const node = info.node, out = new Set();
+    if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.name) {
+      if (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) out.add(node.name.text);
+    } else if (node.parent && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) {
+      out.add(node.parent.name.text);
+    } else if (node.parent && ts.isPropertyAssignment(node.parent) &&
+        (ts.isIdentifier(node.parent.name) || ts.isStringLiteralLike(node.parent.name))) {
+      out.add(node.parent.name.text);
+    } else if (node.parent && ts.isBinaryExpression(node.parent) && node.parent.right === node &&
+        ts.isIdentifier(node.parent.left)) {
+      out.add(node.parent.left.text);
+    }
+    return out;
+  }
+  function functionSymbol(info) {
+    if (info.symbolResolved) return info.symbol;
+    info.symbolResolved = true;
+    const node = info.node;
+    if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.name)
+      info.symbol = unaliasLocal(checker.getSymbolAtLocation(node.name));
+    else if (node.parent && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name))
+      info.symbol = unaliasLocal(checker.getSymbolAtLocation(node.parent.name));
+    else if (node.parent && ts.isPropertyAssignment(node.parent) && ts.isIdentifier(node.parent.name))
+      info.symbol = unaliasLocal(checker.getSymbolAtLocation(node.parent.name));
+    return info.symbol;
+  }
+  function functionNames(info) {
+    if (info.names) return info.names;
+    const names = baseFunctionNames(info);
+    const symbol = functionSymbol(info);
+    if (symbol) {
+      for (const name of [...names]) {
+        for (const specifier of importAliasesByOriginal.get(name) ?? []) {
+          if (unaliasLocal(checker.getSymbolAtLocation(specifier.name)) === symbol)
+            names.add(specifier.name.text);
+        }
+      }
+    }
+    let expanded = true;
+    while (expanded) {
+      expanded = false;
+      for (const name of [...names]) {
+        for (const alias of functionAliasesByOriginal.get(name) ?? []) {
+          if (names.has(alias.name)) continue;
+          const target = unaliasLocal(checker.getSymbolAtLocation(alias.target));
+          if (target && functionInfoForSymbol(target) === info) {
+            names.add(alias.name);
+            expanded = true;
+          }
+        }
+      }
+    }
+    info.names = [...names];
+    return info.names;
+  }
+  function calleeFunctionInfo(call) {
+    return functionInfoForSymbol(calleeSymbol(call));
+  }
+
+  const summaries = new Map();
+  const summaryKeys = new Map();
+  const queue = [];
+  function addSummary(info, leftParams, rightParams) {
+    if (!leftParams.size || !rightParams.size) return;
+    if (!functionNames(info).length) return;
+    if (boundaryImplementationFiles.has(resolve(info.node.getSourceFile().fileName))) return;
+    const key = [...leftParams].sort((a, b) => a - b).join(",") + "|" +
+      [...rightParams].sort((a, b) => a - b).join(",");
+    let keys = summaryKeys.get(info);
+    if (!keys) summaryKeys.set(info, keys = new Set());
+    if (keys.has(key)) return;
+    keys.add(key);
+    let entries = summaries.get(info);
+    if (!entries) summaries.set(info, entries = []);
+    entries.push({ leftParams: new Set(leftParams), rightParams: new Set(rightParams) });
+    queue.push({ info, leftParams: new Set(leftParams), rightParams: new Set(rightParams) });
+  }
+
+  for (const call of uniqueBoundaryCandidates) {
+    const kind = boundaryKind(call);
+    if (!kind) continue;
+    const file = call.getSourceFile();
+    const fnNode = nearestFunction(call);
+    const info = fnNode ? infoFor(fnNode) : undefined;
+    const active = activeOrigins(call, file);
+    const [leftExpr, rightExpr] = pairArguments(call, kind);
+    const left = expressionDeps(leftExpr, info, active.origins, file);
+    const right = expressionDeps(rightExpr, info, active.origins, file);
+    if (incomparable(left.origins, right.origins, active.dependencies)) {
+      fail(call, "unregistered all-pairs partner enumeration passes independent iteration operands to the " +
+        (kind === "daughter" ? "registeredNativeDaughter" : "compiled daughter combine") +
+        " boundary; select partners through a registered origin");
+    }
+    if (info) addSummary(info, left.params, right.params);
+  }
+
+  const callSitesCache = new Map();
+  function callSitesFor(info) {
+    let cached = callSitesCache.get(info);
+    if (cached) return cached;
+    const calls = [];
+    const seen = new Set();
+    for (const name of functionNames(info)) {
+      for (const call of callsByCalleeName.get(name) ?? []) {
+        if (seen.has(call)) continue;
+        if (calleeFunctionInfo(call) === info) {
+          seen.add(call);
+          calls.push(call);
+        }
+      }
+    }
+    callSitesCache.set(info, calls);
+    return calls;
+  }
+
+  for (let at = 0; at < queue.length; at++) {
+    const { info, leftParams, rightParams } = queue[at];
+    for (const call of callSitesFor(info)) {
+      const file = call.getSourceFile();
+      const fnNode = nearestFunction(call);
+      const callerInfo = fnNode ? infoFor(fnNode) : undefined;
+      const active = activeOrigins(call, file);
+      const leftOrigins = new Set(), rightOrigins = new Set();
+      const callerLeft = new Set(), callerRight = new Set();
+      for (const index of leftParams) {
+        if (index >= call.arguments.length) continue;
+        const deps = expressionDeps(call.arguments[index], callerInfo, active.origins, file);
+        for (const origin of deps.origins) leftOrigins.add(origin);
+        for (const param of deps.params) callerLeft.add(param);
+      }
+      for (const index of rightParams) {
+        if (index >= call.arguments.length) continue;
+        const deps = expressionDeps(call.arguments[index], callerInfo, active.origins, file);
+        for (const origin of deps.origins) rightOrigins.add(origin);
+        for (const param of deps.params) callerRight.add(param);
+      }
+      if (incomparable(leftOrigins, rightOrigins, active.dependencies)) {
+        fail(call, "unregistered all-pairs partner enumeration reaches the native daughter boundary through a helper; " +
+          "pass fixed named operands or a registered selection origin");
+      }
+      if (callerInfo) addSummary(callerInfo, callerLeft, callerRight);
+    }
+  }
+  return rejected;
+}
+
 /** Audit actual bound symbols, not spellings. Aliases, destructuring,
  * imports, callback arguments and literal computed properties retain the
  * same raw operation. Only the registry can name the raw pair iterator. */
 export function unregisteredNativeCombinationReferences(program) {
   const checker = program.getTypeChecker();
   const rejected = missingScheduledPositionReceipts(program, checker);
+  rejected.push(...unregisteredPartnerEnumerations(program, checker));
   for (const file of program.getSourceFiles()) {
     const name = resolve(file.fileName);
     const local = relative(app, name);
     if (file.isDeclarationFile || local.startsWith("..") || name === registry || name === incidence) continue;
     const namesRaw = file.text.includes("visitDaughterRoleDelta");
     const namesCombine = file.text.includes("combine") || file.text.includes("publishAdmittedChartDaughter") ||
-      file.text.includes("publishNominatedDaughter");
+      file.text.includes("publishNominatedDaughter") || file.text.includes("registeredNativeDaughter");
     const canExposeModule = file.text.includes("daughter-role-incidence");
     if (!namesRaw && !canExposeModule && !namesCombine) continue;
     function fail(node, message = "use the registered receiverRoleDelta combination strategy instead of the raw iterator") {
@@ -99,7 +804,8 @@ export function unregisteredNativeCombinationReferences(program) {
       resolve(d.getSourceFile().fileName) === signature && ts.isMethodSignature(d) &&
       d.name.getText() === "combine" && ts.isInterfaceDeclaration(d.parent) && d.parent.name.text === "PhraseBody");
     const compilerCapabilities = new Set(["publishAdmittedChartDaughter", "publishNominatedDaughter"]);
-    const calledName = value => value === "visitDaughterRoleDelta" || value === "combine" || compilerCapabilities.has(value);
+    const calledName = value => value === "visitDaughterRoleDelta" || value === "combine" ||
+      value === "registeredNativeDaughter" || compilerCapabilities.has(value);
     function trustedDispatch(node) {
       if (name !== daughterCompiler) return false;
       for (let p = node.parent; p; p = p.parent)
@@ -137,6 +843,17 @@ export function unregisteredNativeCombinationReferences(program) {
         if (key && calledName(key)) symbol = checker.getPropertyOfType(checker.getTypeAtLocation(node.arguments[0]), key);
       }
       symbol = unalias(symbol, checker);
+      if (symbol?.declarations?.some(d =>
+          ts.isFunctionDeclaration(d) && d.name?.text === "registeredNativeDaughter" &&
+          resolve(d.getSourceFile().fileName) === daughterCompiler)) {
+        const parent = node.parent;
+        const imported = ts.isImportSpecifier(parent) && parent.name === node && !parent.propertyName ||
+          ts.isExportSpecifier(parent) && parent.name === node && !parent.propertyName ||
+          (ts.isFunctionDeclaration(parent) && parent.name === node);
+        const called = ts.isCallExpression(parent) && parent.expression === node;
+        if (!imported && !called)
+          fail(node, "registeredNativeDaughter is only callable as the registered daughter boundary; aliases, callbacks and reflected extraction are not registered partner selections");
+      }
       if (symbol?.getName() === "visitDaughterRoleDelta" &&
           symbol.declarations?.some(d => resolve(d.getSourceFile().fileName) === incidence)) fail(node);
       const capability = symbol?.getName();

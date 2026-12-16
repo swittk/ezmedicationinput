@@ -243,7 +243,7 @@ function continuationUtterance(
     if (!pending || pending.condition || pending.kind !== "sequence") continue;
     if (connector.span.end >= context.limit) continue;
     const nexts = administrationCandidates(context, starts, plan, connector.span.end, context.limit);
-    for (const next of nexts) {
+    for (const { sign: next } of product(connector, nexts.map(sign => ({ sign })))) {
       const tail = product.combine(connector, next);
       if (!tail) continue;
       const whole = product.combine(root, tail);
@@ -327,7 +327,8 @@ export function referencedContinuationProduct(
               connector.span.start !== connectorStart || connector.span.end !== followUp.span.start) continue;
           const pending = utteranceLink(connector);
           if (!pending || pending.condition || pending.kind !== "sequence") continue;
-          for (const first of administrationCandidates(context, starts, plan, 0, connectorStart, connectorStart)) {
+          const firsts = administrationCandidates(context, starts, plan, 0, connectorStart, connectorStart);
+          for (const { sign: first } of plan(connector, firsts.map(sign => ({ sign })), true)) {
             const marked = plan.combine(first, connector);
             if (!marked || marked.type !== "head-marker-phrase" ||
                 marked.span.start !== 0 || marked.span.end !== connector.span.end) continue;
