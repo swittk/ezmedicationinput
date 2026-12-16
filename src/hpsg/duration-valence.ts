@@ -41,6 +41,22 @@ export function selectedRelativePhaseInterval(synsem: HpsgSynsem): {
   return daughter?.phaseOrigin ? { interval, daughter } : undefined;
 }
 
+/** Read an authored civil phase boundary without selecting its treatment
+ * origin. A procedural elapsed duration is never a phase scalar. */
+export function civilPhaseIntervalDaughter(synsem: HpsgSynsem): HpsgDurationComplement | undefined {
+  const interval = synsem.head.schedule?.relativeAdministrationInterval;
+  const temporal = synsem.valence.temporal;
+  if (!interval || !temporal) return;
+  const daughter = selectedRelativePhaseInterval(synsem)?.daughter ??
+    (relativeDayOffset(synsem.head.schedule) === undefined ? undefined : singleComplement(temporal, "relative-interval"));
+  if (!daughter || daughter.owner || daughter.selectedScope === "procedure" ||
+      daughter.relation !== AdviceRelation.After && daughter.relation !== AdviceRelation.In) return;
+  const open = synsem.valence.relativeInterval;
+  if (open && (open.relation !== daughter.relation || open.sourceRange.start !== daughter.sourceRange.start ||
+      open.sourceRange.end !== daughter.sourceRange.end)) return;
+  return daughter;
+}
+
 /** Only day and week intervals can supply a fixed civil-day index. */
 export function relativeDayOffset(schedule: HpsgScheduleFeature | undefined): number | undefined {
   const measure = schedule?.relativeAdministrationInterval;

@@ -1,3 +1,4 @@
+import { civilPhaseIntervalDaughter } from "./duration-valence";
 import { framesStartingAt } from "./procedural-context";
 import { closedAdviceAmount } from "./action-scope";
 import { isElapsedRepeatReference, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
@@ -1736,12 +1737,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const routeRange = head.route?.sourceRange, methodRange = head.method?.sourceRange;
   const objectRoute = !!(localObject && routeRange && methodRange && routeRange.start >= methodRange.start &&
     routeRange.end <= methodRange.end);
+  const phase = civilPhaseIntervalDaughter(sign.synsem);
+  const hasFrontedPhase = phase?.sourceRange.start === sign.tokens[0].sourceStart;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
         ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
-        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions"]) ||
+        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(hasFrontedPhase ? ["relativeInterval"] : [])]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
