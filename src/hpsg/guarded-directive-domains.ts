@@ -1896,7 +1896,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const binding = head.dose?.actionBinding;
   const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
-  if (method && !localObject && (method.headClass !== "administration" || !prepared && (method.procedureHead && !binding || method.doseReference))) return;
+  if (method && !localObject && (method.headClass !== "administration" || !prepared && (method.procedureHead && !binding))) return;
   let action: AdviceFrame | undefined;
   if (prepared) action = prepared;
   else if (actions?.length) {
