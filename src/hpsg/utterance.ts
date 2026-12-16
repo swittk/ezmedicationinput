@@ -24412,6 +24412,42 @@ function scalarDoseLimitAdjunct(read: ScalarReceivingRead | undefined): boolean 
   return !marker || marker.coordination === "conjunction" && (!!marker.implicit || !!marker.sourceRange);
 }
 
+/** A bound scalar administration can receive one further conjunctive Time
+ * position through an utterance coordination edge. The pending Time must be
+ * a plain scalar modifier on the same measured administration; an
+ * alternative, route, procedure schedule or displaced recipient keeps its
+ * own member. */
+function conjunctiveTimeAttachesToBoundAdministration(
+  amount: ScalarAdministrationReceivingRead | undefined,
+  right: UtteranceCurrent | UtteranceCurrentConstraint
+): boolean {
+  const qualifierDimensions = ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course;
+  if (!amount?.bound || !amount.doseRange || amount.guarded || amount.incoming || amount.outgoing ||
+      (amount.dimensions & ~qualifierDimensions) ||
+      (amount.dimensions & ScalarModifierDimension.Cadence) && !amount.boundCadence ||
+      (amount.dimensions & ScalarModifierDimension.Course) && !amount.boundCourse ||
+      right.stage !== "pending-time" || right.marker.stage !== "conjunction-marker" ||
+      right.pendingRecipientMarker || right.rawRecipient || right.localSite) return false;
+  const marker = right.marker.receiving?.marker, next = right.body.receiving;
+  const leftTimes = [amount.clockRange, amount.ownedEventRange].filter((range): range is TextRange => !!range);
+  if (!marker?.sourceRange || marker.implicit || marker.coordination !== "conjunction" ||
+      !(amount.dimensions & ScalarModifierDimension.Time) || !leftTimes.length ||
+      !next || next.kind !== "scalar-modifier" || next.coordinationMarker || next.route ||
+      next.procedureSchedule || next.eventChoice || !(next.dimensions & ScalarModifierDimension.Time) ||
+      (next.dimensions & ~qualifierDimensions) ||
+      (next.dimensions & ScalarModifierDimension.Cadence) &&
+        (!next.selectedCadenceRange || (amount.dimensions & ScalarModifierDimension.Cadence)) ||
+      (next.dimensions & ScalarModifierDimension.Course) &&
+        (!next.selectedCourseRange || (amount.dimensions & ScalarModifierDimension.Course)))
+    return false;
+  const nextTime = next.timeFrontier?.event ?? next.timeFrontier?.clock;
+  if (!nextTime || !next.timeFrontier?.event && !next.independentClock) return false;
+  const lastLeft = leftTimes.reduce((later, range) => range.end > later.end ? range : later);
+  const range = marker.sourceRange;
+  return amount.doseRange.end <= lastLeft.start &&
+    lastLeft.end <= range.start && range.end <= nextTime.start;
+}
+
 /** This is an observation of the original Utterance edge, not a
  * second attachment or ranking decision. Exact selected Amount, Time,
  * Condition and order remain on their own retained sources. */
@@ -24507,6 +24543,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
         !clock.coordinationMarker && !clock.route && !clock.procedureSchedule && !clock.eventChoice)
       return "join"; // Retain the selected two-position view without inventing a second Amount.
   }
+  if (closed && state.members === 2 &&
+      conjunctiveTimeAttachesToBoundAdministration(amount, right)) return "join";
   const signedSuccessor = right.stage === "pending-scalars" && right.hasAmountSource ||
     right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" && !!right.receiving.incoming;
   if (closed && (scalarMemberSeries(left) || amount?.doseRange && amount.bound && signedSuccessor) &&
@@ -24690,7 +24728,8 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
   start: number, split: number, end: number): UtteranceScalarSourceCurrent | undefined {
   const qualifier = right.receiving;
   const boundsPendingTime = qualifier?.kind === "scalar-modifier" &&
-    qualifier.dimensions === ScalarModifierDimension.Course && !!qualifier.selectedCourseRange &&
+    (qualifier.dimensions === ScalarModifierDimension.Course && !!qualifier.selectedCourseRange ||
+      qualifier.dimensions === ScalarModifierDimension.Cadence && !!qualifier.selectedCadenceRange) &&
     !qualifier.coordinationMarker && !qualifier.route && !qualifier.procedureSchedule;
   if (!context || !pendingTimeRead(left.receiving, true) ||
       !(pendingTimeRead(right.receiving, true) || boundsPendingTime) ||
