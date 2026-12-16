@@ -832,6 +832,30 @@ describe("ranged bounded-event constituent retention", () => {
   const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
     eventClock: { AC: "08:00", PC: "08:30" },
     frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    ["Take 1 tablet within 30-60 minutes before meals BID", "within 30-60 minutes before meals", "tab", undefined],
+    ["Take 1 tablet BID within 30-60 minutes before meals for 5 days", "within 30-60 minutes before meals", "tab", 5],
+    ["Apply 1 g within 30-60 minutes after bathing BID", "within 30-60 minutes after bathing", "g", undefined],
+    ["รับประทาน 1 เม็ด ภายใน 30-60 นาทีก่อนอาหาร วันละ 2 ครั้ง", "ภายใน 30-60 นาทีก่อนอาหาร", "tab", undefined]
+  ])("retains the complete measured Event as review-only without substituting a clock: %s",
+    (source, phrase, unit, days) => {
+      const parsed = parsePublicSig(source);
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input);
+        const administrations = course.stages.flatMap(stage => stage.administrations);
+        expect(administrations).toHaveLength(1);
+        const [administration] = administrations;
+        expect(administration.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit });
+        expect(administration.schedule).toBeUndefined();
+        expect(administration.provisionalSchedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(administration.provisionalSchedule?.recurrence?.courseLength?.value).toBe(days);
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+        expect(text.split(phrase)).toHaveLength(2);
+        expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([]);
+      }
+    });
+
   it("keeps PRN and the maximum beside one retained ranged event", () => {
     const source = "Take 1 tablet within 30 to 60 minutes before meals BID as needed for pain max 2 tablets per day";
     const parsed = parsePublicSig(source);
