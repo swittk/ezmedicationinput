@@ -15691,8 +15691,10 @@ function join(
   const medication = predecessor.synsem.head.dose;
   const procedureInPhase = connective.kind === "sequence" && !condition && medication && medication.attachmentClass !== "procedure" &&
     procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation, context.options);
-  const closedProcedure = connective.kind === "independent" && connective.implicit && !connective.condition &&
-    closedIndependentProcedure(memberSigns.get(successor) ?? successorSign);
+  const procedureOperand = procedureSign ?? successorSign;
+  const closedProcedure = !connective.condition &&
+    (connective.kind === "independent" && connective.implicit && closedIndependentProcedure(procedureOperand) ||
+     connective.kind === "coordination" && !connective.implicit && coordinatedDurationProcedure(procedureOperand, context.options));
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) && !independentLimit &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
@@ -18923,10 +18925,13 @@ const enum UtteranceRole {
   LeadingChoice = 4194304,
   AfterOpenExterior = 8388608,
   BeforeSequence = 16777216,
-  AfterMarkedSchedule = 33554432
+  AfterMarkedSchedule = 33554432,
+  ExplicitProcedureConjunction = 67108864
 }
 function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number {
-  return 8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
+  return 8 | (connective.kind === "coordination" ? 1 |
+      (!connective.implicit && !connective.condition ? UtteranceRole.ExplicitProcedureConjunction : 0) :
+    connective.kind === "alternative" ? 2 :
     connective.kind === "sequence" ? 4 : connective.implicit ? UtteranceRole.ImplicitIndependent : 0);
 }
 /** An implicit sequence marker can select an application whose direct
@@ -18996,12 +19001,37 @@ function selectedLeadingProcedureLink(sign: HpsgSign, options?: ParseOptions) {
       link.sourceRange.end <= sign.synsem.valence.instructionActions![0].span.start) return link;
 }
 
-function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): number {
+/** A duration-bearing procedure that has closed its own typed Action
+ * is an ordinary conjunct, not a duration modifier of its neighbor. */
+function coordinatedDurationProcedure(sign: HpsgSign, options?: ParseOptions): boolean {
+  const s = sign.synsem, { head, valence, cont } = s;
+  const action = valence.instructionActions?.[0];
+  if (!action || valence.instructionActions?.length !== 1 || head.dose || head.method || head.schedule ||
+      valence.prn || valence.instructionConditionAntecedents?.length || cont.utterance || cont.condition ||
+      cont.guard || cont.clinicalAdjunct || cont.instructionRelationMarkers?.length || cont.coordinationMarker ||
+      action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      action.span.start !== sign.tokens[0].sourceStart ||
+      action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+  if (!durationProcedure(s)) {
+    // A registered object-duration predicate can discharge just its
+    // Duration in this conjunct. No open Object or Amount comes with it.
+    const duration = action.args.length === 1 ? action.args[0] : undefined;
+    if (duration?.role !== AdviceArgumentRole.Duration || !duration.quantity || !duration.span ||
+        duration.span.end !== action.span.end) return false;
+    const def = frameActionDefinition(action, options);
+    if (!def?.procedural || def.definesDose || def.primaryAdministrationHead ||
+        def.administrationDurationIntroducers?.length || def.argumentParser !== "object-duration") return false;
+  }
+  return selectedDirectiveClosure(sign).closed;
+}
+
+function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, options?: ParseOptions): number {
   return (isAdministration || scheduledNominalAction(sign) || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
     (indexedAddition(sign) || openLocatedApplication(sign) || independentInstructionOperand(sign)
       ? UtteranceRole.ImplicitIndependent : 0) | (nextDayFragment(sign) ? 5 : 0) |
     (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) ||
       independentClockTime(sign) || closedSelectedProcedureSite(sign) || closedLiteralInstructionOperand(sign) ? 1 : 0) |
+    (coordinatedDurationProcedure(sign, options) ? UtteranceRole.ExplicitProcedureConjunction : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ||
       localTerminalAlternative(sign) ? 2 : 0) |
     (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || closedBarePhaseEvent(sign) || sequencedProcedureOperand(sign) ? 4 : 0);
@@ -19402,14 +19432,14 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
         return consumer | UtteranceRole.Following | UtteranceRole.Terminal;
       const body = sign.synsem.cont.utterance;
       if (body) return body.pending ? UtteranceRole.Link | UtteranceRole.Pending | pendingSlots(body.pending) |
-          acceptedUtteranceLinks(sign, false) : 8 |
+          acceptedUtteranceLinks(sign, false, context.options) : 8 |
         UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase |
           (directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
       const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
       const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
       if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
       if (openTemporalGovernor(sign)) return recipient | delimiter;
-      let roles = acceptedUtteranceLinks(sign, false) | recipient | delimiter |
+      let roles = acceptedUtteranceLinks(sign, false, context.options) | recipient | delimiter |
         (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
       if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
         roles |= UtteranceRole.Juxtaposition;
@@ -23207,6 +23237,12 @@ interface OpenAlternativePair extends HpsgActiveConstraint {
   /** Other independently linked members stay in the original carrier. */
   readonly memberCount?: number;
 }
+interface ClosedProceduralConjunct extends HpsgActiveConstraint {
+  readonly stage: "closed-procedural-conjunct";
+  readonly action: TextRange;
+  readonly pending?: NonNullable<HpsgUtterance["pending"]>;
+}
+
 interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
   readonly localProcedureSeries?: true;
@@ -23481,7 +23517,7 @@ function anatomicalCalendarScopeObservation(active: HpsgActiveConstraint | undef
     return { stage: "anatomical-calendar-scope", key: source.key };
 }
 
-export type UtteranceCurrent = AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -23590,7 +23626,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -24751,6 +24787,22 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (right.stage === "closed-procedural-conjunct") {
+    if (left.stage === "conjunction-marker" && !right.pending && state.members === 1 &&
+        state.pending?.kind === "coordination" && !state.pending.implicit && !state.pending.condition &&
+        equalStructuredValues(state.pending, left.pending) &&
+        state.pending.sourceRange.end <= right.action.start) {
+      const pending = state.pending;
+      return { ...right, pending, key: right.key + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end };
+    }
+    const dose = left.stage === "scalar-source" ? scalarAmountRead(left) : undefined;
+    if (right.pending && !state.pending && state.members === 2 && dose?.doseRange &&
+        dose.doseRange.end <= right.pending.sourceRange.start)
+      // Both original members are selected. The procedural Duration stays
+      // local; no temporal owner or amount is inherited by that daughter.
+      return { stage: "closed-directive-pair", hasAmountSource: true,
+        key: "closed-directive-pair:amount-procedure-conjunction" };
+  }
   const frontDelimiter = right.stage === "pending-scalars" && (right.marker.stage === "conjunction-marker"
     ? right.marker.receiving?.marker.implicit && right.marker.receiving.marker.sourceRange
     : right.marker.stage === "implicit-then-marker" ? right.marker.pending.sourceRange : undefined);
@@ -25922,6 +25974,11 @@ export function utteranceCurrentQuery(
   return {
     operation: procedureMemberInputs,
     native(sign) {
+      if (!durationProcedure(sign.synsem) && coordinatedDurationProcedure(sign, context.options)) {
+        const action = sign.synsem.valence.instructionActions![0].span;
+        return { stage: "closed-procedural-conjunct", action,
+          key: "closed-procedural-conjunct:" + action.start + ":" + action.end };
+      }
       const source = currentIndependentSource(sign);
       if (source) return source;
       const markedSource = currentMarkedSource(sign);
@@ -26068,6 +26125,7 @@ export function utteranceCurrentQuery(
         return { ...current, key: "utterance-current-delimiter:" + current.end };
       if (current.stage === "open-measured-phase") return openMeasuredPhaseQuery(current);
       if (current.stage === "bound-time-choice") return boundTimeChoiceQuery(current);
+      if (current.stage === "closed-procedural-conjunct") return current;
       if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective);
       if (current.stage === "bound-amount-owner") return { ...current, key: "bound-amount-owner:" + current.fields + ":" + current.read.key };
       if (current.stage === "scope-predicate")
@@ -26564,6 +26622,8 @@ export function utteranceCurrentQuery(
         const state = active as UtteranceConstraint;
         if (query.stage === "anatomical-calendar-scope" && state.anatomicalCalendarScope && query.key === state.key)
           return state;
+        if (query.stage === "closed-procedural-conjunct" && query.pending && state.members === 1 &&
+            equalStructuredValues(state.pending, query.pending)) return state;
         if ((query.stage === "closed-directive-pair" || query.stage === "open-alternative-pair") &&
             state.members === (query.memberCount ?? 2) && (query.outerPending
               ? equalStructuredValues(state.pending, query.outerPending) : !state.pending)) return state;
@@ -26683,7 +26743,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
       terminalBody: isAdministration || closedTerminalInstruction(sign) || closedLiteralInstructionOperand(sign),
       closedLiteralInstruction: closedLiteralInstructionOperand(sign) ? true : undefined,
-      acceptsMarker: acceptedUtteranceLinks(sign, isAdministration),
+      acceptsMarker: acceptedUtteranceLinks(sign, isAdministration, context.options),
       localAlternateDirective: localTerminalAlternative(sign) ? true : undefined,
       adjunct: guarded || measuredWarning || sign.type !== "procedure-duration-sign" &&
         !connective && !isAdministration && !openTemporalGovernor(sign) && selectedDirectiveClosure(sign).closed &&
@@ -27162,7 +27222,8 @@ export function utterancePhraseRule(
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) ||
           pendingActivityTime(right) || independentClockTime(right) || !connective.condition &&
-          (closedSelectedProcedureSite(right) || closedLiteralInstructionOperand(right))) ||
+          (closedSelectedProcedureSite(right) || closedLiteralInstructionOperand(right) ||
+            !connective.implicit && coordinatedDurationProcedure(right, context.options))) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
           alternativeTiming(right) || connective.condition && localTerminalAlternative(right) ||
           !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||

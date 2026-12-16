@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { importCanonicalCourse, parseSig } from "../src";
 
-it.each([" then ", "; "])("retains rate before independent observation with %j", connective => {
+it.each([" then ", "; ", " and ", ", and "])("retains rate before independent observation with %j", connective => {
   const source = "Infuse at 100 mL/h" + connective + "observe for 30 minutes";
   const parsed = parseSig(source);
   expect(parsed.meta.leftoverText).toBeFalsy();

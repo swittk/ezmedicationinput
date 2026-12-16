@@ -833,7 +833,8 @@ describe("HPSG clinical quantity grammar", () => {
       expect(result.fhir[1].text).toMatch(/^observe for 30 minutes\.?$/i);
       expect(result.fhirNext.renderedInstruction).toBe(source);
     } else {
-      expect(result.fhir[0].text).toBe(source);
+      expect(result.meta.leftoverText).toBeFalsy();
+      expect(result.fhirNext.renderedInstruction).toBe(source);
     }
   });
 
@@ -870,7 +871,17 @@ describe("HPSG clinical quantity grammar", () => {
       value: 5, code: "ug/kg/min"
     });
     expect(result.fhir[0].timing?.repeat?.duration).toBeUndefined();
-    expect(result.fhir[0].text).toBe(source);
+    expect(result.meta.leftoverText).toBeFalsy();
+    expect(result.fhirNext.renderedInstruction).toBe(source);
+    for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const members = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].rate).toMatchObject({ value: 5, unit: "ug/kg/min" });
+      expect(members[1].amounts?.length ?? 0).toBe(0);
+      expect(members[1].syntax?.instructionGraph?.actions).toMatchObject([
+        { predicate: { lemma: "observe" }, args: [{ role: "duration", quantity: { value: 30, unit: "min" } }] }
+      ]);
+    }
   });
 
   it("keeps an over-duration attached to a patient-weight infusion rate", () => {
