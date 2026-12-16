@@ -25949,9 +25949,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 function closedProcedureScopeReceipt(
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint
-): source is GuardedScalarConstraint {
-  return source?.kind === "guarded-scalar" && !!source.localProcedureScope &&
-    left.stage === "scope-predicate" && !!left.source.marked && right.stage === "terminal-directive-observation";
+): GuardedScalarConstraint | undefined {
+  if (source?.kind === "guarded-scalar" && source.localProcedureScope &&
+      left.stage === "scope-predicate" && left.source.marked && right.stage === "terminal-directive-observation") return source;
 }
 
 /** Bind one native current relation to the original source descriptors.
@@ -26367,7 +26367,8 @@ export function utteranceCurrentQuery(
         return { ...left, source: predicate,
           key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
       const scalar = scalarProcedureSource(active);
-      if (closedProcedureScopeReceipt(scalar, left, right)) return scalarSourceQuery(scalar, 0);
+      const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
+      if (scopedProcedure) return scalarSourceQuery(scopedProcedure, 0);
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
           right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
         const link = left.receiving.marker.sourceRange;
@@ -26560,7 +26561,8 @@ export function utteranceCurrentQuery(
       if (anchor) return { stage: "scalar-source", source: anchor,
         memberRead: { fields: scalarProcedureFields(anchor, 0) } };
       const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
-      if (closedProcedureScopeReceipt(scalar, left, right)) return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
+      const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
+      if (scopedProcedure) return { stage: "scalar-source", source: scopedProcedure, memberRead: { fields: 0 } };
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
           right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
         const link = left.receiving.marker.sourceRange;
