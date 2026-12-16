@@ -1312,6 +1312,8 @@ export function composePreparedTransferConstraint(left: PreparedTransferConstrai
 type DirectiveScope = "target" | "fronted" | "postposed";
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
+  readonly signedAlternative?: "governor" | "connector" | "marked";
+
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly localProcedureScopeTarget?: true;
   readonly localMeasuredAdviceTarget?: true;
@@ -1928,10 +1930,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     result = { ...result, key, countFreeKey: key, courseQualifier: true };
   }
 
-  if (sign.type === "connector-sign" && cont.coordinationMarker?.coordination === "disjunction" &&
-      !cont.coordinationMarker.implicit && context?.clinicalCache.immediateSuccessors) {
-    const key = result.key + "|alternative";
-    return { ...result, repeatAlternative: true, key, countFreeKey: key };
+  const link = cont.coordinationMarker;
+  if (sign.type === "connector-sign" && link?.coordination === "disjunction" &&
+      !link.implicit && link.sourceRange) {
+    const connector = signedAlternativeScope(result, "connector");
+    if (!context?.clinicalCache.immediateSuccessors) return connector;
+    const key = connector.key + "|alternative";
+    return { ...connector, repeatAlternative: true, key, countFreeKey: key };
   }
   const timed = head.schedule?.when?.some(event => event === EventTiming.Immediate) ? immediateSource(result) : result;
   if (sign.type === "schedule-sign" && head.schedule && !clinical && context?.clinicalCache.immediateSuccessors) {
@@ -2234,6 +2239,56 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
 /** A closed ancillary command has an original Action and Directive,
  * but no Dose, Method, Event, or independent clinical receiver. It can
  * supply a conjunct of a selected signed target without becoming a dose. */
+/** Signed projection begins at the actual complete explicit Directive.
+ * The registered coordination equation, not this read, selects its peer. */
+function explicitProhibitionSource(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  const first = sign.tokens[0], last = sign.tokens[sign.tokens.length - 1];
+  if (!frame || !directive || !directive.explicit || directive.dependent || directive.complementRelation ||
+      directive.unresolvedCoordinationTail || intrinsicActionDirective(frame)?.explicit !== true ||
+      frame.force !== AdviceForce.Warning || frame.polarity !== AdvicePolarity.Negate || frame.modality ||
+      !first || !last || frame.span.start !== first.sourceStart || frame.span.end !== last.sourceEnd ||
+      valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      selectedActionOrigin(directive.frame) !== selectedActionOrigin(frame) ||
+      !onlyProcedureFields(head, ["method", "route"]) || head.method && head.method.headClass !== "procedure" ||
+      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, undefined, "target", true),
+    "governor");
+}
+function signedAlternativeScope(value: ScalarUnificationConstraint,
+  role: NonNullable<ScalarUnificationConstraint["signedAlternative"]>): ScalarUnificationConstraint {
+  const key = value.key + "|signed-alternative:" + role;
+  return { ...value, key, countFreeKey: key, signedAlternative: role };
+}
+function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
+  return !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
+    !value.directiveScope && !value.preparationBinding && value.scopeOwner;
+}
+function composeSignedAlternative(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
+  if (a.kind !== "scalar-unification" || b.kind !== "scalar-unification") return;
+  if (a.signedAlternative === "governor" && b.signedAlternative === "connector") {
+    const mark = selectSchema(a.traits, b.traits);
+    if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
+    return signedAlternativeScope(scalarConstraint(mark.motherType, a.traits | SIGN_TRAIT_BITS.marked,
+      false, false, false, false, a.clause, a.members, a.owned + b.owned, true,
+      a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "marked");
+  }
+  if (a.signedAlternative !== "marked" || !signedAlternativePeer(b)) return;
+  const selected = selectSchema(a.traits | SIGN_TRAIT_BITS["marked-action"], b.traits, undefined, undefined, false);
+  if (selected?.construction.operation !== "coordinate-actions") return;
+  const traits = (a.traits | b.traits) & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose |
+    SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS["method-specialization"]);
+  return withDirectiveCoordination(scalarConstraint(selected.motherType, traits,
+    false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, true,
+    a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "coordinated");
+}
+
 function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
@@ -2609,7 +2664,7 @@ export function guardedScalarConstraint(sign: HpsgSign, context?: HpsgClauseCont
 }
 
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? ancillaryDirectiveOperand(sign, options);
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign) ?? ancillaryDirectiveOperand(sign, options);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
@@ -2839,6 +2894,7 @@ function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNull
 }
 const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
+const SignedAlternativeMarkerRole = 1 << 25, SignedAlternativePeerRole = 1 << 26;
 const LocalProcedureActivityRole = 1 << 23;
 const SignedTimeScopeRole = 8192;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
@@ -3557,9 +3613,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        return { left: scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
+        return { left: scalar | sparse.left | (state.signedAlternative === "governor" ? SignedAlternativeMarkerRole :
+            state.signedAlternative === "marked" ? SignedAlternativePeerRole : 0) |
+            (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
+          right: scalar | sparse.right | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
+            state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
+            (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
             (state.type === "schedule-sign" || state.type === "clause-sign" || state.type === "head-marker-phrase" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
       }
@@ -3624,6 +3684,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+
       if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && a.repeatSlots ||
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {
         return repeatJoin(a, b, context.tokens[end - 1].sourceEnd);
@@ -3715,7 +3776,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const key = marked.key + "|alternative";
         return { ...marked, key, countFreeKey: key, repeatAlternative: true };
       }
-      const coordination = composeDirectiveCoordination(a, b);
+      const coordination = composeSignedAlternative(a, b) ?? composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
 
