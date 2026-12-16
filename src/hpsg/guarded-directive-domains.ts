@@ -1321,11 +1321,13 @@ interface BoundedEventMeasure {
   readonly unit: string;
   readonly compoundEventEnd?: number;
   readonly openCompoundRecipient?: true;
+  readonly activityDisplacement?: true;
 }
 function withBoundedEventMeasure(value: ScalarUnificationConstraint, measure: BoundedEventMeasure): ScalarUnificationConstraint {
   const key = value.key + "|bounded-event:" +
     [measure.kind, measure.start, measure.end, measure.value, measure.unit].join(":") +
-    (measure.compoundEventEnd === undefined ? "" : ":" + measure.compoundEventEnd + (measure.openCompoundRecipient ? "+" : ""));
+    (measure.compoundEventEnd === undefined ? "" : ":" + measure.compoundEventEnd + (measure.openCompoundRecipient ? "+" : "")) +
+    (measure.activityDisplacement ? ":activity" : "");
   return { ...value, boundedEventMeasure: measure, key, countFreeKey: key };
 }
 
@@ -1359,7 +1361,7 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
     measureToken = lo;
   }
   const measure = eventOffsetQuantityAt(context, measureToken);
-  if (!measure || measure.minutes !== undefined) return;
+  if (!measure || measure.minutes !== undefined && time?.role !== AdviceArgumentRole.Activity) return;
   const measureEnd = context.tokens[measure.next - 1].sourceEnd;
   if (durationRange && durationRange.end !== measureEnd) return;
   const quantity = duration?.quantity;
@@ -1385,7 +1387,8 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
   if (!relation || timeRange.start !== nominal.sourceStart || timeRange.end !== timeEnd ||
       (leading ? timeRange.end : measureEnd) !== action.span.end || time.relation !== relation) return;
   return { kind: "demand", start: source.sourceStart, end: measureEnd, value: measure.value,
-    unit: measure.unit, compoundEventEnd: action.span.end };
+    unit: measure.unit, compoundEventEnd: action.span.end,
+    activityDisplacement: measure.minutes !== undefined ? true : undefined };
 }
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
@@ -1999,14 +2002,20 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
   if (eventMeasure) result = withBoundedEventMeasure(result, eventMeasure);
-  else if (context && authoredTime && !action && !authoredTime.owner && !head.schedule && !cont.coordinationMarker) {
-    const daughter = authoredTime.daughters[0], measure = daughter.quantity;
-    if (measure && (daughter.unresolved && measure.bound === "maximum" || measure.minutes === undefined) &&
-        measure.next > daughter.start && (measure.next < daughter.end ||
-          measure.minutes === undefined && measure.next === daughter.end && daughter.nominal.end < measure.next))
-      result = withBoundedEventMeasure(result, { kind: "supply", start: authoredTime.source.start,
-        end: context.tokens[measure.next - 1].sourceEnd, value: measure.value, unit: measure.unit,
-        compoundEventEnd: measure.minutes === undefined ? authoredTime.source.end : undefined });
+  else if (context && !action && !cont.coordinationMarker) {
+    const codedActivity = scalarActivityTime(sign.synsem);
+    const measured = codedActivity ?? (!head.schedule ? authoredTime : undefined);
+    if (measured && !measured.owner) {
+      const daughter = measured.daughters[0], measure = daughter.quantity;
+      const compound = !!codedActivity || measure?.minutes === undefined;
+      if (measure && (compound || daughter.unresolved && measure.bound === "maximum") &&
+          measure.next > daughter.start && (measure.next < daughter.end ||
+            compound && measure.next === daughter.end && daughter.nominal.end < measure.next))
+        result = withBoundedEventMeasure(result, { kind: "supply", start: measured.source.start,
+          end: context.tokens[measure.next - 1].sourceEnd, value: measure.value, unit: measure.unit,
+          compoundEventEnd: compound ? measured.source.end : undefined,
+          activityDisplacement: codedActivity ? true : undefined });
+    }
   }
   // The same scoped-advice port accepts a genuinely closed procedural
   // Method and its literal Object, without supplying an executable dose.
@@ -2583,6 +2592,7 @@ function composeScalarConstraintFields(
   const supply = later?.kind === "supply" && (!later.compoundEventEnd || demand) ? later : undefined;
   if (supply && (demand?.start !== supply.start || demand.end !== supply.end ||
       demand.value !== supply.value || demand.unit !== supply.unit ||
+      demand.activityDisplacement !== supply.activityDisplacement ||
       (demand.openCompoundRecipient
         ? supply.compoundEventEnd === undefined || supply.compoundEventEnd <= demand.end
         : demand.compoundEventEnd !== supply.compoundEventEnd))) return;
