@@ -2476,6 +2476,12 @@ export function selectedUnresolvedEventTiming(
     const time = event.arguments?.find(argument => argument.role === AdviceArgumentRole.Time ||
       argument.role === AdviceArgumentRole.MealState);
     if (!time || selectedActionAttachment(administration, dose, method, time) !== "administration") continue;
+    // An exact bounded Time can be authored even when the nominal is
+    // uncoded. Preserve the cadence for review without inventing an
+    // unrestricted executable time for that selected administration.
+    if (event.daughters.some(daughter =>
+        daughter.unresolved && daughter.quantity?.bound === "maximum" && time.authoredPhrase &&
+        time.span?.start === event.source.start && time.span.end === event.source.end)) return event;
     if (event.daughters.some(daughter => !daughter.nominalRelation &&
         (daughter.nominal.event || daughter.nominal.modifiedMealState ||
           daughter.nominal.argument?.role === AdviceArgumentRole.MealState) &&

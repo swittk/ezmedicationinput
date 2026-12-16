@@ -1312,9 +1312,21 @@ export function composePreparedTransferConstraint(left: PreparedTransferConstrai
  * completed Action history and values stay in the original native source. */
 type DirectiveScope = "target" | "fronted" | "postposed";
 
+interface BoundedEventMeasure {
+  readonly kind: "demand" | "supply";
+  readonly start: number;
+  readonly end: number;
+  readonly value: number;
+  readonly unit: string;
+}
+function withBoundedEventMeasure(value: ScalarUnificationConstraint, measure: BoundedEventMeasure): ScalarUnificationConstraint {
+  const key = value.key + "|bounded-event:" + [measure.kind, measure.start, measure.end, measure.value, measure.unit].join(":");
+  return { ...value, boundedEventMeasure: measure, key, countFreeKey: key };
+}
+
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly signedAlternative?: "governor" | "connector" | "marked";
-
+  readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly localProcedureScopeTarget?: true;
   readonly localMeasuredAdviceTarget?: true;
@@ -1759,6 +1771,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         valence.instructionCoordinations?.length) return;
     action = actions[0];
   } else if (directives?.length || valence.instructionCoordinations?.length) return;
+  let eventMeasure: BoundedEventMeasure | undefined;
   // The installed lexical reader retains the positive owner's latent target.
   // A completed target needs no source completion and cannot select a clinical
   // withholding operation without negating this same administration Action.
@@ -1808,6 +1821,20 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           hold.target.dose &&
           selectedActionOrigin(head.dose.actionBinding.administration ?? head.dose.actionBinding.frame) === selectedActionOrigin(action) &&
           head.dose.actionBinding.argument.span?.end === end) continue;
+      // The authored duration at the head of an uncodable bounded Event
+      // is a source argument, not a treatment Course.
+      if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action) &&
+          pending?.role === AdviceArgumentRole.Duration && pending.relation === AdviceRelation.Within &&
+          pending.quantity && pending.span && pending.span.start === context.tokens[sign.span.end]?.sourceStart) {
+        const measure = eventOffsetQuantityAt(context, sign.span.end);
+        if (measure?.bound === "maximum" && measure.value === pending.quantity.value &&
+            measure.unit === pending.quantity.unit && context.tokens[measure.next - 1]?.sourceEnd === pending.span.end) {
+          eventMeasure = { kind: "demand", start: pending.span.start, end: pending.span.end,
+            value: measure.value, unit: measure.unit };
+          continue;
+        }
+      }
       if (pending?.span?.end !== action.span.end) return;
       // An explicitly unresolved interval has no Clock value. The
       // original Time daughter still discharges its exact Action extent.
@@ -1897,6 +1924,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (eventMeasure) result = withBoundedEventMeasure(result, eventMeasure);
+  else if (context && authoredTime && !action && !authoredTime.owner && !head.schedule && !cont.coordinationMarker) {
+    const daughter = authoredTime.daughters[0], measure = daughter.quantity;
+    if (daughter.unresolved && measure?.bound === "maximum" && typeof measure.value === "number" &&
+        measure.next > daughter.start && measure.next < daughter.end)
+      result = withBoundedEventMeasure(result, { kind: "supply", start: authoredTime.source.start,
+        end: context.tokens[measure.next - 1].sourceEnd, value: measure.value, unit: measure.unit });
+  }
   // The same scoped-advice port accepts a genuinely closed procedural
   // Method and its literal Object, without supplying an executable dose.
   if (localObject && !head.dose && !head.schedule && !valence.prn && pendingStart === undefined && pendingEnd === undefined) {
@@ -2451,6 +2486,11 @@ type ScalarConstraintFields = Omit<ScalarUnificationConstraint, "kind" | "key" |
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | undefined {
+  const demand = left.boundedEventMeasure, supply = right.boundedEventMeasure;
+  if (demand?.kind === "supply" || supply?.kind === "demand") return;
+  if (supply && (demand?.start !== supply.start || demand.end !== supply.end ||
+      demand.value !== supply.value || demand.unit !== supply.unit)) return;
+  if (demand && !supply && demand.end <= sourceEnd) return;
   if (right.localProcedureActivity === "open" &&
       (left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound")) {
     if (left.pendingProcedureActivityEnd !== undefined && left.pendingProcedureActivityEnd !== sourceEnd) return;
@@ -2541,6 +2581,7 @@ function composeScalarConstraintFields(
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
   if (!selected) return;
   const operation = selected.construction.operation;
+  if (supply && (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
   // A recurrence-wide Calendar and a Calendar on one selected Time have
   // different receiving slots. A positioned operand uses its existing
@@ -2601,6 +2642,7 @@ function composeScalarConstraintFields(
   const result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  if (demand && !supply) return withBoundedEventMeasure(result, demand);
   if (exclusion || carryExclusion) return calendarExclusionSource(result);
   if (left.positionedTime || right.positionedTime) {
     const positioned = positionedCalendarSource(result);

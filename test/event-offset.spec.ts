@@ -719,26 +719,35 @@ describe("upper event bound constituent ownership", () => {
       }
     });
 
-  it("retains an unregistered event-anchor connector without making its bound a course", () => {
-    const source = "Take 1 tablet within 30 minutes of waking daily", parsed = parsePublicSig(source);
+  function retainsBoundedCadenceForReview(source: string, event: string) {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const row = projectCanonicalCourse(course).fhir[0];
       expect.soft(row.site).toBeUndefined();
       expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
-      expect.soft(course.stages[0].administrations[0].schedule?.recurrence?.offsetMax).toBeUndefined();
-      expect.soft(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toBeUndefined();
+      const administration = course.stages[0].administrations[0];
+      expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(administration.provisionalSchedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(administration.schedule).toBeUndefined();
       for (const locale of ["en", "th"]) {
         const display = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        expect(display).toContain("within 30 minutes of waking");
-        expect(display.split("within 30 minutes of waking")).toHaveLength(2);
+        expect(display).toContain(event);
+        expect(display.split(event)).toHaveLength(2);
       }
-      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toHaveLength(2);
-      expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([]);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
+  }
+
+  it("retains an unregistered event-anchor connector without making its bound a course", () => {
+    retainsBoundedCadenceForReview("Take 1 tablet within 30 minutes of waking daily", "within 30 minutes of waking");
+  });
+
+  it("does not make an uncoded bounded event's cadence independently executable", () => {
+    retainsBoundedCadenceForReview("Take 1 tablet within 2 hours of headache onset daily", "within 2 hours of headache onset");
   });
 });
 
