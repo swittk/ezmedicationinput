@@ -1,3 +1,4 @@
+import { registeredNativeDaughter } from "./daughter-relation";
 import { nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
 import { relativeDayOffset, selectedRelativePhaseInterval } from "./duration-valence";
@@ -1073,12 +1074,12 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         day = sign;
       }
       if (!day) return;
-      const operand = connector ? adjacent.combine(context, connector, day) : day;
-      days = days && operand ? adjacent.combine(context, days, operand) : operand;
+      const operand = connector ? registeredNativeDaughter(adjacent, context, connector, day) : day;
+      days = days && operand ? registeredNativeDaughter(adjacent, context, days, operand) : operand;
       if (!days || days.span.end <= at || !ownsTime(day, days.synsem)) return;
       at = days.span.end;
     }
-    return days && at === end ? EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, days) : undefined;
+    return days && at === end ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, head, days) : undefined;
   }
 
   // Select the authored schedule domain first. An equal lexical reading
@@ -1307,7 +1308,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     if (daughter.span.end < end && selectedClock) {
       const calendar = governedCalendar(adjacent, schedules, daughter.span.end, end);
       if (calendar) {
-        const timed = adjacent.combine(context, daughter, calendar);
+        const timed = registeredNativeDaughter(adjacent, context, daughter, calendar);
         if (timed && ownsTime(daughter, timed.synsem) && ownsTime(calendar, timed.synsem)) return timed;
       }
     }
@@ -1323,7 +1324,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   function localTimedChoice(measured: HpsgSign, initial: HpsgSign, markers: readonly HpsgSign[],
     schedules: ReadonlySet<HpsgSign>, end: number): { sign: HpsgSign; times: readonly HpsgSign[] } | undefined {
     if (!utterance || !adjacent) return;
-    let group = adjacent.combine(context, measured, initial);
+    let group = registeredNativeDaughter(adjacent, context, measured, initial);
     if (!group) return;
     const times = [initial];
     for (let i = 0; i < markers.length; i++) {
@@ -1407,7 +1408,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     let firstLink = 0;
     for (let i = 0; i < amounts.length; i++) {
       const amount = amounts[i], next = amounts[i + 1];
-      const measured = i || !part.method ? amount : adjacent.combine(context, part.method, amount);
+      const measured = i || !part.method ? amount : registeredNativeDaughter(adjacent, context, part.method, amount);
       let open: HpsgSign | undefined;
       if (!measured) return;
       if (!i && recipients) {
@@ -1522,7 +1523,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       if (compositeTime(selectedScope[0])) hasCompositePosition = true;
       if (!local) {
         if (prior && incoming) {
-          const tail = selected.synsem.cont.utterance?.pending ? selected : utterance.combine(context, incoming, selected);
+          const tail = selected.synsem.cont.utterance?.pending ? selected : registeredNativeDaughter(utterance, context, incoming, selected);
           local = tail && inheritedPosition(prior, incoming, tail);
         } else local = selected;
         if (!local) return;
@@ -1533,7 +1534,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         if (terminal && !part.method && !next && selected.span.end < part.end) {
           const dot = starts[selected.span.end]?.find(({ sign }) => sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
           if (!dot) return;
-          selected = utterance.combine(context, selected, dot);
+          selected = registeredNativeDaughter(utterance, context, selected, dot);
           if (!selected) return;
         }
         if (!next && !observe && (part.terminalGuard?.span.start === selected.span.end ||
@@ -1542,8 +1543,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
             connector.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
             !connector.synsem.cont.coordinationMarker.implicit)
           lastPosition = { prefix: local, link: connector, recipient: selected };
-        const tail = selected.synsem.cont.utterance?.pending ? selected : utterance.combine(context, connector, selected);
-        local = tail && utterance.combine(context, local, tail);
+        const tail = selected.synsem.cont.utterance?.pending ? selected : registeredNativeDaughter(utterance, context, connector, selected);
+        local = tail && registeredNativeDaughter(utterance, context, local, tail);
         if (!local) return;
       }
       connector = selectedConnector;
@@ -1591,7 +1592,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
           if (!middle) return;
         }
       } else {
-        middle = observe ? conditionProbe(utterance, local, first) : utterance.combine(context, local, first);
+        middle = observe ? conditionProbe(utterance, local, first) : registeredNativeDaughter(utterance, context, local, first);
         if (!observe && (interposed || conditionOnly === need && need && amounts.length === 1 && !part.bounds.length)) {
           const plain = conditionProbe(adjacent, local, first);
           if (plain) {
@@ -1616,7 +1617,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         observe.whole = true;
         if (middle || conditionProbe(adjacent, local, first)) observe.admissible = true;
       }
-      const complete = middle && second ? utterance.combine(context, middle, second) : middle;
+      const complete = middle && second ? registeredNativeDaughter(utterance, context, middle, second) : middle;
       const course = complete?.synsem.cont.utterance;
       if (!complete) continue;
       if (!course) {
@@ -1634,8 +1635,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
 
   function joinPhases(operands: HpsgSign[], rule: Production, admit?: HpsgMotherAcceptance) {
     return joinIndependentOperands(operands, (left, j, right) => {
-      const marked = rule.combine(context, links[j - 1], right);
-      return marked && rule.combine(context, left, marked,
+      const marked = registeredNativeDaughter(rule, context, links[j - 1], right);
+      return marked && registeredNativeDaughter(rule, context, left, marked,
         admit && left.span.start === operands[0].span.start && marked.span.end === context.limit ? admit : undefined);
     });
   }
@@ -1657,7 +1658,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       }
     }
     const course = joinPhases(operands, rule, finalDelimiter ? undefined : admit);
-    const closed = course && finalDelimiter ? rule.combine(context, course, finalDelimiter, admit) : course;
+    const closed = course && finalDelimiter ? registeredNativeDaughter(rule, context, course, finalDelimiter, admit) : course;
     if (subjects && closed) {
       const actual = closed.synsem.cont.utterance?.members;
       if (!actual || actual.length !== subjects.length) return;
@@ -1832,7 +1833,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       if (!part.reference && !closedPointPhase(part)) return;
       const head = part.method, amount = part.amount!;
       if (head ? head.span.end !== amount.span.start : !bareReference || part !== tail) return;
-      let measured = head ? adjacent.combine(context, head, amount) : amount;
+      let measured = head ? registeredNativeDaughter(adjacent, context, head, amount) : amount;
       if (!measured) return;
       if (part.allowance) {
         const grouped = countedPositions(part, measured, part.allowance, adjacent, utterance);
@@ -1862,7 +1863,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       if (part.reference) {
         const time = part.reference;
         if (measured.span.end !== time.span.start || time.span.end !== part.end) return;
-        const referring = adjacent.combine(context, measured, time);
+        const referring = registeredNativeDaughter(adjacent, context, measured, time);
         if (!referring || !phaseReading(part, referring.synsem)) return;
         operands.push(referring);
         continue;
@@ -1947,7 +1948,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         if (member.span.end < calendarStop) {
           const calendar = governedCalendar(adjacent, schedules, member.span.end, calendarStop);
           if (calendar) {
-            next = adjacent.combine(context, member, calendar);
+            next = registeredNativeDaughter(adjacent, context, member, calendar);
             if (!next || !ownsTime(calendar, next.synsem) ||
                 !equalStructuredValues(next.synsem.head.schedule?.dayOfWeek, calendar.synsem.head.schedule?.dayOfWeek)) return;
           }
@@ -2019,8 +2020,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       // the sequence rule can assign any phase or branch membership.
       const first = alternativesAt;
       const group = joinIndependentOperands(operands.splice(first), (left, j, right) => {
-        const marked = utterance.combine(context, links[first + j - 1], right);
-        return marked && utterance.combine(context, left, marked);
+        const marked = registeredNativeDaughter(utterance, context, links[first + j - 1], right);
+        return marked && registeredNativeDaughter(utterance, context, left, marked);
       });
       if (!group) return;
       operands.push(group);
@@ -2115,14 +2116,14 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
           if (!sign || sign.consumedTokenIndices.length !== sign.span.end - part.start) continue;
           if (sign.span.end === part.end) alternatives.push(sign);
           else if (tail && sign.span.end === tail.span.start) {
-            const complete = utterance.combine(context, sign, tail);
+            const complete = registeredNativeDaughter(utterance, context, sign, tail);
             if (complete?.span.end === part.end && complete.consumedTokenIndices.length === part.end - part.start)
               alternatives.push(complete);
           }
         }
         if (!alternatives.length && part.openNeed) {
           const native = qualifiedPhaseOperand(part, links[i]);
-          const witness = native && tail && native.span.end === tail.span.start ? utterance.combine(context, native, tail) : native;
+          const witness = native && tail && native.span.end === tail.span.start ? registeredNativeDaughter(utterance, context, native, tail) : native;
           if (witness?.span.end === part.end && witness.consumedTokenIndices.length === part.end - part.start)
             alternatives.push(witness);
         }

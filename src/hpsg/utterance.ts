@@ -1,3 +1,4 @@
+import { registeredNativeDaughter } from "./daughter-relation";
 import { hardConditionDelimiter } from "./condition-source";
 import type { HpsgInstructionRelationMarker } from "./signature";
 import type { ProcedureAtomConstraint } from "./procedure-method-domains";
@@ -26983,7 +26984,7 @@ export function utterancePhraseRule(
     },
     seed(context, left, right, acceptMother) {
       if (markedApplicationDaughters(context, left, right))
-        return rule.combine(context, left, right, acceptMother);
+        return registeredNativeDaughter(rule, context, left, right, acceptMother);
     },
     project(_context, producer, active, start, _end, inputs?: HpsgDaughterProjectionInputs) {
       if (producer === rule.restricted) {
@@ -28559,8 +28560,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     let root = chosen[0];
     for (let i = 1; i < chosen.length; i++) {
       const link = independentBoundary(members[i].priorEnd) ?? soleGuardLeaf(starts, members[i].start - 1)!;
-      const tail = utteranceRule.combine(context, link, chosen[i]);
-      const joined = tail && utteranceRule.combine(context, root, tail);
+      const tail = registeredNativeDaughter(utteranceRule, context, link, chosen[i]);
+      const joined = tail && registeredNativeDaughter(utteranceRule, context, root, tail);
       if (!joined) return;
       root = joined;
     }
@@ -28725,27 +28726,27 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         const arm = members[i], { route, events, delimiter, schedule } = operands[i];
         let predicate = arm.guards[0];
         if (delimiter) {
-          const marked = adjacent.combine(context, predicate, delimiter);
+          const marked = registeredNativeDaughter(adjacent, context, predicate, delimiter);
           if (!marked) return;
           predicate = marked;
         }
-        const measured = adjacent.combine(context, arm.head, arm.amount);
-        const target = measured && route ? adjacent.combine(context, measured, route) : measured;
+        const measured = registeredNativeDaughter(adjacent, context, arm.head, arm.amount);
+        const target = measured && route ? registeredNativeDaughter(adjacent, context, measured, route) : measured;
         if (!target) return;
         const candidates: { sign: HpsgSign }[] = [];
         for (const event of events) {
-          const bound = adjacent.combine(context, target, event);
+          const bound = registeredNativeDaughter(adjacent, context, target, event);
           if (!bound) return;
           // The elapsed complement and the Schedule share the same signed
           // measured Event. Their different native productions both compete.
           if (schedule) {
-            const elapsed = durationRule.combine(context, bound, arm.elapsed!);
-            const nominal = elapsed && adjacent.combine(context, predicate, elapsed);
+            const elapsed = registeredNativeDaughter(durationRule, context, bound, arm.elapsed!);
+            const nominal = elapsed && registeredNativeDaughter(adjacent, context, predicate, elapsed);
             if (!nominal) return;
             candidates.push({ sign: nominal });
           }
-          const body = schedule ? adjacent.combine(context, bound, schedule) : bound;
-          const local = body && adjacent.combine(context, predicate, body);
+          const body = schedule ? registeredNativeDaughter(adjacent, context, bound, schedule) : bound;
+          const local = body && registeredNativeDaughter(adjacent, context, predicate, body);
           if (!local) return;
           candidates.push({ sign: local });
         }
@@ -28985,7 +28986,7 @@ export function scalarCountAt(context: HpsgClauseContext, starts: ScalarLexicon,
       !second.synsem.valence.temporal?.countCadences?.length) return;
   const time = full.synsem.head.schedule!, count = first.synsem.head.schedule!, unit = second.synsem.head.schedule!;
   if (time.frequency === count.frequency && time.period === unit.period && time.periodUnit === unit.periodUnit &&
-      !adjacent.combine(context, first, second)) return full;
+      !registeredNativeDaughter(adjacent, context, first, second)) return full;
 }
 
 /** Only a route agreeing with the selected Method can exhaust
@@ -29040,7 +29041,7 @@ function scalarSiteBeforeCadence(context: HpsgClauseContext, starts: ScalarLexic
       !competing || site.span.end !== competing.span.end || scalarFields(competing) !== ScalarField.Cadence) return;
   const next = starts[site.span.end];
   const cadence = next?.length === 1 ? next[0].sign : undefined;
-  if (cadence && scalarFields(cadence) === ScalarField.Cadence && !adjacent.combine(context, competing, cadence)) return site;
+  if (cadence && scalarFields(cadence) === ScalarField.Cadence && !registeredNativeDaughter(adjacent, context, competing, cadence)) return site;
 }
 
 /** A signed Event selects a complete nominal. The internal daypart

@@ -16,7 +16,9 @@
   },
   "scripts": {
     "test:dist": "npm run build && vitest run test-dist",
-    "build": "tsup && tsc -p tsconfig.types.json && node build/declaration-imports.mjs",
+    "check:native-combinations": "node build/check-native-combination-registry.mjs",
+    "test:native-combinations": "node --test build/check-native-combination-registry.test.mjs",
+    "build": "npm run check:native-combinations && tsup && tsc -p tsconfig.types.json && node build/declaration-imports.mjs",
     "test": "vitest run --dir test",
     "bench:torture": "npm run build && node bench/real-world-torture.mjs",
     "bench:r6-regression": "npm run build && node bench/compare-r6.mjs",

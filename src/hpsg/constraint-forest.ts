@@ -1,4 +1,5 @@
-import { DaughterRoleRows, visitDaughterRoleDelta } from "./daughter-role-incidence";
+import { DaughterRoleRows } from "./daughter-role-incidence";
+import { nativeCombinationStrategies, requireNativePairProof, type NativePairProof } from "./native-combination-registry";
 import { ObligationAgenda } from "./obligation-agenda";
 import type { NativeUnificationSource } from "./unification";
 import type { HpsgChartProvisional, HpsgChartProvisionalOwner } from "./chart";
@@ -716,42 +717,21 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       through.push(1);
       return visit(edge.leftQuery ? [edge.leftQuery] : [], edge.rightQuery ? [edge.rightQuery] : []);
     }
-    const arms: ConstraintQueryArm[][] = [], before: number[] = [];
-    let available = true;
+    const arms: ConstraintQueryArm[][] = [], before: number[] = [], ends: number[] = [];
     for (let i = 0; i < rows.length; i++) {
       const values = rows[i].arms.get(edge) ?? [];
-      arms.push(values); before.push(through[i] ?? 0); through[i] = values.length;
-      if (!values.length) available = false;
+      arms.push(values); before.push(through[i] ?? 0); ends.push(values.length);
+      through[i] = values.length;
     }
-    if (!available) return false;
-    for (let pivot = 0; pivot < arms.length; pivot++) {
-      if (before[pivot] === arms[pivot].length) continue;
-      const at: number[] = [], limit: number[] = [];
-      let empty = false;
+    return nativeCombinationStrategies.correlatedArmDelta.run(before, ends, positions => {
+      const left: ConstraintQueryRow[] = [], right: ConstraintQueryRow[] = [];
+      if (edge.leftQuery) left.push(edge.leftQuery);
+      if (edge.rightQuery) right.push(edge.rightQuery);
       for (let i = 0; i < arms.length; i++) {
-        at.push(i === pivot ? before[i] : 0);
-        limit.push(i < pivot ? before[i] : arms[i].length);
-        if (at[i] === limit[i]) empty = true;
+        const arm = arms[i][positions[i]]; left.push(arm.left); right.push(arm.right);
       }
-      if (empty) continue;
-      for (;;) {
-        const left: ConstraintQueryRow[] = [], right: ConstraintQueryRow[] = [];
-        if (edge.leftQuery) left.push(edge.leftQuery);
-        if (edge.rightQuery) right.push(edge.rightQuery);
-        for (let i = 0; i < arms.length; i++) {
-          const arm = arms[i][at[i]]; left.push(arm.left); right.push(arm.right);
-        }
-        if (visit(left, right)) return true;
-        let axis = at.length - 1;
-        for (; axis >= 0; axis--) {
-          at[axis]++;
-          if (at[axis] < limit[axis]) break;
-          at[axis] = axis === pivot ? before[axis] : 0;
-        }
-        if (axis < 0) break;
-      }
-    }
-    return false;
+      return visit(left, right);
+    });
   }
   function* nativeIndices(node: ConstraintNode): Iterable<number> {
     const length = node.nativeChoices?.length ?? (node.leaf ? 1 : 0);
@@ -1193,8 +1173,9 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       axis.rows.push(row); axis.support.push(support);
     }
   }
-  function pair(state: QueryEdgeState, left: ConstraintQueryRow, right: ConstraintQueryRow,
+  function pair(proof: NativePairProof<"query">, state: QueryEdgeState, left: ConstraintQueryRow, right: ConstraintQueryRow,
     before?: QueryJointFact, after?: QueryJointFact, candidate?: QueryPairState) {
+    requireNativePairProof(proof, "query");
     stats.sourcePairVisits++;
     if (before) readFact(before);
     if (after) readFact(after);
@@ -1227,17 +1208,18 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       const retries = Array.from(state.retry);
       state.retry.clear();
       for (const candidate of retries) if (!candidate.delivered)
-        pair(state, candidate.left, candidate.right, candidate.before, candidate.after, candidate);
+        nativeCombinationStrategies.querySupportWake.run(proof =>
+          pair(proof, state, candidate.left, candidate.right, candidate.before, candidate.after, candidate));
       const before = state.before, after = state.after;
       if (before) extendEdgeAxis(before, state.left, state.edge.leftQuery, state.edge.leftSource);
       if (after) extendEdgeAxis(after, state.right, state.edge.rightQuery, state.edge.rightSource);
       const left = before?.rows ?? state.left.rows, right = after?.rows ?? state.right.rows;
       const oldLeft = state.leftThrough, oldRight = state.rightThrough;
       const newLeft = state.leftThrough = left.length, newRight = state.rightThrough = right.length;
-      for (let i = oldLeft; i < newLeft; i++)
-        for (let j = 0; j < newRight; j++) pair(state, left[i], right[j], before?.support[i], after?.support[j]);
-      for (let i = 0; i < oldLeft; i++)
-        for (let j = oldRight; j < newRight; j++) pair(state, left[i], right[j], before?.support[i], after?.support[j]);
+      if (newLeft === oldLeft && newRight === oldRight) continue;
+      nativeCombinationStrategies.querySourceDelta.run({ rows: left, support: before?.support },
+        { rows: right, support: after?.support }, { oldLeft, oldRight, newLeft, newRight },
+        (proof, leftRow, rightRow, leftProof, rightProof) => pair(proof, state, leftRow, rightRow, leftProof, rightProof));
     }
     pending.length = 0; through = 0; draining = false;
     const publish = Array.from(notifications);
@@ -4919,9 +4901,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           const newLeft = state.leftThrough = leftRows.length;
           const newRight = state.rightThrough = rightRows.length;
           if (!newLeft || !newRight || oldLeft === newLeft && oldRight === newRight) return;
-          const visit = (i: number, j: number, matched = false) => {
+          const visit = (proof: NativePairProof<"receiver">, i: number, j: number, matched = false) => {
             stats.receiverRowPairs++;
-            composeReceiverPair(left, right, partial, leftRows[i], rightRows[j], matched);
+            composeReceiverPair(proof, left, right, partial, leftRows[i], rightRows[j], matched);
           };
           if (roles && newLeft > 1 && newRight > 1) {
             const roleFor = roles;
@@ -4939,14 +4921,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
               });
               return index;
             };
-            visitDaughterRoleDelta(index(left, leftRows, newLeft, true),
-              index(right, rightRows, newRight, false), oldLeft, oldRight, newLeft, newRight,
-              (i, j) => visit(i, j, true));
+            nativeCombinationStrategies.receiverRoleDelta.run(index(left, leftRows, newLeft, true),
+              index(right, rightRows, newRight, false), { oldLeft, oldRight, newLeft, newRight },
+              (proof, i, j) => visit(proof, i, j, true));
           } else {
-            for (let i = oldLeft; i < newLeft; i++)
-              for (let j = 0; j < newRight; j++) visit(i, j);
-            for (let i = 0; i < oldLeft; i++)
-              for (let j = oldRight; j < newRight; j++) visit(i, j);
+            const relation = roles ? nativeCombinationStrategies.singletonReceiverDelta :
+              nativeCombinationStrategies.declaredReceiverDelta;
+            relation.run({ oldLeft, oldRight, newLeft, newRight }, visit);
           }
           return;
         }
@@ -4957,13 +4938,15 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (following?.has(right)) return;
         if (!following) pairs.set(left, following = new WeakSet());
         following.add(right);
-        composeReceiverPair(left, right, partial, { active: leftActive }, { active: rightActive });
+        nativeCombinationStrategies.observedReceiverPair.run(proof =>
+          composeReceiverPair(proof, left, right, partial, { active: leftActive }, { active: rightActive }));
       } finally {
         if (waiting) finishDeferredPair(waiting);
       }
     };
-    function composeReceiverPair(left: ConstraintNode, right: ConstraintNode, partial: boolean,
-      leftRow: ReceiverProjection, rightRow: ReceiverProjection, matchedRoles = false) {
+    function composeReceiverPair(proof: NativePairProof<"receiver">, left: ConstraintNode, right: ConstraintNode,
+      partial: boolean, leftRow: ReceiverProjection, rightRow: ReceiverProjection, matchedRoles = false) {
+      requireNativePairProof(proof, "receiver");
       const a = leftRow.active, b = rightRow.active;
       if (a === undefined || b === undefined) return;
       // A query is obligated only at this actual permitted receiver incidence.

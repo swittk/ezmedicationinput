@@ -1,3 +1,4 @@
+import { nativeCombinationStrategies } from "./native-combination-registry";
 import type { HpsgSign } from "./signature";
 
 export interface ClosedNativeScope {
@@ -13,11 +14,7 @@ type NativeInventory = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 export function orderedIntervals(count: number,
   visit: (first: number, split: number, end: number) => boolean
 ): boolean {
-  for (let width = 1; width < count; width *= 2) {
-    for (let i = 0; i + width < count; i += 2 * width)
-      if (!visit(i, i + width, Math.min(count, i + 2 * width))) return false;
-  }
-  return true;
+  return nativeCombinationStrategies.independentIntervalFold.run(count, visit);
 }
 
 /** Each operand already has its own closed lexical or local proof.

@@ -1,0 +1,153 @@
+import { DaughterRoleRows, visitDaughterRoleDelta } from "./daughter-role-incidence";
+
+const nativePair = Symbol("registered-native-pair");
+type PairKind = "receiver" | "query";
+export type NativePairProof<K extends PairKind> = { readonly [nativePair]: K };
+const receiverProof: NativePairProof<"receiver"> = { [nativePair]: "receiver" };
+const queryProof: NativePairProof<"query"> = { [nativePair]: "query" };
+
+export function requireNativePairProof<K extends PairKind>(proof: NativePairProof<K>, kind: K): void {
+  if (proof !== (kind === "receiver" ? receiverProof : queryProof))
+    throw new TypeError("Missing registered native " + kind + " combination proof");
+}
+
+type PairVisitor = (left: number, right: number) => void;
+type ReceiverVisitor = (proof: NativePairProof<"receiver">, left: number, right: number) => void;
+interface AppendCut {
+  readonly oldLeft: number;
+  readonly oldRight: number;
+  readonly newLeft: number;
+  readonly newRight: number;
+}
+
+interface StrategyDeclaration {
+  readonly partners: string;
+  readonly distinction: string;
+  readonly sharing: string;
+  readonly growth: string;
+}
+
+function declareStrategy<Run>(declaration: StrategyDeclaration, run: Run) {
+  return { ...declaration, run } as const;
+}
+
+/** Enumerate only new rectangles of a previously declared source relation.
+ * The caller supplies the cut, not a list of materialized pairs. */
+function eachDelta(cut: AppendCut, visit: PairVisitor): void {
+  const { oldLeft, oldRight, newLeft, newRight } = cut;
+  for (let left = oldLeft; left < newLeft; left++)
+    for (let right = 0; right < newRight; right++) visit(left, right);
+  for (let left = 0; left < oldLeft; left++)
+    for (let right = oldRight; right < newRight; right++) visit(left, right);
+}
+
+/** The bound query must authorize each operand before exposing it in the
+ * port view. The primitive does not decide equivalence or consume a proof. */
+interface OrderedPort<Row, Support> {
+  readonly rows: readonly Row[];
+  readonly support?: readonly Support[];
+}
+
+/** The first newly appended axis separates disjoint tuple rectangles.
+ * A recursive live source cannot enlarge the captured ordinal cuts. */
+function eachArmDelta(before: readonly number[], through: readonly number[],
+  visit: (positions: readonly number[]) => boolean): boolean {
+  if (!through.length) return false;
+  for (const limit of through) if (!limit) return false;
+  for (let pivot = 0; pivot < through.length; pivot++) {
+    if (before[pivot] === through[pivot]) continue;
+    const at: number[] = [], limit: number[] = [];
+    let empty = false;
+    for (let i = 0; i < through.length; i++) {
+      at.push(i === pivot ? before[i] : 0);
+      limit.push(i < pivot ? before[i] : through[i]);
+      if (at[i] === limit[i]) empty = true;
+    }
+    if (empty) continue;
+    for (;;) {
+      if (visit(at)) return true;
+      let axis = at.length - 1;
+      for (; axis >= 0; axis--) {
+        at[axis]++;
+        if (at[axis] < limit[axis]) break;
+        at[axis] = axis === pivot ? before[axis] : 0;
+      }
+      if (axis < 0) break;
+    }
+  }
+  return false;
+}
+
+/** The input cover proves local closure and associativity. Every
+ * registered linker is consumed at the same source index once. */
+function independentIntervals(count: number,
+  visit: (first: number, split: number, end: number) => boolean): boolean {
+  for (let width = 1; width < count; width *= 2)
+    for (let start = 0; start + width < count; start += 2 * width)
+      if (!visit(start, start + width, Math.min(count, start + 2 * width))) return false;
+  return true;
+}
+
+export const nativeCombinationStrategies = {
+  correlatedArmDelta: declareStrategy({
+    partners: "Original arms of the same source edge and current receiving conjunction.",
+    distinction: "All jointly required child supports and their observation modes.",
+    sharing: "Disjoint arm tuples and exact paired child facts; revisits are source-driven.",
+    growth: "Potentially a product of correlated alternatives. No general linear bound is asserted for this strategy."
+  }, eachArmDelta),
+  independentIntervalFold: declareStrategy({
+    partners: "Certified adjacent closed intervals and their original registered linker.",
+    distinction: "Only associative independent groups participate; mixed native links keep original scope.",
+    sharing: "One linked result per internal edge, in balanced interval order.",
+    growth: "At most n-1 combinations for n certified independent intervals, excluding caller validation."
+  }, independentIntervals),
+  receiverRoleDelta: declareStrategy({
+    partners: "Overlap of the producing rule's declared directed receiver roles.",
+    distinction: "All admitted interfaces and original proof identities.",
+    sharing: "Append-only role postings; one publication per compatible ordered pair.",
+    growth: "Posting maintenance plus matching incidences, not disjoint products."
+  }, (left: DaughterRoleRows, right: DaughterRoleRows, cut: AppendCut, visit: ReceiverVisitor): void => {
+    visitDaughterRoleDelta(left, right, cut.oldLeft, cut.oldRight, cut.newLeft, cut.newRight,
+      (i, j) => visit(receiverProof, i, j));
+  }),
+  singletonReceiverDelta: declareStrategy({
+    partners: "A receiver with only one possible input on at least one axis.",
+    distinction: "The receiving rule still validates its source pair and roles.",
+    sharing: "Disjoint append rectangles preserve original delivery order.",
+    growth: "At most the length of the other axis."
+  }, (cut: AppendCut, visit: ReceiverVisitor): void => {
+    if (cut.newLeft > 1 && cut.newRight > 1)
+      throw new TypeError("A singleton receiver requires one fixed source axis");
+    eachDelta(cut, (i, j) => visit(receiverProof, i, j));
+  }),
+  declaredReceiverDelta: declareStrategy({
+    partners: "The original explicitly enumerating receiving projection, without a declared role equality.",
+    distinction: "Every native interface and unknown support obligation.",
+    sharing: "Each new ordered input pair once; the original receiver handles support.",
+    growth: "Output-sensitive only when every pair is distinguishable; otherwise the declared receiver needs a stronger relation."
+  }, (cut: AppendCut, visit: ReceiverVisitor): void =>
+    eachDelta(cut, (i, j) => visit(receiverProof, i, j))),
+  observedReceiverPair: declareStrategy({
+    partners: "The one original static pair licensed by the receiving rule.",
+    distinction: "Actual native source identities and their declared join.",
+    sharing: "One stable pair receipt; no enumeration at this operation.",
+    growth: "One composition."
+  }, (visit: (proof: NativePairProof<"receiver">) => void): void => visit(receiverProof)),
+  querySupportWake: declareStrategy({
+    partners: "One earlier pair that registered an exact source support wake.",
+    distinction: "The original pair and its live unary support facts.",
+    sharing: "The same pending receipt, never a fresh product.",
+    growth: "One original support attempt per delivered wake."
+  }, (visit: (proof: NativePairProof<"query">) => void): void => visit(queryProof)),
+  querySourceDelta: declareStrategy({
+    partners: "Original edge restricted individually by its exact upstream source ports.",
+    distinction: "Each distinct compatible query row and correlated support fact.",
+    sharing: "Unary source obligations are reused; deferred exact pairs retain their original facts.",
+    growth: "One unary observation per source row; one visit per compatible new pair, excluding live source retries."
+  }, function <Row, Support>(left: OrderedPort<Row, Support>, right: OrderedPort<Row, Support>, cut: AppendCut,
+    visit: (proof: NativePairProof<"query">, left: Row, right: Row, before?: Support, after?: Support) => void): void {
+    eachDelta(cut, (i, j) => visit(queryProof, left.rows[i], right.rows[j], left.support?.[i], right.support?.[j]));
+  })
+} as const;
+
+export type NativeCombinationStrategy = keyof typeof nativeCombinationStrategies;

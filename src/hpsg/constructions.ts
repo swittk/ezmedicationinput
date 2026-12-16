@@ -1,3 +1,4 @@
+import { publishNominatedDaughter } from "./daughter-relation";
 import type { NativeUnificationSource, IndependentActionSource } from "./unification";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor, nativeSourceMeaning } from "./source-history";
@@ -943,8 +944,7 @@ interface GuardConstituentContext {
  * scope and selected terminology. This path never accepts a posting. */
 function nominatedGuard(rule: HpsgNominatedRule<GuardConstituentContext>, context: GuardConstituentContext,
   left: HpsgSign, right: HpsgSign): HpsgSign | undefined {
-  if (rule.admission !== "nominated") throw new TypeError("Expected a bound guard construction: " + rule.id);
-  return rule.combine(context, left, right);
+  return publishNominatedDaughter(rule, context, left, right);
 }
 
 /** A homogeneous Boolean reduction observes just the last coordinate

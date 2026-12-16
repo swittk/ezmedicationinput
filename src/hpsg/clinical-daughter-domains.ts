@@ -1,3 +1,4 @@
+import { registeredNativeDaughter } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
@@ -400,7 +401,7 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
       for (const slot of slots) {
         const reading = slot.readings[0];
         const combine = reading.type === "procedure-duration-sign" ? elapsed! : rule;
-        root = root ? combine.combine(context, root, reading) : reading;
+        root = root ? registeredNativeDaughter(combine, context, root, reading) : reading;
         if (!root) return;
         if (cover && root.span.end >= cover.span.end) {
           const dose = root.synsem.head.dose;
@@ -412,9 +413,9 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
       }
       if (root && continuation) {
         const { marker, action, stop } = continuation;
-        const step = stop ? rule.combine(context, action, stop) : action;
-        const tail = step && rule.combine(context, marker, step);
-        root = tail && rule.combine(context, root, tail);
+        const step = stop ? registeredNativeDaughter(rule, context, action, stop) : action;
+        const tail = step && registeredNativeDaughter(rule, context, marker, step);
+        root = tail && registeredNativeDaughter(rule, context, root, tail);
       }
       return root && owns(root, false) ? root : undefined;
     },
@@ -1124,9 +1125,9 @@ function postposedModifier(context: HpsgClauseContext, starts: Daughters, edge: 
       const last = guard.span.end;
       if (!starts[last]?.some(d => d.sign && memberBoundary(d.sign) === "independent") &&
           !(previous && atClauseEnd(starts, last, context.limit))) continue;
-      const scoped = unify.combine(context, action, guard);
+      const scoped = registeredNativeDaughter(unify, context, action, guard);
       if (!scoped) continue;
-      const signed = markedAdjunctRule().combine(context, edge, scoped);
+      const signed = registeredNativeDaughter(markedAdjunctRule(), context, edge, scoped);
       if (!signed) continue;
       const { cont, valence } = signed.synsem;
       const condition = cont.scopedAdministrations?.[0]?.condition;
@@ -1715,8 +1716,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
             at = next.span.end;
             continue;
           }
-          const pending = unify.combine(context, actual, marker);
-          const grouped = pending && unify.combine(context, pending, next);
+          const pending = registeredNativeDaughter(unify, context, actual, marker);
+          const grouped = pending && registeredNativeDaughter(unify, context, pending, next);
           if (!grouped || !grouped.synsem.head.schedule?.dayOfWeek || grouped.synsem.cont.coordinationMarker) return;
           groupedCalendar = true;
           actual = grouped;
@@ -2531,19 +2532,19 @@ export function measuredConsequent(
     for (const member of members) {
       const first = member.daughters[0], link = member.marker;
       const head = member.owner ? starts[member.start]![0].sign : undefined;
-      let local = head ? adjacent.combine(context, head, first) : first;
+      let local = head ? registeredNativeDaughter(adjacent, context, head, first) : first;
       for (let i = 1; local && i < member.daughters.length; i++)
-        local = adjacent.combine(context, local, member.daughters[i]);
+        local = registeredNativeDaughter(adjacent, context, local, member.daughters[i]);
       if (!local) return;
       for (const daughter of member.daughters) if (daughter.synsem.valence.site &&
           !realizes(daughter.synsem, local.synsem, member.owner, true, false)) return;
       if (target && link) {
-        const tail = utterance.combine(context, link, local);
-        target = tail && utterance.combine(context, target, tail);
+        const tail = registeredNativeDaughter(utterance, context, link, local);
+        target = tail && registeredNativeDaughter(utterance, context, target, tail);
         if (!target) return;
       } else target = local;
     }
-    if (target && shared) target = utterance.combine(context, target, shared);
+    if (target && shared) target = registeredNativeDaughter(utterance, context, target, shared);
     if (target && target.span.start === begin && target.span.end === end &&
         target.consumedTokenIndices.length === end - begin) return target;
   }
@@ -3538,9 +3539,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const byStart = new Map<number, Consequent[]>();
     function admit(boundary: HpsgSign | undefined, pending: HpsgSign, candidates: Consequent[]): boolean {
       for (const { sign: consequent, open } of right(pending, candidates)) {
-        const closed = unify.combine(context, pending, consequent);
+        const closed = registeredNativeDaughter(unify, context, pending, consequent);
         if (!closed) continue;
-        const marked = boundary ? markedAdjunctRule().combine(context, boundary, closed) : closed;
+        const marked = boundary ? registeredNativeDaughter(markedAdjunctRule(), context, boundary, closed) : closed;
         const c = marked?.synsem.cont.clinicalAdjunct;
         if (!marked) continue;
         if (open && !retainedAdviceOnly(marked)) return false;
@@ -3597,7 +3598,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           const localPort = connector.type === "connector-sign" && ports?.length === 1 &&
             ports[0].kind === AdviceRelation.Then && !ports[0].implicit;
           if (!localPort && !terminalDelimiter(connector)) continue;
-          const signed = unify.combine(context, guard, connector);
+          const signed = registeredNativeDaughter(unify, context, guard, connector);
           if (signed?.synsem.valence.instructionCondition) heads.push(signed);
         }
         for (const pending of heads) {
@@ -3625,7 +3626,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
                 const current = frontier[i];
                 for (const { sign } of right(current, starts[current.span.end])) {
                   if (sign.span.end <= current.span.end || terminalDelimiter(sign)) continue;
-                  const next = unify.combine(context, current, sign);
+                  const next = registeredNativeDaughter(unify, context, current, sign);
                   if (!next || next.span.end !== sign.span.end) continue;
                   const actions = next.synsem.valence.instructionActions;
                   if (actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner) return [];
@@ -3716,7 +3717,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if (!last.synsem.head.dose?.actionBinding || !fixedRankDaughters(commands, true)) return;
     const scopes = selectedTerminalModifiers(unify, end, true);
     if (!scopes.length) return;
-    const tail = utterance.combine(context, marker, last);
+    const tail = registeredNativeDaughter(utterance, context, marker, last);
     if (!tail) return;
     const first = scopes[0].synsem.cont.scopedAdministrations![0].condition;
     const readings: HpsgSign[] = [];
@@ -3726,12 +3727,12 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           !equalStructuredValues(current.predicate, first.predicate) ||
           !equalStructuredValues(current.predicateDaughter?.clinicalCondition, first.predicateDaughter?.clinicalCondition) ||
           !equalStructuredValues(current.frames, first.frames)) return;
-      const marked = utterance.combine(context, tail, scope);
-      let joined = marked && utterance.combine(context, prefix, marked);
+      const marked = registeredNativeDaughter(utterance, context, tail, scope);
+      let joined = marked && registeredNativeDaughter(utterance, context, prefix, marked);
       if (joined && joined.span.end < limit) {
         const delimiter = starts[joined.span.end]?.find(d => d.sign && d.sign.span.end === limit &&
           terminalDelimiter(d.sign))?.sign;
-        joined = delimiter && utterance.combine(context, joined, delimiter);
+        joined = delimiter && registeredNativeDaughter(utterance, context, joined, delimiter);
       }
       const rows = joined?.synsem.cont.utterance?.members;
       if (!joined || joined.consumedTokenIndices.length !== limit || rows?.length !== commands.length ||
@@ -3906,7 +3907,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       const marked = adjacent.combine(delimiter, action);
       const dated = adjacent.combine(action, calendar);
       const advice = marked && adjacent.combine(marked, calendar);
-      const modifier = dated && adjunct.combine(context, delimiter, dated);
+      const modifier = dated && registeredNativeDaughter(adjunct, context, delimiter, dated);
       if (!advice || !modifier) return;
       const readings: HpsgSign[] = [];
       for (const operand of [advice, modifier]) {
@@ -3973,7 +3974,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (!head) return;
       const negative = head.synsem.valence.instructionActions![0].polarity === AdvicePolarity.Negate;
       const attachWarning = (sign: HpsgSign) => negative
-        ? adjunct.combine(context, edge, sign) : adjacent.combine(edge, sign);
+        ? registeredNativeDaughter(adjunct, context, edge, sign) : adjacent.combine(edge, sign);
       warning = attachWarning(head);
       if (!warning) return;
       // At each implicit boundary the patient-instruction extent
@@ -3984,7 +3985,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         const mark = edges.get(at);
         const item = mark && operand(mark.span.end, true);
         if (!mark || !item || item.span.end <= at) return;
-        const marked = adjunct.combine(context, mark, item);
+        const marked = registeredNativeDaughter(adjunct, context, mark, item);
         if (!marked) return;
         const next = adjacent.combine(program, marked);
         if (!next) return;
@@ -4015,7 +4016,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // Attaching it after marking would truncate the patient text.
       const extension = next === scopes.length && !advice.length && warning?.type === "head-marker-phrase" ? warning : undefined;
       const program = extension ? adjacent.combine(phrase, extension) : phrase;
-      const rule = program && adjunct.combine(context, scopes[first].delimiter, program);
+      const rule = program && registeredNativeDaughter(adjunct, context, scopes[first].delimiter, program);
       if (rule?.type !== "utterance-adjunct-phrase" ||
           rule.span.end !== (extension?.span.end ?? scopes[next - 1].end)) return;
       const actions = rule.synsem.valence.instructionActions;
@@ -4239,7 +4240,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               for (const { sign } of inventory[member.start] ?? []) {
                 if (!sign || sign.span.end !== member.end || sign.synsem.cont.utterance ||
                     !fills(member, sign.synsem)) continue;
-                const tail = utterance.combine(context, marker, sign);
+                const tail = registeredNativeDaughter(utterance, context, marker, sign);
                 if (tail) { marked.push(tail); local.push(sign); }
               }
               const best = rankOperand(marked, member.end, marker);
@@ -4254,7 +4255,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               for (const { sign } of inventory[head.start] ?? []) {
                 if (!sign || sign.span.end !== head.end || sign.synsem.cont.utterance ||
                     !fills(head, sign.synsem)) continue;
-                const pair = utterance.combine(context, sign, tails[1]);
+                const pair = registeredNativeDaughter(utterance, context, sign, tails[1]);
                 if (pair) pairs.push(pair);
               }
               const best = rankOperand(pairs, members[1].end);
@@ -4262,11 +4263,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               selected[0] = best;
             }
             return joinIndependentOperands(selected, (l, i, r) => r.span.end === members[first + i].end
-              ? utterance.combine(context, l, tails[first + i]) : attach(l, members[first + i], r));
+              ? registeredNativeDaughter(utterance, context, l, tails[first + i]) : attach(l, members[first + i], r));
           }
           if (!prefix) {
             let whole = measuredOperands();
-            if (whole && end < limit) whole = utterance.combine(context, whole, starts[end]![0].sign!);
+            if (whole && end < limit) whole = registeredNativeDaughter(utterance, context, whole, starts[end]![0].sign!);
             if (whole && domain.owns(whole)) return [whole];
             const previousCompleteProduct = domain.completeProduct;
             domain.completeProduct = undefined;
@@ -4287,9 +4288,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (left) for (const { sign } of readings ?? []) {
             if (!sign || sign.span.end !== end || sign.consumedTokenIndices.length !== end - begin ||
                 sign.synsem.cont.utterance?.members.length !== members.length) continue;
-            const tail = utterance.combine(context, edge, sign);
-            let whole = tail && utterance.combine(context, left, tail);
-            if (whole && end < limit) whole = utterance.combine(context, whole, starts[end]![0].sign!);
+            const tail = registeredNativeDaughter(utterance, context, edge, sign);
+            let whole = tail && registeredNativeDaughter(utterance, context, left, tail);
+            if (whole && end < limit) whole = registeredNativeDaughter(utterance, context, whole, starts[end]![0].sign!);
             const u = whole?.synsem.cont.utterance;
             if (whole && u && u.members.length === members.length + 1 && prefix.owns(u.members[0].synsem) &&
                 u.links[0]?.kind === "independent" && domain.owns(whole)) roots.push(whole);
@@ -4305,8 +4306,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (initialGroup) return;
       let root: HpsgSign | undefined;
       function attach(left: HpsgSign, member: Administration, local: HpsgSign) {
-        const pending = member.marker ? utterance.combine(context, member.marker, local) : local;
-        return pending && utterance.combine(context, left, pending);
+        const pending = member.marker ? registeredNativeDaughter(utterance, context, member.marker, local) : local;
+        return pending && registeredNativeDaughter(utterance, context, left, pending);
       }
       // A choice between bare Calendars is local to its measured
       // antecedent. With no outer disjunction the remaining links
@@ -4345,28 +4346,28 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           // and Time as one adjunct. A marked operand retains the local
           // instruction before taking the selected Time.
           if (!member.marker && member.instruction === daughter && local) {
-            const adjunct = unify.combine(context, daughter, member.daughters[++d]);
+            const adjunct = registeredNativeDaughter(unify, context, daughter, member.daughters[++d]);
             if (!adjunct) return;
-            local = unify.combine(context, local, adjunct);
-          } else local = local ? unify.combine(context, local, daughter, admission) : daughter;
+            local = registeredNativeDaughter(unify, context, local, adjunct);
+          } else local = local ? registeredNativeDaughter(unify, context, local, daughter, admission) : daughter;
           if (!local) return;
           if (heads && d + 3 === localEnd) heads[i] = local;
         }
         if (!local) return;
         if (course && member === final) {
-          local = unify.combine(context, local, course);
+          local = registeredNativeDaughter(unify, context, local, course);
           if (!local) return;
         }
         if (member.postposed) {
           const rule = member.postposed.type === "instruction-sign" ? unify : utterance;
-          local = rule.combine(context, local, member.postposed);
+          local = registeredNativeDaughter(rule, context, local, member.postposed);
           if (!local) return;
         }
         // Give an omitted Amount and Time their actual donor before
         // either can take part in the outer coordination.
         while (!attachments && (mixed || lexical?.clockNeed) && members[i + 1]?.antecedent === member) {
           const day = members[++i];
-          const tail = utterance.combine(context, day.marker!, day.daughters[0]);
+          const tail = registeredNativeDaughter(utterance, context, day.marker!, day.daughters[0]);
           // A final borrowed Calendar can take the complete Course on
           // its marked projection. The actual alternative supplies its
           // Time and the outer coordination must share this same bound.
@@ -4375,8 +4376,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               day.daughters[0].synsem.head.schedule?.dayOfWeek?.length && !phases && !targeted) {
             const course = closedCourseDurationAt(context, starts, end);
             if (course?.span.end === limit) {
-              const bounded = utterance.combine(context, tail, course);
-              const choice = bounded && utterance.combine(context, local, bounded);
+              const bounded = registeredNativeDaughter(utterance, context, tail, course);
+              const choice = bounded && registeredNativeDaughter(utterance, context, local, bounded);
               const whole = choice && attach(root, member, choice);
               const rows = whole?.synsem.cont.utterance?.members;
               if (whole && !whole.warnings?.length && whole.consumedTokenIndices.length === limit &&
@@ -4384,7 +4385,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
                     realizes(course.synsem, row.synsem, members[j].owner, true, true))) return whole;
             }
           }
-          local = tail && utterance.combine(context, local, tail);
+          local = tail && registeredNativeDaughter(utterance, context, local, tail);
           if (!local) return;
         }
         if (lexical?.clockNeed) {
@@ -4392,7 +4393,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (!root) return;
           if (i + 1 < members.length) continue;
           const need = lexical.clockNeed;
-          const scoped = utterance.combine(context, root, need);
+          const scoped = registeredNativeDaughter(utterance, context, root, need);
           const body = scoped?.synsem.cont.utterance;
           if (!scoped || scoped.consumedTokenIndices.length !== limit || !body || body.pending ||
               body.members.length !== members.length) return;
@@ -4417,11 +4418,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           // independent or sequential marker selects its operand.
           // Only the outer relations remain on the agenda.
           if (partition && (member.link === "alternative" || member.link === "coordination")) {
-            const pending = utterance.combine(context, member.marker!, local);
-            local = pending && utterance.combine(context, operands.pop()!, pending);
+            const pending = registeredNativeDaughter(utterance, context, member.marker!, local);
+            local = pending && registeredNativeDaughter(utterance, context, operands.pop()!, pending);
             if (!local) return;
             if (member.groupBound) {
-              local = utterance.combine(context, local, member.groupBound);
+              local = registeredNativeDaughter(utterance, context, local, member.groupBound);
               if (!local) return;
             }
           }
@@ -4460,11 +4461,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             let adjunct = member.daughters[d];
             // The locative and its Time form one adjunct of this dose.
             if (adjunct.synsem.valence.site && member.daughters[d + 1] === member.time) {
-              const timed = unify.combine(context, adjunct, member.daughters[++d]);
+              const timed = registeredNativeDaughter(unify, context, adjunct, member.daughters[++d]);
               if (!timed) return;
               adjunct = timed;
             }
-            root = utterance.combine(context, root, adjunct);
+            root = registeredNativeDaughter(utterance, context, root, adjunct);
             if (!root) return;
           }
         }
@@ -4474,7 +4475,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         // independent relation. Retain that native evidence order.
         if (lexical.intervening && end < limit) {
           const i = operands.length - 1;
-          const last = utterance.combine(context, operands[i], starts[end]![0].sign!);
+          const last = registeredNativeDaughter(utterance, context, operands[i], starts[end]![0].sign!);
           if (!last) return;
           operands[i] = last;
         }
@@ -4499,18 +4500,18 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             if (i === operands.length - 1 && stop < limit) {
               const final = starts[stop]!;
               if (final.length !== 1) { joined = undefined; break; }
-              const closed = utterance.combine(context, operands[i], final[0].sign!);
-              tail = closed && utterance.combine(context, marker!, closed);
+              const closed = registeredNativeDaughter(utterance, context, operands[i], final[0].sign!);
+              tail = closed && registeredNativeDaughter(utterance, context, marker!, closed);
             } else if (head && (head.synsem.head.dose || head.synsem.valence.site) &&
                 (delimited || recipients)) {
               // A marked head can take its remaining adjunct as a unit.
               // Otherwise the link selects the already supplied operand.
-              const marked = utterance.combine(context, marker!, head);
+              const marked = registeredNativeDaughter(utterance, context, marker!, head);
               const n = daughters.length;
-              const adjunct = marked && unify.combine(context, daughters[n - 2], daughters[n - 1]);
-              tail = marked && adjunct && utterance.combine(context, marked, adjunct);
-            } else tail = utterance.combine(context, marker!, operands[i]);
-            joined = tail && utterance.combine(context, joined, tail);
+              const adjunct = marked && registeredNativeDaughter(unify, context, daughters[n - 2], daughters[n - 1]);
+              tail = marked && adjunct && registeredNativeDaughter(utterance, context, marked, adjunct);
+            } else tail = registeredNativeDaughter(utterance, context, marker!, operands[i]);
+            joined = tail && registeredNativeDaughter(utterance, context, joined, tail);
           }
           if (joined && joined.consumedTokenIndices.length === limit && this.owns(joined)) {
             if (!course) return joined;
@@ -4560,8 +4561,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           const separate = positions && terminal.every(sign => independentAdvice(sign, positions));
           const body = (fromRight: boolean, program = members, signs: HpsgSign[] = operands!): HpsgSign | undefined => {
             const attach = (a: HpsgSign, boundary: number, b: HpsgSign) => {
-              const pending = utterance.combine(context, program[boundary].marker!, fromRight ? a : b);
-              return pending && utterance.combine(context, fromRight ? b : a, pending);
+              const pending = registeredNativeDaughter(utterance, context, program[boundary].marker!, fromRight ? a : b);
+              return pending && registeredNativeDaughter(utterance, context, fromRight ? b : a, pending);
             };
             let prefix: HpsgSign | undefined, cut = 0;
             let joined: HpsgSign | undefined = signs[fromRight ? signs.length - 1 : 0];
@@ -4588,7 +4589,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             for (const member of local.members) {
               let current: HpsgSign | undefined;
               for (const daughter of member.daughters) {
-                current = current ? unify.combine(context, current, daughter) : daughter;
+                current = current ? registeredNativeDaughter(unify, context, current, daughter) : daughter;
                 if (!current) return;
               }
               if (!current) return;
@@ -4596,23 +4597,23 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             }
             if (!fixedRankDaughters(followingOperands, false, local.members)) return;
             const next = body(false, local.members, followingOperands);
-            const marked = next && utterance.combine(context, marker, next);
-            following = marked && utterance.combine(context, delimiter, marked);
+            const marked = next && registeredNativeDaughter(utterance, context, marker, next);
+            following = marked && registeredNativeDaughter(utterance, context, delimiter, marked);
             if (!following) return;
           }
           const evaluate = (joined: HpsgSign, modifier: HpsgSign): HpsgSign | undefined => {
-            let scoped = utterance.combine(context, joined, modifier);
+            let scoped = registeredNativeDaughter(utterance, context, joined, modifier);
             const owns = (root: HpsgSign, initial = false) => ownsPartition(root) ||
               ownsAdvisoryProjection(root, joined, modifier) || ownsClockProjection(root, joined, modifier, initial ? [] : subsequent);
             const partitioned = modifier.synsem.cont.clinicalAdjunct?.conditionTarget?.site;
             if (!scoped || !partitioned && !owns(scoped, true)) return;
             for (const scope of subsequent) {
-              scoped = utterance.combine(context, scoped, scope);
+              scoped = registeredNativeDaughter(utterance, context, scoped, scope);
               if (!scoped) return;
             }
             if (following && followingOperands) {
               const prefix = scoped.synsem.cont.utterance;
-              scoped = utterance.combine(context, scoped, following);
+              scoped = registeredNativeDaughter(utterance, context, scoped, following);
               // A projected hold touching a later recipient still depends
               // on its actual target views. Keep it in competition.
               if (!prefix || !scoped || scoped.synsem.cont.utterance?.members.length !==
@@ -4623,7 +4624,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             if (scoped.span.end === limit) return !partitioned || owns(scoped) ? scoped : undefined;
             for (const { sign } of starts[scoped.span.end] ?? []) {
               if (sign?.span.end !== limit || !terminalDelimiter(sign)) continue;
-              const selected = utterance.combine(context, scoped, sign);
+              const selected = registeredNativeDaughter(utterance, context, scoped, sign);
               if (selected && owns(selected)) return selected;
             }
             return;
@@ -4702,8 +4703,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           let prefix = operands[0];
           for (let i = 1; i < last; i++) {
             const marker = members[i].marker;
-            const tail = marker ? utterance.combine(context, marker, operands[i]) : operands[i];
-            const joined = tail && utterance.combine(context, prefix, tail);
+            const tail = marker ? registeredNativeDaughter(utterance, context, marker, operands[i]) : operands[i];
+            const joined = tail && registeredNativeDaughter(utterance, context, prefix, tail);
             if (!joined) {
               if (previousScalarScope !== undefined)
                 context.writeLiveProperty?.(domain, "witnessedScalarScope", previousScalarScope, domain.witnessedScalarScope);
@@ -4803,7 +4804,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // scope and any surrounding instruction remain ordinary deductions.
       if (root && (independent || lexical?.fronted) && end < limit &&
           starts[end]?.length === 1 && atClauseEnd(starts, end, limit)) {
-        const whole = utterance.combine(context, root, starts[end]![0].sign!);
+        const whole = registeredNativeDaughter(utterance, context, root, starts[end]![0].sign!);
         return whole && this.owns(whole) ? whole : undefined;
       }
       if ((begin || end < limit) && root) {

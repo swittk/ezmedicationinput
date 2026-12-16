@@ -1,3 +1,4 @@
+import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
 import { procedureSequencePayload, type ProcedureSequenceOperand, type NativeProcedureSequenceSource,
@@ -3255,8 +3256,8 @@ function coordinatedObjectCoverage(context: HpsgClauseContext, starts: LexicalBo
         last = sign;
       }
       if (!last) break;
-      const tail = rule.combine(context, link, last);
-      const whole = tail && rule.combine(context, phrase, tail);
+      const tail = registeredNativeDaughter(rule, context, link, last);
+      const whole = tail && registeredNativeDaughter(rule, context, phrase, tail);
       const full = whole?.synsem.cont.eventSelections?.[0], arg = full?.arguments?.[0];
       if (!whole || whole.warnings?.length || whole.synsem.nonlocal?.scopeRequirements?.length ||
           whole.span.end <= phrase.span.end || whole.span.end !== last.span.end ||
@@ -4666,7 +4667,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     if (!emptyCalendarMarker(starts[start], day.span.start)) return;
     const on = sole(starts[start], sign => isCalendarGovernor(sign.synsem.cont.eventSyntax));
     if (!on) return;
-    restriction = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, on, day);
+    restriction = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, on, day);
   }
   const whole = day && !target && !anatomy && actual.hold.args.length === 1;
   if (anatomy || whole) {
@@ -4817,13 +4818,13 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
           signed.sourceEnd !== actual.guard.sourceEnd)) return;
       plan.select(predicate, true, rows, admitted => {
         for (const { sign: hold } of admitted) {
-          const suffix = rule.combine(context, hold, predicate);
+          const suffix = registeredNativeDaughter(rule, context, hold, predicate);
           if (!suffix || suffix.span.end !== actual.end || !marker.admits(boundary, suffix)) continue;
-          const marked = MARKED_ADJUNCT_RULE.combine(context, boundary, suffix);
+          const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, boundary, suffix);
           if (!marked || marked.type !== "utterance-adjunct-phrase" || !root.admits(prefix, marked)) continue;
-          let result = UTTERANCE_RULE.combine(context, prefix, marked);
+          let result = registeredNativeDaughter(UTTERANCE_RULE, context, prefix, marked);
           if (result && terminal && result.span.end === terminal.span.start && root.admits(result, terminal))
-            result = UTTERANCE_RULE.combine(context, result, terminal);
+            result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
           if (!result || result.span.end !== context.limit ||
               result.consumedTokenIndices.length !== context.limit) continue;
           if (preservesPositions(result)) candidates.push(result);
@@ -5600,7 +5601,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   function suppliedProcedure(): HpsgSign | undefined {
     if (!nativeGrammar || !weekdays || !prefix || !transfer || prefix.deferred?.size) return;
     const { selected, prior, final } = prefix;
-    const unify = (left: HpsgSign, right: HpsgSign) => UNIFY_ADJACENT.combine(context, left, right);
+    const unify = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
     let preparation: HpsgSign | undefined, edge: HpsgSign | undefined;
     for (const step of selected) {
       if (step === prior) break;
@@ -5634,8 +5635,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     const indicated = timed && unify(timed, indication);
     const marked = indicated && unify(transition, indicated);
     const pair = marked && recipient && unify(recipient, marked);
-    const right = pair && UTTERANCE_RULE.combine(context, edge, pair);
-    const whole = right && UTTERANCE_RULE.combine(context, preparation, right);
+    const right = pair && registeredNativeDaughter(UTTERANCE_RULE, context, edge, pair);
+    const whole = right && registeredNativeDaughter(UTTERANCE_RULE, context, preparation, right);
     return whole && !whole.warnings?.length && !whole.span.start && whole.span.end === end &&
       whole.consumedTokenIndices.length === end &&
       transfer.provides(whole) && prefix.owns(whole) ? whole : undefined;
@@ -6312,8 +6313,8 @@ function measuredPreparation(context: HpsgClauseContext, starts: LexicalBoundari
   const amount = head && sole(starts[head.span.end], s => s.type === "dose-sign" &&
     s.span.end === destination.span.start && s.synsem.head.dose?.actionBinding === binding);
   if (!head || !amount || !ownsPreparationDestination(amount, destination, selected)) return;
-  const measured = UNIFY_ADJACENT.combine(context, head, amount);
-  const full = measured && UNIFY_ADJACENT.combine(context, measured, destination);
+  const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, head, amount);
+  const full = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, destination);
   if (full?.synsem.head.dose?.actionBinding?.argument === binding.argument &&
       full.synsem.valence.site?.range?.end === destination.synsem.valence.site?.range?.end) return full;
 }
@@ -6336,8 +6337,8 @@ function procedureInstruction(context: HpsgClauseContext, starts: LexicalBoundar
   let complement = event;
   if (governor && modifier) for (const { sign: noun } of starts[modifier.span.end] ?? []) {
     if (noun?.type !== "event-nominal-sign" || noun.span.end !== end) continue;
-    const nominal = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, modifier, noun);
-    const expanded = nominal && EVENT_CONSTITUENT_PHRASE_RULE.combine(context, governor, nominal);
+    const nominal = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, modifier, noun);
+    const expanded = nominal && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, nominal);
     if (!expanded || expanded.score <= complement.score) continue;
     const candidate = expanded.synsem.cont.eventSelections?.[0];
     const original = event.synsem.cont.eventSelections![0];
@@ -6349,7 +6350,7 @@ function procedureInstruction(context: HpsgClauseContext, starts: LexicalBoundar
         candidate.daughters[0].nominal.argument.conceptId !== original.daughters[0].nominal.argument?.conceptId) return;
     complement = expanded;
   }
-  return UNIFY_ADJACENT.combine(context, head, complement);
+  return registeredNativeDaughter(UNIFY_ADJACENT, context, head, complement);
 }
 
 /** Each Time is a signed complement of the terminal Method. A further
@@ -6362,12 +6363,12 @@ function markedSupportTail(context: HpsgClauseContext, starts: LexicalBoundaries
       s.synsem.cont.eventSelections?.length === 1 &&
       s.synsem.cont.eventSelections[0].representation === "schedule" &&
       s.synsem.cont.eventSelections[0].source.end === arg.span?.end);
-    const joined = event && UNIFY_ADJACENT.combine(context, timed, event);
+    const joined = event && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, event);
     if (!joined) return;
     timed = joined;
   }
   if (timed.span.end !== stop) return;
-  const tail = UTTERANCE_RULE.combine(context, link, timed);
+  const tail = registeredNativeDaughter(UTTERANCE_RULE, context, link, timed);
   if (!tail) return;
   return closeSupportWarning(context, starts, tail, limit);
 }
@@ -6377,8 +6378,8 @@ function closeSupportWarning(context: HpsgClauseContext, starts: LexicalBoundari
   const ending = soleSequenceLink(starts[group.span.end]);
   if (!ending) return;
   const warning = sole(starts[ending.span.end], s => s.type === "instruction-sign" && s.span.end === limit);
-  const adjunct = warning && MARKED_ADJUNCT_RULE.combine(context, ending, warning);
-  return adjunct && UTTERANCE_RULE.combine(context, group, adjunct);
+  const adjunct = warning && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, ending, warning);
+  return adjunct && registeredNativeDaughter(UTTERANCE_RULE, context, group, adjunct);
 }
 
 /** A terminal support Method has its own complete Time arguments.
@@ -6658,8 +6659,8 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   function supportedSequence() {
     if (!run || !incoming || recipient || choice || peer || run.end !== seam ||
         !link || !support || !selected || !prefix || indication || run.implicit) return;
-    const a = (l: HpsgSign, r: HpsgSign) => UNIFY_ADJACENT.combine(context, l, r);
-    const u = (l: HpsgSign, r: HpsgSign) => UTTERANCE_RULE.combine(context, l, r);
+    const a = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
+    const u = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, l, r);
     const initial = sole(starts[0], s => s.type === "instruction-sign" &&
       s.span.end === incoming.phrase.span.start && closedProcedure(context, s));
     const activity = initial && a(initial, incoming.phrase);
@@ -7383,7 +7384,7 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
     if (!complement || binding.argument.span.end > slot.sourceRange.start ||
         !action.args.some(arg => arg.span && arg.span.start >= slot.sourceRange.end && arg.span.end === action.span.end &&
           arg.quantity && arg.relation)) return;
-    const filled = SELECTED_SCHEDULE_DAUGHTER_RULE.combine(context, local, complement);
+    const filled = registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, local, complement);
     if (!filled || filled.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
     local = filled;
   }
@@ -7406,10 +7407,10 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
   const stopTime = at;
   if (qualifiers.length) {
     const modifier = joinIndependentOperands(qualifiers, (a, i, b) => {
-      const marked = UNIFY_ADJACENT.combine(context, links[i - 1], b);
-      return marked && UNIFY_ADJACENT.combine(context, a, marked);
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, links[i - 1], b);
+      return marked && registeredNativeDaughter(UNIFY_ADJACENT, context, a, marked);
     });
-    const qualified = modifier && UNIFY_ADJACENT.combine(context, local, modifier);
+    const qualified = modifier && registeredNativeDaughter(UNIFY_ADJACENT, context, local, modifier);
     if (!qualified) return;
     local = qualified;
   }
@@ -7423,9 +7424,9 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
     recipient = reading?.end === stop ? reading.assemble() : undefined;
     if (!recipient?.synsem.head.dose?.actionBinding || recipient.synsem.cont.utterance ||
         recipient.span.start !== edge.span.end || recipient.warnings?.length) return;
-    const marked = UTTERANCE_RULE.combine(context, edge, recipient);
-    const attached = marked && UTTERANCE_RULE.combine(context, local, marked);
-    const root = attached && tail ? UTTERANCE_RULE.combine(context, attached, tail) : attached;
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, edge, recipient);
+    const attached = marked && registeredNativeDaughter(UTTERANCE_RULE, context, local, marked);
+    const root = attached && tail ? registeredNativeDaughter(UTTERANCE_RULE, context, attached, tail) : attached;
     if (!root) return;
     result = root;
   }
@@ -8394,7 +8395,7 @@ function nativeLocalProcedureIndicationDomain(context: HpsgClauseContext, starts
   if (!procedure || !selected) return undefined;
   const owner = procedure;
   const nominal = closedNominal;
-  const local = nominal ? selected : UNIFY_ADJACENT.combine(context, selected, chosenQualifier);
+  const local = nominal ? selected : registeredNativeDaughter(UNIFY_ADJACENT, context, selected, chosenQualifier);
   const owns = (frame: AdviceFrame): boolean => selectedActionOrigin(frame) === owner &&
     frame.args.some(arg => nominal ? equalStructuredValues(arg, nominal) :
       arg.span?.start === indication.start && arg.span.end === indication.end &&
@@ -8458,8 +8459,8 @@ function nativeLocalProcedureIndicationDomain(context: HpsgClauseContext, starts
       selectedActionOwnsMethod(successor, method);
   });
   const terminalQualifier = bareSupport && !nominal && !speculative
-    ? UNIFY_ADJACENT.combine(context, chosenQualifier, marker) : undefined;
-  const markedLocal = terminalQualifier && UNIFY_ADJACENT.combine(context, selected, terminalQualifier);
+    ? registeredNativeDaughter(UNIFY_ADJACENT, context, chosenQualifier, marker) : undefined;
+  const markedLocal = terminalQualifier && registeredNativeDaughter(UNIFY_ADJACENT, context, selected, terminalQualifier);
   const localMarkedEnd = markedLocal && rankLeft(markedLocal) ? markedLocal.span.end : undefined;
   const localStart = selected.span.start;
   const admitsIndicationDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
@@ -8818,8 +8819,8 @@ function preparedGuardReadings(context: HpsgClauseContext, starts: LexicalBounda
   if (!prep || !destination || !cadence) return;
   let dose = measuredPreparation(context, starts, prep, destination);
   if (!dose) return;
-  const adjacent = (l: HpsgSign, r: HpsgSign) => UNIFY_ADJACENT.combine(context, l, r);
-  const join = (l: HpsgSign, r: HpsgSign) => UTTERANCE_RULE.combine(context, l, r);
+  const adjacent = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
+  const join = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, l, r);
   for (let i = 1; i < selected.length - 1; i++) {
     const member = selected[i];
     const action = sole(starts[member.start], s => s.span.end === member.end &&
@@ -8847,7 +8848,7 @@ function preparedGuardReadings(context: HpsgClauseContext, starts: LexicalBounda
       const condition = guard.synsem.valence.instructionCondition;
       if (!condition || !guards.has(condition)) return;
       const argument = partners.combine(head, guard);
-      const scope = argument && MARKED_ADJUNCT_RULE.combine(context, delimiter, argument);
+      const scope = argument && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, delimiter, argument);
       const applied = scope && join(base, scope);
       const root = applied && closing ? join(applied, closing) : applied;
       if (root && !root.warnings?.length && root.span.end === context.limit &&
@@ -8868,7 +8869,7 @@ function preparedCalendarRoot(context: HpsgClauseContext, starts: LexicalBoundar
   const method = sole(starts[final.start], s => s.type === "method-sign" &&
     !!s.synsem.head.method && selectedActionOwnsMethod(final.origin, s.synsem.head.method));
   const target = method && sole(starts[method.span.end], s => s.span.end === time && !!s.synsem.valence.site?.range);
-  const adjacent = (left: HpsgSign, right: HpsgSign) => UNIFY_ADJACENT.combine(context, left, right);
+  const adjacent = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
   const receiver = method && target && adjacent(method, target);
   if (!receiver?.synsem.valence.site?.actionOwner ||
       selectedActionOrigin(receiver.synsem.valence.site.actionOwner) !== final.origin) return;
@@ -8979,7 +8980,7 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
   // to its ordinary recipient construction. A shared support here needs
   // an authored Amount on a recipient, subsequently bound below.
   if (alternatives !== choice || recipients < 2 || boundary !== terminal.first || choice && !recipientAmount) return;
-  const combine = (a: HpsgSign, b: HpsgSign) => UNIFY_ADJACENT.combine(context, a, b);
+  const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
   let initial: HpsgSign | undefined;
   const actions: AdviceFrame[] = [];
   let preparation: HpsgSign | undefined;
@@ -9085,10 +9086,10 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   let initial = run?.initial ?? preparation, edge = run?.edge ?? entrance, firstSite = run?.firstSite ?? 1;
   const members: HpsgSign[] = [], markers: HpsgSign[] = [];
   const owners: AdviceFrame[] = [];
-  const a = (left: HpsgSign, right: HpsgSign) => UNIFY_ADJACENT.combine(context, left, right);
+  const a = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
   function attach(left: HpsgSign, mark: HpsgSign | undefined, right: HpsgSign) {
-    const tail = mark ? UTTERANCE_RULE.combine(context, mark, right) : right;
-    return tail && UTTERANCE_RULE.combine(context, left, tail);
+    const tail = mark ? registeredNativeDaughter(UTTERANCE_RULE, context, mark, right) : right;
+    return tail && registeredNativeDaughter(UTTERANCE_RULE, context, left, tail);
   }
   // A preparation can close on a local procedure with several
   // governed complements before a separate choice selects its Sites.
@@ -9235,7 +9236,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     const article = sole(starts[governor.span.end], s => s.synsem.cont.eventSyntax?.kind === "modifier" &&
       !!s.synsem.cont.eventSyntax.article);
     const noun = sole(starts[article?.span.end ?? governor.span.end], s => s.span.end === end && !!s.synsem.valence.site?.range);
-    const site = noun && article ? EVENT_CONSTITUENT_PHRASE_RULE.combine(context, article, noun) : noun;
+    const site = noun && article ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, article, noun) : noun;
     let member = site && a(governor, site);
     if (!member) return;
     const prefix = pending && mark && a(pending, mark);
@@ -9303,18 +9304,18 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   if (!body || run && alternative && !shared) return;
   let group = body;
   if (shared) {
-    const scoped = UTTERANCE_RULE.combine(context, group, shared);
-    const scheduled = scoped && support && UTTERANCE_RULE.combine(context, scoped, support);
+    const scoped = registeredNativeDaughter(UTTERANCE_RULE, context, group, shared);
+    const scheduled = scoped && support && registeredNativeDaughter(UTTERANCE_RULE, context, scoped, support);
     if (!scheduled || scheduled.synsem.cont.utterance?.members.length !== owners.length) return;
     group = scheduled;
   }
   let root = attach(initial, edge, group);
   if (root && shared) root = closeSupportWarning(context, starts, root, context.limit);
   else if (root && support) {
-    if (timed && terminal) support = UTTERANCE_RULE.combine(context, support, terminal);
+    if (timed && terminal) support = registeredNativeDaughter(UTTERANCE_RULE, context, support, terminal);
     root = support && attach(root, separator, support);
   }
-  if (root && course) root = UTTERANCE_RULE.combine(context, root, course);
+  if (root && course) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, course);
   const value = root?.synsem.cont.utterance;
   if (!root || root.warnings?.length || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
       !value || value.pending || (!shared && (run ? !run.terminal.owns(root) : value.adjuncts?.length)) || value.links.length !== value.members.length - 1 ||
@@ -10244,7 +10245,7 @@ function warningActivities(context: HpsgClauseContext, starts: LexicalBoundaries
     for (const { sign } of starts[governor.span.end] ?? []) {
       if (!sign || sign.synsem.head.method?.headClass !== "procedure" ||
           !sign.synsem.valence.instructionActions?.length) continue;
-      const phrase = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, governor, sign);
+      const phrase = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, sign);
       const selected = phrase?.synsem.cont.eventSelections?.[0], daughter = selected?.daughters[0];
       if (!selected || daughter?.nominal.kind !== "activity" || !daughter.nominal.actionSynsem) continue;
       if (event || !phrase || selected.representation !== "instruction" || selected.daughters.length !== 1 ||
@@ -10418,22 +10419,22 @@ function measuredProhibitions(context: HpsgClauseContext, starts: LexicalBoundar
     if (!on) return;
     governors.push(on);
   }
-  const measured = UNIFY_ADJACENT.combine(context, method, amount);
-  const initialDose = measured && UNIFY_ADJACENT.combine(context, measured, rate);
+  const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
+  const initialDose = measured && registeredNativeDaughter(UNIFY_ADJACENT, context, measured, rate);
   if (!initialDose) return;
   let root: HpsgSign | undefined = initialDose;
   for (let i = 1; i < members.length; i++) {
     const { marker, daughters } = members[i], [head, cadence, clock, day] = daughters;
-    const calendar = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, governors[i - 1], day);
-    const position = calendar && UNIFY_ADJACENT.combine(context, clock, calendar);
+    const calendar = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governors[i - 1], day);
+    const position = calendar && registeredNativeDaughter(UNIFY_ADJACENT, context, clock, calendar);
     if (!position || !marker) return;
-    const timed = UNIFY_ADJACENT.combine(context, head, cadence);
-    const warning = timed && UNIFY_ADJACENT.combine(context, timed, position);
-    const marked = warning && (i === 1 ? MARKED_ADJUNCT_RULE : UNIFY_ADJACENT).combine(context, marker, warning);
-    root = marked && UTTERANCE_RULE.combine(context, root, marked);
+    const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, head, cadence);
+    const warning = timed && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, position);
+    const marked = warning && registeredNativeDaughter((i === 1 ? MARKED_ADJUNCT_RULE : UNIFY_ADJACENT), context, marker, warning);
+    root = marked && registeredNativeDaughter(UTTERANCE_RULE, context, root, marked);
     if (!root) return;
   }
-  if (terminal && end < context.limit) root = UTTERANCE_RULE.combine(context, root, terminal);
+  if (terminal && end < context.limit) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
   const course = root?.synsem.cont.utterance;
   if (!root || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
       !course || course.pending || course.members.length !== 1) return;
@@ -10684,7 +10685,7 @@ function localProcedurePhases(context: HpsgClauseContext, starts: LexicalBoundar
     predicate = sign;
   }
   if (!predicate) return;
-  const marked = delimiter ? UNIFY_ADJACENT.combine(context, predicate, delimiter) : predicate;
+  const marked = delimiter ? registeredNativeDaughter(UNIFY_ADJACENT, context, predicate, delimiter) : predicate;
   if (!marked) return;
   const candidates: HpsgSign[] = [];
   for (const { sign } of starts[start] ?? []) {
@@ -10692,13 +10693,13 @@ function localProcedurePhases(context: HpsgClauseContext, starts: LexicalBoundar
     const actions = sign.synsem.valence.instructionActions;
     if (actions?.length !== 1 || selectedActionOrigin(actions[0]) !== origin || sign.warnings?.length) return;
     if (!continuous) {
-      const selected = UNIFY_ADJACENT.combine(context, marked, sign);
+      const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, marked, sign);
       if (selected) candidates.push(selected);
     }
   }
   const procedure = continuous ? local : uniqueIndependentMaximum(candidates);
   if (!procedure) return;
-  const prefix = UNIFY_ADJACENT.combine(context, procedure, first);
+  const prefix = registeredNativeDaughter(UNIFY_ADJACENT, context, procedure, first);
   if (!prefix) return;
   const operands: HpsgSign[] = [], links: HpsgSign[] = [];
   const proceduralPositions = new Set<number>();
@@ -10726,23 +10727,23 @@ function localProcedurePhases(context: HpsgClauseContext, starts: LexicalBoundar
           !method || method.headClass !== "administration" || method.procedureHead ||
           !selectedActionOwnsMethod(owner, method) || !owner.args.some(a => a.role === AdviceArgumentRole.Site &&
             a.span?.end === site.synsem.valence.site?.range?.end)) return;
-      const measured = UNIFY_ADJACENT.combine(context, head, amount);
+      const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, head, amount);
       if (!measured) return;
       const particle = sole(starts[amount.span.end], s => s.type === "connector-sign" &&
         !s.synsem.cont.coordinationMarker && !s.synsem.cont.instructionRelationMarkers?.length);
-      const governor = particle ? UNIFY_ADJACENT.combine(context, measured, particle) : measured;
+      const governor = particle ? registeredNativeDaughter(UNIFY_ADJACENT, context, measured, particle) : measured;
       if (!governor) return;
       const article = sole(starts[governor.span.end], s => s.synsem.cont.eventSyntax?.kind === "modifier" &&
         !!s.synsem.cont.eventSyntax.article);
       const noun = sole(starts[article?.span.end ?? governor.span.end], s =>
         s.span.end === site.span.end && !!s.synsem.valence.site?.range);
-      const target = noun && article ? EVENT_CONSTITUENT_PHRASE_RULE.combine(context, article, noun) : noun;
+      const target = noun && article ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, article, noun) : noun;
       pendingCadence = continuous && !operands.length;
-      const timed = pendingCadence ? target : target && UNIFY_ADJACENT.combine(context, target, time);
-      const command = timed && UNIFY_ADJACENT.combine(context, governor, timed);
-      const program = command && (operands.length ? command : UNIFY_ADJACENT.combine(context, prefix, command));
-      const scoped = pendingCadence && program ? UNIFY_ADJACENT.combine(context, marked, program) : program;
-      operand = pendingCadence && scoped ? UNIFY_ADJACENT.combine(context, scoped, time) : scoped;
+      const timed = pendingCadence ? target : target && registeredNativeDaughter(UNIFY_ADJACENT, context, target, time);
+      const command = timed && registeredNativeDaughter(UNIFY_ADJACENT, context, governor, timed);
+      const program = command && (operands.length ? command : registeredNativeDaughter(UNIFY_ADJACENT, context, prefix, command));
+      const scoped = pendingCadence && program ? registeredNativeDaughter(UNIFY_ADJACENT, context, marked, program) : program;
+      operand = pendingCadence && scoped ? registeredNativeDaughter(UNIFY_ADJACENT, context, scoped, time) : scoped;
       const scope = pendingCadence && operand?.synsem.cont.scopedAdministrations?.length === 1
         ? operand.synsem.cont.scopedAdministrations[0] : undefined;
       const ownedAmount = scope ? scope.head.dose : operand?.synsem.head.dose;
@@ -13184,7 +13185,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       for (const { sign: noun } of starts[modifier.span.end] ?? []) {
         if (!noun?.synsem.valence.site?.range || noun.synsem.cont.eventSyntax ||
             context.clinicalCache.leftDependentFragments?.has(noun)) continue;
-        const nominal = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, modifier, noun);
+        const nominal = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, modifier, noun);
         if (!nominal || nominal.type !== "head-marker-phrase" ||
             nominal.consumedTokenIndices.length !== nominal.span.end - nominal.span.start) continue;
         for (const token of nominal.consumedTokenIndices) coverage[token] = 1;

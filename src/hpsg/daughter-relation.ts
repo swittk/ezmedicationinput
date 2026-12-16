@@ -1,6 +1,6 @@
 import type { TextRange } from "../types";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
-import type { HpsgActiveConstraint, HpsgNativePayload, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
+import type { HpsgActiveConstraint, HpsgNativePayload, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgNominatedRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
 
 type Term = object | number;
 const negativeZero: object = {};
@@ -1025,4 +1025,45 @@ export function daughterAlternatives(choices: readonly HpsgPhraseDaughterKeys[])
       return false;
     }
   };
+}
+
+const namedDaughterPlans = new WeakMap<object, WeakMap<object, CompiledDaughterPlan>>();
+
+/** Even a caller that already holds both daughters uses the source rule's
+ * compiled admission. A named pair is not permission to invoke the raw
+ * constructor or to forget an outstanding registered port. */
+export function registeredNativeDaughter<C extends object>(rule: HpsgPhraseRule<C>, context: C,
+  left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined {
+  let rules = namedDaughterPlans.get(context);
+  if (!rules) namedDaughterPlans.set(context, rules = new WeakMap());
+  let plan = rules.get(rule);
+  if (!plan) {
+    plan = compileDaughterPlan(rule, context);
+    rules.set(rule, plan);
+  }
+  return plan.combine(left, right, acceptMother, "ordinal");
+}
+
+
+/** The chart has already evaluated this rule's compiled lookup, lifecycle
+ * checks and the actual live admission. Consume that occurrence's exact
+ * deduction receipt without exposing the producer as a general row join. */
+export function publishAdmittedChartDaughter<C>(rule: HpsgPhraseRule<C>, context: C,
+  left: HpsgSign, right: HpsgSign, acceptance: HpsgMotherAcceptance,
+  deduction: HpsgDaughterDeduction): HpsgSign | undefined {
+  return rule.combine(context, left, right, acceptance, deduction);
+}
+
+/** An original lexical nomination binds exactly two actual constituents.
+ * It is not registered as a chart lookup and has no competing posting. */
+export function publishNominatedDaughter<C>(rule: HpsgNominatedRule<C>, context: C,
+  left: HpsgSign, right: HpsgSign): HpsgSign | undefined {
+  if (rule.admission !== "nominated") throw new TypeError("Expected a bound nomination: " + rule.id);
+  return rule.combine(context, left, right);
+}
+
+/** Context-specific restrictions may wrap the original producer with narrower
+ * ports. Compare its identity without handing the raw constructor to callers. */
+export function sameRegisteredDaughterProduction<C>(a: HpsgPhraseRule<C>, b: HpsgPhraseRule<C>): boolean {
+  return a === b || a.id === b.id && a.combine === b.combine;
 }

@@ -7,7 +7,7 @@ import type { ClinicalMemberInput } from "./clinical-daughter-domains";
 import type { ForestRankEnvelope, ForestSpanAdmission, HpsgUnpackBound, ConstraintPairAdmission } from "./constraint-forest";
 import { DaughterDemand, type DaughterFactors, type DeferredLeaves } from "./daughter-demand";
 import { LiveInventoryQueries, type LiveInventoryIndex, type LiveInventoryPredicate } from "./live-inventory-query";
-import { compileDaughterPlan, requireDaughterDeclaration, daughterAlternatives, type DaughterFactor, DaughterRelationIndex, retireDaughter } from "./daughter-relation";
+import { compileDaughterPlan, publishAdmittedChartDaughter, sameRegisteredDaughterProduction, requireDaughterDeclaration, daughterAlternatives, type DaughterFactor, DaughterRelationIndex, retireDaughter } from "./daughter-relation";
 import { compareAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions, type ForestOrdinaryRequest, type ForestSourceReader } from "./constraint-forest";
 import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -4596,7 +4596,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // Local native work belongs to this producer's declared seed.
       // Rank availability cannot license an additional operation.
       combined = rule.restricted!.seed?.(context, left, right, acceptMother);
-    } else combined = rule.combine(context, left, right, acceptMother, deduction);
+    } else combined = publishAdmittedChartDaughter(rule, context, left, right, acceptMother, deduction);
     if (delayedMother && !combined) postpone(rule, left, right);
     // A published equivalent cannot improve its own chart slot. The
     // only possible replacement of that slot has already beaten it.
@@ -5358,7 +5358,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           // Duration grammars narrow the same construction's local keys.
           // Resolve with the declaration actually installed in this chart.
           const item = daughterRetrievals.find(candidate => candidate.rule === rule) ??
-            daughterRetrievals.find(candidate => candidate.rule.id === rule.id && candidate.rule.combine === rule.combine);
+            daughterRetrievals.find(candidate => sameRegisteredDaughterProduction(candidate.rule, rule));
           return item && offer(item, left, right, issuance);
         });
         resolving = undefined;
