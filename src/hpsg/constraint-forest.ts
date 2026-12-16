@@ -5230,7 +5230,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if ((nextRelations?.get(rule) ?? plan) !== plan ||
             Boolean(production.nativeConstraintEdges?.(context)) !== direct) return false;
         const ranking = production.ranking, changes = publications ?? nativePublications;
-        if (ranking && (input !== rankInventory || sharedSources && changes.length))
+        const updatedShared = sharedSources && changes.length && ranking?.sharedSources
+          ? ranking.sharedSources(input, features) : sharedSources;
+        const sharedChanged = !!sharedSources && !!changes.length &&
+          (!updatedShared || updatedShared.length !== sharedSources.length ||
+            updatedShared.some((range, index) => range.start !== sharedSources[index].start ||
+              range.end !== sharedSources[index].end));
+        if (ranking && (input !== rankInventory || sharedChanged))
           throw new TypeError("Missing original native rank-delta proof for " + rule.id);
         if (envelope && filteredRank && !nativeRankSource && changes.length)
           throw new TypeError("Missing original filtered native rank-delta certificate for " + rule.id);
