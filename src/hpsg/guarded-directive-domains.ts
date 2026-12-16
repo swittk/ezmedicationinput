@@ -2258,8 +2258,7 @@ function explicitProhibitionSource(sign: HpsgSign): ScalarUnificationConstraint 
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-    cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, undefined, "target", true),
-    "governor");
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), "governor");
 }
 function signedAlternativeScope(value: ScalarUnificationConstraint,
   role: NonNullable<ScalarUnificationConstraint["signedAlternative"]>): ScalarUnificationConstraint {
@@ -3589,6 +3588,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "scope-predicate")
         return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar | RepeatModifier };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
+        if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole, right: 0 };
+        if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.localProcedureAnchor && !state.localProcedureActivity) return { left: LocalProcedureActivityRole, right: 0 };
         if (state.repeatSlots) return {
           left: state.repeatSlots === RepeatFields.SelectAmount || state.repeatSlots === RepeatFields.Measured || state.repeatSlots & RepeatFields.Head && !(state.repeatSlots & RepeatFields.Marked)
@@ -3613,9 +3614,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        return { left: scalar | sparse.left | (state.signedAlternative === "governor" ? SignedAlternativeMarkerRole :
-            state.signedAlternative === "marked" ? SignedAlternativePeerRole : 0) |
-            (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
+        return { left: scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: scalar | sparse.right | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |

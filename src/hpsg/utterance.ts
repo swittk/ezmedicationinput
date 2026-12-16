@@ -49,7 +49,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
-import { prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
+import { actionValencesEndingAtHead, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -24192,6 +24192,48 @@ function scalarAmountRead(input: UtteranceCurrent | UtteranceCurrentConstraint):
   return read?.kind === "scalar-administration" && ownsScalarAmount(read) ? read : undefined;
 }
 
+/** An overt alternative between one explicit negative governor and its
+ * guarded peer has no independent positive Utterance on the marker's
+ * right. The original signed coordination can bind the unguarded Action,
+ * then let the existing condition rule close the whole group. */
+function signedGovernorUsesAlternativeScope(context: HpsgClauseContext, start: number, split: number,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  if (left.stage !== "alternative-marker" || right.stage !== "scalar-source" ||
+      right.source.kind !== "guarded-scalar" || right.source.directiveScope ||
+      right.receiving?.kind !== "scalar-administration" || !right.receiving.bound ||
+      !right.receiving.doseRange || !right.receiving.guarded) return false;
+  const boundary = left.receiving?.marker.sourceRange, before = context.tokens[start - 1];
+  if (!boundary || !before || before.sourceEnd > boundary.start) return false;
+  let beginning = Infinity, signed = false, ordinary = false;
+  for (const owner of actionValencesEndingAtHead(context, before.sourceEnd)) {
+    const frame = owner.frame, directive = intrinsicActionDirective(frame), head = directive?.head;
+    if (!head || head.start > before.sourceStart || frame.span.end > boundary.start || frame.span.start > beginning) continue;
+    if (frame.span.start < beginning) { beginning = frame.span.start; signed = ordinary = false; }
+    if (directive.explicit && !directive.dependent && !directive.complementRelation && !directive.unresolvedCoordinationTail &&
+        !frame.modality && frame.force === AdviceForce.Warning && frame.polarity === AdvicePolarity.Negate) signed = true;
+    else ordinary = true;
+  }
+  if (!signed || ordinary) return false;
+  const amount = right.receiving.doseRange, peerStart = context.tokens[split].sourceStart;
+  let implicit = false;
+  for (const frame of framesStartingAt(context, peerStart)) {
+    const directive = intrinsicActionDirective(frame);
+    if (!directive || frame.span.start !== peerStart) continue;
+    let ownsAmount = false;
+    for (const argument of frame.args) {
+      if (argument.role !== AdviceArgumentRole.Amount || argument.span?.start !== amount.start ||
+          argument.span.end !== amount.end) continue;
+      ownsAmount = true;
+      break;
+    }
+    if (!ownsAmount) continue;
+    if (directive.explicit || directive.dependent || directive.complementRelation || frame.polarity || frame.modality)
+      return false;
+    implicit = true;
+  }
+  return implicit;
+}
+
 function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
   if (input.stage === "closed-directive-pair") return !!input.hasAmountSource && !input.outerPending && !input.trailingAlternative;
   if (scalarAmountRead(input)) return true;
@@ -26330,6 +26372,7 @@ export function utteranceCurrentQuery(
           return pendingTimeQuery(right, left, split);
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
+        if (signedGovernorUsesAlternativeScope(context, start, split, left, right)) return undefined;
         if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split) ||
             left.stage === "alternative-marker" && right.stage === "scalar-source" &&
             right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
@@ -26530,6 +26573,7 @@ export function utteranceCurrentQuery(
           return { stage: "pending-time", body: right, marker: left, memberStart: split };
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
+        if (signedGovernorUsesAlternativeScope(context, start, split, left, right)) return undefined;
         if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split) ||
             left.stage === "alternative-marker" && right.stage === "scalar-source" &&
             right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
