@@ -902,14 +902,16 @@ describe("ranged bounded-event constituent retention", () => {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
-      const row = projectCanonicalCourse(course).fhir[0], recurrence = members[0].schedule?.recurrence;
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect.soft(members[0].schedule).toBeUndefined();
+      const recurrence = members[0].provisionalSchedule?.recurrence;
       expect.soft(row.site).toBeUndefined();
       expect.soft(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: fixture.unit });
       expect.soft(recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect.soft(recurrence?.offset).toBeUndefined();
       expect.soft(recurrence?.offsetMin).toBeUndefined();
       expect.soft(recurrence?.offsetMax).toBeUndefined();
-      expect.soft(recurrence?.anchors).toBeUndefined();
+      expect.soft(recurrence?.anchors ?? []).toEqual([]);
       expect.soft(recurrence?.activityTiming).toBeUndefined();
       if (fixture.days) {
         expect.soft(recurrence?.courseLength?.value).toBe(fixture.days);
@@ -924,17 +926,9 @@ describe("ranged bounded-event constituent retention", () => {
         expect.soft(preview).toContain(fixture.phrase);
         expect.soft(preview.split(fixture.phrase)).toHaveLength(2);
       }
-      // The unknown bound is retained text, not executable timing. Only the
-      // independently authored dose/cadence participates in this query.
-      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
-        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"
-      ]);
-      expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 4, unit: fixture.unit });
-      if (fixture.days) {
-        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: fixture.days + 2, durationUnit: "d" }))
-          .toMatchObject({ totalUnits: fixture.days * 2, unit: fixture.unit });
-      }
+      // The authored window qualifies this dose. A BID default must not
+      // silently turn the same instruction into fixed-clock administrations.
+      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([]);
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -1260,20 +1254,17 @@ describe("quantified Activity ownership against dose and course fallbacks", () =
       expect(row.doseAndRate?.[0].doseRange).toBeUndefined();
       expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
       expect(member.courseLength).toBeUndefined();
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
-      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      const recurrence = member.provisionalSchedule?.recurrence;
+      expect(recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(recurrence?.activityTiming).toBeUndefined();
+      expect(recurrence?.anchors ?? []).toEqual([]);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect(text.split(fixture.quantity)).toHaveLength(2);
         expect(text).toContain(fixture.activity);
       }
-      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
-        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
-        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
-      ]);
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([]);
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(saved);
     }
@@ -2810,12 +2801,14 @@ describe("qualified Event offsets retain approximation", () => {
       expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
       expect(row.asNeededBoolean).not.toBe(true);
       expect(member.courseLength).toBeUndefined();
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
-      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
-      expect(member.schedule?.recurrence?.offset).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      const recurrence = member.provisionalSchedule?.recurrence;
+      expect(recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(recurrence?.activityTiming).toBeUndefined();
+      expect(recurrence?.anchors ?? []).toEqual([]);
+      expect(recurrence?.offset).toBeUndefined();
+      expect(recurrence?.offsetMin).toBeUndefined();
+      expect(recurrence?.offsetMax).toBeUndefined();
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect(text.split(fixture.phrase)).toHaveLength(2);

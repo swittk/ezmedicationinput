@@ -27,7 +27,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { coordinationConnectorKind, normalizeTokenLower } from "./lexical-classes";
+import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower } from "./lexical-classes";
 import { weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
@@ -1320,11 +1320,12 @@ interface BoundedEventMeasure {
   readonly value: number;
   readonly unit: string;
   readonly compoundEventEnd?: number;
+  readonly openCompoundRecipient?: true;
 }
 function withBoundedEventMeasure(value: ScalarUnificationConstraint, measure: BoundedEventMeasure): ScalarUnificationConstraint {
   const key = value.key + "|bounded-event:" +
     [measure.kind, measure.start, measure.end, measure.value, measure.unit].join(":") +
-    (measure.compoundEventEnd === undefined ? "" : ":" + measure.compoundEventEnd);
+    (measure.compoundEventEnd === undefined ? "" : ":" + measure.compoundEventEnd + (measure.openCompoundRecipient ? "+" : ""));
   return { ...value, boundedEventMeasure: measure, key, countFreeKey: key };
 }
 
@@ -1333,28 +1334,58 @@ function withBoundedEventMeasure(value: ScalarUnificationConstraint, measure: Bo
  * No part of this receipt supplies an exact time or selects another owner. */
 function compoundEventDemand(context: HpsgClauseContext, boundary: number,
   action: AdviceFrame, availableEnd: number): BoundedEventMeasure | undefined {
-  const measure = eventOffsetQuantityAt(context, boundary);
-  if (!measure || measure.minutes !== undefined) return;
-  const start = context.tokens[boundary].sourceStart;
-  const measureEnd = context.tokens[measure.next - 1].sourceEnd;
-  const governor = context.tokens[measure.next], nominal = context.tokens[measure.next + 1];
-  const relation = governor && mealRelationFromToken(normalizeTokenLower(governor));
-  if (!nominal || !relation) return;
-  let matchingNominal = false;
+  const source = context.tokens[boundary];
+  if (!source) return;
+  let time: AdviceFrame["args"][number] | undefined, duration: AdviceFrame["args"][number] | undefined;
   for (const argument of action.args) {
     const span = argument.span;
     if (!span || span.end <= availableEnd) continue;
-    if (span.start === start && span.end === measureEnd &&
-        argument.role === AdviceArgumentRole.Duration && argument.quantity?.unit === measure.unit &&
-        (argument.quantity.range?.low ?? argument.quantity.value) === measure.value) continue;
-    if (matchingNominal || span.start !== nominal.sourceStart || span.end !== action.span.end ||
-        argument.relation !== relation ||
-        argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Activity) return;
-    matchingNominal = true;
+    if (argument.role === AdviceArgumentRole.Duration && !duration) duration = argument;
+    else if ((argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Activity) && !time)
+      time = argument;
+    else return;
   }
-  if (matchingNominal)
-    return { kind: "demand", start, end: measureEnd, value: measure.value, unit: measure.unit,
-      compoundEventEnd: action.span.end };
+  const timeRange = time?.span, durationRange = duration?.span;
+  const measureStart = durationRange?.start ?? source.sourceStart;
+  let measureToken = boundary;
+  if (measureStart !== source.sourceStart) {
+    let lo = boundary, hi = context.limit;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (context.tokens[mid].sourceStart < measureStart) lo = mid + 1;
+      else hi = mid;
+    }
+    if (context.tokens[lo]?.sourceStart !== measureStart) return;
+    measureToken = lo;
+  }
+  const measure = eventOffsetQuantityAt(context, measureToken);
+  if (!measure || measure.minutes !== undefined) return;
+  const measureEnd = context.tokens[measure.next - 1].sourceEnd;
+  if (durationRange && durationRange.end !== measureEnd) return;
+  const quantity = duration?.quantity;
+  if (quantity && (quantity.unit !== measure.unit || (quantity.range?.low ?? quantity.value) !== measure.value)) return;
+  const leading = measureToken === boundary;
+  const governor = context.tokens[leading ? measure.next : boundary];
+  const nominal = context.tokens[(leading ? measure.next : boundary) + 1];
+  if (!nominal || !governor) return;
+  const registered = normalizeTokenLower(governor);
+  const relation = mealRelationFromToken(registered);
+  if (!time || !timeRange) {
+    // The original Action may only attest the adjacent measure. An
+    // actual native Event can extend it, never an independently typed
+    // Course or another Action. The exact measure identity stays fixed.
+    if (leading && durationRange?.start === source.sourceStart && measureEnd <= action.span.end &&
+        (relation || EVENT_OFFSET_UNRESOLVED_CONNECTORS.has(registered)))
+      return { kind: "demand", start: source.sourceStart, end: measureEnd, value: measure.value,
+        unit: measure.unit, compoundEventEnd: action.span.end,
+        openCompoundRecipient: measureEnd === action.span.end ? true : undefined };
+    return;
+  }
+  const timeEnd = leading ? action.span.end : context.tokens[measureToken - 1]?.sourceEnd;
+  if (!relation || timeRange.start !== nominal.sourceStart || timeRange.end !== timeEnd ||
+      (leading ? timeRange.end : measureEnd) !== action.span.end || time.relation !== relation) return;
+  return { kind: "demand", start: source.sourceStart, end: measureEnd, value: measure.value,
+    unit: measure.unit, compoundEventEnd: action.span.end };
 }
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
@@ -1971,7 +2002,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   else if (context && authoredTime && !action && !authoredTime.owner && !head.schedule && !cont.coordinationMarker) {
     const daughter = authoredTime.daughters[0], measure = daughter.quantity;
     if (measure && (daughter.unresolved && measure.bound === "maximum" || measure.minutes === undefined) &&
-        measure.next > daughter.start && measure.next < daughter.end)
+        measure.next > daughter.start && (measure.next < daughter.end ||
+          measure.minutes === undefined && measure.next === daughter.end && daughter.nominal.end < measure.next))
       result = withBoundedEventMeasure(result, { kind: "supply", start: authoredTime.source.start,
         end: context.tokens[measure.next - 1].sourceEnd, value: measure.value, unit: measure.unit,
         compoundEventEnd: measure.minutes === undefined ? authoredTime.source.end : undefined });
@@ -2551,7 +2583,9 @@ function composeScalarConstraintFields(
   const supply = later?.kind === "supply" && (!later.compoundEventEnd || demand) ? later : undefined;
   if (supply && (demand?.start !== supply.start || demand.end !== supply.end ||
       demand.value !== supply.value || demand.unit !== supply.unit ||
-      demand.compoundEventEnd !== supply.compoundEventEnd)) return;
+      (demand.openCompoundRecipient
+        ? supply.compoundEventEnd === undefined || supply.compoundEventEnd <= demand.end
+        : demand.compoundEventEnd !== supply.compoundEventEnd))) return;
   if (demand && !supply && demand.end <= sourceEnd) return;
   if (right.localProcedureActivity === "open" &&
       (left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound")) {
