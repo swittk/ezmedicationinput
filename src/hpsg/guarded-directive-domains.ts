@@ -2,7 +2,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { framesStartingAt, selectedActionValenceAt } from "./procedural-context";
-import { closedAdviceAmount } from "./action-scope";
+import { closedAdviceAmount, implicitCoordinationDelimiter } from "./action-scope";
 import { isElapsedRepeatReference, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -3148,12 +3148,23 @@ type ProcedureActionInput = ProcedureActionConstraint & { readonly sequence?: Pr
 export interface PredicateBoundaryConstraint extends HpsgActiveConstraint {
   readonly kind: "predicate-boundary";
   readonly sequence?: ProcedureSequenceMarkerConstraint;
+  readonly scalar?: ScalarScopeConstraint;
   readonly traits: number;
   readonly sourceWidth: number;
   readonly owned: number;
   readonly members: 0;
   readonly features: 0;
   readonly localDelimiter?: true;
+}
+
+/** An authored implicit coordination delimiter also has the marker scalar
+ * reading of an overt conjunctive connector. Keep that reading beside the
+ * boundary role so a following schedule modifier can join it without
+ * taking away the delimiter's predicate-boundary use. */
+function implicitDelimiterScalar(sign: HpsgSign): ScalarScopeConstraint | undefined {
+  if (!implicitCoordinationDelimiter(sign) || sign.type !== "connector-sign") return;
+  const synsem = { ...sign.synsem, cont: { ...sign.synsem.cont, instructionRelationMarkers: undefined } };
+  return readScalarConstraint({ ...sign, synsem }, false);
 }
 
 function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstraint | undefined {
@@ -3168,8 +3179,9 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
   const sequence = procedureSequenceMarkerConstraint(sign);
   const key = ["predicate-boundary", traits, sourceWidth, owned, sequence?.key].join("|");
   const localDelimiter = sign.tokens.length === 1 && sign.tokens[0].original === "," ? true : undefined;
+  const scalar = implicitDelimiterScalar(sign);
   return { kind: "predicate-boundary", key, countFreeKey: key, traits, sourceWidth, owned, members: 0, features: 0,
-    sequence, localDelimiter };
+    sequence, localDelimiter, scalar };
 }
 
 function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>,
@@ -3216,6 +3228,7 @@ function scalarInput(active: IndependentActionInput): ScalarScopeConstraint | un
   if (active.kind === "scalar-unification" || active.kind === "guarded-scalar" || active.kind === "scope-predicate") return active;
   if (active.kind === "prepared-transfer") return active.scalar ?? preparedScalarUnificationConstraint(active);
   if (active.kind === "conjunction-marker") return active.scalar;
+  if (active.kind === "predicate-boundary") return active.scalar;
   if (active.kind === "independent-actions") return active.activityAnchor;
   if (active.kind === "procedure-atom") return materialActivityAnchor(active);
 }
@@ -3977,8 +3990,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: sparse.left | (!state.nonfinite && state.sequence ? LocalProcedureActivityRole : 0), right: sparse.right };
       if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right | 64 };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
-      if (state.kind === "predicate-boundary") return { left: RepeatMarker | HoldBoundary | sparse.left | (state.localDelimiter ? PredicateBoundaryRole : 0) |
-        (state.sequence?.implicit ? LocalMeasureDelimiter : 0), right: PredicateBoundaryRole | sparse.right };
+      if (state.kind === "predicate-boundary") {
+        const scalarRole = state.scalar && scalarScopeReceivingRoles(state.scalar).scalarUnification ? 32 : 0;
+        return { left: RepeatMarker | HoldBoundary | sparse.left | (state.localDelimiter ? PredicateBoundaryRole : 0) |
+          (state.sequence?.implicit ? LocalMeasureDelimiter : 0) | scalarRole, right: PredicateBoundaryRole | sparse.right };
+      }
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
@@ -4204,6 +4220,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
 
+      if (a.kind === "predicate-boundary" &&
+          !(b.kind === "scalar-unification" && b.schedule && b.members === 0 &&
+            !(b.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked)) &&
+            !b.directiveScope)) return;
       if (leftScalar && rightScalar) {
         if (rightScalar.kind === "scalar-unification" && rightScalar.localProcedureScopeTarget &&
             leftScalar.kind === "scope-predicate" && !leftScalar.marked) return;

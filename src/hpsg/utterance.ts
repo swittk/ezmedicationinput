@@ -24044,12 +24044,14 @@ function markedPreparationReceiving(context: HpsgClauseContext, active: HpsgActi
 
 function scalarQueryInput(input: UtteranceCurrentConstraint): boolean {
   return input.stage === "scalar-source" || input.stage === "scope-predicate" ||
-    input.stage === "conjunction-marker" || input.stage === "alternative-marker" || input.stage === "scalar-members" && !input.multiple;
+    input.stage === "conjunction-marker" || input.stage === "alternative-marker" || input.stage === "implicit-delimiter" ||
+    input.stage === "scalar-members" && !input.multiple;
 }
 
 function scalarCurrentInput(input: UtteranceCurrent): boolean {
   return input.stage === "scalar-source" || input.stage === "scope-predicate" ||
-    input.stage === "conjunction-marker" || input.stage === "alternative-marker" || input.stage === "scalar-amount";
+    input.stage === "conjunction-marker" || input.stage === "alternative-marker" || input.stage === "implicit-delimiter" ||
+    input.stage === "scalar-amount";
 }
 
 function independentSourceQuery(
@@ -24448,6 +24450,19 @@ function conjunctiveTimeAttachesToBoundAdministration(
     lastLeft.end <= range.start && range.end <= nextTime.start;
 }
 
+/** A schedule-only modifier continues an already grouped measured
+ * administration across an authored conjunction. It supplies no Dose or
+ * Method of its own and cannot change an alternative, route or procedure. */
+function scheduledModifierContinuesMember(read: ScalarReceivingRead | undefined): boolean {
+  if (read?.kind !== "scalar-modifier" || read.route || read.procedureSchedule || read.eventChoice ||
+      read.coordinationMarker && read.coordinationMarker.coordination !== "conjunction" ||
+      read.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time |
+        ScalarModifierDimension.Cadence | ScalarModifierDimension.Course) ||
+      read.dimensions & ScalarModifierDimension.Cadence && !read.selectedCadenceRange ||
+      read.dimensions & ScalarModifierDimension.Course && !read.selectedCourseRange) return false;
+  return !!(read.position?.day || read.timeFrontier?.event || read.timeFrontier?.clock);
+}
+
 /** This is an observation of the original Utterance edge, not a
  * second attachment or ranking decision. Exact selected Amount, Time,
  * Condition and order remain on their own retained sources. */
@@ -24525,11 +24540,19 @@ function scalarMemberTransport(state: UtteranceConstraint,
       (right.marker.stage === "conjunction-marker" || right.marker.stage === "alternative-marker")) {
     const marker = right.marker.receiving?.marker;
     const next = right.body.receiving;
-    if (marker?.sourceRange && !marker.implicit && amount.lastDayStart < marker.sourceRange.start &&
+    if (marker?.sourceRange && (marker.coordination === "conjunction" || marker.coordination === "disjunction") &&
+        (!marker.implicit || marker.coordination === "conjunction") &&
+        amount.lastDayStart < marker.sourceRange.start &&
         next?.kind === "scalar-modifier" && next.position?.day && !next.coordinationMarker &&
         !next.route && !next.procedureSchedule && marker.sourceRange.end <= next.position.firstDay &&
         !(next.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time))) return "join";
   }
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
+      right.stage === "pending-time" && right.marker.stage === "conjunction-marker" &&
+      !right.pendingRecipientMarker && !right.rawRecipient && !right.localSite &&
+      scheduledModifierContinuesMember(right.body.receiving)) return "join";
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
+      right.stage === "scalar-source" && scheduledModifierContinuesMember(right.receiving)) return "join";
   if (closed && state.members === 2 && amount?.doseRange && !amount.bound && !amount.guarded &&
       !amount.incoming && !amount.outgoing && amount.ownedEventRange && !amount.hasClock &&
       amount.dimensions === ScalarModifierDimension.Time && right.stage === "pending-time" &&
