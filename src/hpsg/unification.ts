@@ -4062,10 +4062,11 @@ export function scopeInstructionCondition(
  * selected action and after its complete nominal daughter has composed. */
 function selectWithholdingTarget(
   member: HpsgInstructionWithholdingDaughter, actions: readonly AdviceFrame[] | undefined,
-  calendarAdvice = false
+  calendarAdvice = false,
+  owner?: AdviceFrame
 ): HpsgInstructionWithholdingDaughter | undefined {
   if (member.adviceOnly || member.calendarAdviceOnly && !calendarAdvice) return undefined;
-  const selected = actions?.find(action => selectedActionOrigin(action) === selectedActionOrigin(member.frame));
+  const selected = owner ?? actions?.find(action => selectedActionOrigin(action) === selectedActionOrigin(member.frame));
   if (!selected) return undefined;
   if (member.requiresNegation && (!member.targetComplete ||
       selected.polarity !== AdvicePolarity.Negate || selected.modality === AdviceModality.Need)) return undefined;
@@ -4110,19 +4111,71 @@ function completeWithholdingTargets<T extends HpsgConditionInput>(sign: T, other
   }) : sign;
 }
 
+/** Closed calendar selectors with strictly distinct ordered Action sources
+ * cannot duplicate one another. Merge their syntax in one pass instead of
+ * repeatedly hashing the already retained history. Shared predicates,
+ * unresolved positions and nested selector groups keep the full algebra. */
+function independentCalendarAdjuncts(values: HpsgClinicalAdjunctFeature[]): HpsgClinicalAdjunctFeature | undefined {
+  if (values.length < 3) return;
+  type Target = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
+  const targets: Target[] = [], ranges: TextRange[] = [], evidence: HpsgClinicalAdjunctFeature["evidence"] = [];
+  let previous = -1;
+  for (const value of values) {
+    const target = value.conditionTarget, source = target?.sourceActionRanges?.[0];
+    if (!target || !source || target.sourceActionRanges!.length !== 1 || source.start <= previous ||
+        !(target.excludedDates?.length || target.excludedWeekdays?.length) ||
+        target.condition || target.members || target.allocationUnresolved || target.durationBounded ||
+        target.incompleteClockWindow || target.clockWindow || target.clockLimit) return;
+    previous = source.start;
+    targets.push(target);
+    for (const range of value.localRanges) ranges.push(range);
+    for (const row of value.evidence) evidence.push(row);
+  }
+  // The binary rule collapses equal meanings only until a distinct
+  // selector introduces the group. Preserve that first source and order.
+  const first = targets[0], meaning = conditionTargetMeaning(first);
+  let split = 1;
+  for (; split < targets.length && equalStructuredValues(meaning, conditionTargetMeaning(targets[split])); split++);
+  if (split > 1) {
+    const sourceActionRanges: TextRange[] = [];
+    for (let i = 0; i < split; i++) sourceActionRanges.push(targets[i].sourceActionRanges![0]);
+    targets.splice(0, split, { ...first, sourceActionRanges });
+  }
+  return { conditionTarget: targets.length === 1 ? targets[0] : { members: targets },
+    localRanges: appendUniqueStructured(ranges, undefined) ?? [],
+    evidence: appendUniqueStructured(evidence, undefined) ?? [] };
+}
+
 function selectedWithholdingCalendar(
   members: HpsgSynsem["valence"]["instructionWithholding"],
   constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
   actions: readonly AdviceFrame[] | undefined,
   dose: HpsgSynsem["head"]["dose"]
 ): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[] } | undefined {
-  let adjunct: HpsgClinicalAdjunctFeature | undefined;
-  const frames: AdviceFrame[] = [];
-  for (const candidate of members ?? []) {
-    const member = selectWithholdingTarget(candidate, actions, true);
+  if (!members?.length || !constraints?.length) return undefined;
+  type Constraint = NonNullable<typeof constraints>[number];
+  // Select each actual Calendar incidence once. As the signed program
+  // grows, another Action cannot reacquire an earlier owner's Time.
+  const byOwner = members.length > 1 ? new Map<AdviceFrame, Constraint[]>() : undefined;
+  if (byOwner) for (const constraint of constraints) {
+    if (!constraint.owner || constraint.selectedScope !== "procedure" || !constraint.value.dayOfWeek?.length) continue;
+    const owner = selectedActionOrigin(constraint.owner);
+    const row = byOwner.get(owner);
+    if (row) row.push(constraint); else byOwner.set(owner, [constraint]);
+  }
+  const values: HpsgClinicalAdjunctFeature[] = [], frames: AdviceFrame[] = [];
+  const byOccurrence = byOwner ? new Map<AdviceFrame, AdviceFrame>() : undefined;
+  if (byOccurrence) for (const action of actions ?? []) {
+    const origin = selectedActionOrigin(action);
+    if (!byOccurrence.has(origin)) byOccurrence.set(origin, action);
+  }
+  for (const candidate of members) {
+    const owner = selectedActionOrigin(candidate.frame);
+    const member = selectWithholdingTarget(candidate, byOccurrence ? undefined : actions, true, byOccurrence?.get(owner));
     if (!member) continue;
-    const selected = constraints?.filter(constraint => constraint.owner && constraint.selectedScope === "procedure" &&
-      constraint.value.dayOfWeek?.length && selectedActionOrigin(constraint.owner) === selectedActionOrigin(member.frame));
+    const selected = byOwner ? byOwner.get(owner) :
+      constraints.filter(constraint => constraint.owner && constraint.selectedScope === "procedure" &&
+        constraint.value.dayOfWeek?.length && selectedActionOrigin(constraint.owner) === owner);
     if (!selected?.length) continue;
     const first = Math.min(...selected.map(value => value.sourceRange.start));
     const last = Math.max(...selected.map(value => value.sourceRange.end));
@@ -4164,10 +4217,15 @@ function selectedWithholdingCalendar(
       conditionTarget: target, localRanges: ranges,
       evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", kind: "calendar-exclusion", ranges }]
     };
+    values.push(value);
+  }
+  if (!frames.length) return undefined;
+  let adjunct = independentCalendarAdjuncts(values);
+  if (!adjunct) for (const value of values) {
     adjunct = mergeClinicalAdjunct(adjunct, value);
     if (!adjunct) return undefined;
   }
-  return frames.length ? { adjunct, frames } : undefined;
+  return { adjunct, frames };
 }
 
 /** A direct Object can complete an independent directive without
