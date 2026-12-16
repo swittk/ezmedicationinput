@@ -1328,6 +1328,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly repeatSlots?: number;
   readonly repeatCoordination?: true;
   readonly courseResult?: TextRange;
+  readonly directCourseResult?: true;
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
@@ -1909,8 +1910,21 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
  * another Action head or Amount. The native semantic rule still verifies
  * the shared owner, Course and disjunction against the exact daughters. */
 function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
-  if (sign.type !== "instruction-sign" || evidenceAt(sign, 0)?.rule !== "hpsg.lex.action.resultComplement") return;
-  const owned = scalarSourceOwned(sign), actions = sign.synsem.valence.instructionActions;
+  if (sign.type !== "instruction-sign") return;
+  const rule = evidenceAt(sign, 0)?.rule;
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  if (rule === "hpsg.lex.instruction.openEndedCourseCondition" && valence.instructions?.length === 1 &&
+      !valence.instructions[0].frames?.length && onlyProcedureFields(head, []) &&
+      onlyProcedureFields(valence, ["instructions"]) && onlyProcedureFields(cont, ["clauseKind"]) &&
+      (!nonlocal || onlyProcedureFields(nonlocal, []))) {
+    const owned = scalarSourceOwned(sign);
+    if (owned === undefined) return;
+    const range = { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+    return retainCourseResult(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      cont.clauseKind, 0, owned, false, sign.tokens.length, false), range, true);
+  }
+  if (rule !== "hpsg.lex.action.resultComplement") return;
+  const owned = scalarSourceOwned(sign), actions = valence.instructionActions;
   if (owned === undefined || actions?.length !== 1 || !sign.tokens[1]) return;
   const action = actions[0], start = sign.tokens[1].sourceStart;
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
@@ -1927,9 +1941,9 @@ function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | u
 }
 
 function retainCourseResult<T extends ScalarUnificationConstraint | GuardedScalarConstraint>(source: T,
-  range: TextRange): T {
-  const key = source.key + "|course-result:" + range.start + ":" + range.end;
-  return { ...source, courseResult: range, key, countFreeKey: key };
+  range: TextRange, direct?: true): T {
+  const key = source.key + (direct ? "|direct-course-result:" : "|course-result:") + range.start + ":" + range.end;
+  return { ...source, courseResult: range, directCourseResult: direct, key, countFreeKey: key };
 }
 
 function siteRelativeScalar(sign: HpsgSign): ScalarUnificationConstraint | undefined {
@@ -2686,9 +2700,15 @@ export function composeScalarScopeConstraint(
   if (left.kind === "scope-predicate" || right.kind === "scope-predicate") {
     return composeScopePredicateConstraint(left, right);
   }
+  const direct = right.directCourseResult;
+  if (direct && (left.courseResult || !right.courseResult || left.members !== 1 ||
+      !(left.traits & SIGN_TRAIT_BITS.dose) || !left.scopeOwner || left.preparationBinding || left.signedNegative ||
+      left.pendingEnd !== undefined || left.directiveScope || left.traits & (SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const result = left.kind === "guarded-scalar" || right.kind === "guarded-scalar"
     ? composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd)
     : composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd);
+  if (result && direct && right.courseResult)
+    return retainCourseResult(result, right.courseResult, true);
   return result && right.courseResult && left.kind === "scalar-unification" &&
     left.type === "connector-sign" && !left.members && result.type === "head-marker-phrase"
     ? retainCourseResult(result, right.courseResult) : result;

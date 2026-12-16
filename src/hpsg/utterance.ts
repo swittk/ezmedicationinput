@@ -24562,7 +24562,7 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
 function boundCourseResultRead(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): ScalarAdministrationReceivingRead | undefined {
-  if (source.type !== "coordination-phrase" && source.type !== "administration-clause" ||
+  if (!source.directCourseResult && source.type !== "coordination-phrase" && source.type !== "administration-clause" ||
       source.members !== 1 || !source.scopeOwner ||
       source.preparationBinding || left.stage !== "scalar-source" || right.stage !== "instruction-text" ||
       !right.courseEnd || right.courseEndPrefix) return;
@@ -24570,6 +24570,12 @@ function boundCourseResultRead(context: HpsgClauseContext, source: ScalarUnifica
   const read = marked?.body ?? (left.receiving?.kind === "scalar-administration" ? left.receiving : undefined);
   const link = marked?.marker.sourceRange ?? right.courseLink;
   const result = right.courseEnd;
+  if (source.directCourseResult) {
+    if (!read?.bound || !read.doseRange || read.boundCourseResult || marked || link ||
+        read.doseRange.end > result.start || source.pendingEnd !== undefined ||
+        result.end !== context.tokens[end - 1].sourceEnd) return;
+    return scalarAdministrationReceiving(context, { ...read, boundCourseResult: result }, start, end);
+  }
   if (!read?.bound || !read.doseRange || !read.boundCourse || read.boundCourseResult ||
       marked && (marked.marker.implicit || marked.marker.coordination !== "disjunction" || right.courseLink) ||
       !link || read.boundCourse.end > link.start || link.end > result.start ||
