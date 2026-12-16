@@ -21366,6 +21366,7 @@ interface ScalarTimeFrontier {
   readonly authoredTime?: TextRange;
 }
 interface ScalarModifierReceivingRead {
+  readonly authoredQualifier?: TextRange;
   readonly civilPhase?: TextRange;
   readonly kind: "scalar-modifier";
   readonly eventChoice?: true;
@@ -21621,6 +21622,18 @@ function unionTextRanges(left: TextRange | undefined, right: TextRange | undefin
   return { start: Math.min(left.start, right.start), end: Math.max(left.end, right.end) };
 }
 
+/** A registered but unresolved medication limit has an authored attachment,
+ * not an executable Time, Amount or medication-wide numeric allowance. */
+function authoredScalarQualifier(sign: HpsgSign): TextRange | undefined {
+  const { head, valence } = sign.synsem, schedule = head.schedule, notes = valence.instructions;
+  if (!schedule || !onlyDefinedFields(head, ["schedule"]) ||
+      !onlyDefinedFields(schedule, ["attachmentClass", "sourceRanges"]) ||
+      schedule.attachmentClass !== "administration" || schedule.sourceRanges?.length !== 1 ||
+      notes?.length !== 1 || notes[0].attachment !== "administration" ||
+      !notes[0].unresolvedMaximum || notes[0].frames?.length || !notes[0].text) return;
+  return schedule.sourceRanges[0];
+}
+
 function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, recipient = false,
   eventChoice = false, followsCourse = false): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -21665,7 +21678,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
       ...(selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ["maxDosePerPeriod"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerAdministration") ? ["maxDosePerAdministration"] : []),
       ...(selectedScalarCount(sign.synsem) || dose && (head.dose?.clinicalQuantity?.administrationDuration || head.schedule?.administrationDuration !== undefined || head.schedule?.administrationDurationRange !== undefined) ? ["count"] : []), ...(eventChoice ? ["eventAlternatives"] : [])]) &&
-    onlyDefinedFields(valence, ["temporal", "prn", ...(frontedPhase ? ["relativeInterval"] : []), ...(recipient ? ["site"] : []), ...((windowInstruction || unresolvedInstruction) ? ["instructions"] : []),
+    onlyDefinedFields(valence, ["temporal", "prn", ...(frontedPhase ? ["relativeInterval"] : []), ...(recipient ? ["site"] : []), ...((windowInstruction || unresolvedInstruction || authoredScalarQualifier(sign)) ? ["instructions"] : []),
       ...(guarded ? ["instructionConditionAntecedents"] : [])]) &&
     onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors", "durations",
       ...(dayOnset ? ["dayOnset", continuing ? "continuingOnset" : "singleDayOnset"] : []), "recurrenceRanges", "independentFrequency", "independentCadence", "independentPhaseOrigin", "periodHeader", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
@@ -22035,6 +22048,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
       read.statedCount.range.start + ":" + read.statedCount.range.end : "") + (read.eventChoice ? "|event-choice" : "") +
     (read.productRoute ? "|product-route" : "") +
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
+    (read.authoredQualifier ? "|authored-qualifier:" + read.authoredQualifier.start + ":" + read.authoredQualifier.end : "") +
     (read.civilPhase ? "|civil-phase:" + read.civilPhase.start + ":" + read.civilPhase.end : "") +
     (read.selectedCourseResult ? "|course-result:" + read.selectedCourseResult.start + ":" + read.selectedCourseResult.end : "") +
     (read.timeFrontier ? "|open-time:" + [read.timeFrontier.clock?.start, read.timeFrontier.clock?.end,
@@ -22125,6 +22139,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const dosePeriodMaxRange = selectedDoseLimitRange(sign, "maxDosePerPeriod");
   const doseAdminMaxRange = selectedDoseLimitRange(sign, "maxDosePerAdministration");
   const statedCount = selectedScalarCount(sign.synsem);
+  const authoredQualifier = authoredScalarQualifier(sign);
   const duration = valence.temporal?.durations;
   const followingCourseRange = duration?.length === 1 && duration[0].followsCourse &&
     !duration[0].selectedScope && course ? duration[0].sourceRange : undefined;
@@ -22134,9 +22149,9 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const frontedPhase = phaseRead?.sourceRange.start === sign.tokens[0].sourceStart;
   if (coordinationMarker && !head.schedule || valence.prn && !prn ||
       Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || valence.temporal?.periodHeader || scalarRestrictionDimensions(head.schedule) || occurrenceBoundRange || openOccurrenceRange ||
-        dosePeriodMaxRange || doseAdminMaxRange || statedCount || frontedPhase)) return;
+        dosePeriodMaxRange || doseAdminMaxRange || statedCount || authoredQualifier || frontedPhase)) return;
   const dimensions = scalarModifierDimensions(sign) | (division ? ScalarModifierDimension.Division : 0) | (eventChoice ? ScalarModifierDimension.Time : 0);
-  if (!dimensions && !head.route) return;
+  if (!dimensions && !head.route && !authoredQualifier) return;
   const relation = utteranceDaughterRelation(context);
   const left = relation.left(sign), right = relation.right(sign);
   if (typeof left !== "number" || typeof right !== "number") return;
@@ -22200,7 +22215,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const initialIndicationRange = valence.prn?.enabled && !valence.prn.conditional ? valence.prn.sourceRange : undefined;
   const cadenceSpan = ranges?.length === 1 ? ranges[0] :
     !ranges?.length && head.schedule?.sourceRanges?.length === 1 ? head.schedule.sourceRanges[0] : undefined;
-  const read = scalarModifierReceivingAt(context, { kind: "scalar-modifier", key: "", coordinationMarker,
+  const read = scalarModifierReceivingAt(context, { kind: "scalar-modifier", key: "", coordinationMarker, authoredQualifier,
     civilPhase: frontedPhase ? phaseRead?.sourceRange : undefined,
     eventChoice: eventChoice ? true : undefined, productRoute, timeFrontier, qualifierOccurrence, immediateRange, cadenceRange, immediateNeutral, cadenceNeutral, route: !!head.route, dimensions, left, right,
     recurring: hasRecurringTiming(head.schedule), procedureSchedule: head.schedule?.attachmentClass === "procedure",
