@@ -563,6 +563,21 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
         (link.kind === "sequence" || link.kind === "independent" || link.kind === "coordination" ||
           entireChoice && link.kind === "alternative"));
     });
+  // All candidate rows were checked inside their actual Action interval.
+  // A local nominal argument has no remaining external selector. Complete
+  // these source-local cells before considering their common ordered link;
+  // a target, reference or scope with another owner must stay open.
+  const ownedLocalArguments = native && !!utterance && !timed && !projected && !localModifiers && !mixedMethods &&
+    (!trailing || terminalDelimiter(trailing)) && steps.every(({ start, end, origin, link }) => {
+      if (link && (link.synsem.cont.coordinationMarker || link.synsem.cont.instructionRelationMarkers?.length !== 1 ||
+          link.synsem.cont.instructionRelationMarkers[0].kind !== AdviceRelation.Then)) return false;
+      const arg = origin.args.length === 1 ? origin.args[0] : undefined;
+      return !!arg?.span && !arg.relation && !arg.quantity && !!arg.coding?.code &&
+        (arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container) &&
+        origin.span.start === tokens[start].sourceStart && origin.span.end === tokens[end - 1].sourceEnd &&
+        origin.span.start <= arg.span.start && arg.span.end === origin.span.end &&
+        !!frameActionDefinition(origin, context.options)?.procedural;
+    });
   const daughters = projected || localModifiers ? new WeakMap<HpsgSign, { left: HpsgSign; right: HpsgSign }>() : undefined;
   let selectedSteps: HpsgSign[] | undefined;
   let certifiedCourse: HpsgSign | undefined;
@@ -997,6 +1012,64 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
   // If the original local Action and Event closure is already proved
   // from lexical incidences, do not prepare a second global chart for
   // those same independent cells. The native chart reuses this product.
+  if (ownedLocalArguments) {
+    const inventory = starts.slice();
+    const combine = orderedRightOperands(adjacent, context, "ordinal").combine;
+    let complete = true;
+    for (const step of steps) {
+      const source = starts[step.start]!, argument = step.origin.args[0];
+      const row = source.slice();
+      let available = false;
+      for (const { sign } of source) {
+        if (!sign || selectedActionOrigin(sign.synsem.valence.instructionActions![0]) !== step.origin) continue;
+        if (sign.span.end === step.end) {
+          if (selectedDirectiveClosure(sign).closed) available = true;
+          continue;
+        }
+        let daughter: HpsgSign | undefined;
+        for (const { sign: possible } of starts[sign.span.end] ?? []) {
+          if (!possible || possible.span.end !== step.end) continue;
+          const { site, nominalArgument } = possible.synsem.valence;
+          if (!(site && ownsProcedureSite(argument, site) || nominalArgument &&
+              nominalArgument.role === argument.role && equalStructuredValues(nominalArgument.coding, argument.coding) &&
+              equalStructuredValues(nominalArgument.span, argument.span))) continue;
+          if (daughter) { daughter = undefined; break; }
+          daughter = possible;
+        }
+        if (!daughter) continue;
+        const result = combine(sign, daughter);
+        if (!result || !independent(result, step.origin) || !selectedDirectiveClosure(result).closed ||
+            result.synsem.valence.instructionActions?.length !== 1 ||
+            selectedActionOrigin(result.synsem.valence.instructionActions[0]) !== step.origin ||
+            !equalStructuredValues(result.synsem.valence.instructionActions[0].args, step.origin.args)) continue;
+        row.push({ sign: result });
+        available = true;
+      }
+      if (!available) { complete = false; break; }
+      inventory[step.start] = row;
+    }
+    if (complete) {
+      const root = domains.completeProduct(inventory, uniqueIndependentMaximum);
+      if (root && domains.owns(root)) {
+        const course = root.synsem.cont.utterance;
+        const actions = root.synsem.valence.instructionActions;
+        let own = true;
+        for (let i = 0; i < steps.length; i++) {
+          const original = steps[i].origin;
+          const selected = course ? course.members[i].synsem.valence.instructionActions?.[0] : actions?.[i];
+          if (!selected || selectedActionOrigin(selected) !== original ||
+              !equalStructuredValues(selected.args, original.args)) {
+            own = false;
+            break;
+          }
+        }
+        if (own) return root;
+      }
+      admission.separated = true;
+      certifiedCourse = undefined;
+      selectedSteps = undefined;
+    }
+  }
   if (independentlyProjected) {
     const product = domains.completeProduct(starts, uniqueIndependentMaximum);
     if (product && certifiedLocalMethods && domains.owns(product)) return product;
