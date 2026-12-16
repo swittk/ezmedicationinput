@@ -3460,7 +3460,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     : (fields === RepeatFields.Count || fields === RepeatFields.Course) &&
       !(a.repeatSlots & bound) && (!!(a.repeatSlots & RepeatFields.Cadence) ? terminal : !terminal));
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
-      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
+      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.OpenAmount) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
       b.type === "schedule-sign" && b.schedule) {
@@ -3468,7 +3468,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     if (selected?.construction.operation !== "unify") return;
     // A following indication, continuation or recipient can still own the interval.
     // Only the complete clause can inherit an immediate predecessor's dose here.
-    const slots = a.repeatSlots | fields;
+    const slots = (a.repeatSlots & ~(fields === RepeatFields.Cadence ? RepeatFields.OpenAmount : 0)) | fields;
     const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
     const closed = terminal && (slots === bare || slots === (bare | RepeatFields.Count) ||
       slots === (bare | RepeatFields.Course));
