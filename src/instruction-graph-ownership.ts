@@ -49,7 +49,7 @@ import {
 } from "./types";
 import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite, suppliedClockWindows } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
-import { localizedInstructionConceptText } from "./instruction-concept-terminology";
+import { instructionConceptDefinitionForWording, localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
   frame: AdviceFrame,
@@ -578,6 +578,12 @@ function courseOwnsDuration(arg: AdviceArgument, schedule: NonNullable<Canonical
     quantity.comparator === schedule.durationComparator && schedule.durationMaxComparator === undefined);
 }
 
+function sameRegisteredActivity(arg: AdviceArgument, activity: { text: string; coding?: AdviceArgument["coding"] }): boolean {
+  if (!arg.text.trim() || !activity.text.trim()) return false;
+  const definition = instructionConceptDefinitionForWording(arg.text, arg.coding);
+  return !!definition && definition.code === instructionConceptDefinitionForWording(activity.text, activity.coding)?.code;
+}
+
 /** Apply the selected primary's live schedule/site in one display-only pass.
  * A source graph clock is independent unless the wire source established
  * structured clock ownership. Source arguments and other actions stay intact. */
@@ -616,7 +622,8 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           timing.relation === (arg.relation ?? frame.relation) &&
           (timing.activity.text.trim() === arg.text.trim() ||
             clause.instructionGraph?.sourceLocale !== undefined &&
-              localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim()) &&
+              localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim() ||
+            sameRegisteredActivity(arg, timing.activity)) &&
           timing.activity.coding?.code === arg.coding?.code &&
           timing.activity.coding?.system === arg.coding?.system && timing.activity.coding?.version === arg.coding?.version &&
           Object.keys(arg.i18n ?? {}).every(locale =>

@@ -166,6 +166,12 @@ export function medicationAmountAt(
     const numericIndex = range?.numericIndex ?? number!.numericIndex;
     for (let cursor = index + 1; cursor <= numericIndex; cursor++)
       if (!quantityTokenAvailable(context, cursor)) return undefined;
+    // Admit the full presentation as an amount boundary. Leave projection
+    // of both count and strength to the strength-qualified dose rule, even
+    // for a range, so a plain range sign cannot discard the strength.
+    if (!pairedConnector && context.tokens[numericIndex + 1]?.productStrength === "attributive" &&
+        quantityTokenAvailable(context, numericIndex + 1))
+      return directDoseUnitAfter(context, numericIndex + 2);
     const unit = directDoseUnitAfter(context, numericIndex + 1);
     if (!unit) return undefined;
     if (range) return { end: unit.end, unit: unit.unit, range: range.range };

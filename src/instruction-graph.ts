@@ -5268,8 +5268,16 @@ function realizeInstructionGraphInternal(
   const omittedSources = options?.omitSourceTexts?.map(normalizedInstructionSurface).filter(Boolean);
   const position = options?.position ?? "all";
   const primary = graph.primaryAdministrationSpan;
-  const patientRanges = preview?.clause.patientInstruction
+  let patientRanges = preview?.clause.patientInstruction
     ? patientInstructionRanges(graph, preview.clause.patientInstruction, preview.source) : undefined;
+  // A counted presentation renders its count and unit separately. A patient
+  // label inside that amount (such as its strength) still needs its own wording.
+  const selectedAmount = graph.primaryOwnership?.dose;
+  if (selectedAmount && patientRanges?.length === 1 && preview?.clause.dose) {
+    const amount = graph.actions[selectedAmount.actionIndex]?.args[selectedAmount.argumentIndex];
+    if (amount?.quantity && amount.span && amount.span.start < patientRanges[0].start &&
+        patientRanges[0].end < amount.span.end) patientRanges = undefined;
+  }
   const coveredRanges: TextRange[] | undefined = patientRanges ? [] : undefined;
   // Actions and advice rows already have stable local list positions.
   const coveredActions: boolean[] | undefined = preview ? [] : undefined;

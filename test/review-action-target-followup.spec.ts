@@ -5023,8 +5023,18 @@ describe("Dose, schedule and wording across clinical representations", () => {
     expect(compareDosages(named("Start of Treatment"), order(false)).status).toBe("equivalent");
     expect(compareDosages(named("Start of chemotherapy"), named("Start of radiotherapy")).status).not.toBe("equivalent");
   });
-  it("keeps the dose and activity separate from product strength", () => {
-    const parsed = parseSig("Before exercising, 1 500 mg tablet");
+  it.each(["Before exercising, 1 500 mg tablet", "Before exercising, take 1 500 mg tablet",
+    "Before exercising, take 1 tablet", "1 500 mg tablet before exercising", "Take 1 500 mg tablet before exercising"])(
+    "keeps the registered activity and its dose together in %s", dose => {
+    const parsed = parseSig(dose);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview.match(locale === "en" ? /before exercise/gu : /ก่อนออกกำลังกาย/gu)).toHaveLength(1);
+        if (dose.includes("500")) expect(preview.match(/500 mg/gu)).toHaveLength(1);
+      }
+    }
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
     expect(parsed.meta.canonical.clauses[0]).toMatchObject({
       dose: { value: 1, unit: "tab" }, schedule: { activityTiming: [{ relation: "before", activity: { text: "exercise" } }] }
     });

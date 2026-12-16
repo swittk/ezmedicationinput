@@ -1429,10 +1429,10 @@ export function parseQuantityArgument(
     const numberIndex = qualified?.numericIndex ?? ranged?.numericIndex ?? plain?.numericIndex ?? index;
     const afterNumber = numberIndex + 1;
     const modifier = key(parts[afterNumber]);
-    // A comparative count with an attributive strength still has a measured
+    // A count with an attributive strength still has a measured
     // presentation. Its complete Amount prevents a trailing cadence from
     // being swallowed by an otherwise untyped procedural Object.
-    const strength = qualified && !qualified.rawUnit && parts[afterNumber]?.productStrength === "attributive";
+    const strength = !qualified?.rawUnit && parts[afterNumber]?.productStrength === "attributive";
     let unitStart = strength || POST_QUANTITY_MODIFIERS.has(modifier) ? afterNumber + 1 : afterNumber;
     // The same selected unit connectors belong to the amount in the action
     // frame and in the clinical dose sign.
