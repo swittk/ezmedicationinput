@@ -18976,9 +18976,17 @@ function sequencedProcedureOperand(sign: HpsgSign,
 }
 
 function measuredProcedurePredecessor(sign: HpsgSign): boolean {
-  const { head, cont } = sign.synsem;
-  return !cont.utterance && head.method?.headClass === "administration" &&
-    !!head.dose?.actionBinding && !head.dose.actionBinding.preparation && administration(sign);
+  const { head, cont } = sign.synsem, dose = head.dose;
+  if (cont.utterance || head.method?.headClass !== "administration" || !dose || !administration(sign)) return false;
+  if (dose.actionBinding) return !dose.actionBinding.preparation;
+  // The original dimensional Amount may be a rate without a scalar dose.
+  // It still owns the predecessor Method and must not be replaced by the
+  // independent procedure that follows its authored sequence relation.
+  const extent = doseSource(sign), method = head.method.sourceRange;
+  return dose.attachmentClass !== "procedure" && !dose.defaulted &&
+    dose.clinicalQuantity?.status === "resolved" && !!extent && !!method &&
+    method.end <= extent.start && extent.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    selectedDirectiveClosure(sign).closed;
 }
 
 function selectedLeadingProcedureLink(sign: HpsgSign, options?: ParseOptions) {

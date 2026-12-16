@@ -812,11 +812,11 @@ describe("HPSG clinical quantity grammar", () => {
   });
 
   it.each([
-    "Infuse at 100 mL/h and observe for 30 minutes",
-    "Infuse at 100 mL/h then observe for 30 minutes",
-    "Infuse at 100 mL/h; observe for 30 minutes",
-    "Infuse at 100 mL/h, and observe for 30 minutes"
-  ])("does not attach a separate observation duration to the infusion: %s", source => {
+    ["Infuse at 100 mL/h and observe for 30 minutes", false],
+    ["Infuse at 100 mL/h then observe for 30 minutes", true],
+    ["Infuse at 100 mL/h; observe for 30 minutes", true],
+    ["Infuse at 100 mL/h, and observe for 30 minutes", false]
+  ] as const)("does not attach a separate observation duration to the infusion: %s", (source, sequential) => {
     const result = parsePublicSig(source);
     expect(result.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
       representation: "rate-quantity", status: "resolved",
@@ -827,7 +827,14 @@ describe("HPSG clinical quantity grammar", () => {
       value: 100, code: "mL/h"
     });
     expect(result.fhir[0].timing?.repeat?.duration).toBeUndefined();
-    expect(result.fhir[0].text).toBe(source);
+    if (sequential) {
+      expect(result.fhir).toHaveLength(2);
+      expect(result.fhir[0].text).toBe("Infuse at 100 mL/h");
+      expect(result.fhir[1].text).toMatch(/^observe for 30 minutes\.?$/i);
+      expect(result.fhirNext.renderedInstruction).toBe(source);
+    } else {
+      expect(result.fhir[0].text).toBe(source);
+    }
   });
 
   it.each([
