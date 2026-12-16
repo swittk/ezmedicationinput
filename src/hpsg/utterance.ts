@@ -1444,6 +1444,29 @@ function pairedWeekdayPositions(left: HpsgSynsem, right: HpsgSynsem): boolean {
     Boolean(a.dayOfWeek?.length && b.dayOfWeek?.length && !equalStructuredValues(a.dayOfWeek, b.dayOfWeek));
 }
 
+/** Both positions already selected a real weekday and a local Time.
+ * A bare named Time here is not an open Event nominal needing a clock
+ * antecedent. Only the administration head crosses this explicit choice. */
+function selectedWeekdayAlternative(left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: TextRange): boolean {
+  if (!pairedWeekdayPositions(left.synsem, right.synsem) || left.sourceRange.end > link.start ||
+      link.end > right.sourceRange.start) return false;
+  for (const member of [left, right]) {
+    const { head, valence } = member.synsem;
+    const temporal = valence.temporal, weekday = temporal?.constraints?.[0];
+    const clock = temporal?.clocks?.[0], event = temporal?.eventAnchors?.[0];
+    const time = clock ?? event;
+    if (!weekday || temporal?.constraints?.length !== 1 || weekday.selectedScope === "procedure" ||
+        weekday.value.dayOfWeek?.length !== 1 || head.schedule?.dayOfWeek?.length !== 1 ||
+        weekday.value.dayOfWeek[0] !== head.schedule.dayOfWeek[0] ||
+        !time || time.selectedScope === "procedure" || clock && event ||
+        (clock ? temporal?.clocks?.length !== 1 : temporal?.eventAnchors?.length !== 1) ||
+        member.sourceRange.start > Math.min(weekday.sourceRange.start, time.sourceRange.start) ||
+        Math.max(weekday.sourceRange.end, time.sourceRange.end) > member.sourceRange.end ||
+        (weekday.sourceRange.end > time.sourceRange.start && time.sourceRange.end > weekday.sourceRange.start)) return false;
+  }
+  return true;
+}
+
 function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
   const a = left.synsem.head.schedule, b = right.synsem.head.schedule;
   if (!left.synsem.head.dose || !a || !b) return false;
@@ -15444,6 +15467,9 @@ function join(
   if (indexedStart && !connectiveSigns.has(connective))
     predecessor = selectIndexedPredecessor(predecessor, successor, context);
   const connector = connectiveSigns.get(connective);
+  const weekdayAlternative = !!connector && !condition && !connective.implicit && connective.kind === "alternative" &&
+    bareEventFragment(memberSigns.get(successor)!) &&
+    selectedWeekdayAlternative(predecessor, successor, connective.sourceRange);
   if (connector && nextDayFragment(memberSigns.get(successor)!)) {
     if (condition || connective.implicit || b.members.length !== 1 || b.links.length ||
         connective.kind !== "coordination" && connective.kind !== "sequence") return undefined;
@@ -15453,7 +15479,7 @@ function join(
     successor = selected.next;
     connective = selectedConnective(connector, { ...connective, kind: "sequence" });
   } else if (connector && !condition) {
-    if (connective.kind === "alternative" && bareEventFragment(memberSigns.get(successor)!)) {
+    if (connective.kind === "alternative" && !weekdayAlternative && bareEventFragment(memberSigns.get(successor)!)) {
       const nominal = clockAlternativeEvent(predecessor, successor, connective.sourceRange, context);
       if (!nominal) return undefined;
       successor = nominal;
@@ -15483,7 +15509,7 @@ function join(
   const successorSign = memberSigns.get(successor)!;
   const timeAlternative = connective.kind === "alternative" && !condition &&
     !successor.synsem.head.dose && !successor.synsem.head.method &&
-    (eventFragment(successorSign) || pendingActivityTime(successorSign) || clockFragment(successorSign) ||
+    (weekdayAlternative || eventFragment(successorSign) || pendingActivityTime(successorSign) || clockFragment(successorSign) ||
       alternativeTiming(successorSign));
   // A PRN dose can supply the Amount of a timed alternative even
   // without a first clock or event.
@@ -15673,7 +15699,8 @@ function join(
   // measured preparation and selected consumer. Keep the alternative
   // marker and its branch-local time, as for an excluded weekday.
   const calendarBinding = predecessor.synsem.head.dose?.actionBinding;
-  const weekdayPair = eventEllipsis && (siteChoice && predecessor === siteDonor && successor === b.members[0] ||
+  const weekdayPair = eventEllipsis && (weekdayAlternative ||
+    siteChoice && predecessor === siteDonor && successor === b.members[0] ||
     timeAlternative && !connective.implicit && preparedUseTime(predecessor.synsem, successor.synsem) ||
     (connective.kind === "coordination" ||
     timeAlternative && (predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length ||
