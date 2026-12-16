@@ -68,3 +68,16 @@ it("keeps unpunctuated applications on their own sites and sides of the event", 
       .toEqual([["arm", [["after", "use"]]], ["scalp", [["before", "use"]]], ["face", [["after", "use"]]]]);
   }
 });
+
+it.each(["and", "or"] as const)("keeps both bare named times with their own weekday across %s", link => {
+  for (const rows of administrations("Take 1 tablet Monday morning " + link + " Thursday evening")) {
+    expect(rows.map(row => [row.schedule?.recurrence?.dayOfWeek, row.schedule?.recurrence?.anchors]))
+      .toEqual([[["mon"], [EventTiming.Morning]], [["thu"], [EventTiming.Evening]]]);
+    for (const row of rows) expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    if (link === "or") {
+      expect(rows[0].choice?.groupId).toBeTruthy();
+      expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+      expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+    } else for (const row of rows) expect(row.choice).toBeUndefined();
+  }
+});

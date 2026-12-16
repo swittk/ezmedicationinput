@@ -552,6 +552,26 @@ function ownsClock(starts: Daughters, time: HpsgSign, clock: string): boolean {
   return true;
 }
 
+/** A registered bare Event can publish the same closed Time as a governed
+ * Event phrase. Its nominal and schedule view must name the same Event. */
+function ownsBarePositionEvent(starts: Daughters, time: HpsgSign, when: EventTiming): boolean {
+  const position = positionAgreement.project(time);
+  const anchor = time.synsem.valence.temporal?.eventAnchors?.[0];
+  if (time.type !== "schedule-sign" || position?.day || position?.event !== when ||
+      anchor?.event !== when || !anchor.bare || anchor.owner || anchor.selectedScope ||
+      anchor.sourceRange.start !== time.tokens[0].sourceStart ||
+      anchor.sourceRange.end !== time.tokens[time.tokens.length - 1].sourceEnd) return false;
+  for (let i = time.span.start; i < time.span.end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign === time) continue;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (i !== time.span.start || sign.span.end !== time.span.end || sign.warnings?.length ||
+        sign.type !== "event-nominal-sign" || syntax?.kind !== "nominal" || syntax.nominal.kind !== "event" ||
+        syntax.nominal.event?.timing !== when || syntax.nominal.adjuncts?.length ||
+        syntax.nominal.action || syntax.nominal.actionSynsem) return false;
+  }
+  return true;
+}
+
 /** Complete a measured parallel product directly from its lexical arguments.
  * Day and Time are each closed before their original constructions are joined.
  * A shared position, competing reading or open scope still uses the chart. */
@@ -595,7 +615,9 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
   let start = administration.span.end;
   for (const [i, member] of positions.members.entries()) {
     const { time, daySign } = member;
-    if (member.clock ? !ownsClock(starts, time, member.clock) : scalarEventAt(starts, time.span.start) !== time) return;
+    if (member.clock ? !ownsClock(starts, time, member.clock) :
+        scalarEventAt(starts, time.span.start) !== time &&
+        (!member.when || !ownsBarePositionEvent(starts, time, member.when))) return;
     const dayFirst = daySign.span.end === time.span.start;
     const governorStart = dayFirst ? start : time.span.end;
     let day: HpsgSign | undefined;
