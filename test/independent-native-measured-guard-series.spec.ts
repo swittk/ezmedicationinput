@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
-it.each(["; ", ". "])(
+it.each(["; ", ". ", ", ", " ", " and "])(
   "keeps independent guarded doses and the first stopping condition across %j",
   separator => {
     const heads = [

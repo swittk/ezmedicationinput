@@ -28550,17 +28550,18 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     return !!left.span.start || left.span.end !== members[0].end ||
       (!choices || retainsAlternativeTime(left)) && retainsGuardedTime(left, inventory);
   }
-  // A sequence of locally complete positive Actions can only cross an
-  // explicitly independent source boundary by its original linker.
-  // Internal cadence and duration readings remain ordinary native edges.
-  const sealed = !choices && !coordinated && !overlapping && !indications && !fragmentEnd &&
+  // Locally complete positive Actions cross their signed member boundary
+  // only through the registered linker or the next overt guard. Internal
+  // cadence and duration readings stay in the ordinary native chart.
+  const sealed = !choices && !overlapping && !indications && !fragmentEnd &&
     members.every(arm => {
       const head = arm.head.synsem.valence.instructionActions![0];
       const link = arm.start ? soleGuardLeaf(starts, arm.priorEnd) : undefined;
       return (head.span.end === tokens[arm.end - 1].sourceEnd || !!arm.bound) &&
         arm.guards.every(sign => sign.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement") &&
-        (!arm.start || arm.priorEnd < arm.start && !!link && link.span.end === arm.start &&
-          marker(link)?.kind === "independent");
+        (!arm.start || arm.priorEnd === arm.start ||
+          arm.priorEnd < arm.start && (!!link && link.span.end === arm.start &&
+            marker(link)?.kind === "independent" || arm.start === arm.priorEnd + 1 && guardedConjunction(starts, arm.priorEnd)));
     });
   const nativeBoundary = sealed ? (() => {
     const splits: number[][] = [];
