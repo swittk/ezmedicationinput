@@ -19300,9 +19300,15 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       // Link, position and preparation readings are independent slots.
       // A connector bearing another feature retains both readings.
       const link = utteranceLink(sign);
+      const preparation = preparationDayChoice(sign.synsem);
+      // A locally closed preparation retains its weekday choice whether the
+      // next explicit conjunct uses that preparation or selects its own dose.
+      const closedPreparation = preparation && sign.synsem.head.dose?.actionBinding?.preparation &&
+        !sign.selectedScheduleDaughters?.length && selectedDirectiveClosure(sign).closed;
       const ports = (clockPositionChoice(sign.synsem) ? UtteranceRole.ClockRecipient : 0) |
         (link ? markerDomain(link) | UtteranceRole.Link : 0) |
-        (preparationDayChoice(sign.synsem) ? UtteranceRole.PreparationUse : 0);
+        (preparation ? UtteranceRole.PreparationUse : 0) |
+        (closedPreparation ? UtteranceRole.BeforeConjunction | UtteranceRole.BeforeIndependent : 0);
       if (link && !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.head.schedule &&
           !sign.synsem.valence.instructionActions?.length && !sign.synsem.cont.utterance) return ports;
       const body = sign.synsem.cont.utterance;
