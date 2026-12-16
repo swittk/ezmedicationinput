@@ -26655,6 +26655,12 @@ export function utteranceCurrentQuery(
       const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active);
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
+      if (predicate.kind === "scope-predicate" && predicate.leadingDelimiter &&
+          right.stage === "scope-predicate" &&
+          (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
+           left.stage === "conjunction-marker" && left.receiving?.marker.implicit))
+        return { ...right, source: predicate,
+          key: "utterance-current-scope-predicate:" + predicate.key + ":" + right.receiving.key };
       if (predicate.kind === "scope-predicate" && predicate.marked &&
           left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
         return { ...left, source: predicate,
@@ -26856,6 +26862,11 @@ export function utteranceCurrentQuery(
       const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) : undefined;
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
+      if (producer === independentActions && predicate.kind === "scope-predicate" && predicate.leadingDelimiter &&
+          right.stage === "scope-predicate" &&
+          (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
+           left.stage === "conjunction-marker" && left.receiving?.marker.implicit))
+        return { ...right, source: predicate };
       if (producer === independentActions && predicate.kind === "scope-predicate" && predicate.marked &&
           left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
         return { ...left, source: predicate };
@@ -26936,7 +26947,8 @@ export function utteranceCurrentQuery(
           ownCore: query.source.owned, ownFull: query.source.owned, featureBound: 0, hasExternalRange: false,
           nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
             adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
-          nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
+          nativeRoles: { left: query.source.leadingDelimiter ? 0 : UtteranceRole.BeforePhrase,
+            right: UtteranceRole.AfterPhrase } };
       if (producer === independentActions && query.stage === "scalar-source" &&
           query.source.localProcedureAnchor && !query.source.localProcedureActivity)
         return undefined; // Only the original local Activity uses this receiving observation.

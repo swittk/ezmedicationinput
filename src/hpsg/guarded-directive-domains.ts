@@ -5,6 +5,8 @@ import { framesStartingAt, selectedActionValenceAt } from "./procedural-context"
 import { closedAdviceAmount } from "./action-scope";
 import { isElapsedRepeatReference, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
+import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
+import { ACTION_SEQUENCE_MARKERS } from "../relation-terminology";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
 import { bareConditionOperand, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
@@ -2894,6 +2896,7 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly members: 0;
   readonly features: 0;
   readonly owned: number;
+  readonly leadingDelimiter?: true;
 }
 
 /** This scalar result retains actual closed antecedents in D. Guard count,
@@ -2998,7 +3001,8 @@ export function composeScopePredicateConstraint(
   const predicate = left.kind === "scope-predicate" ? left : right;
   const target = left.kind === "scope-predicate" ? right : left;
   if (predicate.kind !== "scope-predicate" || target.kind === "scope-predicate" ||
-      !scalarScopeReceivingRoles(target).scopeTarget) return;
+      predicate.leadingDelimiter && (leftPredicate || !target.members || !(target.traits & SIGN_TRAIT_BITS.dose) ||
+        target.directiveScope || target.signedNegative) || !scalarScopeReceivingRoles(target).scopeTarget) return;
   const directive = target.directiveScope === "target";
   const advice = independentAdviceOperand(target);
   const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !!predicate.occurrenceAdvice;
@@ -3149,6 +3153,7 @@ export interface PredicateBoundaryConstraint extends HpsgActiveConstraint {
   readonly owned: number;
   readonly members: 0;
   readonly features: 0;
+  readonly localDelimiter?: true;
 }
 
 function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstraint | undefined {
@@ -3162,7 +3167,9 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
   const traits = signTraits(sign), sourceWidth = sign.tokens.length;
   const sequence = procedureSequenceMarkerConstraint(sign);
   const key = ["predicate-boundary", traits, sourceWidth, owned, sequence?.key].join("|");
-  return { kind: "predicate-boundary", key, countFreeKey: key, traits, sourceWidth, owned, members: 0, features: 0, sequence };
+  const localDelimiter = sign.tokens.length === 1 && sign.tokens[0].original === "," ? true : undefined;
+  return { kind: "predicate-boundary", key, countFreeKey: key, traits, sourceWidth, owned, members: 0, features: 0,
+    sequence, localDelimiter };
 }
 
 function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>,
@@ -3901,6 +3908,25 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
     a.owned + b.owned, true, a.preparation, false, a.technique, a.commandRole, true, a.durationProcedure);
 }
 
+/** A registered directive following the original predicate can own it.
+ * A comma-separated predicate cannot close back onto the preceding dose
+ * over an overt consequent boundary. Use the same declared action and
+ * consequent-prefix readers as the predicate grammar. */
+function hasDelimitedConsequent(context: HpsgClauseContext, end: number): boolean {
+  const tokens = context.tokens, edge = tokens[end];
+  if (!edge || end >= context.limit) return false;
+  const link = normalizeTokenLower(edge);
+  const sequence = ACTION_SEQUENCE_MARKERS.has(link);
+  if (edge.original !== "," && !sequence) return false;
+  const head = end + 1;
+  const next = tokens[head];
+  if (!next || head >= context.limit) return false;
+  const match = actionMatchAt(tokens, head, context.options);
+  if (!match || actionDirectiveLicenseAt(tokens, head) === false) return false;
+  const prefix = selectedConsequentPrefixAt(tokens, head, tokens[end - 1].sourceEnd, context.options);
+  return prefix.start <= end || !!framesStartingAt(context, next.sourceStart).length;
+}
+
 /** Existing native factor declaration. compose receives only open
  * constraints. Realization still invokes the registered ordinary rule on
  * its selected actual daughter edge; it never constructs from this key. */
@@ -3952,13 +3978,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: sparse.left | (!state.nonfinite && state.sequence ? LocalProcedureActivityRole : 0), right: sparse.right };
       if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right | 64 };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
-      if (state.kind === "predicate-boundary") return { left: RepeatMarker | HoldBoundary | sparse.left |
+      if (state.kind === "predicate-boundary") return { left: RepeatMarker | HoldBoundary | sparse.left | (state.localDelimiter ? PredicateBoundaryRole : 0) |
         (state.sequence?.implicit ? LocalMeasureDelimiter : 0), right: PredicateBoundaryRole | sparse.right };
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
       if (state.kind === "scope-predicate")
-        return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar | RepeatModifier };
+        return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0),
+          right: state.leadingDelimiter ? scalar | RepeatModifier : state.marked ? 0 : scalar | RepeatModifier | (!state.clinical ? PredicateBoundaryRole : 0) };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole, right: 0 };
         if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
@@ -4096,6 +4123,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           (a.stage === "preparation" && b.kind === "conjunction-marker" ||
            a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient"))
         return composePreparedTransferConstraint(a, b);
+      if (a.kind === "predicate-boundary" && b.kind === "scope-predicate" && !b.marked &&
+          !b.clinical && a.localDelimiter && !hasDelimitedConsequent(context, end)) {
+        const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (selected?.construction.kind !== "head-marker" || selected.construction.headSide !== "right") return;
+        const traits = b.traits | SIGN_TRAIT_BITS.marked, owned = a.owned + b.owned;
+        const sourceWidth = a.sourceWidth + b.sourceWidth;
+        const key = "leading-scope-predicate:" + b.key + ":" + owned;
+        return { ...b, type: selected.motherType, traits, marked: true, leadingDelimiter: true,
+          sourceWidth, owned, key, countFreeKey: key };
+      }
       if (a.kind === "scope-predicate" && a.clinical && !a.marked && b.kind === "predicate-boundary") {
         const mark = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;

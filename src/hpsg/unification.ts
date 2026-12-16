@@ -10706,15 +10706,25 @@ export function preselectInstructionConditionDaughters<L extends HpsgConditionIn
         left = { ...left, synsem: { ...left.synsem, cont: { ...cont,
           coordinationMarker: undefined, instructionRelationMarkers: undefined } } };
     }
-    // A marked condition on a scheduled Repeat is local to its own
-    // measured head. Discharge only its actual implicit separator.
+    // A dependent indication introduced by a comma belongs to the
+    // adjacent positive measured head, not a second instruction.
     const qualifier = right.synsem.valence.instructionCondition;
     if (qualifier?.prnReading?.enabled && !qualifier.clinicalGuard && qualifier.predicate &&
         !qualifier.alternative && implicitCoordinationDelimiter(right)) {
-      const binding = measuredRepeatBinding(left.synsem);
+      const marker = conditionInputToken(right.tokens, 0);
+      const dose = left.synsem.head.dose;
+      const amount = dose?.actionBinding;
       const boundary = right.synsem.cont.coordinationMarker!.sourceRange!;
-      if (binding && boundary.start === conditionInputToken(right.tokens, 0)?.sourceStart && boundary.end <= qualifier.sourceStart &&
-          indicatedScheduledRepeat(left.synsem, binding.frame, boundary.start, context.options))
+      const owner = amount?.administration ?? amount?.frame;
+      const ownsAmount = marker?.original === "," && dose && !dose.defaulted &&
+        dose.attachmentClass !== "procedure" && left.synsem.head.method?.headClass === "administration" &&
+        !left.synsem.cont.utterance && !left.synsem.valence.prn && !left.synsem.cont.condition &&
+        !left.synsem.cont.clinicalAdjunct && !left.synsem.valence.instructionConditionAntecedents?.length &&
+        !amount?.preparation && !!owner && !owner.polarity && !owner.modality &&
+        selectedActionOwnsMethod(owner, left.synsem.head.method);
+      const repeat = measuredRepeatBinding(left.synsem);
+      if ((ownsAmount || repeat && indicatedScheduledRepeat(left.synsem, repeat.frame, boundary.start, context.options)) &&
+          boundary.start === marker?.sourceStart && boundary.end <= qualifier.sourceStart)
         right = { ...right, synsem: { ...right.synsem, cont: { ...right.synsem.cont,
           coordinationMarker: undefined, instructionRelationMarkers: undefined } } };
     }
@@ -13526,7 +13536,8 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   };
   const source: NativeScalarUnificationSource<TProducing> = {
     kind: "scalar-unification", producing, semantic, conditionInput, type: construction.motherType,
-    conditionPredicate: producing.kind === "scope-predicate" ? leftSource.nativeSign : undefined,
+    conditionPredicate: producing.kind === "scope-predicate" ?
+      (producing.leadingDelimiter ? rightSource.nativeSign : leftSource.nativeSign) : undefined,
     span, tokens, coverage, firstToken: leftSource.firstToken, lastToken: rightSource.lastToken,
     fs, history, score, traits, selection: construction, recordSchedule,
     siteIndices, selectedScheduleDaughters
