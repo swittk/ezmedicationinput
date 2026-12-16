@@ -4209,6 +4209,13 @@ describe("Independent roles and editable instructions", () => {
 describe("Clock fields, daily positions and counted dose changes", () => {
   const day = FhirPeriodUnit.Day;
   const start = "รับประทาน 1 เม็ด เวลา ";
+  it("recognizes an attached dotted clock after the Thai time marker", () => {
+    for (const dosage of views(parseSig(start.trimEnd() + "08.30"))) {
+      const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity?.value).toBe(1);
+      expect(member.schedule?.recurrence?.clocks).toEqual(["08:30:00"]);
+    }
+  });
   it.each(["๘:๓๐:๑๕.๒๕ นาฬิกา", "๘:30:๑๕.25น.", "8:๓๐:15.๒๕"])(
     "keeps fractional seconds separate from the tablet quantity in %s", tail => {
       for (const dosage of views(parseSig(start + tail))) {
@@ -5050,19 +5057,22 @@ describe("Selected choice paths and actual daily opportunities", () => {
     }
   });
 
-  it("does not end a retained morning alternative at a newly introduced counted clock", () => {
-    const dose = (clock: string, count?: number) => ({ kind: "administration" as const,
+  it.each([false, true])("keeps a retained alternative beside an independent count, dated=%s", dated => {
+    const dose = (clock: string, count?: number, start?: string) => ({ kind: "administration" as const,
       amounts: [{ quantity: { value: 1, unit: "tab" } }],
-      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: day, clocks: [clock], count } }
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: day, clocks: [clock], count,
+        ...(start ? { calendarWindow: { start } } : {}) } }
     });
-    const morning = { ...dose("08:00:00"), choice: { groupId: "meal", branchId: "before" } };
+    const morning = { ...dose(dated ? "09:00:00" : "08:00:00"), choice: { groupId: "meal", branchId: "before" } };
     const course: CanonicalCourse = { kind: "course", stages: [
       { end: { anchor: "treatment-day-start", displacement: { value: 1, unit: "d" } },
-        administrations: [morning, dose("20:00:00")] },
-      { administrations: [morning, dose("18:00:00", 2)] }
+        administrations: [morning, dose(dated ? "08:00:00" : "20:00:00")] },
+      { administrations: [morning, dated ? dose("08:00:00", 2, "2027-01-05") : dose("18:00:00", 2)] }
     ] };
     const query = { ...options, alternativeChoices: { meal: "before" }, limit: 7 };
-    const expected = ["04T08", "04T20", "05T08", "05T18", "06T08", "06T18", "07T08"]
+    const expected = (dated
+      ? ["04T08", "04T09", "05T08", "05T09", "06T08", "06T09", "07T09"]
+      : ["04T08", "04T20", "05T08", "05T18", "06T08", "06T18", "07T08"])
       .map(t => "2027-01-" + t + ":00:00+00:00");
     for (const dosage of forms(course)) {
       expect(nextDueDoses(dosage, query)).toEqual(expected);

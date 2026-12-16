@@ -1188,16 +1188,18 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     const i18n = { ...identityTranslations, ...displayTranslations, ...conceptTranslations };
     // A supplied translated label still identifies the authored activity when
     // the optional base primitive is absent. Keep every locale on that label.
+    let translatedLocale: string | undefined;
     if (text === undefined) {
       const labelLocale = i18n.en !== undefined ? "en" : Object.keys(i18n)[0];
       text = i18n[labelLocale];
+      translatedLocale = labelLocale;
       wordingElement = conceptTranslations?.[labelLocale] !== undefined
         ? activityConcept?._text : (displayCoding ?? coding)?._display;
     }
     if ((relation !== "before" && relation !== "after") || !text) continue;
     // Coding identity and wording can come from different array members.
     // Only the primitive supplying the selected label declares its language.
-    const sourceLocale = getPrimitiveLanguage(wordingElement);
+    const sourceLocale = translatedLocale ?? getPrimitiveLanguage(wordingElement);
     result.push({
       relation,
       activity: {

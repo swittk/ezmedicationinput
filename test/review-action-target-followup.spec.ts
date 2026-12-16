@@ -4717,21 +4717,21 @@ describe("C40 known timing and complete authored clinical wording", () => {
       expect(evaluateMedicationCondition(member.predicate!, { Pain: true })).toBe(mode === "positive");
     }
   });
-  it.each([false, true])("I09 retains the complete source restriction with a measured point, complete translation=%s", complete => {
-    const text = "08:00 on dialysis days";
+  it.each([false, true, "parentheses"])("I09 retains the complete source restriction with a measured point, complete translation=%s", complete => {
+    const text = complete === "parentheses" ? "08:00 (dialysis days)" : "08:00 on dialysis days";
     const supplied = "15 minutes before 08:00" + (complete ? " on dialysis days" : "");
     for (const input of graphInputs({ sourceLocale: "en", sourceText: "", actions: [{
       force: AdviceForce.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
       sourceText: "", span: { start: 0, end: 0 }, args: [
         { role: A.Object, text: "the clinic", i18n: { th: "คลินิก" } },
         { role: A.Time, relation: R.Before, quantity: { value: 15, unit: "min" }, normalized: "08:00",
-          text, i18n: { en: supplied } }
+          text, i18n: complete === "parentheses" ? undefined : { en: supplied } }
       ]
     }] })) {
       const { member, en, th } = trace("I09-" + complete, input);
-      expect(en).toBe("Call the clinic 15 minutes before 08:00 on dialysis days.");
+      expect(en).toBe("Call the clinic 15 minutes before " + text + ".");
       expect(en.match(/15 minutes/gu)).toHaveLength(1);
-      expect(th).toContain("on dialysis days");
+      expect(th).toContain("dialysis days");
       expect(member.syntax?.instructionGraph?.actions[0].args[1]).toMatchObject({
         text, quantity: { value: 15, unit: "min" }, relation: R.Before, normalized: "08:00"
       });
@@ -5017,6 +5017,28 @@ describe("Dose, schedule and wording across clinical representations", () => {
       translated ? { ...coding, _display: withPrimitiveTranslation(undefined, "th", "เริ่มการรักษา") } : coding
     ] } } }] });
     expect(compareDosages(order(true), order(false)).status).toBe("equivalent");
+    const named = (text: string) => ({ step: [{ component: [tablet], start: { contextCode: {
+      coding: [coding], text, _text: withPrimitiveTranslation(undefined, "th", "เริ่มการรักษา")
+    } } }] });
+    expect(compareDosages(named("Start of Treatment"), order(false)).status).toBe("equivalent");
+    expect(compareDosages(named("Start of chemotherapy"), named("Start of radiotherapy")).status).not.toBe("equivalent");
+  });
+  it("keeps the dose and activity separate from product strength", () => {
+    const parsed = parseSig("Before exercising, 1 500 mg tablet");
+    expect(parsed.meta.canonical.clauses[0]).toMatchObject({
+      dose: { value: 1, unit: "tab" }, schedule: { activityTiming: [{ relation: "before", activity: { text: "exercise" } }] }
+    });
+  });
+  it("counts independent clock and meal slots on alternate Mondays", () => {
+    expect(parseSig("Take 1 tablet every other Monday before breakfast and at 20:00").fhir[0].timing?.repeat)
+      .toMatchObject({ frequency: 2, period: 2, periodUnit: "wk" });
+  });
+  it("retains local coding advice in a different locale", () => {
+    const label = "Remove the old patch first";
+    const advice = { coding: [{ system: "urn:clinic", code: "remove",
+      _display: withPrimitiveTranslation(undefined, "en", label) }] };
+    expect(formatSig({ ...tablet, additionalInstruction: [advice] }, "long",
+      { locale: "th", realizationMode: "normalized" })).toContain(label);
   });
   it("retains the inherited unit and the full upper endpoint", () => {
     const parsed = parseSig("Take 2 tablets daily for 3 days, then 1-2 and a half daily for 3 days");
@@ -5035,8 +5057,7 @@ describe("Dose, schedule and wording across clinical representations", () => {
     expect(formatSig({ doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
       siteReference: { _display: withPrimitiveTranslation(undefined, "en", site) } }, "long", options)).toContain(site);
   });
-  it("does not multiply a single selected site", () => {
-    const display = "one of the soles";
+  it.each(["one of the soles", "either of the soles"])("does not multiply %s", display => {
     expect(getBodySiteAdministrationTargetCount({ text: display, coding: [{ system, code: "731075006", display }] })).not.toBe(2);
   });
   it.each([true, false])("shares a daily PRN ceiling before admitting either clock, reversed=%s", reversed => {

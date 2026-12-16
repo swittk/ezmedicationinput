@@ -249,7 +249,7 @@ export function selectedInstructionTranslation(instruction: CanonicalAdditionalI
 
 /** A primitive-only direction may be the only available clinical wording. */
 export function retainedInstructionWording(instruction: CanonicalAdditionalInstructionExpr): string | undefined {
-  const labels = instruction.i18n;
+  const labels = instruction.i18n ?? (!instruction.coding?.display?.trim() ? instruction.coding?.i18n : undefined);
   if (labels && !instruction.text?.trim() && !instruction.frames?.length) {
     for (const locale of Object.keys(labels)) {
       const text = labels[locale]?.trim();
@@ -724,7 +724,8 @@ function suppliedCadenceQualifier(
 function suppliedTimeAnchorQualifier(
   tokens: readonly LexToken[], start: number, limit: number, lead: string
 ): boolean {
-  let qualified = !!suppliedCadenceQualifier(tokens, start, limit, lead);
+  let qualified = tokens[start - 1]?.lower === "(" && tokens[limit]?.lower === ")" ||
+    !!suppliedCadenceQualifier(tokens, start, limit, lead);
   for (let boundary = start; !qualified && boundary + 1 < limit; boundary++) {
     const relation = resolveActionRelationSurface(normalizeTokenLower(tokens[boundary]));
     if (!relationHasSemanticClass(relation, "locative") && !relationHasSemanticClass(relation, "accompaniment")) continue;
@@ -734,7 +735,7 @@ function suppliedTimeAnchorQualifier(
   const context = { tokens, limit };
   // A trailing displacement makes the supplied label complete Time wording.
   // The same distinction applies to clock and registered event anchors.
-  for (let index = start + 1; index < limit; index++) {
+  for (let index = start; index < limit; index++) {
     const offset = resolveEventOffsetRelationSurface(tokens[index].canonical);
     if ((offset === AdviceRelation.Before || offset === AdviceRelation.After) &&
         clinicalDurationAt(context, index + 1, true)) return false;

@@ -2728,6 +2728,10 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
   const event = relatedEventTimingExpression(expression.parts, relation);
   const timing = event?.timing;
   if (!event || !timing) return undefined;
+  const qualifiedEnd = qualifiedMealStateNominalEnd(context.tokens, start + 2, context.options, context.state.input);
+  if (qualifiedEnd !== undefined && qualifiedEnd > start + 2 + event.length)
+    return authoredEventOffset(context, context.tokens.slice(start, qualifiedEnd),
+      "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
   const tokens = [immediate, relationToken, ...expression.members.slice(0, event.length)];
   const events: EventTiming[] = [timing];
   let cursor = start + 2 + event.length;

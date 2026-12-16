@@ -1482,9 +1482,10 @@ registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("t
 /** A follow-up cadence is independent of a clock's own preposition. */
 export function communicationCadence(arg: AdviceFrame["args"][number], locale: string): string | undefined {
   if (arg.role !== AdviceArgumentRole.Time || arg.relation || arg.quantity || arg.clockAlternatives?.length ||
-      arg.normalized || arg.coding || arg.conceptId || arg.i18n || !arg.text || !stockProhibitionWording(locale)) return undefined;
+      arg.normalized || arg.coding || arg.conceptId || arg.i18n || !arg.text) return undefined;
   const cadence = getInstructionActionLocaleAdapter(locale).cadenceAdjunct;
-  return cadence === englishCadence || cadence === thaiCadence ? cadence(arg.text, locale) : undefined;
+  if ((cadence === englishCadence || cadence === thaiCadence) && !stockProhibitionWording(locale)) return undefined;
+  return cadence?.(arg.text, locale);
 }
 
 export function stockCadenceAdjunct(text: string, locale: string): string | undefined {

@@ -89,7 +89,7 @@ import {
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { productLexicalRule, routeLexicalRule } from "./core-rules";
+import { explicitDoseLexicalEnd, productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
@@ -1138,7 +1138,8 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   const precedingAmount = !localAdministration && hasPrecedingMedicationAmount(context, start);
   const followingAmountStart = context.tokens[activityEnd]?.original === "," ? activityEnd + 1 : activityEnd;
   const followingAmount = !localAdministration && !precedingAmount &&
-    followingAmountStart < context.limit && medicationAmountAt(context, followingAmountStart);
+    followingAmountStart < context.limit && (medicationAmountAt(context, followingAmountStart) ||
+      explicitDoseLexicalEnd(context.tokens, followingAmountStart, context.options, context.limit));
   if (!localAdministration && !precedingAmount && !followingAmount) return undefined;
   if (preparedUseOwnsActivity(context, range.start, range.end) ||
       sourceRangeAttachmentClass(context, range.start, range.end) !== "administration") return undefined;

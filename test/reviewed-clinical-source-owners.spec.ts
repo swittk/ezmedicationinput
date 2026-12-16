@@ -790,12 +790,13 @@ describe("FULL6271593562 complete selected directions and choice scope", () => {
     expect(input).toStrictEqual(before);
   });
 
-  it.each([false, true])("I04 selects applicable Coding wording with reversed order=%s", reversed => {
+  it.each([[false, undefined], [true, undefined], [false, "Ordered"], [true, "Ordered"]] as const)(
+    "I04 selects applicable Coding wording with reversed order=%s and text=%s", (reversed, textLabel) => {
     const standard: FhirCoding = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" };
     const local: FhirCoding = { system: "urn:clinic:amount-role", code: "ordered",
       _display: translation("en-GB", "Ordered for the loading dose only") };
     const source: FhirR6DosageInstruction = { step: [{ component: [{
-      doseAndRate: [{ type: { coding: reversed ? [local, standard] : [standard, local] },
+      doseAndRate: [{ type: { text: textLabel, coding: reversed ? [local, standard] : [standard, local] },
         rateQuantity: { value: 25, unit: "mL/h" } }]
     }] }] };
     for (const input of r6Views(source)) {
@@ -2148,6 +2149,7 @@ describe("FULL6280349120 exact measurement text and independent stage boundaries
           { kind: "state", name: "dizziness", expected: true }
         ]
       });
+      expect(review628034.combineMultilingualDosages({ en: left, th: right }).ok).toBe(false);
       expect(review628034.compareDosages(left, right, exact).status).toBe("different");
       expect(review628034.areDosagesEquivalent(left, right, exact)).toBe(false);
       for (const policy of [exact, clinical]) {

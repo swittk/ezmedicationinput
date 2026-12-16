@@ -6613,7 +6613,8 @@ type SelectedAdministration = CanonicalAdministration & {
 function commonPositionClock(member: CanonicalAdministration): string | undefined {
   const repeat = member.schedule?.recurrence;
   return !member.choice && !member.phaseStart && !member.phaseOrigin && !member.phasePredecessors?.length &&
-    !member.asNeeded && repeat?.clocks?.length === 1 && !repeat.anchors?.length
+    !member.asNeeded && !repeat?.calendarWindow?.start && !member.schedule?.explicitEvents?.length &&
+    repeat?.clocks?.length === 1 && !repeat.anchors?.length
     ? normalizeClock(repeat.clocks[0]) : undefined;
 }
 

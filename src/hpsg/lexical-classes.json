@@ -169,6 +169,7 @@
     "both",
     "bilateral"
   ],
+  "bodySiteSingularSelectors": ["either"],
   "bodySitePartitiveConnectors": [
     "of"
   ],
@@ -3234,11 +3235,19 @@
       "startHour": 0,
       "endHour": 12
     },
+    "a.m": {
+      "startHour": 0,
+      "endHour": 12
+    },
     "a.m.": {
       "startHour": 0,
       "endHour": 12
     },
     "pm": {
+      "startHour": 12,
+      "endHour": 24
+    },
+    "p.m": {
       "startHour": 12,
       "endHour": 24
     },

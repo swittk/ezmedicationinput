@@ -241,6 +241,7 @@ export const THAI_ORAL_ROUTE_PHRASE = source.routeLexicon.labels[RouteCode["Oral
 export const SITE_FILLERS = setOf(source.siteFillers);
 export const BODY_SITE_PARTITIVE_HEADS = setOf(source.bodySitePartitiveHeads);
 export const BODY_SITE_PARTITIVE_MODIFIERS = setOf(source.bodySitePartitiveModifiers);
+export const BODY_SITE_SINGULAR_SELECTORS = setOf(source.bodySiteSingularSelectors);
 export const BODY_SITE_PARTITIVE_CONNECTORS = setOf(source.bodySitePartitiveConnectors);
 export const BODY_SITE_BARE_NOMINAL_PREFIXES = setOf(source.bodySiteBareNominalPrefixes);
 export const BODY_SITE_BARE_NOMINAL_PREFIX_I18N = source.bodySiteBareNominalPrefixI18n as

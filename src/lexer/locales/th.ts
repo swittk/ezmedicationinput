@@ -646,6 +646,14 @@ function splitThaiClockConnectors(tokens: readonly LexToken[], input: string): r
         continue;
       }
     }
+    const dotted = token.kind === LexKind.Word && !token.productStrength && !token.canonical &&
+      /^([^0-9๐-๙]+)([0-9๐-๙]{1,2}\.[0-9๐-๙]{2})$/u.exec(token.original);
+    if (dotted && CLOCK_LEAD_TOKENS.has(canonicalLocaleLexeme(dotted[1]) ?? dotted[1])) {
+      const boundary = token.sourceStart + dotted[1].length;
+      result ??= tokens.slice(0, i);
+      result.push(fragmentToken(token, input, token.sourceStart, boundary), fragmentToken(token, input, boundary, token.sourceEnd));
+      continue;
+    }
     const fields = colon?.original === ":" && colon.sourceStart === token.sourceEnd &&
       token.kind === LexKind.Word && !token.canonical && !token.productStrength &&
       /^([0-9๐-๙]*)([^0-9๐-๙]+)([0-9๐-๙]{1,2})$/u.exec(token.original);
@@ -718,7 +726,7 @@ function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string, clo
   // Repeated suffix probes own only this operand. Keep the original
   // source and absolute offsets for constructing the selected tokens.
   const window = clockSuffixProbe ? input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd) : input;
-  const hasDigitClock = window.includes(":") || /[๐-๙]/u.test(window) && window.includes(".");
+  const hasDigitClock = window.includes(":") || window.includes(".") && /[0-9๐-๙]/u.test(window);
   if (hasDigitClock) tokens = splitThaiClockConnectors(tokens, input);
   let result: LexToken[] | undefined;
   for (let index = 0; index < tokens.length; index += 1) {

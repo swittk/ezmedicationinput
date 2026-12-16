@@ -388,7 +388,7 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
     sharedAspectName(subject, suffix) {
       // Regular plural nouns keep their number even when the symptom is
       // not in the stock vocabulary. Singular s-endings remain singular.
-      const plural = /\b[a-z]+s$/iu.test(subject) &&
+      const plural = /\b(?:feet|teeth|children)$/iu.test(subject) || /\b[a-z]+s$/iu.test(subject) &&
         !/(?:ss|us|is)$/iu.test(subject) &&
         !/\b(?:gas|diabetes|herpes|measles|mumps|rabies|news)$/iu.test(subject);
       return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,

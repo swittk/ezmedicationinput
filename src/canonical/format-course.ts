@@ -1247,7 +1247,7 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
   let stock = whole;
   for (const item of role.coding ?? []) {
     const coding = item as FhirCoding;
-    if (!amountRoleCodingApplies(text, coding)) continue;
+    if (!amountRoleCodingApplies(text, coding) && (!standard || !amountRoleCodingApplies(text, standard))) continue;
     const selected = localizedValue(coding.i18n, locale) ?? getPrimitiveTranslation(coding._display, locale);
     if (selected === undefined) continue;
     // Equivalent Codings may be ordered either way. A translated stock
@@ -1297,7 +1297,7 @@ function renderedAmountRoleQualifier(role: NonNullable<CanonicalAmount["role"]>,
   if (whole) return whole;
   for (const item of role.coding ?? []) {
     const candidate = item as FhirCoding;
-    if (!amountRoleCodingApplies(role.text?.trim(), candidate)) continue;
+    if (!amountRoleCodingApplies(role.text?.trim(), candidate) && !amountRoleCodingApplies(role.text?.trim(), coding)) continue;
     for (const language in candidate.i18n)
       if (qualifier(candidate.i18n[language], language)) return candidate.i18n[language];
     const display = firstTranslationContent(candidate._display, qualifier);
@@ -2335,7 +2335,7 @@ function memberBoundaryWording(
   if ((component.phaseStart?.anchor === "coded-event" || component.phaseStart?.anchor === "unresolved") &&
       (component.onsetReference || component.onsetDays !== undefined)) {
     const anchor = component.onsetReference ?? "treatment-start";
-    if (step.start?.anchor !== anchor || step.start.displacement?.value !== component.onsetDays) {
+    if (step.start?.anchor !== anchor || exactCourseDays(step.start.displacement) !== component.onsetDays) {
       const displacement = component.onsetDays === undefined ? undefined : { value: component.onsetDays, unit: "d" };
       const onset = boundaryEventText({ anchor, displacement }, words, cycleStart, boundaryLocale) ??
         courseBoundaryPoint(displacement, anchor, words, cycleStart, boundaryLocale);

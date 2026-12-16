@@ -20,7 +20,7 @@ import { licensesAdministrationDuration, resolveMedicationInstructionAction } fr
 import { clinicalDurationAt, elapsedDurationInUnit } from "./rule-context";
 import { hasRecurringAdministrationSchedule, hasRecurringSchedule } from "./projection";
 import { resolveActionRelationSurface } from "../relation-terminology";
-import { NEXT_DAY_ONSET_RULE, PAIRED_REPEATED_DURATION_RULE } from "./lexical-classes";
+import { positionQualifiesClock, NEXT_DAY_ONSET_RULE, PAIRED_REPEATED_DURATION_RULE } from "./lexical-classes";
 
 export interface HpsgDefaultConstraintDeps {
   setRoute: (state: ParserState, code: RouteCode, text?: string) => void;
@@ -678,8 +678,11 @@ function applyCoordinatedWeekdayFrequency(state: ParserState): void {
     // Standalone meal/daypart events are administration slots, just as
     // explicit clocks are. Do not add both lists blindly: "08:00 morning"
     // can describe one clock-qualified dose rather than two doses.
-    const slots = schedule.timeOfDay?.length || schedule.when?.length || 1;
-    schedule.frequency = schedule.dayOfWeek.length * slots;
+    const clocks = schedule.timeOfDay;
+    let slots = clocks?.length ?? 0;
+    for (const event of schedule.when ?? [])
+      if (!clocks?.some(clock => positionQualifiesClock(event, clock))) slots++;
+    schedule.frequency = schedule.dayOfWeek.length * (slots || 1);
   }
 }
 

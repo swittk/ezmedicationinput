@@ -636,7 +636,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;
       continue;
     }
-    if (arg.role === AdviceArgumentRole.Time && arg.normalized && !arg.clockAlternatives?.length) {
+    if (arg.role === AdviceArgumentRole.Time && arg.normalized && !arg.clockAlternatives?.length && !missingClockOptions(arg)) {
       const clock = /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
       // A separate supplied graph event is not owned by the schedule merely
       // because both are recognizable. Native evidence must select this exact

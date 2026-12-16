@@ -2199,8 +2199,13 @@ function stockProhibitionTime(time: AdviceArgument, code: string, locale: string
   const label = localizedValue(time.i18n, locale) ?? stockActionFrequencyText(code, locale, time.text) ?? time.text;
   const windows = time.clockAlternatives;
   const missing = missingClockOptions(time);
-  if (!windows?.length) return missing ? translatedArgument({ ...time, text: label }, locale) : label;
+  if (!windows?.length && !missing) return label;
   const cadence = stockActionFrequencyText(code, locale);
+  if (!windows?.length) {
+    const wording = translatedArgument({ ...time, text: label }, locale);
+    return cadence && !wording.toLowerCase().includes(cadence.toLowerCase())
+      ? joinLocalizedTokens(locale, [cadence, wording]) : wording;
+  }
   if (label && cadence) {
     if (coversClockWindows(label, windows, locale))
       return joinLocalizedTokens(locale, [cadence, missing ? translatedArgument(time, locale) : label]);
@@ -3430,7 +3435,17 @@ export function sharedConditionDisplay(
   if (condition.text.trim() || condition.normalized?.trim()) return undefined;
   const entries = condition.codings;
   const first = condition.coding ?? entries?.[0], display = first?.display?.trim();
-  if (!first || !display || !entries?.length) return display || undefined;
+  if (!first || !entries?.length) return display || undefined;
+  if (!display) {
+    let retained: string | undefined;
+    for (const entry of entries) {
+      if (!codingEquivalent(first, entry)) return undefined;
+      const label = entry.display?.trim();
+      if (label && retained && label !== retained) return undefined;
+      if (label) retained = label;
+    }
+    return retained;
+  }
   for (let index = condition.coding ? 0 : 1; index < entries.length; index++) {
     if (entries[index].display?.trim() !== display) return undefined;
   }

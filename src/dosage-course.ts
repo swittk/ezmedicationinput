@@ -956,7 +956,9 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
           // Only one native finding can supply this otherwise missing identity.
           const unlabelledFinding = findingLabel === undefined &&
             value.details?.coding?.filter(detail => detail.system && detail.code).length === 1;
-          if (unlabelledFinding || state.name === stateName || sameFinding(state.name) && sameFinding(stateName))
+          if (unlabelledFinding || state.name === stateName ||
+              state.wording?.coding?.system === observedFinding.system && state.wording.coding.code === observedFinding.code ||
+              sameFinding(state.name) && sameFinding(stateName))
             state.finding = finding;
         }
         return state;
