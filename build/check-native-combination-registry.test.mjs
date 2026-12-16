@@ -46,10 +46,12 @@ test("raw grammar constructors cannot escape the registered named-pair compiler"
     const checked = "combine";
     function use(fn: object) { return fn; }
     const callback = use(rule[checked]);
-    void alias; void detached; void escaped; void callback;
+    function detachedInput({ combine: fn }: HpsgPhraseRule<object>) { return fn; }
+    const reflected = Reflect.get(rule, checked);
+    void alias; void detached; void escaped; void callback; void detachedInput; void reflected;
   `]]);
   const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram(fixtures));
   const lines = new Set(violations.filter(value => value.includes("__combination_producer_negative_fixture"))
     .map(value => Number(value.split(":")[1])));
-  assert.deepEqual([...lines].sort((a,b)=>a-b), [4,5,6,7,10]);
+  assert.deepEqual([...lines].sort((a,b)=>a-b), [4,5,6,7,10,11,12]);
 });

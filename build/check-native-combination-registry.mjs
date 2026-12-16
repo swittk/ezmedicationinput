@@ -12,6 +12,8 @@ const trustedDaughterDispatchers = new Set(["compileDaughterPlan", "publishAdmit
 
 function literalProperty(node, checker) {
   if (ts.isStringLiteralLike(node)) return node.text;
+  const type = checker.getTypeAtLocation(node);
+  if (type.isStringLiteral()) return type.value;
   if (!ts.isIdentifier(node)) return;
   const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
   const init = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer;
@@ -87,9 +89,16 @@ export function unregisteredNativeCombinationReferences(program) {
         if (ts.isObjectBindingPattern(owner) && (ts.isIdentifier(key) || ts.isStringLiteral(key)) &&
             calledName(key.text)) {
           const declaration = owner.parent;
-          const init = declaration.initializer;
-          if (init) symbol = checker.getPropertyOfType(checker.getTypeAtLocation(init), key.text);
+          const source = declaration.initializer ?? declaration.type ?? owner;
+          symbol = checker.getPropertyOfType(checker.getTypeAtLocation(source), key.text);
         }
+      }
+      if (ts.isCallExpression(node) && node.arguments.length >= 2 && ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "get" && ts.isIdentifier(node.expression.expression) &&
+          node.expression.expression.text === "Reflect" &&
+          checker.getSymbolAtLocation(node.expression.name)?.declarations?.some(d => d.getSourceFile().isDeclarationFile)) {
+        const key = literalProperty(node.arguments[1], checker);
+        if (key && calledName(key)) symbol = checker.getPropertyOfType(checker.getTypeAtLocation(node.arguments[0]), key);
       }
       symbol = unalias(symbol, checker);
       if (symbol?.getName() === "visitDaughterRoleDelta" &&
