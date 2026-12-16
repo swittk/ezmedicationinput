@@ -685,3 +685,20 @@ it("uses published numeric coverage identity and original NaN and zero value sem
       .toBe(index.intern(numericPort(numericExtra([-0]))));
   }
 });
+
+it("proves ordered consecutive source columns exactly without hiding gaps", () => {
+  const index = new NativePortIndex();
+  const port = (source: JoinedVector<number> | number[]) => [{ kind: "value" as const, value: source }];
+  const ordinary = Array.from({ length: 80 }, (_, i) => i);
+  const prefix = new JoinedVector(ordinary.slice(0, 41), ordinary.slice(41));
+  const differentBrackets = new JoinedVector(
+    new JoinedVector(ordinary.slice(0, 3), ordinary.slice(3, 15)), ordinary.slice(15));
+  const previous = index.intern(port(prefix));
+  expect(index.intern(port(differentBrackets))).toBe(previous);
+  expect(index.intern(port(ordinary))).toBe(previous);
+  const gap = ordinary.slice();
+  gap[45]++;
+  expect(index.intern(port(new JoinedVector(gap.slice(0, 31), gap.slice(31))))).not.toBe(previous);
+  expect(index.intern(port(new JoinedVector([Number.MAX_SAFE_INTEGER], [Number.MAX_SAFE_INTEGER + 1]))))
+    .toBe(index.intern(port([Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1])));
+});

@@ -3023,6 +3023,10 @@ function featurePartition(ports: readonly NativeObservedPort[], values: WeakMap<
 
 interface NumericValueRow extends HashColumnRow {
   noNaN: boolean;
+  count: number;
+  /** A witnessed unit-stride sequence of safe integer source positions. */
+  first?: number;
+  last?: number;
 }
 
 interface NumericValuePiece {
@@ -3149,16 +3153,29 @@ export class NativePortIndex {
   };
 
   private numericRow(source: PhaseList<number>): NumericValueRow {
-    const empty: NumericValueRow = { ...EMPTY_HASH_COLUMN, noNaN: true };
+    const empty: NumericValueRow = { ...EMPTY_HASH_COLUMN, noNaN: true, count: 0 };
     return foldPhaseRow(source, this.numericRows,
-      (prior, item) => ({
-        ...appendHashColumn(prior ?? empty, hashStructuredValue(item, this.values)),
-        noNaN: (prior?.noNaN ?? true) && item === item
-      }),
-      (left, right) => ({
-        ...joinHashColumns(left, right),
-        noNaN: left.noNaN && right.noNaN
-      })) ?? empty;
+      (prior, item) => {
+        const contiguous = Number.isSafeInteger(item) &&
+          (!prior?.count || prior.last !== undefined && prior.last + 1 === item);
+        return {
+          ...appendHashColumn(prior ?? empty, hashStructuredValue(item, this.values)),
+          noNaN: (prior?.noNaN ?? true) && item === item,
+          count: (prior?.count ?? 0) + 1,
+          first: contiguous ? prior?.first ?? item : undefined,
+          last: contiguous ? item : undefined
+        };
+      },
+      (left, right) => {
+        const contiguous = left.last !== undefined && right.first !== undefined && left.last + 1 === right.first;
+        return {
+          ...joinHashColumns(left, right),
+          noNaN: left.noNaN && right.noNaN,
+          count: left.count + right.count,
+          first: !left.count ? right.first : !right.count || contiguous ? left.first : undefined,
+          last: !right.count ? left.last : !left.count || contiguous ? right.last : undefined
+        };
+      }) ?? empty;
   }
 
   /** The native extra tuple contains numeric source lists. Prime their
@@ -3214,7 +3231,12 @@ export class NativePortIndex {
     }
     // A shared prefix containing NaN is not evidence that two distinct
     // flattened arrays compare equal under the original scalar === rule.
-    if (this.numericRow(left)?.noNaN === false || this.numericRow(right)?.noNaN === false) return false;
+    const x = this.numericRow(left), y = this.numericRow(right);
+    if (!x.noNaN || !y.noNaN) return false;
+    // Inclusive source bounds and span length are a complete exact
+    // witness for these two immutable columns. Different bracketings
+    // then require neither flattening nor a pairwise equality cache.
+    if (x.first !== undefined && y.first !== undefined) return x.first === y.first;
     const a: NumericValuePiece[] = [{ source: left, start: 0, length: left.length }];
     const b: NumericValuePiece[] = [{ source: right, start: 0, length: right.length }];
     const proofs: { left: PhaseList<number>; right: PhaseList<number>; end: number }[] = [];
