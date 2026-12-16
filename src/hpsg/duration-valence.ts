@@ -49,8 +49,7 @@ export function selectedElapsedStart(s: HpsgSynsem): HpsgDurationComplement | un
     return;
   let selected: HpsgDurationComplement | undefined;
   for (const value of s.valence.temporal?.durations ?? []) if (value.kind === "relative-interval") {
-    if (selected || value.relation !== AdviceRelation.In || value.treatmentOrigin || value.phaseOrigin ||
-        value.selectedScope === "procedure") return;
+    if (selected || value.relation !== AdviceRelation.In || value.treatmentOrigin || value.phaseOrigin) return;
     selected = value;
   }
   const open = s.valence.relativeInterval;
