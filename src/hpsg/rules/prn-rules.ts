@@ -1041,7 +1041,8 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
           (EVENT_PREPOSITIONS.has(normalizeTokenLower(candidate)) ||
             MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(candidate)))) {
         const event = eventTimingPhraseRule().match(context, cursor).find(sign =>
-          sign.synsem.head.schedule?.when?.length && sign.synsem.head.schedule.attachmentClass !== "procedure");
+          (sign.synsem.head.schedule?.when?.length || sign.synsem.head.schedule?.eventAlternatives?.length) &&
+          sign.synsem.head.schedule.attachmentClass !== "procedure");
         if (event) {
           const end = cursor + event.tokens.length;
           if (selectedPrnReasonEnd(context, reasonTokens, cursor, end, true) !== end) break;

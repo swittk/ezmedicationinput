@@ -803,7 +803,8 @@ function projectCanonicalMembers(
 ): CanonicalMemberProjection[] {
   const targets = administrationTargetProjections(state.clauses);
   const selected = state.eventAlternativeProjection;
-  const schedule = state.primaryClause.schedule;
+  const timingKey = state.primaryClause.schedule ? "schedule" : "provisionalSchedule";
+  const schedule = state.primaryClause[timingKey];
   const alternatives = !selected && schedule?.eventAlternatives?.length ? eventAlternativeScheduleProjections(schedule,
     `event-count:${sourceAdministration + 1}`, selectedAdministrationTargetIndex(state.primaryClause),
     undefined, state.primaryClause.prn?.enabled === true) : undefined;
@@ -819,8 +820,8 @@ function projectCanonicalMembers(
     } : undefined;
     const membership = choice && eventChoice
       ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
-    const clauses = alternative ? state.clauses.map(clause => clause.schedule?.eventAlternatives
-      ? { ...clause, sourceProjectionVerified: false, schedule: { ...clause.schedule, ...alternative.schedule,
+    const clauses = alternative ? state.clauses.map(clause => clause[timingKey]?.eventAlternatives
+      ? { ...clause, sourceProjectionVerified: false, [timingKey]: { ...clause[timingKey], ...alternative.schedule,
         count: alternative.schedule.count, countMax: alternative.schedule.countMax } }
       : clause) : state.clauses;
     for (const target of targets) {
@@ -919,7 +920,7 @@ function composeParsedStates(
   if (regimenGraph.administrationDependencies)
     scopeDelayedTargetAdministrations(states, segments, regimenGraph);
   const memberCount = states.length;
-  scopeMedicationConditionTargets(states, boundaryPlan, segments, options);
+  scopeMedicationConditionTargets(states, boundaryPlan, segments, options, graphOrigins);
   if (states.length !== memberCount)
     regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
   const pending: PendingPhaseReferences | undefined = regimenGraph.sequences.length &&
@@ -1234,6 +1235,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // Native quantities retain opaque duration units and independent endpoints.
   const duration = dosage.timing?.repeat?.boundsDuration;
   const durationRange = dosage.timing?.repeat?.boundsRange;
+  if (duration?._unit || durationRange?.low?._unit || durationRange?.high?._unit) return true;
   if (duration?.value !== undefined && !getQuantityDurationUnit(duration) ||
       durationRange?.low?.value !== undefined && !getQuantityDurationUnit(durationRange.low) ||
       durationRange?.high?.value !== undefined && !getQuantityDurationUnit(durationRange.high)) return true;

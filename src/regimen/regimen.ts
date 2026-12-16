@@ -1127,7 +1127,7 @@ function inheritSequentialPhases(
       // A selected weekday on a multiweek interval constrains the eligible
       // weeks. It does not assert that the referenced day has only one dose.
       const selectedWeeks = schedule?.timingReference === "previous" && schedule.periodUnit === "wk" &&
-        Number.isInteger(calendarPeriod) && calendarPeriod > 1 && schedule.periodMax === undefined &&
+        Number.isInteger(calendarPeriod) && calendarPeriod >= 1 && schedule.periodMax === undefined &&
         !!schedule.dayOfWeek?.length && schedule.frequency === undefined && schedule.frequencyMax === undefined;
       const matchesSuccessorCadence = successorFrequency === undefined || selectedWeeks || sameAlternativeAnchorCount && (
         successorFrequency / selectedWeekdays === donorAnchorCount &&

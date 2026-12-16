@@ -356,9 +356,10 @@ function completeThaiOrEnglishPrn(
     // and noun before stock terms. Keep that order when filling a noun slot.
     const nouns = new Set(reasons("th"));
     const seen = new Set<string>();
-    return nominal = predicates().map(label =>
-      label.startsWith("มี") && nouns.has(label.slice("มี".length)) ? label.slice("มี".length) : label
-    ).filter(label => {
+    return nominal = predicates().map(label => {
+      const noun = label.startsWith("มี") && nouns.has(label.slice("มี".length)) ? label.slice("มี".length) : label;
+      return noun.startsWith("อาการ") && nouns.has(noun.slice("อาการ".length)) ? noun.slice("อาการ".length) : noun;
+    }).filter(label => {
       if (!label.startsWith("มีอาการ") && !nouns.has(label) || seen.has(label)) return false;
       seen.add(label);
       return true;

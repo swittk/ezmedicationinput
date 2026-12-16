@@ -59,10 +59,10 @@ describe("complete clinical owners after measured and selected nominals", () => 
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(english).toContain("at onset of pain");
+      expect(english).toMatch(/rinse[^;]*30 seconds[^;]*at onset of pain/iu);
       if (!negative) expect(english).toMatch(/if bleeding continues,? call your doctor|call your doctor,? if bleeding continues/i);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
+      expect(thai).toMatch(/30 วินาที.*เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
       expect(thai).not.toContain("when pain starts");
       if (negative) {
         expect(english).toMatch(/\bdo not swallow the rinse\b/iu);
@@ -1555,6 +1555,8 @@ describe("FULL6274849664 Review clinical owners", () => {
       try { review627484Api.nextDueDosesDetailed(input, query); } catch (error) { refusal = error; }
       expect(refusal).toMatchObject({ code: expected.unselectedError });
       for (const [index, member] of members.entries()) {
+        expect(member.additionalInstructions?.some(advice =>
+          advice.coding?.some(coding => coding.code === "311504000"))).toBe(true);
         const branch = expected.branches[index], choice = member.choice!;
         expect(member.schedule?.recurrence?.anchors).toEqual([branch.anchor]);
         const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
@@ -4040,8 +4042,9 @@ describe("Anatomical scope and translated condition qualifiers on imported order
   });
 
   it("distinguishes standing from seated dizziness with the same English finding", () => {
-    const source = (thai?: string, locale = "th") => {
-      const valueCoding = { system: "urn:clinic:observations", code: "dizziness", display: "Dizziness" };
+    const source = (thai?: string, locale = "th", displayOnly = false) => {
+      const valueCoding = { system: "urn:clinic:observations", code: "dizziness", display: "Dizziness",
+        ...(displayOnly && thai ? { _display: review628034.withPrimitiveTranslation(undefined, locale, thai) } : {}) };
       const condition = { code: { text: "dizziness" }, text: "dizziness", extension: [{
         url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
         extension: [{ url: "predicate", extension: [
@@ -4049,7 +4052,7 @@ describe("Anatomical scope and translated condition qualifiers on imported order
           { url: "text", valueString: "dizziness" }, { url: "expected", valueBoolean: true },
           { url: "finding", valueCoding }, { url: "wording", extension: [
             { url: "role", valueCode: "condition" }, { url: "text", valueString: "dizziness" },
-            { url: "coding", valueCoding }, ...(thai ? [{ url: "translation", extension: [
+            { url: "coding", valueCoding }, ...(thai && !displayOnly ? [{ url: "translation", extension: [
               { url: "locale", valueCode: locale }, { url: "text", valueString: thai }
             ] }] : [])
           ] }
@@ -4059,6 +4062,8 @@ describe("Anatomical scope and translated condition qualifiers on imported order
         doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] }] });
     };
     const standing = "เวียนศีรษะขณะยืน", seated = "เวียนศีรษะขณะนั่ง";
+    expect(review628034.compareDosages(source(standing, "th", true), source(seated, "th", true)).status)
+      .toBe("indeterminate");
     const plain = source(), restricted = source(standing);
     expect(review628034.compareDosages(source("เวียนศีรษะ"), plain).status).toBe("equivalent");
     expect(review628034.compareDosages(plain, restricted).status).toBe("indeterminate");
@@ -4467,6 +4472,12 @@ describe("C37 independent supplied wording and its language audit", () => {
           expect.soft(ReviewC37.hasUntranslatedText(input, "th"), shape + "/" + mode).toBe(mode === "english");
           expect.soft(ReviewC37.hasUntranslatedText(input, "en"), shape + "/" + mode).toBe(false);
           const recurrence = ReviewC37.importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!;
+          if (mode !== "plain") {
+            expect(ReviewC37.formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+              .toContain("clinic treatment days");
+            if (mode === "translated") expect(ReviewC37.formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+              .toContain("วันรักษาที่คลินิก");
+          }
           if (shape === "duration") expect(recurrence.courseLength).toMatchObject({ value: 2, unit: "d" });
           else expect(recurrence.courseLengthRange).toMatchObject({ low: { value: 2 }, high: { value: 3 } });
         }

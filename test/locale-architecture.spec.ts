@@ -6156,10 +6156,12 @@ describe("Timing evidence and registered clinical language", () => {
     const times = frame.args.filter(arg => arg.role === AdviceArgumentRole.Time);
     if (connector === "and") {
       expect(times.map(arg => arg.normalized)).toEqual(["08:00:00", "20:00:00"]);
+      expect(times.map(arg => arg.quantity)).toEqual([{ value: 15, unit: "min" }, undefined]);
       expect(times[0].text).toBe("15 minutes before 8 am");
     } else {
       expect(times).toHaveLength(1);
       expect(times[0].clockAlternatives?.map(arg => arg.time)).toEqual(["08:00:00", "20:00:00"]);
+      expect(times[0].clockAlternatives?.map(arg => arg.quantity)).toEqual([{ value: 15, unit: "min" }, undefined]);
     }
   });
 

@@ -3938,7 +3938,7 @@ function localizeConditionRelationText(
       // This is the actual typed output, realized once. Literal equality alone
       // avoids repeating an identical selected sentence; it proves no synonymy.
       if (measured && measured !== sourceBody) return joinLocalizedTokens(targetLocale, [
-        /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
+        retained.replace(/[.!?]$/u, ""), "(" + measured + ")"
       ]);
     }
     if (selectedInlineBody === undefined && condition && !("operator" in condition) && condition.measurement) {

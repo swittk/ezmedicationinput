@@ -4166,6 +4166,8 @@ function treatmentStepWindow(
       if (clipped && !successor.phasePredecessors?.length && successor.schedule?.explicitEvents?.length &&
           !successor.schedule.recurrence?.calendarWindow?.start) {
         const first = independentAppointmentOpening(successor, timeZone, visitFloor, options);
+        // A delay can admit a visit after the cutoff, but cannot move its
+        // nominal opening or establish completion of an uncertain predecessor.
         if (!first?.clinicalOpeningKnown || first.instant < clipped) allIndependent = false;
         else if (!independentOpening || first.instant < independentOpening) independentOpening = first.instant;
         continue;
@@ -9752,7 +9754,8 @@ function countScheduleEvents(
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
     const review = !!clockReview && reviewDailyPositions(repeat);
-    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, true, review);
+    const needAllPositions = normalizedCount !== 1 || !historyExcludesDaypart(repeat, config, from, to, timeZone);
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, needAllPositions, review);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       const immediateSource = orderedAt ?? from;
       if (!orderedAt || orderedAt >= from) {

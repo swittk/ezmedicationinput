@@ -2768,6 +2768,7 @@ describe("FULL621954 complete clinical preview oracles", () => {
         const connector = source.includes("8 am and 8 pm") ? "and" : source.includes("8 am or 8 pm") ? "or" : "single";
         expectTabletClocks(text, locale, connector);
         expectDailySwish(text, locale);
+        expect(text.match(locale === "en" ? /spit out/giu : /บ้วนทิ้ง/gu)).toHaveLength(1);
         expect(text.match(locale === "en" ? /\bimmediately\b/giu : /ทันที/gu) ?? [])
           .toHaveLength(source.includes("immediately") ? 1 : 0);
         expect(text).toMatch(locale === "en"
@@ -6044,6 +6045,8 @@ describe("Bedtime exceptions and mixed clock bounds", () => {
       const source = initial + " every Monday except the dose after bedtime";
       for (const dosage of views(source)) {
         expect(nextDueDoses(dosage, query)).toEqual([]);
+        expect(importCanonicalCourse(dosage).stages[0].administrations[0].provisionalSchedule?.recurrence)
+          .toMatchObject({ anchors: ["MORN", "HS"], dayOfWeek: ["mon"] });
         expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
           .toContain("except the dose after bedtime");
       }

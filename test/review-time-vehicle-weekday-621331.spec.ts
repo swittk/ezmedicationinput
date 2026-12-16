@@ -628,6 +628,7 @@ describe("FULL623589 selected temporal boundaries", () => {
       });
       expect(stages[1].administrations[0].amounts?.[0].quantity.value).toBe(2);
       expect(stages[1].administrations[0].asNeeded).toBe(true);
+      expect(stages[1].administrations[0].syntax?.prn?.reason?.coding?.code).toBe("22253000");
       expect(stages[1].administrations[0].schedule?.recurrence).toMatchObject({
         frequency: 1, period: 2, periodUnit: "d", anchors: [q589Event.Night]
       });
@@ -4489,7 +4490,8 @@ it("keeps a pump warning outside a guarded loading rate with an unspecified volu
       expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "unspecified mL" : "ไม่ระบุค่า mL");
       expect(end).toBeGreaterThan(0);
       expect(text.indexOf(advice)).toBeGreaterThan(end);
-      expect(text.slice(0, end)).toContain(locale === "en" ? "only if fever" : "เฉพาะเมื่อ fever");
+      expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "only if fever" : "เฉพาะเมื่อ fever");
+      expect(text.slice(end + 1)).toContain(advice);
     }
   }
 });

@@ -2838,7 +2838,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // A declared compound head may have consumed its own nominal. Recover it
   // only from an already registered same-action prefix and registered nominal
   // suffix; a bare head or an explicit complement never gains another target.
-  const implicitConcept = !object && c.definition.argumentParserConfig?.implicitMatchedConcept;
+  const manner = object?.role === AdviceArgumentRole.Manner ? object : undefined;
+  const implicitConcept = (!object || manner) && c.definition.argumentParserConfig?.implicitMatchedConcept;
   if (implicitConcept) {
     const matched = sourceFor(parts, c.actionIndex, argumentStart, input);
     for (const alias of c.definition.aliases ?? []) {
@@ -2867,7 +2868,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       object = measured;
     }
   }
-  return { args: parsedArgs(object, eventFirstTime ? undefined : duration, localTime, ...(localTimes ?? [])),
+  return { args: parsedArgs(object, object !== manner ? manner : undefined, eventFirstTime ? undefined : duration, localTime, ...(localTimes ?? [])),
     ...(eventFirstTime ? { ownsFrameRelation: true } : {}) };
 };
 function configuredConceptIndex(parts: Lexeme[], start: number, end: number,

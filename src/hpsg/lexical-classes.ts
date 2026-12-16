@@ -237,6 +237,13 @@ export const SITE_SELF_DISPLAY_ANCHORS = new Set([
   ...BODY_SITE_LOCATIVE_LEAD_TOKENS,
   ...BODY_SITE_EXTERNAL_LOCATIVE_PREFIXES
 ]);
+/** Exact-case route readings of tokens that also introduce a site. */
+export function abbreviatedRouteDoseUnit(surface: string, code: RouteCode): string | undefined {
+  const entries: Record<string, { route: string; unit: string }> = source.routeLexicon.ambiguousDoseAbbreviations;
+  const entry = entries[surface];
+  return entry?.route === code ? entry.unit : undefined;
+}
+
 export const THAI_ORAL_ROUTE_PHRASE = source.routeLexicon.labels[RouteCode["Oral route"]][0];
 export const SITE_FILLERS = setOf(source.siteFillers);
 export const BODY_SITE_PARTITIVE_HEADS = setOf(source.bodySitePartitiveHeads);

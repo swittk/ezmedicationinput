@@ -135,7 +135,7 @@ function treatmentPosition(quantity: CanonicalMeasure): RegimenPosition | undefi
 /** An admission cutoff cannot establish the end of an ongoing dose.
  * Only an absent or explicitly zero duration proves a point administration. */
 function mayExtendPastAdmission(member: CanonicalAdministration | undefined): boolean {
-  const recurrence = member?.schedule?.recurrence;
+  const recurrence = (member?.schedule ?? member?.provisionalSchedule)?.recurrence;
   return !!recurrence && (!!recurrence.occurrenceDurationComparator ||
     recurrence.occurrenceDurationMax !== undefined || !!recurrence.occurrenceDurationRange ||
     (recurrence.occurrenceDuration === undefined
@@ -423,7 +423,7 @@ export function codedEventDescription(
 ): { qualifier?: string; occurrence?: string } | undefined {
   const translated = getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale);
   if (translated) return { qualifier: translated };
-  const description = boundary.description?.trim();
+  const description = boundaryDescriptionText(boundary, locale)?.trim();
   if (!description) return undefined;
   const event = boundary.contextCode?.text?.trim() || coding?.display?.trim();
   if (!event) return { qualifier: description };
@@ -1031,8 +1031,9 @@ export function formatDoseLimits(
     return formatAmount.call(localization, dose, style) ?? native.quantity(dose, style) ?? fallback;
   };
   for (const limit of limits) {
-    const note = (getPrimitiveTranslation(
-      (limit.provenance as { _text?: FhirR6PrimitiveElement } | undefined)?._text, environment.locale) ?? limit.text)?.trim();
+    const element = (limit.provenance as { _text?: FhirR6PrimitiveElement } | undefined)?._text;
+    const note = getPrimitiveTranslation(element, environment.locale)?.trim() ||
+      limit.text?.trim() || firstTranslationContent(element)?.trim();
     const value = limit.amount
       ? amountText(limit.amount)
       : limit.count !== undefined
@@ -1315,6 +1316,7 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   if (!role) return ordinary;
   let source = role.text?.trim() || undefined;
   const translated = suppliedAmountRoleWording(role, locale, words);
+  let companion: string | undefined, localCode: string | undefined;
   for (const coding of role.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
     if (standardRole) {
@@ -1322,7 +1324,9 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
       return words.amountRoleLabel(kind, qualifier ? undefined : standardRole,
         qualifier ?? translated ?? source ?? coding.display ?? standardRole);
     }
-    source ??= coding.display?.trim() || coding.code;
+    source ??= coding.display?.trim() || undefined;
+    companion ??= firstTranslationContent((coding as FhirCoding)._display);
+    localCode ??= coding.code;
   }
   // A shared primary role qualifies the entire dose/rate pair.
   if (roleAlreadyCovered && (amount.quantity || amount.range) && kind !== "dose") return ordinary;
@@ -1330,7 +1334,7 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   // requested language has no translation. Do not drop loading/maintenance
   // wording or use one amount's role to label another expression.
   const text = translated ?? source ??
-    firstTranslationContent((role as typeof role & { _text?: FhirR6PrimitiveElement })._text);
+    firstTranslationContent((role as typeof role & { _text?: FhirR6PrimitiveElement })._text) ?? companion ?? localCode;
   return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
 
@@ -1701,6 +1705,19 @@ function formatCanonicalBaseNative(
       // A foreign namespace, annotation or supplied label remains independent.
       displayClause = { ...displayClause, [displayTimingKey]: { ...displayTiming, timingCode: coding.code } };
     }
+  }
+  // A qualified unit belongs to its own endpoint. Only the display copy
+  // uses the authored label in place of the ordinary time-unit inflection.
+  const durationTiming = displayClause[displayTimingKey];
+  if (durationTiming && (durationTiming.duration !== undefined || durationTiming.durationMax !== undefined)) {
+    const bounds = sourceTiming?.recurrence;
+    const lower = measureUnitTranslation(bounds?.courseLength ?? bounds?.courseLengthRange?.low, env.locale);
+    const upper = measureUnitTranslation(bounds?.courseLengthRange?.high, env.locale);
+    if (lower || upper) displayClause = { ...displayClause, [displayTimingKey]: {
+      ...durationTiming,
+      ...(lower ? { durationUnit: undefined, durationUnitLabel: lower } : {}),
+      ...(upper ? { durationMaxUnit: undefined, durationMaxUnitLabel: upper } : {})
+    } };
   }
   if (sharedInstructions?.alreadyRendered)
     displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined };

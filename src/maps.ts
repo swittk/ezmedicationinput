@@ -215,7 +215,7 @@ export function routePrimitiveQualification(
 /** Classify selected route wording only; never assign this code to an order. */
 export function routeWordingCode(
   coding: FhirCoding | FhirR6Coding | undefined, wholeTranslation: string | undefined,
-  code: RouteCode | undefined, locale: string
+  code: RouteCode | undefined, locale: string, recognizedText = false
 ): RouteCode | undefined {
   const selectedWording = wholeTranslation ?? routeCodingTranslation(coding, locale);
   // A clinic identifier supplies no standard code. An exact display match
@@ -224,8 +224,8 @@ export function routeWordingCode(
     ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(coding.display)]?.code : undefined);
   // A qualified clinic label may have only a stock translation. Use it
   // to classify wording, without assigning a standard code to the order.
-  if (!labelCode && selectedWording && coding &&
-      (coding.display || routeCodingTranslation(coding, locale) || firstTranslationContent(coding._display))) {
+  if (!labelCode && selectedWording && (recognizedText || coding &&
+      (coding.display || routeCodingTranslation(coding, locale) || firstTranslationContent(coding._display)))) {
     const key = normalizeLoosePhraseKey(selectedWording);
     labelCode = DEFAULT_ROUTE_SYNONYMS[key]?.code;
     if (!labelCode) for (const route in lexicalVocabulary.routeLexicon.labels) {
@@ -251,7 +251,9 @@ export function routeDisplayForFormat(
   // wording before a generic translation; this never adds Coding to the order.
   const textCode = !code && !coding && route.text?.trim()
     ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(route.text)]?.code : undefined;
-  const labelCode = routeWordingCode(coding, translated, code, locale) ?? textCode;
+  const qualifiedText = !textCode && !code && !coding && !!route.text && !!translated &&
+    hasNativeRouteWording(locale, undefined, route.text);
+  const labelCode = routeWordingCode(coding, translated, code, locale, qualifiedText) ?? textCode;
   if (translated !== undefined && (!labelCode || !stockRouteLabel(labelCode, translated))) return translated;
   if (!code && labelCode) {
     const specific = routePrimitiveQualification(route.text, route._text, labelCode, route.coding, locale);

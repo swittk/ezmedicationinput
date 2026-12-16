@@ -1838,6 +1838,20 @@ describe("631776 independent graph meaning and registered action components", ()
     }
   });
 
+  it("distinguishes the clock under equal measured condition offsets", () => {
+    const at = (normalized: string) => inputs({ sourceText: "", sourceLocale: "en", actions: [item("", [])],
+      relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "dizziness" },
+        conditionTiming: { role: A.Time, text: "", normalized, relation: R.Before,
+          quantity: { value: 30, unit: "min" } } }] });
+    const first = at("08:00"), later = at("10:00"), same = at("08:00:00");
+    const breakfast = at("CM"), dinner = at("CV");
+    for (const [index, input] of first.entries()) {
+      expect(compareDosages(input, later[index]).status).toBe("different");
+      expect(compareDosages(breakfast[index], dinner[index]).status).toBe("different");
+      expect(compareDosages(input, same[index]).status).not.toBe("different");
+    }
+  });
+
   it("retains a direct clock on the condition without scheduling the action", () => {
     for (const normalized of ["08:00:00", "08:00"]) {
       const timing = { role: A.Time, text: "", normalized };
@@ -4262,7 +4276,7 @@ describe("Selected clinical wording and temporal complements", () => {
       condition: { role, text: "dizziness", aspect: "persists" as const } }));
     for (const input of graphViews({ sourceText, sourceLocale: "en", actions, relations })) {
       const en = label(input);
-      expect(en.match(/dizziness/giu)).toHaveLength(1);
+      expect(en.match(/dizziness persists/giu)).toHaveLength(1);
       expect(en.toLowerCase()).toContain(head + " " + connector + " " + tail);
     }
   });
@@ -4925,7 +4939,9 @@ describe("C41 condition and independent wording owners", () => {
           [th, "เฉพาะขนาดยาเริ่มต้น", "โทรติดต่อคลินิก"]]) {
         const close = text.indexOf(")", text.indexOf(role));
         expect(close).toBeGreaterThan(text.indexOf("25 mL/h"));
-        expect(text.indexOf("200")).toBeGreaterThan(close);
+        expect(text.slice(close)).toContain(text === en
+          ? "maximum per administration: 200 mL; If the limit is exceeded: Call the clinic"
+          : "สูงสุดต่อครั้ง: 200 มิลลิลิตร; หากเกินขีดจำกัด: โทรติดต่อคลินิก");
         expect(text.indexOf(response)).toBeGreaterThan(close);
         expect(text.split(response)).toHaveLength(2);
       }
@@ -5017,6 +5033,10 @@ describe("Dose, schedule and wording across clinical representations", () => {
       translated ? { ...coding, _display: withPrimitiveTranslation(undefined, "th", "เริ่มการรักษา") } : coding
     ] } } }] });
     expect(compareDosages(order(true), order(false)).status).toBe("equivalent");
+    const cycle = (text: string) => ({ step: [{ component: [tablet], start: { contextCode: { coding: [
+      { ...coding, _display: withPrimitiveTranslation(undefined, "th", text) }
+    ] } } }] });
+    expect(compareDosages(cycle("การรักษารอบแรก"), cycle("การรักษารอบที่สอง")).status).not.toBe("equivalent");
     const named = (text: string) => ({ step: [{ component: [tablet], start: { contextCode: {
       coding: [coding], text, _text: withPrimitiveTranslation(undefined, "th", "เริ่มการรักษา")
     } } }] });
@@ -5038,6 +5058,76 @@ describe("Dose, schedule and wording across clinical representations", () => {
     expect(parsed.meta.canonical.clauses[0]).toMatchObject({
       dose: { value: 1, unit: "tab" }, schedule: { activityTiming: [{ relation: "before", activity: { text: "exercise" } }] }
     });
+  });
+  it("retains companion-only event and dose-limit restrictions", () => {
+    const input = { step: [{ component: [tablet],
+      end: { contextCode: { text: "Dialysis session" }, offsetDuration: { value: 2, unit: "h" },
+        _text: withPrimitiveTranslation(undefined, "th", "ครั้งที่สอง") },
+      safety: { doseLimit: [{ scope: "period" as const, valueQuantity: { value: 4, unit: "tab" },
+        period: { value: 1, unit: "d" }, _text: withPrimitiveTranslation(undefined, "th", "เฉพาะวันฟอกไต") }] }
+    }] };
+    const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    for (const label of ["ครั้งที่สอง", "2 hours after dialysis", "4 tablets", "เฉพาะวันฟอกไต"])
+      expect(preview).toContain(label);
+  });
+  it.each([true, false])("uses supplied loading wording before a local role code, whole=%s", whole => {
+    const label = "เฉพาะขนาดยาเริ่มต้น", companion = withPrimitiveTranslation(undefined, "th", label);
+    const coding = { system: "urn:clinic", code: "phase-a" };
+    const type = whole ? { coding: [coding], _text: companion } : { coding: [{ ...coding, _display: companion }] };
+    const input = { step: [{ component: [{ doseAndRate: [{ type, doseQuantity: { value: 2, unit: "tab" } }] }] }] };
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(label);
+  });
+  it("keeps a catheter technique beside a generic route translation", () => {
+    const route = { text: "via IV catheter", _text: withPrimitiveTranslation(undefined, "en-GB", "intravenous") };
+    const order = { route, doseAndRate: [{ doseQuantity: { value: 2, unit: "mL" } }] };
+    for (const input of [order, importCanonicalCourse(order)])
+      expect(formatSig(input, "long", { locale: "en-GB", realizationMode: "normalized" })).toContain("IV catheter");
+  });
+  it("retains both provisional meal choices without activating the unresolved exception", () => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner and at 20:00 for 7 days, " +
+      "then take 2 tablets at the same times except the 14:00 dose");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const stages = importCanonicalCourse(input).stages;
+      const members = stages[stages.length - 1].administrations;
+      expect(members.every(m => !m.schedule && m.provisionalSchedule)).toBe(true);
+      const positions = members.map(m => m.provisionalSchedule?.recurrence);
+      expect(positions).toContainEqual(expect.objectContaining({ clocks: ["20:00:00"] }));
+      expect(positions).toContainEqual(expect.objectContaining({ anchors: ["ACM", "ACV"], offset: 30 }));
+      expect(positions).toContainEqual(expect.objectContaining({ anchors: ["PCM", "PCV"], offset: 60 }));
+    }
+  });
+  it("keeps two inherited Monday clocks", () => {
+    const parsed = parseSig("Take 1 tablet at 08:00 and 20:00 for 7 days, then take 2 tablets at the same times every Monday");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const stages = importCanonicalCourse(input).stages;
+      const next = stages[stages.length - 1].administrations[0];
+      expect(next.schedule?.recurrence).toMatchObject({ clocks: ["08:00:00", "20:00:00"], dayOfWeek: ["mon"] });
+    }
+  });
+  it("separates a bounded bedtime dose from the morning dose", () => {
+    const parsed = parseSig("Take 1 tablet in the morning / at most 2 5 mg tablets at bedtime");
+    expect(parsed.meta.canonical.clauses.map(c => c.dose)).toMatchObject([
+      { value: 1, unit: "tab" }, { value: 2, unit: "tab", comparator: "<=" }
+    ]);
+    expect(parsed.meta.canonical.clauses[1].patientInstruction).toBe("5 mg");
+  });
+  it("keeps nausea on both breakfast alternatives", () => {
+    const parsed = parseSig("Take 1 tablet as needed for nausea before or 30 minutes after breakfast");
+    expect(parsed.meta.canonical.clauses.map(c => c.prn?.reason?.text)).toEqual(["nausea", "nausea"]);
+    const preview = formatSig(parsed.fhirNext, "long", { locale: "en", realizationMode: "normalized" });
+    expect(preview).toMatch(/before breakfast.* or .*30 minutes after breakfast/u);
+  });
+  it("preserves the eye target with a manner and duration", () => {
+    const parsed = parseSig("Close eyes gently for 30 seconds");
+    expect(formatSig(parsed.fhir, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/eyes gently for 30 seconds/iu);
+  });
+  it("counts a capped morning dose when the missing afternoon is outside the window", () => {
+    const dosage = { ...tablet, timing: { repeat: { count: 1, frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+      timeOfDay: ["08:00:00"], when: [EventTiming.Afternoon] } } };
+    const from = "2027-01-01T07:00:00Z";
+    expect(calculateTotalUnits({ dosage, from, orderedAt: from, timeZone: "UTC",
+      durationValue: 5, durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(1);
   });
   it("counts independent clock and meal slots on alternate Mondays", () => {
     expect(parseSig("Take 1 tablet every other Monday before breakfast and at 20:00").fhir[0].timing?.repeat)
@@ -5110,6 +5200,9 @@ describe("Dose, schedule and wording across clinical representations", () => {
       timeOfDay: ["01:45:00"], when: [EventTiming["Before Breakfast"]], offset: 30 } } };
     const query = { from: "2027-03-14T05:00:00Z", orderedAt: "2027-03-14T05:00:00Z", limit: 1,
       timeZone: "America/New_York", eventClock: { CM: "03:15" } };
+    const meal = { ...tablet, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+      when: [EventTiming["Before Breakfast"]], offset: 30 } } };
+    expect(nextDueDoses(meal, query)).toEqual(["2027-03-14T01:45:00-05:00"]);
     expect(nextDueDoses(dosage, query)).toEqual(["2027-03-14T01:45:00-05:00"]);
     expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
     const prior = "2027-03-13T05:00:00Z";

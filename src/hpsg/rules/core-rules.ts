@@ -76,7 +76,7 @@ import {
   productMethodRealization,
   coordinationConnectorKind,
   ROUTE_BLOCKED_BY_FOLLOWING_PARTITIVE_HEADS,
-  ROUTE_SITE_PREPOSITIONS,
+  abbreviatedRouteDoseUnit, ROUTE_SITE_PREPOSITIONS,
   ROUTE_GOVERNORS,
   SITE_ANCHORS,
   SITE_FILLERS
@@ -421,10 +421,10 @@ function routeTokenIsTemporalPrepositionBeforeTiming(
     // A registered route abbreviation immediately after its matching dose
     // can stand independently of a following weekday complement.
     const route = getRouteMeaning(token);
-    if (route && start >= 2 && token.original !== token.lower && token.original === token.original.toUpperCase()) {
+    const licensed = route && abbreviatedRouteDoseUnit(token.original, route.code);
+    if (licensed && start >= 2) {
       const unit = normalizeUnit(normalizeTokenLower(context.tokens[start - 1]), context.options);
-      const licensed = route.code === RouteCode["Nasal route"] ? "spray" : DEFAULT_UNIT_BY_ROUTE[route.code];
-      if (unit && unit === licensed &&
+      if (unit === licensed &&
           explicitDoseLexicalEnd(context.tokens, start - 2, context.options, start) === start) return false;
     }
     return true;
@@ -1033,7 +1033,10 @@ function explicitScalarDoseLexicalEnd(
         ? directDoseUnitAfter({ tokens, options, limit }, start + 1)?.end : undefined;
     }
     if (qualified.rawUnit) return normalizeUnit(qualified.rawUnit, options) ? qualified.numericIndex + 1 : undefined;
-    return directDoseUnitAfter({ tokens, options, limit }, qualified.numericIndex + 1)?.end;
+    const context = { tokens, options, limit };
+    const unit = doseUnitIndexAfter(context, qualified.numericIndex + 1);
+    if (unit === undefined) return undefined;
+    return directDoseUnitAfter(context, tokens[unit].productStrength === "attributive" ? unit + 1 : unit)?.end;
   }
 
   for (let wholeIndex = Math.max(0, start - 4); wholeIndex + 1 < start; wholeIndex += 1) {

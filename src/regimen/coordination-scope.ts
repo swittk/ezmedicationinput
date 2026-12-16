@@ -1603,8 +1603,11 @@ function selectedConditionAnchors(
  * @param target Existing dose-nominal selection supplied by the HPSG frame.
  * @param donorIndex Source state carrying the selective instruction.
  */
-function cloneConditionTargetState(state: ParserState, schedule?: CanonicalScheduleExpr): ParserState {
+function cloneConditionTargetState(state: ParserState, graphOrigins?: Map<ParserState, number>,
+  schedule?: CanonicalScheduleExpr): ParserState {
   const selected = new ParserState(state.input, state.tokens, state.customSiteHints);
+  const origin = graphOrigins?.get(state);
+  if (origin !== undefined) graphOrigins!.set(selected, origin);
   const selectedSchedule = schedule ?? state.primaryClause.schedule;
   const alternatives = selectedSchedule?.eventAlternatives;
   Object.assign(selected.primaryClause, cloneStructuredValue(alternatives
@@ -1836,11 +1839,11 @@ function partitionConditionTargetStates(
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
   donorIndex: number,
   owner = target,
-  partitioned?: Set<ParserState>
+  partitioned?: Set<ParserState>, graphOrigins?: Map<ParserState, number>
 ): number {
   if (target.members?.some(member => member.site)) {
     for (const member of target.members)
-      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, owner, partitioned);
+      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, owner, partitioned, graphOrigins);
     return donorIndex;
   }
   const targetsAnchors = Boolean(target.when?.length || target.timeOfDay?.length || target.clockRanges?.length);
@@ -1888,7 +1891,7 @@ function partitionConditionTargetStates(
         matchesConditionTarget({ ...state.primaryClause, site }, target))) {
         const daughters: ParserState[] = [];
         for (const site of sites) {
-          const daughter = cloneConditionTargetState(state);
+          const daughter = cloneConditionTargetState(state, graphOrigins);
           Object.assign(daughter.primaryClause,
             projectAdministrationTargetClauses(daughter.clauses, site)[0]);
           daughter.primaryClause.sourceProjectionVerified = false;
@@ -1919,7 +1922,7 @@ function partitionConditionTargetStates(
       });
       if (matches.some(Boolean)) {
         const daughters = projections.map((projection, projectionIndex) => {
-          const daughter = cloneConditionTargetState(original, projection.schedule);
+          const daughter = cloneConditionTargetState(original, graphOrigins, projection.schedule);
           daughter.primaryClause.sourceProjectionVerified = false;
           daughter.eventAlternativeProjection = {
             source: sourceAlternative, alternativeIndex: projection.alternativeIndex,
@@ -1944,7 +1947,7 @@ function partitionConditionTargetStates(
     const total = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
     const count = selected.times.length + selected.events.length;
     if (!count || count === total) continue;
-    const selectedState = cloneConditionTargetState(state);
+    const selectedState = cloneConditionTargetState(state, graphOrigins);
     partitioned?.add(state);
     partitioned?.add(selectedState);
     const selectedSchedule = selectedState.primaryClause.schedule!;
@@ -2068,19 +2071,19 @@ export function scopeMedicationConditionTargets(
   states: ParserState[],
   plan: BoundaryPlan,
   segments: HpsgSigSegment[],
-  options?: ParseOptions
+  options?: ParseOptions, graphOrigins?: Map<ParserState, number>
 ): void {
   // A selected condition target can partition the state list. Hand the
   // remaining traversal to that owner at the first actual donor.
   for (let index = 0; index < states.length; index++) {
     if (states[index].primaryClause.clinicalAdjuncts?.conditionTarget)
-      return bindConditionTargets(states, plan, segments, index, options);
+      return bindConditionTargets(states, plan, segments, index, options, graphOrigins);
   }
 }
 
 function bindConditionTargets(
   states: ParserState[], plan: BoundaryPlan, segments: HpsgSigSegment[],
-  first: number, options?: ParseOptions
+  first: number, options?: ParseOptions, graphOrigins?: Map<ParserState, number>
 ): void {
   for (let donorIndex = first; donorIndex < states.length; donorIndex += 1) {
     let donor = states[donorIndex];
@@ -2122,7 +2125,7 @@ function bindConditionTargets(
     if (!predicate && !calendarTarget) continue;
     const partitioned = new Set<ParserState>();
     for (const member of targets)
-      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, member, partitioned);
+      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, member, partitioned, graphOrigins);
     donor = states[donorIndex];
     clinical = donor.primaryClause.clinicalAdjuncts!;
     const terminal = planSegmentIndex(plan, segments[donorIndex]);

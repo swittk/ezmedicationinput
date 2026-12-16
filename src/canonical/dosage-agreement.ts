@@ -23,7 +23,7 @@ import {
   R6_DRAFT_STEPS_SOURCE_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL
 } from "../adapters/canonical-course";
 import { administrationHasAmountFacts, completeClockWindow } from "./course";
-import { missingClockOptions } from "../instruction-graph-ownership";
+import { argumentEventTiming, missingClockOptions } from "../instruction-graph-ownership";
 import type { FhirDosage, FhirR6Dosage, FhirR6DosageInstructionInput, FhirR6Extension, ParseBatchResult, ParseResult } from "../types";
 import {
   adviceTemplateRepresentedActions, buildAdditionalInstructionFramesFromCoding, composedCodedAdviceActions,
@@ -332,7 +332,7 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
 function boundaryMeaning(boundary: CanonicalBoundary) {
   const concept = boundary.contextCode;
   if (boundary.anchor === "treatment-start" && concept?.coding?.length === 1) {
-    const coding = concept.coding[0];
+    const coding = concept.coding[0] as FhirCoding;
     if (coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start") {
       // A generic event code does not identify which treatment was named.
       const qualifier = (text?: string, locale?: string) => {
@@ -342,13 +342,15 @@ function boundaryMeaning(boundary: CanonicalBoundary) {
           return undefined;
         return label;
       };
+      const translated = getPrimitiveTranslations(coding._display, coding.i18n);
+      const labels: string[] = [];
       const label = qualifier(concept.text) ?? qualifier(coding.display);
-      if (label) return { text: label };
-      for (const locale in concept.i18n) {
-        const text = qualifier(concept.i18n[locale], locale);
-        if (text) return { text };
+      if (label) labels.push(label);
+      for (const locale of new Set([...Object.keys(concept.i18n ?? {}), ...Object.keys(translated ?? {})])) {
+        const text = qualifier(localizedValue(concept.i18n, locale) ?? translated?.[locale], locale);
+        if (text) labels.push(text);
       }
-      return undefined;
+      return labels.length ? labels : undefined;
     }
   }
   return concept;
@@ -367,7 +369,11 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
     return !firstDifference(a, b, path, {
       provenance: false, displacement: (x, y) => sameDuration(x, y, state, comparisonPath(state, path, "displacement")),
       displacementRange: (x, y) => sameDurationRange(x, y, state, comparisonPath(state, path, "displacementRange")),
-      anchor: resolved ? false : undefined, contextCode: resolved ? false : () => sameConcept(boundaryMeaning(a), boundaryMeaning(b)),
+      anchor: resolved ? false : undefined, contextCode: resolved ? false : () => {
+        const first = boundaryMeaning(a), second = boundaryMeaning(b);
+        if (Array.isArray(first)) return Array.isArray(second) && sameSet(first, second);
+        return !Array.isArray(second) && sameConcept(first, second);
+      },
       contextReference: resolved ? false : undefined, contextDefinition: resolved ? false : undefined,
       contextPath: resolved ? false : undefined,
       description: (x, y) => x === y || resolved || (a.anchor !== "unresolved" && a.anchor !== "coded-event")
@@ -404,6 +410,14 @@ function sameSelectedStateWording(
   if (firstCodes.length && secondCodes.length) {
     const matches = (x: FhirCoding, y: FhirCoding) => {
       if (codedIdentity(x) !== codedIdentity(y)) return false;
+      const xl = getPrimitiveTranslations(x._display, x.i18n), yl = getPrimitiveTranslations(y._display, y.i18n);
+      if (xl || yl) for (const locale of new Set([...Object.keys(xl ?? {}), ...Object.keys(yl ?? {})])) {
+        const first = localizedValue(xl, locale) ?? x.display ?? a.name;
+        const second = localizedValue(yl, locale) ?? y.display ?? b.name;
+        if (first === second) continue;
+        const known = resolveWholePrnSymptom(first);
+        if (!known?.text || known.text !== resolveWholePrnSymptom(second)?.text) return false;
+      }
       const left = x.display?.trim(), right = y.display?.trim();
       if (left === right || (!left || left === a.name) && (!right || right === b.name)) return true;
       const known = resolveWholePrnSymptom(left || a.name);
@@ -839,9 +853,10 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
     equalStructuredValues(left.components, right.components) &&
     sameClockAlternatives(left.clockAlternatives, right.clockAlternatives, state) &&
     sameMissingClockOptions(left, right, state, path) &&
-    (left.role !== AdviceArgumentRole.Time || !left.clockAlternatives?.length ||
+    (left.role !== AdviceArgumentRole.Time || !left.clockAlternatives?.length && !left.quantity ||
       (state?.policy.unknownContent === "exact" ? left.normalized === right.normalized :
-        comparisonClock(left.normalized) === comparisonClock(right.normalized))) &&
+        (comparisonClock(left.normalized) ?? argumentEventTiming(left)) ===
+          (comparisonClock(right.normalized) ?? argumentEventTiming(right)))) &&
     (!left.clockAlternatives?.length || left.text === right.text ||
       ((!left.text || sameClockAlternatives(left.clockAlternatives, suppliedClockWindows(left.text))) &&
        (!right.text || sameClockAlternatives(right.clockAlternatives, suppliedClockWindows(right.text))))) &&
