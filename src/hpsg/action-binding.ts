@@ -956,6 +956,25 @@ export function selectLocalActionAdjuncts(
 
 /** Actual PRN, count and cadence daughters fill the adjacent local action's
  * manner valence. Their selected owner determines execution before projection. */
+/** A marked delimiter acquired by the adjunct itself (for example the
+ * comma in ", PRN") may precede its selected argument. Only whitespace
+ * and actual tokens of that adjunct can lie between the target and the
+ * argument; unrelated words still reject the attachment. */
+function adjunctOwnsGap(
+  adjunct: HpsgConditionInput, from: number, to: number,
+  sourceText: (start: number, end: number) => string
+): boolean {
+  if (to < from) return false;
+  let cursor = from;
+  const tokens = new SourceCursor(adjunct.tokens);
+  for (let token = tokens.next(); token !== undefined; token = tokens.next()) {
+    if (token.sourceEnd <= cursor || token.sourceStart >= to) continue;
+    if (token.sourceStart < cursor || sourceText(cursor, token.sourceStart).trim()) return false;
+    cursor = token.sourceEnd;
+  }
+  return !sourceText(cursor, to).trim();
+}
+
 export function selectedActionAdjunctDaughters(
   left: HpsgConditionInput, right: HpsgConditionInput, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   sourceText?: (start: number, end: number) => string, indicationMarker?: TextRange, options?: ParseOptions
@@ -1158,14 +1177,15 @@ export function selectedActionAdjunctDaughters(
       end = indicationMarker.end;
     }
     for (const argument of arguments_) {
-      if (!argument.span || argument.span.start < end || sourceText(end, argument.span.start).trim())
+      if (!argument.span || argument.span.start < end ||
+          !adjunctOwnsGap(adjunctSign, end, argument.span.start, sourceText))
         return undefined;
       end = argument.span.end;
     }
     // A coordinated Clock has a single lexical envelope including its
     // governor and conjunction. Retain its individual selected Time arguments.
     if (clocks && clockSpan) {
-      if (end > clockSpan.start || sourceText(end, clockSpan.start).trim()) return undefined;
+      if (end > clockSpan.start || !adjunctOwnsGap(adjunctSign, end, clockSpan.start, sourceText)) return undefined;
       for (const argument of clocks.arguments!) {
         if (!argument.span || argument.span.start < clockSpan.start || argument.span.end > clockSpan.end ||
             !argument.normalized || clocks.values.indexOf(argument.normalized) < 0) return undefined;

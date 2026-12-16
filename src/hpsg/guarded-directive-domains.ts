@@ -91,7 +91,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
   return context.tokens[lo]?.sourceEnd === end && !!intrinsicConditionMarkerAt(context, lo + 1);
 }
 
-import { scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
+import { markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
@@ -1847,6 +1847,7 @@ function hasSelectedElapsedOwner(context: HpsgClauseContext, point: NativeElapse
 
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
+  const markedAdjunctType = markedRepeatIndication(sign);
   if (!guarded && context?.clinicalCache.immediateSuccessors && sign.type === "schedule-sign" &&
       !head.dose && !head.method && !head.route && !valence.site && !valence.prn &&
       !valence.instructionActions?.length && !cont.condition && !cont.coordinationMarker && !nonlocal) {
@@ -1886,7 +1887,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       head.dose?.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" && !objectRoute ||
       head.schedule?.attachmentClass === "procedure" && !unownedActivity ||
       valence.prn?.conditional ||
-      sign.type === "utterance-adjunct-phrase") return;
+      sign.type === "utterance-adjunct-phrase" && !markedAdjunctType) return;
   const guards = valence.instructionConditionAntecedents;
   if (guarded) {
     if (!cont.scopeClosed || !clinical && !valence.prn?.enabled || !guards?.length) return;
@@ -2101,7 +2102,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
-  let result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
+  const scalarType = markedAdjunctType ?? sign.type;
+  let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
   if (elapsedDemand) return withElapsedDemand(result, elapsedDemand);

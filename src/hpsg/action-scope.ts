@@ -206,6 +206,29 @@ export function implicitCoordinationDelimiter(sign: HpsgConditionInput | undefin
     marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end);
 }
 
+/** A closed postposed marked indication (for example ", PRN") that can
+ * modify its preceding Repeat instruction on the right side of the
+ * authored connector. */
+export function markedRepeatIndication(sign: HpsgSign): "prn-sign" | undefined {
+  if (sign.type !== "utterance-adjunct-phrase" || sign.warnings?.length ||
+      sign.selectedScheduleDaughters?.length) return;
+  const c = sign.construction;
+  if (c?.kind !== "head-marker" || c.operation !== "scope" || c.headSide !== "right" ||
+      c.leftType !== "connector-sign" || c.rightType !== "prn-sign") return;
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  if (head.method || head.dose || head.route || valence.site || valence.instructionActions?.length ||
+      cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
+      cont.coordinationMarker || cont.instructionRelationMarkers?.length ||
+      nonlocal?.scopeRequirements?.length) return;
+  if (sign.tokens.length !== sign.span.end - sign.span.start ||
+      sign.consumedTokenIndices.length !== sign.tokens.length) return;
+  const prn = valence.prn;
+  if (!prn?.enabled || prn.conditional || !prn.sourceRange ||
+      prn.sourceRange.start < sign.tokens[0].sourceStart ||
+      prn.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  return "prn-sign";
+}
+
 /** An administration followed by its indication has closed its direct
  * Amount slot. A later unbound comparative occurrence count limits that
  * administration. A preposed indication leaves the slot available. */

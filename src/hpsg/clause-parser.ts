@@ -44,7 +44,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction } from "../instruction-action-terminology";
 import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-parser";
-import { implicitCoordinationDelimiter, independentlyGuardedConjunct, selectedActivityCondition } from "./action-scope";
+import { implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
@@ -17622,17 +17622,22 @@ function independentActionBoundPayload(context: HpsgClauseContext,
         const rightInput = right.nativeSign ?? ("conditionInput" in right ? right.conditionInput : undefined);
         if (!leftInput || !rightInput)
           throw new TypeError("The declared scalar operation requires its actual semantic source inputs");
+        const repeatIndication = markedRepeatIndication(rightInput as HpsgSign);
+        const selectedRightInput = repeatIndication
+          ? { ...rightInput, type: repeatIndication, construction: undefined,
+              fs: { ...(rightInput as HpsgSign).fs, type: repeatIndication } }
+          : rightInput;
         return combineAdjacentNativeOperands(context, left, right, accept,
           (completeSourceLimit, temporal, projectClosedProgram) => {
             const leftPredicate = (left.producing as ScalarScopeConstraint).kind === "scope-predicate";
             const rightPredicate = (right.producing as ScalarScopeConstraint).kind === "scope-predicate";
             const closesScope = scalar.kind === "guarded-scalar" && (leftPredicate || rightPredicate);
             const source = closesScope
-              ? composeNativeConditionScope(scalar, left, right, leftInput, rightInput, {
+              ? composeNativeConditionScope(scalar, left, right, leftInput, selectedRightInput, {
                   left: leftPredicate ? left.nativeSign ?? ("conditionPredicate" in left ? left.conditionPredicate : undefined) : undefined,
                   right: rightPredicate ? right.nativeSign ?? ("conditionPredicate" in right ? right.conditionPredicate : undefined) : undefined
                 }, context.deps, completeSourceLimit, accept, temporal, undefined, projectClosedProgram)
-              : composeNativeScalarSource(scalar, left, right, leftInput, rightInput,
+              : composeNativeScalarSource(scalar, left, right, leftInput, selectedRightInput,
                   context.deps, completeSourceLimit, accept, temporal, undefined, projectClosedProgram);
             if (!source) return;
             if (accept) {
@@ -18187,6 +18192,10 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     }
   }],
   combine(context, left, right, acceptMother) {
+    const repeatIndication = markedRepeatIndication(right);
+    if (repeatIndication)
+      right = { ...right, type: repeatIndication, construction: undefined,
+        fs: { ...right.fs, type: repeatIndication } };
     if (right.type === "head-marker-phrase" && (left.type === "prn-sign" || left.type === "medication-guard-phrase")) {
       const indication = coordinatedIndication(context, left, right);
       if (indication) return indication;
