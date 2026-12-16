@@ -24393,7 +24393,10 @@ function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean
   const positionTime = read.position?.time ? read.position.lastTime : undefined;
   const cadence = read.selectedCadenceRange ?? (read.eventCadence ? read.timeFrontier?.event : undefined);
   const course = read.selectedCourseRange;
-  const observed = pendingScalarTimingFields(read);
+  // An activity-relative point needs its own selected measured Action.
+  // A scalar-member series only carries common schedule qualifiers; it
+  // cannot give an unowned Activity to whichever member is still open.
+  const observed = pendingScalarTimingFields(read) & ~ScalarModifierDimension.ActivityTime;
   const marker = read.coordinationMarker;
   if (marker && (marker.implicit || marker.coordination !== "disjunction" || !marker.sourceRange ||
       !course || Math.max(course.end, time?.end ?? 0, positionTime ?? 0, day?.lastDay ?? 0, cadence?.end ?? 0) > marker.sourceRange.start))
