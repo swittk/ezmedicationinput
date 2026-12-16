@@ -146,7 +146,7 @@ type CompleteAdvicePredicateFields = AssertNoMissingFields<
 type CompleteAdviceArgumentFields = AssertNoMissingFields<
   Exclude<keyof AdviceArgument,
     "role" | "text" | "asNeeded" | "authoredPhrase" | "medicationReferenceI18n" | "relation" | "relationAlternatives" | "clockAlternatives" |
-    "sourceRelationCoding" | "normalized" | "conceptId" | "coding" | "codings" | "administrationSiteReference" |
+    "sourceRelationCoding" | "normalized" | "conceptId" | "coding" | "codings" | "administrationSiteReference" | "conditionDomain" |
     "administrationTargetCount" | "components" | "i18n" | "sourceId" | "sourceExtensions" | "quantity" | "span">
 >;
 type CompleteAdviceArgQuantityFields = AssertNoMissingFields<
@@ -369,6 +369,7 @@ const K_CLOCK_ALTS = hashKey("clockAlternatives");
 const K_MED_REF_I18N = hashKey("medicationReferenceI18n"), K_REL_ALTS = hashKey("relationAlternatives");
 const K_NORMALIZED = hashKey("normalized"), K_CONCEPT_ID = hashKey("conceptId");
 const K_ADMIN_SITE_REF = hashKey("administrationSiteReference"), K_ADMIN_TARGET_COUNT = hashKey("administrationTargetCount");
+const K_CONDITION_DOMAIN = hashKey("conditionDomain");
 const K_COMPONENTS = hashKey("components"), K_QUANTITY = hashKey("quantity");
 const K_VALUE = hashKey("value"), K_RANGE = hashKey("range"), K_UNIT = hashKey("unit"), K_COMPARATOR = hashKey("comparator");
 const K_COMP_EL = hashKey("comparatorElement"), K_COMP_EXT = hashKey("comparatorExtensions"), K_FIELD_META = hashKey("fieldMetadata");
@@ -591,7 +592,7 @@ function equalAdviceArgument(a: AdviceArgument | undefined, b: AdviceArgument | 
   if (a === b) return true;
   if (!a || !b) return false;
   if (a.role !== b.role || a.text !== b.text || a.relation !== b.relation ||
-      a.conceptId !== b.conceptId || a.normalized !== b.normalized ||
+      a.conceptId !== b.conceptId || a.normalized !== b.normalized || a.conditionDomain !== b.conditionDomain ||
       a.asNeeded !== b.asNeeded || a.authoredPhrase !== b.authoredPhrase || a.administrationSiteReference !== b.administrationSiteReference ||
       a.administrationTargetCount !== b.administrationTargetCount || a.sourceId !== b.sourceId) return false;
   if (!equalRange(a.span, b.span)) return false;
@@ -1852,6 +1853,7 @@ export class NativeRelationAdmissionHash {
     if (a.sourceRelationCoding !== undefined) { hash = (hash + Math.imul(K_SRC_REL_CODING ^ this.hashFhirCoding(a.sourceRelationCoding), 0x01000193)) >>> 0; count++; }
     if (a.normalized !== undefined) { hash = (hash + Math.imul(K_NORMALIZED ^ hashStr(a.normalized), 0x01000193)) >>> 0; count++; }
     if (a.conceptId !== undefined) { hash = (hash + Math.imul(K_CONCEPT_ID ^ hashStr(a.conceptId), 0x01000193)) >>> 0; count++; }
+    if (a.conditionDomain !== undefined) { hash = (hash + Math.imul(K_CONDITION_DOMAIN ^ hashStr(a.conditionDomain), 0x01000193)) >>> 0; count++; }
     if (a.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(a.coding), 0x01000193)) >>> 0; count++; }
     if (a.codings !== undefined) { hash = (hash + Math.imul(K_CODINGS ^ this.hashFhirCodingList(a.codings), 0x01000193)) >>> 0; count++; }
     if (a.administrationSiteReference !== undefined) { hash = (hash + Math.imul(K_ADMIN_SITE_REF ^ hashBool(a.administrationSiteReference), 0x01000193)) >>> 0; count++; }
