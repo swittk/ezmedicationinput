@@ -5172,6 +5172,55 @@ describe("Independent appointment precision and selected round limits", () => {
     }
   });
 
+  const subtotal = expect.stringContaining("Subtotal only. An appointment without a resolved time was not counted.");
+
+  it("reports the known quantity beside an unresolved appointment date", () => {
+    for (const dosage of courses([at, "2027-01-05"])) {
+      const result = calculateTotalUnits({ ...visit, dosage, from: "2027-01-04T09:00:00Z", durationValue: 2, durationUnit: day });
+      expect(result).toMatchObject({ totalUnits: 2, explanation: subtotal });
+    }
+  });
+
+  it("keeps an earlier phase's quantity when the later appointment has no time", () => {
+    for (const dosage of courses(["2027-01-04"])) {
+      const result = calculateTotalUnits({ ...visit, dosage, from: "2027-01-02T00:00:00Z", durationValue: 3, durationUnit: day });
+      expect(result).toMatchObject({ totalUnits: 1, explanation: subtotal });
+      expect(() => calculateTotalUnits({ ...visit, dosage, durationValue: 1, durationUnit: day })).toThrowError(uncertain);
+    }
+  });
+
+  it("keeps the single real dose on a spring-forward day", () => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: {
+      ...daily, timeOfDay: ["02:30:00"], when: [EventTiming["Before Breakfast"]], offset: 60 } } };
+    const spring = { from: "2027-03-13T05:00:00Z", orderedAt: "2027-03-13T05:00:00Z", limit: 3,
+      timeZone: "America/New_York", eventClock: { CM: "03:30" } };
+    for (const dosage of [row, importCanonicalCourse(row)]) {
+      expect(nextDueDoses(dosage, spring)).toEqual(["2027-03-13T02:30:00-05:00",
+        "2027-03-14T01:30:00-05:00", "2027-03-15T02:30:00-04:00"]);
+      expect(calculateTotalUnits({ ...spring, dosage, durationValue: 3, durationUnit: day }).totalUnits).toBe(3);
+    }
+  });
+
+  it("keeps authored rounds when a capped course cannot place its optional upper rounds", () => {
+    const sourceText = "Rinse 10 mL before 8 am";
+    const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en",
+      primaryOwnership: { administrationActionIndex: 0 }, actions: [{ force: AdviceForce.Sequence,
+        predicate: { lemma: "rinse", display: "Rinse" }, sourceText, span: { start: 0, end: sourceText.length },
+        args: [{ role: AdviceArgumentRole.Time, text: "8 am", normalized: "08:00", relation: AdviceRelation.Before }] }] };
+    const base = importCanonicalCourse({ extension: [buildInstructionGraphExtension(graph)!],
+      doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }],
+      timing: { repeat: { ...daily, frequencyMax: 2, boundsDuration: { value: 2, unit: "d" } } } });
+    const course: CanonicalCourse = { ...base, cycleInterval: { value: 1, unit: "d" }, cycleCount: 2,
+      stages: [{ ...base.stages[0], administrations: [{
+        ...(base.stages[0].administrations[0] as Extract<CanonicalCourse["stages"][number]["administrations"][number], { kind: "administration" }>),
+        limits: [{ scope: "period", amount: { value: 100, unit: "mL" }, period: { value: 24, unit: "h" } }] }] }] };
+    const result = calculateTotalUnits({ dosage: course, orderedAt: "2027-01-01T00:00:00Z",
+      from: "2027-01-01T00:00:00Z", timeZone: "UTC", durationValue: 4, durationUnit: day,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["07:00"], "freq:2/d": ["08:00", "20:00"] } } });
+    expect(result.totalUnits).toBeGreaterThan(0);
+    expect(result.explanation).toContain("Scheduled subtotal only.");
+  });
+
   it.each(["8:00", "08:00:00"])("honors primary limits without rewriting the supplied clock %s", normalized => {
     const sourceText = "Rinse 10 mL before 8 am";
     const graph: CanonicalInstructionGraph = {

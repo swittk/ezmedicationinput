@@ -1195,6 +1195,9 @@ type ExplicitEventStatus = {
   /** Range coordinates may precede the actual local-date domain after a delay. */
   eligibleDateOffsetMs?: number;
 };
+/** A course owner that can report a subtotal receives the untimed appointment
+ * instead of losing the timed administrations beside it. */
+type VisitShortfall = { error?: UnlocatedVisit };
 function unresolvedExplicitEventSupply(): never {
   throw new MedicationQuantityCalculationError("timing-required",
     "The remaining explicit events have only year or month precision or an unresolved event offset; supply calculation requires a resolved administration date.");
@@ -1215,7 +1218,8 @@ function exactTimingEventOccurrences(
   eventStatus?: ExplicitEventStatus,
   dateEligibility?: Pick<ExplicitEventStatus, "eligibleDate" | "eligibleDateOffsetMs">,
   capture = false,
-  unlocatedVisitDate = false
+  unlocatedVisitDate = false,
+  visitShortfall?: VisitShortfall
 ): Occurrence[] | undefined {
   if (!timing.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
@@ -1455,9 +1459,11 @@ function exactTimingEventOccurrences(
   if (eventStatus) eventStatus.possible = eventStatus.possible || unresolvedEvent;
   else if (unresolvedEvent && remaining > unique.length && (quantityEstimation || !unique.length)) {
     if (unresolvedOffsetEvent) unresolvedEventOffset();
-    if (quantityEstimation && unlocatedVisitDate && !unique.length)
-      throw new UnlocatedVisit("timing-required", "An independent appointment needs an administration time.");
-    if (quantityEstimation) unresolvedExplicitEventSupply();
+    if (quantityEstimation && unlocatedVisitDate && (!unique.length || visitShortfall)) {
+      const error = new UnlocatedVisit("timing-required", "An independent appointment needs an administration time.");
+      if (!unique.length) throw error;
+      visitShortfall!.error = error;
+    } else if (quantityEstimation) unresolvedExplicitEventSupply();
   }
   return unique.slice(0, remaining).map(candidate =>
     withOccurrenceOrigin(formatZonedIso(candidate, timeZone), origins?.get(candidate)));
@@ -6870,6 +6876,7 @@ type PhaseCountOptions = NextDueDoseOptions & {
   /** A query-fallback phase cannot locate a new delayed count's first point. */
   clinicalOpeningKnown?: false;
   unlocatedVisitDate?: true;
+  visitShortfall?: VisitShortfall;
   /** Dated rolling sources whose key belongs to just one course member. */
   independentDatedSources?: ReadonlySet<CanonicalAdministration>;
   /** An independent view retains its original first stage's predecessor. */
@@ -8313,7 +8320,8 @@ function nextDueDosesSingle(
       requiresCompleteSupplyTiming(options),
       (options as PhaseCountOptions).explicitEventStatus,
       (options as PhaseCountOptions).explicitEventDateEligibility,
-      !!detail, (options as PhaseCountOptions).unlocatedVisitDate
+      !!detail, (options as PhaseCountOptions).unlocatedVisitDate,
+      (options as PhaseCountOptions).visitShortfall
     );
     if (exactEvents !== undefined) {
       return exactEvents;
@@ -9642,7 +9650,9 @@ function visitClockOccurrences(
           let distinct = 0;
           for (let i = 0; i < resolved.length; i++)
             if (!i || resolved[i].getTime() !== resolved[i - 1].getTime()) distinct++;
-          if (distinct > dailyLimit.count || resolved.length !== expanded.length)
+          // A spring-forward gap can remove one selector. Only real instants
+          // can exceed the prescribed daily count.
+          if (distinct > dailyLimit.count)
             throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", dailyLimit.reason);
         }
       }
@@ -11117,7 +11127,8 @@ function calculateTotalUnitsSingle(
           100000,
           suppliedPriorCount,
           derivePriorCount,
-          true, undefined, undefined, false, (options as PhaseCountOptions).unlocatedVisitDate
+          true, undefined, undefined, false, (options as PhaseCountOptions).unlocatedVisitDate,
+          (options as PhaseCountOptions).visitShortfall
         )
       : undefined;
     // An unresolved one-time activity has no generated event history.
@@ -11573,8 +11584,21 @@ function maximumChronologicalTimedCourseUnits(
   const roundingLimits = (options as PhaseCountOptions).roundingLimits;
   const upperLimits = roundingLimits ? new Map(roundingLimits) : undefined;
   const upperOptions = upperLimits ? { ...options, roundingLimits: upperLimits } : options;
-  const upperEntry = calculateChronologicalCourseUnits(maximum.course, maximum.originalOf,
-    upperOptions, zone, queryStart, queryEnd, anchor, upperUsage, upperMembers);
+  let upperEntry: SupplyEntry;
+  try {
+    upperEntry = calculateChronologicalCourseUnits(maximum.course, maximum.originalOf,
+      upperOptions, zone, queryStart, queryEnd, anchor, upperUsage, upperMembers);
+  } catch (error) {
+    if (!(error instanceof IncompatibleRounds)) throw error;
+    // As for a single dosage, the authored rounds remain a known subtotal.
+    const fallback = maximumChronologicalSupplyCourse(course, options, true);
+    const entry = calculateChronologicalCourseUnits(fallback.course, fallback.originalOf,
+      options, zone, queryStart, queryEnd, anchor, lifetimeUsage);
+    entry.total.explanation = [entry.total.explanation,
+      "Scheduled subtotal only. The upper frequency needs rounds compatible with the time limits."
+    ].filter(Boolean).join(" ");
+    return entry;
+  }
   if (attainedChronologicalSupplyBound(maximum.course, upperEntry.total, options, queryStart, queryEnd)) {
     if (lifetimeUsage && upperUsage) {
       lifetimeUsage.clear();
@@ -12253,6 +12277,8 @@ function calculateCourseTotalUnits(
       };
       memberOptions.dosage = bounded;
       memberOptions.unlocatedVisitDate = member.unlocatedVisitDate;
+      const shortfall: VisitShortfall | undefined = window.independentVisit ? {} : undefined;
+      memberOptions.visitShortfall = shortfall;
       memberOptions.from = begin > queryStart ? begin : queryStart;
       memberOptions.orderedAt = member.recurrenceOrigin;
       memberOptions.clockOrigin = member.clockOrigin;
@@ -12287,6 +12313,7 @@ function calculateCourseTotalUnits(
       if (lifetimeUsage && hasLifetimeLimit(dosage))
         lifetimeUsage.set(key, (lifetimeUsage.get(key) ?? 0) + total.totalUnits);
       entries.push({ total, unit: measuredUnit.unit });
+      if (shortfall?.error) missingVisit = shortfall.error;
       if (unresolvedClippedTransition && total.totalUnits > 0) countedIndependentAppointment = true;
     }
     const successor = proveSuccessor?.();
@@ -12306,7 +12333,8 @@ function calculateCourseTotalUnits(
   }
   // A known appointment or a later cycle can still contribute. Only the
   // owner of the complete requested interval can rule out a subtotal.
-  if (missingVisit && !countedIndependentAppointment) throw missingVisit;
+  if (missingVisit && !countedIndependentAppointment &&
+      !entries.some(entry => entry.total.totalUnits > 0)) throw missingVisit;
   if (dependentInQuery || waitingMemberInQuery) {
     if (cycleTransitions) cycleTransitions.unresolved++;
     else requireKnownClippedSupply(entries);
