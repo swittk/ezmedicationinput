@@ -43,3 +43,31 @@ it.each([
     expect(formatSig(input, "long", { locale: "en" })).toMatch(/if vomiting.*call the clinic/iu);
   }
 });
+
+it.each([
+  ["Take 1 tablet at 08:00 and 2 tablets at 20:00 daily for 2 days", 1, 2],
+  ["Take 5 mL at 08:00, 10 mL at 20:00 daily for 2 days", 5, 10],
+  ["กิน 1 เม็ด เวลา 08:00 และ 2 เม็ด เวลา 20:00 ทุกวัน นาน 2 วัน", 1, 2]
+] as const)("keeps separate timed amounts under one common cadence and course in %s", (source, first, second) => {
+  const result = parseSig(source);
+  expect(result.items.every(item => !item.meta.leftoverText)).toBe(true);
+  for (const input of representations(result)) {
+    const admins = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(admins.map(admin => admin.amounts?.[0]?.quantity?.value)).toEqual([first, second]);
+    expect(nextDueDosesDetailed(input, { ...query, limit: 8 }).map(due => due.time.slice(0, 16)))
+      .toEqual(["2027-01-01T08:00", "2027-01-01T20:00", "2027-01-02T08:00", "2027-01-02T20:00"]);
+  }
+});
+
+it.each([
+  "Only if BP > 100, take 1 tablet at 08:00 and 2 tablets at 20:00 daily",
+  "If BP > 100, take 1 tablet at 08:00 and 2 tablets at 20:00 daily"
+])("keeps the selected condition on both measured doses in %s", source => {
+  const result = parseSig(source);
+  expect(result.items.every(item => !item.meta.leftoverText)).toBe(true);
+  for (const input of representations(result)) {
+    expect(nextDueDosesDetailed(input, { ...query, evaluateCondition: () => false })).toEqual([]);
+    expect(nextDueDosesDetailed(input, { ...query, evaluateCondition: () => true }).map(due => due.time.slice(11, 16)))
+      .toEqual(["08:00", "20:00"]);
+  }
+});

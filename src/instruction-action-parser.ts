@@ -9468,34 +9468,47 @@ export function instructionActionLexicalCandidates(
       // the next Amount. The ordinary chart still chooses the local Time links.
       if (!checkedMeasuredTimeBoundary && primaryAmount?.unit && index > primaryAmount.end + 1 &&
           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
-          isPunctuation(key(parts[index])) && LIST_SEPARATORS.has(key(parts[index]))) {
+          (coordinationConnectorKind(key(parts[index])) === "conjunction" ||
+           isPunctuation(key(parts[index])) && LIST_SEPARATORS.has(key(parts[index])))) {
         const next = medicationAmountAt({ tokens: parts, options, limit: end }, index + 1);
         const lead = primaryAmount.end, leftRelation = actionArgumentRelation(key(parts[lead]));
         const right = next?.end ?? end, rightRelation = actionArgumentRelation(key(parts[right]));
         if (next?.unit === primaryAmount.unit && right + 1 < end &&
             (relationHasGrammarFeature(leftRelation, "timeComplement") || CLOCK_LEAD_TOKENS.has(key(parts[lead]))) &&
             (relationHasGrammarFeature(rightRelation, "timeComplement") || CLOCK_LEAD_TOKENS.has(key(parts[right]))) &&
-            (eventTimingExpressionAt(parts, right + 1) || parseClockAt(parts, right + 1, end)) &&
             registeredArgumentEnd(parts, lead + 1, end, sourceText, options) <= index) {
-          // An unproved first measured boundary cannot serve as evidence
-          // for reopening this same Action at a later amount.
-          checkedMeasuredTimeBoundary = true;
-          const selectedTimes = (start: number, stop: number, relation: AdviceRelation | undefined) => {
-            const members = argumentCoordinationMembers(parts, start, stop);
-            return members.length > 0 && members[members.length - 1].end === stop &&
-              members.every(member => {
-                const local = actionArgumentRelation(key(parts[member.start]));
-                const own = relationHasGrammarFeature(local, "timeComplement") ||
-                  CLOCK_LEAD_TOKENS.has(key(parts[member.start]));
-                return timeArgumentFromParts(parts, member.start + Number(own), member.end, sourceText,
-                  true, options, true, own ? local : relation)?.role === AdviceArgumentRole.Time;
-              });
-          };
-          // Only closed temporal operands prove this split. A following
-          // predicate or open nominal still belongs to the scope grammar.
-          if (selectedTimes(lead + 1, index, leftRelation) && selectedTimes(right + 1, end, rightRelation)) {
-            end = index;
-            break;
+          const localClock = parseClockAt(parts, right + 1, end);
+          const localEvent = localClock ? undefined : eventTimingExpressionAt(parts, right + 1);
+          if (localClock || localEvent) {
+            // An unproved first measured boundary cannot serve as evidence
+            // for reopening this same Action at a later amount.
+            checkedMeasuredTimeBoundary = true;
+            const selectedTimes = (start: number, stop: number, relation: AdviceRelation | undefined) => {
+              const members = argumentCoordinationMembers(parts, start, stop);
+              return members.length > 0 && members[members.length - 1].end === stop &&
+                members.every(member => {
+                  const local = actionArgumentRelation(key(parts[member.start]));
+                  const own = relationHasGrammarFeature(local, "timeComplement") ||
+                    CLOCK_LEAD_TOKENS.has(key(parts[member.start]));
+                  return timeArgumentFromParts(parts, member.start + Number(own), member.end, sourceText,
+                    true, options, true, own ? local : relation)?.role === AdviceArgumentRole.Time;
+                });
+            };
+            // Only closed temporal operands prove this split. A following
+            // predicate or open nominal still belongs to the scope grammar.
+            const localEnd = right + 1 + (localClock?.tokens.length ?? localEvent!.length);
+            const qualifier = localEnd > right + 1 && localEnd < end &&
+              (cadenceBoundaryNominalAt({ tokens: parts, options }, localEnd) ||
+               clinicalDurationAt({ tokens: parts, options }, localEnd));
+            // The final Time is lexically closed before a registered cadence
+            // or Course. It need not consume that group's common qualifier.
+            const separator = isPunctuation(key(parts[index])) && LIST_SEPARATORS.has(key(parts[index]));
+            if (selectedTimes(lead + 1, index, leftRelation) &&
+                (qualifier && selectedTimes(right + 1, localEnd, rightRelation) ||
+                  separator && selectedTimes(right + 1, end, rightRelation))) {
+              end = index;
+              break;
+            }
           }
         }
       }
