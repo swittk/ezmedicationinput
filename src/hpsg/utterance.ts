@@ -19020,7 +19020,8 @@ function coordinatedDurationProcedure(sign: HpsgSign, options?: ParseOptions): b
       duration.span.end !== action.span.end) return false;
   const def = frameActionDefinition(action, options);
   return !!def?.procedural && !def.definesDose && !def.primaryAdministrationHead &&
-    !def.administrationDurationIntroducers?.length && def.argumentParser === "object-duration" &&
+    !def.administrationDurationIntroducers?.length &&
+    !def.argumentParserConfig?.medicationConditionEffect && def.argumentParser === "object-duration" &&
     selectedDirectiveClosure(sign).closed;
 }
 
