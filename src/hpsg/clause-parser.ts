@@ -12552,7 +12552,8 @@ function uniqueLexicalProcedure(context: HpsgClauseContext, limit: number, entri
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar))
-      return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!);
+      return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
+        guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary;
   },
 
   daughterFactors(context, starts, partition) {

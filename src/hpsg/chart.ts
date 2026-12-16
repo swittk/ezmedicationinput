@@ -2528,6 +2528,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     }
     return higher;
   }, selectNativeOnly ? dominatesFrom : undefined);
+
   // selectComplete can stop early only with a witness for a closed root.
   // When this checkpoint consumes only complete roots, a negative result
   // is final for this inventory. Fragment competition waits for its caller.
@@ -4452,6 +4453,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   const admitDaughters = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign,
     acceptance: HpsgMotherAcceptance, staged = false): boolean => {
+    if (dependencyCut?.sealed?.admitsOperands?.(left, right) === false) return false;
     if (staged && !admitsStagedSpan(left.span.start, right.span.end, acceptance.observeLive)) return false;
     // The forest evaluates native admission outside an ordinary interval release.
     // Its existing acceptance provenance does not subscribe to that temporary override.
@@ -4503,6 +4505,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       acceptance: HpsgMotherAcceptance): boolean {
       if (left.nativeSign && right.nativeSign) return currentPair(rule, left.nativeSign, right.nativeSign, acceptance);
       if (!canCombine(rule, left, right) ||
+          dependencyCut?.sealed?.admitsOperands?.(left, right) === false ||
           !admitsStagedSpan(left.span.start, right.span.end, acceptance.observeLive)) return false;
       const leftDaughter = left.nativeSign ?? left;
       const rightDaughter = right.nativeSign ?? right;

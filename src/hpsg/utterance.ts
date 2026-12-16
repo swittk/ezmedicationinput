@@ -28048,7 +28048,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const { tokens } = context;
   const limit = fragmentEnd ?? context.limit;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
-    priorEnd: number; choice?: HpsgSign; otherHead?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
+    priorEnd: number; choice?: HpsgSign; otherHead?: HpsgSign; elapsed?: HpsgSign;
+    bound?: HpsgSign; alternateBounds?: HpsgSign[] }[] = [];
   function measuredEvent(head: HpsgSign, amount: HpsgSign, end: number) {
     const event = scalarEventAt(starts, amount.span.end, true, true);
     return event?.span.end === end && scalarMeasuredHead(head, amount, sourceRange(event));
@@ -28177,6 +28178,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     let end = amount.span.end, furthest = 0;
     let choice: HpsgSign | undefined, elapsed: HpsgSign | undefined;
     let endpoint: HpsgSign | undefined, bound: HpsgSign | undefined;
+    let alternateBounds: HpsgSign[] | undefined;
     let alternative: ReturnType<typeof measuredGuardAlternative>;
     let next = limit;
     while (end < limit) {
@@ -28240,8 +28242,16 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
                 duration[0].sourceRange.start !== tokens[k].sourceStart ||
                 duration[0].sourceRange.end !== tokens[choice.span.start - 1].sourceEnd ||
                 !row.sign.synsem.head.schedule?.duration || !row.sign.synsem.head.schedule.durationUnit) continue;
-            if (bound) return;
-            bound = row.sign;
+            if (bound) {
+              // An introduced quantity and its bare suffix can share the
+              // same actual Course endpoint. Keep both original witnesses
+              // and their distinct ranges in the local grammar.
+              const first = bound.synsem.head.schedule, other = row.sign.synsem.head.schedule;
+              const prior = bound.synsem.valence.temporal!.durations![0];
+              if (!prior.introducer || duration[0].introducer || k <= bound.span.start ||
+                  first?.duration !== other.duration || first?.durationUnit !== other.durationUnit) return;
+              (alternateBounds ??= []).push(row.sign);
+            } else bound = row.sign;
           }
           if (!bound) return;
           choice = undefined;
@@ -28372,7 +28382,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       if (end < limit && (end === next || alternative.coordinated)) coordinated = true;
     }
     if (choice) choices++;
-    members.push({ start, end, head, amount, guards, choice, otherHead: alternative?.head, elapsed, bound, priorEnd });
+    members.push({ start, end, head, amount, guards, choice, otherHead: alternative?.head,
+      elapsed, bound, alternateBounds, priorEnd });
     if (end === limit) break;
     priorEnd = end;
     start = next;
@@ -28539,7 +28550,74 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     return !!left.span.start || left.span.end !== members[0].end ||
       (!choices || retainsAlternativeTime(left)) && retainsGuardedTime(left, inventory);
   }
+  // A sequence of locally complete positive Actions can only cross an
+  // explicitly independent source boundary by its original linker.
+  // Internal cadence and duration readings remain ordinary native edges.
+  const sealed = !choices && !coordinated && !overlapping && !indications && !fragmentEnd &&
+    members.every(arm => {
+      const head = arm.head.synsem.valence.instructionActions![0];
+      const link = arm.start ? soleGuardLeaf(starts, arm.priorEnd) : undefined;
+      return (head.span.end === tokens[arm.end - 1].sourceEnd || !!arm.bound) &&
+        arm.guards.every(sign => sign.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement") &&
+        (!arm.start || arm.priorEnd < arm.start && !!link && link.span.end === arm.start &&
+          marker(link)?.kind === "independent");
+    });
+  const nativeBoundary = sealed ? (() => {
+    const splits: number[][] = [];
+    for (let i = 1; i < members.length; i++) {
+      const arm = members[i];
+      splits[arm.end] = [arm.priorEnd];
+    }
+    const admits = (start: number, end: number) =>
+      end <= Math.abs(localEnd[start]) || start === 0 && !!completeEnds[end];
+    const authoredRecurrence = new Map<number, { end: number; owner: AdviceFrame; time: TextRange; event: EventTiming }>();
+    for (const arm of members) {
+      const at = arm.amount.span.end, end = arm.elapsed?.span.start ?? arm.bound?.span.start ?? arm.end;
+      if (at + 1 >= end) continue;
+      const action = arm.head.synsem.valence.instructionActions![0];
+      const width = { start: tokens[at].sourceStart, end: tokens[end - 1].sourceEnd };
+      if (!action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.start === width.start &&
+          arg.span.end === width.end && !arg.quantity && !arg.relationAlternatives && !arg.clockAlternatives)) continue;
+      let event: EventTiming | undefined, valid = true;
+      for (const { sign } of starts[at] ?? []) {
+        if (!sign || sign.span.end !== end) continue;
+        const selected = sign.synsem.cont.eventSelections?.[0], schedule = sign.synsem.head.schedule;
+        const occurrence = sign.synsem.valence.temporal?.recurrenceRanges;
+        if (selected?.representation !== "schedule" || selected.daughters.length !== 1 || selected.condition ||
+            selected.alternativeDaughters || occurrence?.length !== 1 ||
+            occurrence[0].start !== width.start || occurrence[0].end !== width.end ||
+            schedule?.when?.length !== 1 || schedule.period === undefined ||
+            event !== undefined && event !== schedule.when[0]) { valid = false; break; }
+        event = schedule.when[0];
+      }
+      if (valid && event !== undefined)
+        authoredRecurrence.set(arm.start, { end: arm.end, owner: selectedActionOrigin(action), time: width, event });
+    }
+    const retainsMember = (sign: HpsgSign | NativeUnificationSource) => {
+      if (sign.span.end !== localEnd[sign.span.start] || !completeEnds[sign.span.end]) return true;
+      const proof = authoredRecurrence.get(sign.span.start);
+      const s = nativeSourceMeaning(sign);
+      if (proof && proof.end === sign.span.end && "valence" in s && s.cont.scopeClosed) {
+        const schedule = s.head.schedule, action = s.head.dose?.actionBinding?.frame;
+        if (action && selectedActionOrigin(action) === proof.owner &&
+            schedule?.when?.length === 1 && schedule.when[0] === proof.event &&
+            schedule.period === undefined && schedule.frequency === undefined &&
+            schedule.sourceRanges?.some(range => proof.time.start < range.start && range.end === proof.time.end))
+          // This closed receiver retained only the recurring nominal's bare
+          // suffix. It did not discharge the original signed Time port.
+          return false;
+      }
+      return true;
+    };
+    const admitsOperands = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource) =>
+      retainsMember(left) && retainsMember(right);
+    return Object.assign(admits, { sealed: { admits, admitsOperands,
+      end: (start: number) => start === 0 ? limit : Math.abs(localEnd[start]),
+      splits: (start: number, end: number) => start === 0 ? splits[end] : undefined
+    } });
+  })() : undefined;
   return {
+    nativeBoundary,
     // Never constrain local production. Source ownership adds across
     // disjoint independent links, before score or features break ties.
     admitsDaughters: overlapping && (!choices || members.every(arm => !arm.choice || arm.otherHead)) &&
@@ -28675,7 +28753,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
             if (s.cont.clinicalAdjunct?.courseEnd?.anchor !== "unresolved" ||
                 s.head.schedule?.duration !== schedule.duration ||
                 s.head.schedule?.durationUnit !== schedule.durationUnit ||
-                !s.valence.temporal?.durations?.some(d => d === duration)) return false;
+                !s.valence.temporal?.durations?.some(d => d === duration ||
+                  arm.alternateBounds?.some(witness => witness.synsem.valence.temporal!.durations![0] === d))) return false;
           }
           // The delimiter can belong to either side of this fronted
           // predicate. An alternative's second Method must still be

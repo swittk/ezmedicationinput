@@ -82,6 +82,8 @@ export type ForestSpanAdmission = ((start: number, end: number,
     admits(start: number, end: number): boolean;
     end(start: number): number;
     splits?(start: number, end: number): readonly number[] | undefined;
+    /** Compare fully observed independent daughters before their product. */
+    admitsOperands?(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean;
   };
   /** The original source may prove all spans open through its actual gate. */
   unrestricted?(): boolean;
