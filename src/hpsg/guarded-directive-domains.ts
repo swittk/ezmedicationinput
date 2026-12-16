@@ -3912,19 +3912,18 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
  * A comma-separated predicate cannot close back onto the preceding dose
  * over an overt consequent boundary. Use the same declared action and
  * consequent-prefix readers as the predicate grammar. */
-function hasDelimitedConsequent(context: HpsgClauseContext, end: number): boolean {
+function hasSelectedConsequent(context: HpsgClauseContext, end: number): boolean {
   const tokens = context.tokens, edge = tokens[end];
   if (!edge || end >= context.limit) return false;
   const link = normalizeTokenLower(edge);
-  const sequence = ACTION_SEQUENCE_MARKERS.has(link);
-  if (edge.original !== "," && !sequence) return false;
-  const head = end + 1;
+  const boundary = edge.original === "," || ACTION_SEQUENCE_MARKERS.has(link);
+  const head = end + Number(boundary);
   const next = tokens[head];
   if (!next || head >= context.limit) return false;
   const match = actionMatchAt(tokens, head, context.options);
   if (!match || actionDirectiveLicenseAt(tokens, head) === false) return false;
   const prefix = selectedConsequentPrefixAt(tokens, head, tokens[end - 1].sourceEnd, context.options);
-  return prefix.start <= end || !!framesStartingAt(context, next.sourceStart).length;
+  return boundary && prefix.start <= end || !!framesStartingAt(context, next.sourceStart).length;
 }
 
 /** Existing native factor declaration. compose receives only open
@@ -4124,7 +4123,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
            a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient"))
         return composePreparedTransferConstraint(a, b);
       if (a.kind === "predicate-boundary" && b.kind === "scope-predicate" && !b.marked &&
-          !b.clinical && a.localDelimiter && !hasDelimitedConsequent(context, end)) {
+          !b.clinical && a.localDelimiter && !hasSelectedConsequent(context, end)) {
         const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (selected?.construction.kind !== "head-marker" || selected.construction.headSide !== "right") return;
         const traits = b.traits | SIGN_TRAIT_BITS.marked, owned = a.owned + b.owned;

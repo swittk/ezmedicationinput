@@ -31,7 +31,8 @@ it.each([
 
 it.each([
   "Take 1 tablet at 08:00, if vomiting, call the clinic",
-  "Take 1 tablet at 08:00, if vomiting then call the clinic"
+  "Take 1 tablet at 08:00, if vomiting then call the clinic",
+  "Take 1 tablet at 08:00, if vomiting call the clinic"
 ])("does not give a separate follow-up's condition to the preceding dose in %s", source => {
   for (const input of representations(parseSig(source))) {
     const admin = importCanonicalCourse(input).stages[0].administrations[0];
