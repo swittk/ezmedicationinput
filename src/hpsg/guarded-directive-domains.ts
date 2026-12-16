@@ -1740,7 +1740,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             (!head.dose || pending.role !== AdviceArgumentRole.Time ||
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
         if (argument.role !== AdviceArgumentRole.Time || !argument.normalized ||
-            !FHIR_DAYS_OF_WEEK.has(argument.normalized)) pendingWeekdays = false;
+            !(FHIR_DAYS_OF_WEEK.has(argument.normalized) ||
+              argument.normalized.indexOf(",") > 0 && argument.normalized.split(",").every(day => FHIR_DAYS_OF_WEEK.has(day))))
+          pendingWeekdays = false;
         pending = argument;
       }
       // An Action's source extent also covers adjuncts that are not its

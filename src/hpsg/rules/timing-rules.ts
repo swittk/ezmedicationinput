@@ -2115,7 +2115,24 @@ export function weekdayNominalAt(context: QuantityLexicalContext, start: number)
 export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.dayRange", (context, start) => {
     const selected = weekdayRangeAt(context, start);
-    if (!selected?.rule) return [];
+    if (!selected?.rule) {
+      // A registered weekday group names a weekly set of days, not a bare
+      // day label. Supply the weekly recurrence and its day count once here.
+      if (selected && selected.dayOfWeek.length > 1) {
+        const days = [...selected.dayOfWeek];
+        return [lexicalSign({
+          type: "schedule-sign", rule: "hpsg.lex.schedule.dayGroup",
+          tokens: context.tokens.slice(start, selected.end),
+          synsem: {
+            head: { schedule: { frequency: days.length, period: 1, periodUnit: FhirPeriodUnit.Week, dayOfWeek: days } },
+            valence: { temporal: { weeklySelectorFrequency: true } },
+            cont: { clauseKind: "administration" }
+          },
+          score: 14
+        })];
+      }
+      return [];
+    }
     return [lexicalSign({
       type: "schedule-sign", rule: selected.rule,
       tokens: context.tokens.slice(start, selected.end),
