@@ -1331,6 +1331,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly signedNegative?: true;
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
+  readonly calendarSiteReference?: true;
   readonly measuredProhibition?: "bare" | "time" | "need" | "both";
   readonly relativeTime?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
@@ -2106,7 +2107,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       selectedActionOrigin(directives[0].frame) === selectedActionOrigin(action)) {
     const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, time.span.end, "target");
-    if (targeted) return calendarState(open, "targeted");
+    if (targeted) return calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? true : undefined);
     const key = open.key + "|calendar-hold";
     return { ...open, calendarHold: "open", key, countFreeKey: key };
   }
@@ -2316,7 +2317,7 @@ function composeScalarConstraintFields(
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target");
     if (left.calendarHold === "targeted") return calendarState(held, "dated");
-    if (left.calendarHold === "marked") return calendarState(held, "selected", left.calendarSequence);
+    if (left.calendarHold === "marked") return calendarState(held, "selected", left.calendarSequence, left.calendarSiteReference);
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
@@ -2716,9 +2717,10 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
 }
 
 function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>,
-  calendarSequence?: true): ScalarUnificationConstraint {
-  const key = value.key + "|calendar:" + calendarHold + (calendarSequence ? ":sequence" : "");
-  return { ...value, calendarHold, calendarSequence, key, countFreeKey: key };
+  calendarSequence?: true, calendarSiteReference?: true): ScalarUnificationConstraint {
+  const key = value.key + "|calendar:" + calendarHold + (calendarSequence ? ":sequence" : "") +
+    (calendarSiteReference ? ":site-reference" : "");
+  return { ...value, calendarHold, calendarSequence, calendarSiteReference, key, countFreeKey: key };
 }
 const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
@@ -3427,7 +3429,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
         if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
         if (state.calendarHold === "marked") return { left: SignedTimeScopeRole, right: 0 };
-        if (state.calendarHold === "selected") return { left: 0, right: HoldRecipient };
+        if (state.calendarHold === "selected") return { left: 0, right: state.calendarSiteReference ? 0 : HoldRecipient };
         if (state.calendarHold === "attached") return { left: 0, right: 0 };
         // An open Time selects its Event. A measured prohibition can instead
         // bind a schedule to its own signed Action.
@@ -3549,11 +3551,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return calendarState(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
           false, false, false, false, b.clause, 1, calendarBoundary.owned + b.owned, true,
           calendarBoundary.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"), "marked",
-          a.kind === "implicit-then-marker" ? true : undefined);
+          a.kind === "implicit-then-marker" ? true : undefined, b.calendarSiteReference);
       }
       if (b.kind === "scalar-unification" && b.calendarHold === "selected" && a.kind === "scalar-unification") {
-        if (a.members !== 1 || !a.schedule || !a.scopeOwner || a.pendingEnd !== undefined || a.preparationBinding ||
-            !(a.traits & SIGN_TRAIT_BITS.dose) || !(a.traits & SIGN_TRAIT_BITS["administration-head"])) return;
+        if (b.calendarSiteReference || a.members !== 1 || !a.schedule || !a.scopeOwner || a.pendingEnd !== undefined ||
+            a.preparationBinding || !(a.traits & SIGN_TRAIT_BITS.dose) ||
+            !(a.traits & SIGN_TRAIT_BITS["administration-head"])) return;
         // Preserve the original outer relation. An implicit Then is a
         // procedure sequence, not a fabricated conjunct.
         const traits = b.calendarSequence ? b.traits : b.traits | SIGN_TRAIT_BITS["marked-action"];

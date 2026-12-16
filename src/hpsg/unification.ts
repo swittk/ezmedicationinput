@@ -9694,9 +9694,14 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
     local.coding.code === target.site?.coding?.code;
   const reference = localSite && amount?.value === undefined && !!amount?.unit && !amount.range &&
     !amount.comparator && !amount.defaulted;
-  if (sign.type !== "head-complement-phrase" && !(reference && sign.type === "instruction-sign") ||
+  // A complete medication Object may itself own a registered Site
+  // modifier. Its selected anatomical reference need not be a separate
+  // locative argument or invent an Amount before admitting its Time.
+  const nominalSite = !amount && !!target.site?.coding?.code && Object.keys(target).length === 1 &&
+    action.args.length === 2 && object.role === AdviceArgumentRole.Object && object.span?.end === end;
+  if (sign.type !== "head-complement-phrase" && !((reference || nominalSite) && sign.type === "instruction-sign") ||
       hold.adviceOnly || hold.requiresNegation || target.hasUnconsumedSource ||
-      !(amount ? measured || reference : target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
+      !(amount ? measured || reference : nominalSite || target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
       action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
       selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
       action.args.length !== (localSite ? 3 : 2)) return false;

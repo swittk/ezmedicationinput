@@ -7887,7 +7887,7 @@ function composeAdjunct(
   const targetScope = markedWeekdayHold(adjunct.synsem) || linkedCalendar || adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
     // An initial prohibition also selects its recipient through the
     // utterance. Its own weekday cannot license an administration.
-    unmarkedCalendarAdjunct(adjunct);
+    unmarkedCalendarAdjunct(adjunct) || !!adjunct.synsem.cont.clinicalAdjunct?.programBoundary && !!anatomicalCalendarTargets(adjunct);
   // Scope unifies the selected daughters directly. Apply the same
   // Clock–Event qualification as ordinary adjacency before that step.
   if (targetScope && headSide === "left" && targetDaughter === adjunct.synsem &&
@@ -8353,6 +8353,26 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
         value.when?.length || value.timeOfDay?.length || value.clockRanges?.length ||
         selectedMedicationCalendarTarget(value, sign.synsem))))
     ? targets : undefined;
+}
+
+/** The signed calendar can retain the delimiter already selected by its
+ * Action. Its closed Site argument, not the delimiter, selects a recipient. */
+function markedAnatomicalCalendar(sign: HpsgSign): boolean {
+  const markers = sign.synsem.cont.instructionRelationMarkers, boundary = markers?.[0];
+  const first = sign.tokens[0];
+  if (sign.type !== "clause-sign" || sign.synsem.head.method || sign.synsem.head.dose ||
+      sign.synsem.head.schedule || sign.synsem.cont.utterance ||
+      !anatomicalCalendarTargets(sign) || markers?.length !== 1 || !boundary?.implicit ||
+      boundary.sourceRange.start !== first.sourceStart || boundary.sourceRange.end !== first.sourceEnd ||
+      !closed(sign, false, undefined, boundary)) return false;
+  const actions = sign.synsem.valence.instructionActions;
+  if (actions?.length !== 1) return false;
+  const action = actions[0], target = sign.synsem.cont.clinicalAdjunct!.conditionTarget!;
+  return target.sourceActionRanges?.length === 1 &&
+    target.sourceActionRanges[0].start === action.span.start &&
+    target.sourceActionRanges[0].end === action.span.end &&
+    isPunctuation(normalizeTokenLower(first)) && sign.tokens[1]?.sourceStart === action.span.start &&
+    action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
 }
 
 /** A closed negative with its own calendar can precede a separate administration. */
@@ -9554,6 +9574,7 @@ function refineAnatomicalMembers(
   value: HpsgUtterance, adjunct: HpsgSign, eventTargets: readonly SelectedCalendarTarget[] | undefined, context: HpsgClauseContext
 ): HpsgUtterance {
   const targets = anatomicalCalendarTargets(adjunct) ?? eventTargets?.filter(target => target.site);
+
   if (!targets?.length) return value;
   const native = canPlanNativeUnification(context.deps);
   let views = native && nativeRecipientViewSigns.get(context) || undefined;
@@ -17577,7 +17598,15 @@ function extendCore(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
   scope: typeof composeAdjunct
 ): HpsgUtterance | undefined {
-  const calendarAdjunct = headSide === "left" ? unmarkedCalendarAdjunct(adjunct) : frontedCalendarWarning(adjunct);
+  const markedAnatomy = headSide === "left" && markedAnatomicalCalendar(adjunct);
+  const calendarAdjunct = headSide === "left" ? markedAnatomy || unmarkedCalendarAdjunct(adjunct) : frontedCalendarWarning(adjunct);
+  if (markedAnatomy) {
+    const synsem = adjunct.synsem;
+    const selected = { ...synsem, cont: { ...synsem.cont, instructionRelationMarkers: undefined,
+      clinicalAdjunct: { ...synsem.cont.clinicalAdjunct!, programBoundary: synsem.cont.instructionRelationMarkers![0] } } };
+    adjunct = { ...adjunct, synsem: selected,
+      fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(selected) } } };
+  }
   if (headSide === "left" && weekdayProcedure(phrase)) {
     const selected = scheduledProcedureRecipient(phrase, adjunct, context);
     if (!selected) return undefined;
@@ -17879,7 +17908,7 @@ function extendCore(
         (link.phaseBoundary ? adjacent.valence.temporal?.independentCadence &&
           (adjunct.synsem.valence.prn?.enabled || pendingRepeatIndication(context, adjunct.span.end))
           : adjunct.synsem.valence.temporal?.independentCadence && !adjacent.valence.prn && !adjunct.synsem.valence.prn))) return;
-  const distribute = earlier !== undefined || preparation || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
+  const distribute = earlier !== undefined || preparation || markedAnatomy || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase));
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
@@ -17901,7 +17930,7 @@ function extendCore(
     target.sourceActionRanges?.length === 1 &&
     target.sourceActionRanges[0].start === selectedCondition.boundWithholdingActions[0].span.start &&
     target.sourceActionRanges[0].end === selectedCondition.boundWithholdingActions[0].span.end;
-  const entirePhrase = earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation ||
+  const entirePhrase = earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || markedAnatomy ||
     adjunct.type === "utterance-adjunct-phrase" && !indicated && !boundedPosition || !!namedRecipientScope ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   // A preposed calendar modifier belongs to its actual adjacent Amount.
@@ -19328,7 +19357,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
         requiresDistantRecipient(sign) ? UtteranceRole.AfterDistant :
         openExteriorAfterPort(sign, context) ? UtteranceRole.AfterOpenExterior : UtteranceRole.AfterPhrase;
       if (sign.type === "utterance-adjunct-phrase" || pendingConditionalTarget(sign.synsem) ||
-          unmarkedCalendarAdjunct(sign) || markedInstructionWarning(sign) || eventCalendarTargets(sign))
+          unmarkedCalendarAdjunct(sign) || markedAnatomicalCalendar(sign) || markedInstructionWarning(sign) || eventCalendarTargets(sign))
         roles |= UtteranceRole.Following;
       return roles;
     },
@@ -19386,6 +19415,7 @@ interface NativeUtteranceConstraints {
   measuredProhibition?: boolean;
   localAlternateDirective?: true;
   conditionedCalendar?: true;
+  readonly anatomicalCalendar?: true;
   administration: boolean; juxtaposition: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
   adjunct: boolean; terminal: boolean; terminalBody: boolean;
@@ -22819,7 +22849,8 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
-        adjunct: selected, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+        adjunct: selected, anatomicalCalendar: selected ? source.calendarSiteReference : undefined,
+        terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
       nativeRoles: { left: selected ? UtteranceRole.BeforePhrase : 0,
         right: selected ? UtteranceRole.AfterPhrase | UtteranceRole.Following : 0 } };
   }
@@ -26642,7 +26673,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
     if (ac?.administration && !left.pending && bc?.postposedClosedProcedure)
       return make(undefined, undefined, left.members + right.members);
-    const adjunctInput = (leftComposed || ac?.administration && bc?.conditionedCalendar) && bc ? right : ac && rightComposed ? left :
+    const adjunctInput = (leftComposed || ac?.administration && (bc?.conditionedCalendar || bc?.anatomicalCalendar)) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
         markedInstructionWarning(b) && (a ? independentInstructionBody(a, b) : ac?.measuredProhibition)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? right :
@@ -26872,7 +26903,7 @@ export function utterancePhraseRule(
     { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" ||
       sign.synsem.cont.eventSyntax?.kind === "positions" ||
       !sign.synsem.head.dose && !sign.synsem.head.method && sign.synsem.cont.eventSelections?.length === 1 ||
-      Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
+      Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) || markedAnatomicalCalendar(sign) }
   ],
   restricted: {
     ...restrictedUtteranceProduction,
@@ -27063,7 +27094,7 @@ export function utterancePhraseRule(
     const scope = acceptMother?.nativeInstructionRelations || acceptMother?.sharedDaughterDemand
       ? composeSharedAdjunct : composeAdjunct;
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" ||
-      pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right)
+      pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right) || markedAnatomicalCalendar(right)
       ? extend(left, right, "left", context, scope, acceptMother)
       : right.synsem.cont.utterance || frontedCalendarWarning(left)
         ? extend(right, left, "right", context, scope) : undefined;
