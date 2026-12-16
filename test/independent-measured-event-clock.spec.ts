@@ -16,3 +16,19 @@ it.each([
     expect(rows[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
   }
 });
+
+it("keeps a named Event or clock as one explicit choice rather than two administrations", () => {
+  const parsed = parseSig("Take 1 tablet after dinner or at 22:00", { locale: "en" });
+  expect(parsed.meta.leftoverText ?? "").toBe("");
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 1]);
+    expect(rows[0].choice?.groupId).toBeTruthy();
+    expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+    expect(rows[0].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+    expect(rows.every(row => (row.choice?.selectionBehavior ?? "exactly-one") === "exactly-one")).toBe(true);
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["PCV"]);
+    expect(rows[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
+  }
+});

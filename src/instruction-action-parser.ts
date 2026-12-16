@@ -8960,6 +8960,7 @@ export function instructionActionLexicalCandidates(
     let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
     let checkedSiteBoundary = false;
+    let checkedMeasuredTimeBoundary = false;
     let indicatedAmount: { complete: NonNullable<typeof completedValence>; end: number } | undefined;
     let alternativeResultEnd: number | undefined;
     let repeatedNoun: { end: number; labels?: Record<string, string> } | undefined;
@@ -9450,8 +9451,9 @@ export function instructionActionLexicalCandidates(
       // The two sides already contain measured Amounts and actual registered
       // Event/Clock daughters. A delimiter cannot let an opaque Object consume
       // the next Amount. The ordinary chart still chooses the local Time links.
-      if (primaryAmount?.unit && index > primaryAmount.end + 1 && !prefix?.modality &&
-          prefix?.polarity !== AdvicePolarity.Negate && LIST_SEPARATORS.has(key(parts[index]))) {
+      if (!checkedMeasuredTimeBoundary && primaryAmount?.unit && index > primaryAmount.end + 1 &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          isPunctuation(key(parts[index])) && LIST_SEPARATORS.has(key(parts[index]))) {
         const next = medicationAmountAt({ tokens: parts, options, limit: end }, index + 1);
         const lead = primaryAmount.end, leftRelation = actionArgumentRelation(key(parts[lead]));
         const right = next?.end ?? end, rightRelation = actionArgumentRelation(key(parts[right]));
@@ -9460,9 +9462,23 @@ export function instructionActionLexicalCandidates(
             (relationHasGrammarFeature(rightRelation, "timeComplement") || CLOCK_LEAD_TOKENS.has(key(parts[right]))) &&
             (eventTimingExpressionAt(parts, right + 1) || parseClockAt(parts, right + 1, end)) &&
             registeredArgumentEnd(parts, lead + 1, end, sourceText, options) <= index) {
-          const times = argumentCoordinationMembers(parts, lead + 1, index);
-          if (times.length && times.every(member => timeArgumentFromParts(parts, member.start, member.end,
-              sourceText, true, options, true, leftRelation)?.role === AdviceArgumentRole.Time)) {
+          // An unproved first measured boundary cannot serve as evidence
+          // for reopening this same Action at a later amount.
+          checkedMeasuredTimeBoundary = true;
+          const selectedTimes = (start: number, stop: number, relation: AdviceRelation | undefined) => {
+            const members = argumentCoordinationMembers(parts, start, stop);
+            return members.length > 0 && members[members.length - 1].end === stop &&
+              members.every(member => {
+                const local = actionArgumentRelation(key(parts[member.start]));
+                const own = relationHasGrammarFeature(local, "timeComplement") ||
+                  CLOCK_LEAD_TOKENS.has(key(parts[member.start]));
+                return timeArgumentFromParts(parts, member.start + Number(own), member.end, sourceText,
+                  true, options, true, own ? local : relation)?.role === AdviceArgumentRole.Time;
+              });
+          };
+          // Only closed temporal operands prove this split. A following
+          // predicate or open nominal still belongs to the scope grammar.
+          if (selectedTimes(lead + 1, index, leftRelation) && selectedTimes(right + 1, end, rightRelation)) {
             end = index;
             break;
           }

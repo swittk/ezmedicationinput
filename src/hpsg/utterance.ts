@@ -22685,7 +22685,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     !(left.route && !left.productRoute || right.route && !right.productRoute ||
       left.procedureSchedule || right.procedureSchedule) &&
     (left.eventCadence || source.kind === "scalar-unification" && source.positionedTime &&
-      dimensions === ScalarModifierDimension.Time && coordinationMarker?.coordination === "conjunction" &&
+      dimensions === ScalarModifierDimension.Time && !!coordinationMarker &&
       left.eventFragment && !left.hasClock && right.independentClock && !right.eventFragment &&
       !left.eventChoice && !right.eventChoice) &&
     !!leftTime?.event && !!rightTime?.clock && leftTime.event.end <= rightTime.clock.start;
