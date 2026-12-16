@@ -2245,11 +2245,26 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     const key = open.key + "|calendar-hold";
     return { ...open, calendarHold: "open", key, countFreeKey: key };
   }
-  if (dose && (sign.type !== "instruction-sign" || !dose.unit || !dose.value || dose.range || dose.comparator ||
-      action.modality || action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning ||
-      selectedActionOrigin(withholding[0].frame) !== selectedActionOrigin(action) ||
-      !action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity &&
-        arg.quantity.value === dose.value && arg.quantity.unit === dose.unit))) return;
+  if (dose) {
+    if (!dose.unit || dose.value === undefined || dose.range || dose.comparator || action.modality ||
+        selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
+    const nominal = action.args[0];
+    // A registered withholding head and its selected dose noun already
+    // supply this same receiving target. It needs neither a fabricated
+    // negative Action nor an executable administration Amount.
+    const typedNominal = (sign.type === "instruction-sign" || sign.type === "head-complement-phrase") &&
+      hold.frame.predicate.semanticClass === "withhold-administration" && !hold.adviceOnly &&
+      !action.polarity && action.force === AdviceForce.Sequence && action.args.length === 1 &&
+      (nominal?.role === AdviceArgumentRole.Object || nominal?.role === AdviceArgumentRole.Theme) &&
+      (nominal.conceptId === "medication-dose" || nominal.conceptId === "product") &&
+      nominal.quantity?.value === dose.value && nominal.quantity.unit === dose.unit &&
+      !nominal.quantity.range && !nominal.quantity.comparator && nominal.span?.end === action.span.end;
+    const measuredNegative = sign.type === "instruction-sign" &&
+      action.polarity === AdvicePolarity.Negate && action.force === AdviceForce.Warning &&
+      action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity &&
+        arg.quantity.value === dose.value && arg.quantity.unit === dose.unit);
+    if (!typedNominal && !measuredNegative) return;
+  }
   const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(action) ||
       action.span.start !== sign.tokens[0].sourceStart || action.span.end < high) return;
