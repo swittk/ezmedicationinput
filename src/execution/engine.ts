@@ -1,6 +1,6 @@
 import { equalStructuredValues } from "../stable-structure";
 import { formatDailyPositionConflict } from "../i18n";
-import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod } from "../instruction-action-terminology";
+import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import type { AdviceClockLimit } from "../types";
 import { dailyClockConflict, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
@@ -3754,7 +3754,7 @@ function independentAppointmentOpening(
   // An uncounted visit can use the admission floor without claiming that
   // a partial calendar date or an offset range located its first dose.
   if (clippedAt && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow?.start &&
-      !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
+      !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
       events.some(event => event.length <= 10) && (visitFloor || events.some(event => event.length >= 10))) {
     // Match the scalar event reader in nominal time. An end alone clips
@@ -6639,6 +6639,8 @@ function samePositionCalendar(left: CanonicalAdministration, right: CanonicalAdm
   return (a?.period ?? 1) === (b?.period ?? 1) && (a?.periodUnit ?? "d") === (b?.periodUnit ?? "d") &&
     a?.periodMax === b?.periodMax && a?.weekdayOrdinal === b?.weekdayOrdinal &&
     equalStructuredValues(a?.dayOfWeek, b?.dayOfWeek) && equalStructuredValues(a?.monthDays, b?.monthDays) &&
+    equalStructuredValues(left.excludedWeekdays, right.excludedWeekdays) &&
+    equalStructuredValues(left.excludedDates, right.excludedDates) &&
     equalStructuredValues(left.calendarPredicate, right.calendarPredicate);
 }
 
@@ -10798,7 +10800,8 @@ function remainingLifetimeSupply(
 function isQuantityFreeProcedure(member: CanonicalAdministration): boolean {
   if (member.amounts?.length || member.carrierVolume) return false;
   const coding = selectMedicationInstructionMethodCoding(member.method?.coding);
-  const action = resolveMedicationInstructionActionByMethod(coding);
+  const action = coding ? resolveMedicationInstructionActionByMethod(coding)
+    : resolveMedicationInstructionActionForMethod({ text: member.method?.text });
   return action?.procedural === true && action.definesDose !== true;
 }
 

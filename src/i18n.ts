@@ -1,6 +1,6 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, stockClinicFrequencyDisplay, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
-import { bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
+import { bodySiteTextWithInheritedLaterality, bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -29,7 +29,7 @@ import {
   defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, registeredMethodManner, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { siteTranslationWording, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
@@ -1864,7 +1864,11 @@ function formatSiteThai(
   // the spatial relation itself, rather than an independent primary nominal.
   const renderedMeaning: ThaiRenderedSiteMeaning | undefined = wording ??
     (count !== undefined && count > 1 && clause.site?.spatialRelation ? {} : undefined);
-  const wholeSite = localizedValue(clause.site?.i18n, wordingLocale);
+  const suppliedSite = localizedValue(clause.site?.i18n, wordingLocale);
+  const siteWords = suppliedSite && siteTranslationWording(getInstructionActionLocaleAdapter(wordingLocale));
+  const wholeSite = siteWords && resolvedSite
+    ? bodySiteTextWithInheritedLaterality(suppliedSite, clause.site?.coding, resolvedSite.canonical, siteWords)
+    : suppliedSite;
   const codingLabel = wholeSite === undefined && localizedValue(clause.site?.coding?.i18n, wordingLocale);
   // A Coding translation owns just its nominal. A separate landmark,
   // qualifier or focus restriction must still pass through whole-site rendering.
@@ -2515,8 +2519,8 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (asNeeded) {
     parts.push(asNeeded);
   }
-  if (!parts.length && clause.method)
-    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod, requestedLocale));
+  if (clause.method && (!parts.length || !clause.method.text && methodTextWording(clause.method, requestedLocale)?.text))
+    parts.unshift(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod, requestedLocale));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 

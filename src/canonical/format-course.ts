@@ -2667,7 +2667,7 @@ function formatCourseStages(
             }
           }
           if (component.carrierVolume) {
-            const carrier = component.carrierVolume, unit = measureUnitTranslation(carrier, environment.locale) ?? carrier.unit ?? carrier.code;
+            const carrier = component.carrierVolume, unit = rateUnit(carrier, environment.locale);
             expressions.push(words.carrierVolumeLabel +
               (carrier.value === undefined ? words.unspecified : (getQuantityComparator(carrier) ?? "") + carrier.value) +
               (unit ? " " + unit : "") + (component.carrierMaterial ? " " + component.carrierMaterial : ""));

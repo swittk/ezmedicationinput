@@ -1325,7 +1325,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       parts.push("PRN");
     }
   }
-  if (!parts.length && clause.method) parts.push(resolveMethodVerb(clause, resolveRouteGrammar(clause, routeDisplay?.code), resolvedMethod, locale));
+  if (clause.method && (!parts.length || !clause.method.text && methodTextWording(clause.method, locale)?.text))
+    parts.unshift(resolveMethodVerb(clause, resolveRouteGrammar(clause, routeDisplay?.code), resolvedMethod, locale));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 

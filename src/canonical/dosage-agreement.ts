@@ -331,18 +331,24 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
 
 function boundaryMeaning(boundary: CanonicalBoundary) {
   const concept = boundary.contextCode;
-  if (concept?.coding?.length === 1 && !concept.i18n && !concept.text) {
-    const coding = concept.coding[0] as FhirCoding;
-    if (coding.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" && coding.code === boundary.anchor &&
-        !coding._display && !coding.i18n) {
-      const label = coding.display?.trim();
-      if (!label) return undefined;
-      const words = resolveCourseLanguage(inferMedicationLocale(label));
+  const phase = concept?.coding?.[0] as FhirCoding | undefined;
+  if (phase?.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" &&
+      phase.code === boundary.anchor && concept?.coding?.length === 1) {
+    const labels = new Set<string>();
+    const add = (text?: string, locale?: string) => {
+      const label = text?.trim();
+      if (!label) return;
+      const words = resolveCourseLanguage(locale ?? inferMedicationLocale(label));
       const stock = boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase
         : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
         : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart : undefined;
-      if (stock && label.toLowerCase() === stock.toLowerCase()) return undefined;
-    }
+      if (label.toLowerCase() !== stock?.toLowerCase()) labels.add(label);
+    };
+    add(concept.text);
+    add(phase.display);
+    for (const translations of [concept.i18n, getPrimitiveTranslations(phase._display, phase.i18n)])
+      for (const locale in translations) add(translations[locale], locale);
+    return labels.size ? labels : undefined;
   }
   if (boundary.anchor === "treatment-start" && concept && (concept.coding?.length ?? 0) <= 1) {
     const coding: FhirCoding = concept.coding?.[0] ?? { system: TREATMENT_START_SYSTEM, code: "treatment-start" };
@@ -384,6 +390,11 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
       displacementRange: (x, y) => sameDurationRange(x, y, state, comparisonPath(state, path, "displacementRange")),
       anchor: resolved ? false : undefined, contextCode: resolved ? false : () => {
         const first = boundaryMeaning(a), second = boundaryMeaning(b);
+        if (first instanceof Set || second instanceof Set) {
+          if (first instanceof Set && second instanceof Set &&
+              ([...first].every(label => second.has(label)) || [...second].every(label => first.has(label)))) return true;
+          return state?.policy.unknownContent === "indeterminate" && uncertain(state, path, a, b, "unresolved-context");
+        }
         if (Array.isArray(first)) return Array.isArray(second) && sameSet(first, second);
         return !Array.isArray(second) && sameConcept(first, second);
       },

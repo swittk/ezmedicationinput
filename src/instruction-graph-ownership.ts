@@ -1173,11 +1173,14 @@ function sameClockLeadQuantity(left: Pick<AdviceArgument, "quantity">, right: Pi
 }
 
 export function coversClockWindows(
-  label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale?: string
+  label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale?: string, retainWording = false
 ): boolean {
   // Already localized labels must not reenter caller locale detection.
   // When that vocabulary cannot read the label, try its source language.
-  const supplied = suppliedClockWindows(label, locale, true) ?? (locale ? suppliedClockWindows(label, undefined, true) : undefined);
+  // A mixed-unit lead can cover the bounds when keeping the label.
+  // Replacing it with generated clocks requires a representable lead.
+  const supplied = suppliedClockWindows(label, locale, retainWording) ??
+    (locale ? suppliedClockWindows(label, undefined, retainWording) : undefined);
   if (!supplied || supplied.length !== options.length) return false;
   for (let i = 0; i < supplied.length; i++) {
     const word = supplied[i], option = options[i];

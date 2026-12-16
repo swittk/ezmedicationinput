@@ -1546,7 +1546,10 @@ function expandSelectedAdjustments(
             replacedAlternativeEvents = selected.events;
             const alternatives = selected.state.primaryClause.schedule!.eventAlternatives!;
             const source = selected.state.eventAlternativeSource ?? alternatives[0];
-            if (selected.events.every(event => event !== undefined)) {
+            // Keep the same branch indices as an independently projected clock
+            // so a subsequent timing reference can reassemble the whole day.
+            if (!selected.state.primaryClause.schedule!.timeOfDay?.length &&
+                selected.events.every(event => event !== undefined)) {
               target.schedule.eventAlternatives = alternatives.map((option, index) => {
                 // An old finite option count belongs to the preceding phase.
                 const { count: _count, ...continued } = option;

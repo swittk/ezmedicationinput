@@ -1130,10 +1130,13 @@ function qualifiedMeasuredSource(
     const label = suppliedTimeContext(supplied, locale);
     const measure = clinicalDurationAt(label, 0, true);
     if (!measure || !suppliedTimeDurationMatches(measure, selected.quantity)) return undefined;
-    if (measure.end !== label.limit && (measure.end + 1 >= label.limit ||
-        resolveActionRelationSurface(normalizeTokenLower(label.tokens[measure.end])) !== relation ||
-        selectedTimeAnchorEnd(label, supplied, measure.end + 1, selected, locale, false) !== label.limit))
-      return undefined;
+    if (measure.end !== label.limit) {
+      if (measure.end + 1 >= label.limit ||
+          resolveActionRelationSurface(normalizeTokenLower(label.tokens[measure.end])) !== relation) return undefined;
+      const end = selectedTimeAnchorEnd(label, supplied, measure.end + 1, selected, locale, false);
+      if (end === undefined || end < label.limit && !extendsInstructionWording(selected.text.trim(), supplied.trim()))
+        return undefined;
+    }
   }
   const source = selected.text.trim();
   const sourceLocale = inferMedicationLocale(source) ?? locale;
@@ -2419,10 +2422,20 @@ const THAI_SITE_TRANSLATION_WORDING: SiteTranslationWording = {
   bodySiteLaterality(text, laterality) {
     // Apply the registered suffix only to a known Thai nominal. A supplied
     // complete phrase remains authoritative even beside a broader Coding.
-    const nominal = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
-    if (!nominal?.coding || nominal.i18n?.th !== text) return text;
+    let head = text, tail = "";
+    for (const word of BODY_SITE_POSTPOSITIVE_MODIFIERS) {
+      const ending = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th;
+      if (ending && text.endsWith(ending)) {
+        head = text.slice(0, -ending.length).trim();
+        tail = text.slice(head.length);
+        break;
+      }
+    }
+    const nominal = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(head)];
+    const translated = nominal?.i18n?.th;
+    if (!nominal?.coding || !translated) return text;
     const suffix = BODY_SITE_LATERALITIES.find(side => side.textPrefix === laterality)?.localeSuffixes.th[0];
-    return suffix && !text.endsWith(suffix) ? text + suffix : text;
+    return translated + (suffix && !translated.endsWith(suffix) ? suffix : "") + tail;
   },
 };
 

@@ -220,6 +220,8 @@ export interface HpsgInstructionPredicateSelection {
   closingAspect?: Extract<CanonicalInstructionCondition, { text: string }>["aspect"];
   /** Actual suffix licensed by the same locale morphology as closingAspect. */
   closingAspectSuffix?: string;
+  /** An overt conjunction can close a nominal group before the next clause. */
+  overtCoordinator?: true;
 }
 
 /** A predicate daughter can require a measurement head from an adjacent

@@ -808,8 +808,11 @@ const GUARD_COORDINATOR_COMPLEMENT: HpsgPhraseRule<GuardConstituentContext> = {
     const operator = left.synsem.cont.guard?.operator;
     const predicate = right.synsem.cont.guard;
     if ((operator !== "all" && operator !== "any") || !predicate?.expression) return undefined;
+    const term = predicate.expression;
+    const expression = term.kind === "predicate" && term.instruction?.closingAspect
+      ? { ...term, instruction: { ...term.instruction, overtCoordinator: true as const } } : term;
     return guardMother(left, right, "guard-coordination-tail", {
-      head: {}, valence: {}, cont: { guard: { ...predicate, operator } }
+      head: {}, valence: {}, cont: { guard: { ...predicate, expression, operator } }
     }, this.id, "left");
   }
 };
@@ -1296,7 +1299,9 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: Medic
     const member = parts[index];
     const selection = member.kind === "predicate" &&
       !(member.value.kind === "state" && !member.value.expected) ? member.instruction : undefined;
-    if (index === parts.length - 1 && selection?.closingAspect) {
+    // An internal comma-list item can qualify itself without governing
+    // its neighbors. Only an overt coordinator licenses an earlier close.
+    if (selection?.closingAspect && (index === parts.length - 1 || selection.overtCoordinator)) {
       // Each observation has its own subject. A shared plural verb can
       // also need singular agreement on the closing daughter itself.
       const suffix = selection.closingAspectSuffix!.replace(/\s+/gu, " ");

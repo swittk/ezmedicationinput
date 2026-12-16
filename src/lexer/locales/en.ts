@@ -1,5 +1,5 @@
 import { eventOffsetOperatorNames, getRelationLocalePhrases } from "../../relation-terminology";
-import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, NEXT_DAY_START_LEADS, TEMPORAL_RELATION_LEAD_WORDS } from "../../hpsg/lexical-classes";
+import { OPEN_ENDED_COURSE_END_LEADS, EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, NEXT_DAY_START_LEADS, TEMPORAL_RELATION_LEAD_WORDS } from "../../hpsg/lexical-classes";
 import { getQuantityDurationUnit } from "../../unit-lexicon";
 import lexicalSource from "../../hpsg/lexical-classes.json";
 import { mergeLexicalSourceSpan } from "../surface";
@@ -17,6 +17,7 @@ export function englishRelativeEventDescription(
   event = event.trim().replace(/[.!?]+$/u, "");
   if (!text.endsWith(event.toLowerCase())) return undefined;
   const lead = text.slice(0, -event.length).trim();
+  if (!measured && OPEN_ENDED_COURSE_END_LEADS.has(lead)) return {};
   const parts = lead.split(/\s+/u);
   if (NEXT_DAY_START_LEADS.has(parts[0]) &&
       (parts.length === 1 || parts.length === 2 && EVENT_PREPOSITIONS.has(parts[1]))) return {};

@@ -666,6 +666,8 @@ function prnReasonForDisplay(reason: CanonicalPrnReasonExpr | undefined): Canoni
 export function compactDoseRange(range: CanonicalRange): boolean {
   const low = range.low, high = range.high;
   if (low?.comparator || high?.comparator) return false;
+  if (low?.code && high?.code && low.system === "http://unitsofmeasure.org" && high.system === low.system)
+    return getDoseQuantityUnit(low, false) === getDoseQuantityUnit(high, false);
   return low?.value === undefined || high?.value === undefined ||
     (low.unit || getDoseQuantityUnit(low)) === (high.unit || getDoseQuantityUnit(high));
 }

@@ -1,5 +1,5 @@
 import { getDoseUnitKind } from "./unit-lexicon";
-import { BODY_SITE_ATTRIBUTIVE_LATERALITY, BODY_SITE_PARTITIVE_CONNECTORS, BODY_SITE_SINGULAR_SELECTORS, DOSE_NUMBER_WORDS } from "./hpsg/lexical-classes";
+import { coordinationConnectorKind, BODY_SITE_ATTRIBUTIVE_LATERALITY, BODY_SITE_PARTITIVE_CONNECTORS, BODY_SITE_SINGULAR_SELECTORS, DOSE_NUMBER_WORDS } from "./hpsg/lexical-classes";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { hasCustomLocaleDetector } from "./locale-detection";
 import { hasCustomSiteCoordination } from "./advice-locale-adapter";
@@ -862,7 +862,7 @@ function inferredBodySiteTargetCount(
   for (let i = 1; i < words.length; i++) {
     const selector = words[i - 1];
     if (selector !== "1" && !BODY_SITE_SINGULAR_SELECTORS.has(selector) && DOSE_NUMBER_WORDS.get(selector) !== 1) continue;
-    if (BODY_SITE_PARTITIVE_CONNECTORS.has(words[i]) ||
+    if (coordinationConnectorKind(words[i]) === "disjunction" || BODY_SITE_PARTITIVE_CONNECTORS.has(words[i]) ||
         DEFAULT_BODY_SITE_SNOMED[words[i]]?.coding?.code === coding.code) return undefined;
   }
   return 2;

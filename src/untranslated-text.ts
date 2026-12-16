@@ -621,9 +621,10 @@ function untranslatedPrnReason(
 }
 
 function untranslatedSpatialTarget(
-  spatial: BodySiteSpatialRelation, locale: string, sourceLocale?: string
+  spatial: BodySiteSpatialRelation, locale: string, sourceLocale?: string, graph?: CanonicalInstructionGraph
 ): boolean {
   const target = resolveBodySiteSpatialTargetText(spatial);
+  if (graph && target && instructionSourceRange(graph, target)) sourceLocale = graph.sourceLocale;
   if (target === undefined) return resolveBodySiteSpatialTargetText(spatial, locale) === undefined &&
     Boolean(missingCompanionWording(spatial.targetTextSource?._valueString, locale) ||
       missingCompanionWording(spatial.targetConcept?._text, locale));
@@ -643,7 +644,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const untranslatedPredicate = (condition?: MedicationCondition): boolean => {
     if (condition?.kind === "not") return untranslatedPredicate(condition.condition);
     if (condition?.kind === "all" || condition?.kind === "any") return condition.conditions.some(untranslatedPredicate);
-    const owned = condition?.kind !== "measurement" || graph && condition.text && instructionSourceRange(graph, condition.text);
+    const owned = graph && condition && "text" in condition && condition.text && instructionSourceRange(graph, condition.text);
     return untranslatedCondition(condition, locale, owned ? sourceLocale : undefined);
   };
   // A ratio can carry the infusion material on its numerator without a separate volume.
@@ -666,7 +667,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         selectMedicationInstructionMethodCoding(a.method?.coding) as FhirCoding | undefined) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, siteLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale, true)) ||
-      a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
+      a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, undefined, graph) ||
       carrierMaterial && untranslatedWording({ text: carrierMaterial }, locale, "concept", undefined,
         graph && instructionSourceRange(graph, carrierMaterial) ? sourceLocale : undefined) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
@@ -792,7 +793,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   for (const placement of repeat?.activityTiming ?? []) {
     const activity = placement.activity;
     if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },
-        locale, "activity", activity.i18n, activity.sourceLocale ?? sourceLocale)) return true;
+        locale, "activity", activity.i18n, activity.sourceLocale ??
+          (graph && activity.text && instructionSourceRange(graph, activity.text) ? sourceLocale : undefined))) return true;
   }
   if (a.cycleDays) {
     const words = resolveCourseLanguage(locale);

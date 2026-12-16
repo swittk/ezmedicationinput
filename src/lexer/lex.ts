@@ -1269,9 +1269,15 @@ function productStrengthEnd(
       if (value === undefined) {
         if (isNumericText(part)) { value = Number(part); continue; }
         const attached = attachedNumberUnitAt(part);
-        if (!attached) return end;
-        value = attached.value;
-        unit = attached.rawUnit;
+        if (attached) {
+          value = attached.value;
+          unit = attached.rawUnit;
+        } else {
+          // A bare denominator denotes one volume unit, never a new mass term.
+          if (per && volume && getUnitCategory(normalizeClinicalDoseUnit(part, options) ?? part) === "volume")
+            return surface.lower.endsWith(part) ? index + 1 : undefined;
+          return end;
+        }
       }
       if (!(value > 0)) return end;
       const selected = normalizeClinicalDoseUnit(unit, options) ?? unit;

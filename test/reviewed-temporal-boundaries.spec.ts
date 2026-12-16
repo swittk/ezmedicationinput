@@ -6294,6 +6294,19 @@ describe("FULL6329123948 appointment admission and retained event offsets", () =
         .toEqual(["2027-01-04"]);
     }
   });
+  it("locates a dated PRN breakfast without assuming induction has completed", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [induction()] }, { administrations: [{ ...tab(2), asNeeded: true,
+        schedule: { explicitEvents: ["2027-01-04"], recurrence: { anchors: [EventTiming.Breakfast] } } }] }
+    ] };
+    const query = { ...options, eventClock: { CM: "09:00" } };
+    for (const dosage of forms(course)) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-04T09:00:00+00:00"]);
+      expect(nextDueDosesDetailed(dosage, query).map(d => d.administration.amounts?.[0].quantity?.value)).toEqual([2]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: day })).toMatchObject({ totalUnits: 2 });
+    }
+  });
+
   it("keeps an independently located clock on that appointment executable", () => {
     const course: CanonicalCourse = { kind: "course", stages: [
       { administrations: [induction()] }, { administrations: [{ ...tab(2),
@@ -6661,13 +6674,18 @@ describe("FULL6332001022 clinical phase provenance and procedure supply", () => 
       timeZone: "UTC", durationValue: 8, durationUnit: hour }))
       .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
   });
-  function independentProcedure(name: typeof formNames[number], code: string, display: string) {
+  function independentProcedure(name: typeof formNames[number], code: string | undefined, display: string) {
     const rows: FhirDosage[] = [
       { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: { ...daily, timeOfDay: ["12:00:00"] } } },
-      { method: { coding: [{ system: "http://snomed.info/sct", code, display }] } }
+      { method: code ? { coding: [{ system: "http://snomed.info/sct", code, display }] } : { text: display } }
     ];
     return name === "native" ? importCanonicalCourse(rows) : name === "R5" ? fresh(rows) : fresh({ step: [{ component: rows }] });
   }
+  it.each(formNames)("keeps a text-only Wash separate from tablet supply in %s", name => {
+    const dosage = independentProcedure(name, undefined, "Wash");
+    expect(calculateTotalUnits({ dosage, orderedAt: start, from: start, timeZone: "UTC",
+      durationValue: 2, durationUnit: day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+  });
   it.each(formNames)("O01 retains an undated quantity-free Wash beside known tablet supply in %s", name => {
     const input = independentProcedure(name, "785900008", "Wash");
     const options = { orderedAt: start, from: start, timeZone: "UTC", limit: 2 };

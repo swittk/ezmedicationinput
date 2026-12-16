@@ -75,7 +75,7 @@ import {
   MEAL_TIMING_BY_RELATION,
   EVENT_ARTICLE_TOKENS
 } from "./hpsg/lexical-classes";
-import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, localizedInstructionConceptText, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -2247,10 +2247,12 @@ export function translatedArgument(
   if (arg.clockAlternatives?.length || missing) {
     const supplied = localizedValue(arg.i18n, locale)?.trim();
     const label = supplied || arg.text?.trim();
-    const covered = label && arg.clockAlternatives && coversClockWindows(label, arg.clockAlternatives, supplied ? locale : sourceLocale ?? locale);
-    // A parsed clock span can be realized directly in the requested language.
-    // A separate supplied label or explicit translation retains its wording.
-    const useLabel = covered && (supplied || !arg.span || !sourceLocale || baseLanguageTag(sourceLocale) === baseLanguageTag(locale));
+    const labelLocale = supplied ? locale : sourceLocale ?? locale;
+    const keep = Boolean(supplied || !arg.span || !sourceLocale || baseLanguageTag(sourceLocale) === baseLanguageTag(locale));
+    // A mixed-unit lead can only be expressed by retaining the source label.
+    const covered = label && arg.clockAlternatives && coversClockWindows(label, arg.clockAlternatives, labelLocale, keep);
+    const useLabel = covered ? keep : !keep && label && arg.clockAlternatives &&
+      coversClockWindows(label, arg.clockAlternatives, labelLocale, true);
     if (useLabel && !missing) return label;
     const adapter = getInstructionActionLocaleAdapter(locale);
     const words = adapter.joinConditionOperands ? undefined : resolveCourseLanguage(locale);
@@ -2289,7 +2291,7 @@ export function translatedArgument(
     if (choices.length) {
       const limits = choices.length === 1 ? choices[0] : words
         ? choices.join(words.anySeparator) : adapter.joinConditionOperands!("any", choices);
-      return label && !covered ? label + " (" + limits + ")" : limits;
+      return label && !covered && !useLabel ? label + " (" + limits + ")" : limits;
     }
   }
   // A comparator alone does not identify a numeric administration amount.
@@ -3614,7 +3616,7 @@ function qualifyConditionAspect(
 }
 
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
-  retainSourceWording = false): string | undefined {
+  retainSourceWording = false, supplemental?: string): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
   if ("operator" in condition) {
     if (!words && !adapter.joinConditionOperands) words = resolveCourseLanguage(locale);
@@ -3631,8 +3633,8 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   }
   if (condition.measurement) {
     const qualified = (text?: string) => qualifyConditionAspect(text, condition, locale, retainSourceWording);
-    const supplied = localizedValue(condition.i18n, locale);
-    if (supplied && measurementConditionWordingCovered(condition, locale)) return qualified(supplied);
+    const supplied = supplemental ?? localizedValue(condition.i18n, locale);
+    if (supplied && measurementConditionWordingCovered(condition, locale, supplemental)) return qualified(supplied);
     const translated = measurementTextTranslation(condition, locale);
     if (translated) {
       let observation = translated;
@@ -3827,7 +3829,9 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
     ? getMedicationInstructionConcept(timing.conceptId)
     : instructionConceptDefinitionForWording(source, timing.coding);
   if (activity?.role === AdviceArgumentRole.Activity) {
-    const label = localizedValue(activity.i18n, locale) ??
+    const label = (activity.coding?.i18n && timing.coding && (!source ||
+      normalizedInstructionSurface(source) === normalizedInstructionSurface(activity.coding.display ?? ""))
+      ? localizedInstructionConceptText(timing, locale) : undefined) ?? localizedValue(activity.i18n, locale) ??
       (baseLanguageTag(locale) === "en" ? activity.display : undefined);
     if (label !== undefined) return { text: label, retained: false };
   }
@@ -3924,7 +3928,7 @@ function localizeConditionRelationText(
         if (coverage.wording && coverage.aspects) return retained;
         if (!coverage.aspects) {
           const qualified = coverage.wording ? qualifyConditionAspect(body, condition, targetLocale)
-            : realizeCodedCondition({ ...condition, i18n: { ...condition.i18n, [targetLocale]: body } }, targetLocale);
+            : realizeCodedCondition(condition, targetLocale, undefined, false, body);
           if (qualified) return retained.replace(body, () => qualified);
         }
       } else if (!coverage.aspects) {
@@ -4494,9 +4498,8 @@ function instructionGraphCondition(
         selectedInlineBody = selected;
       } else {
         const conditionWording = localizedValue(condition.i18n, targetLocale);
-        const measured = realizeCodedCondition(conditionWording === undefined ? {
-          ...condition, i18n: { ...condition.i18n, [targetLocale]: selected }
-        } : condition, targetLocale);
+        const measured = realizeCodedCondition(condition, targetLocale, undefined, false,
+          conditionWording === undefined ? selected : undefined);
         // A partial inline label cannot displace the condition owner's complete wording.
         selectedInlineBody = conditionWording !== undefined && conditionWording !== selected &&
             measured && measured !== selected

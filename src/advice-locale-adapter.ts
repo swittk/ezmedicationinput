@@ -398,10 +398,13 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
       /^no\s+(.+?)[.]?$/iu.exec(text)?.[1],
     qualifiesFindingWording(text, finding) {
       const phrase = text.trim().toLowerCase(), nominal = finding.trim().toLowerCase();
-      const start = nominal ? phrase.indexOf(nominal) : -1, end = start + nominal.length;
-      return start >= 0 && (start > 0 || end < phrase.length) &&
-        (start === 0 || !/[\p{L}\p{N}_]/u.test(phrase[start - 1])) &&
-        (end === phrase.length || !/[\p{L}\p{N}_]/u.test(phrase[end]));
+      if (!nominal || nominal === phrase) return false;
+      for (let start = phrase.indexOf(nominal); start >= 0; start = phrase.indexOf(nominal, start + 1)) {
+        const end = start + nominal.length;
+        if ((start === 0 || !/[\p{L}\p{N}_]/u.test(phrase[start - 1])) &&
+            (end === phrase.length || !/[\p{L}\p{N}_]/u.test(phrase[end]))) return true;
+      }
+      return false;
     },
     medicationTargetReferences: new Map([["it", { en: "it", th: "ยานี้" }]]),
     activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu

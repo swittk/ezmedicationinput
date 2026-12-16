@@ -4499,7 +4499,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   let { nominalLength, definition } = nominal;
   const event = !relativeDay && (!definition || definition.kind === "event" && context.tokens[next + nominalLength])
     ? activityEventNominalAt(context, next) : undefined;
-  if (event?.hasEventPhase && event.end > next + nominalLength) definition = undefined;
+  if ((event?.hasEventPhase || event?.activity) && event.end > next + nominalLength) definition = undefined;
   if (!relativeDay && !definition) {
     if (!event || !event.activity && !event.hasEventPhase || actionEventRelationAt(context, start) ||
         sourceRangeAttachmentClass(context, lead.sourceStart, context.tokens[event.end - 1].sourceEnd) !== "administration")
