@@ -306,7 +306,11 @@ function untranslatedArgument(
   }
   if (argument.quantity && (argument.quantity.value !== undefined ||
       argument.quantity.range?.low !== undefined || argument.quantity.range?.high !== undefined)) {
-    if (argument.role === "amount" && argument.quantity.unit?.trim()
+    // Amounts and measured companions print through the graph's unit keys.
+    // A supplied unit translation still owns the companion's label.
+    if (argument.role !== "time" && argument.role !== "duration" && argument.role !== "activity" &&
+        argument.quantity.unit?.trim() &&
+        !getPrimitiveTranslation(argument.quantity.fieldMetadata?.unit?._valueString, locale)
         ? untranslatedInstructionQuantity(argument.quantity, locale)
         : untranslatedUnit(argument.quantity.unit, locale, argument.quantity.fieldMetadata?.unit?._valueString))
       return true;
@@ -438,7 +442,7 @@ function untranslatedFrame(
 }
 
 function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: string | undefined): boolean {
-  return Boolean(text && graph?.actions.length && graph.coverage?.complete && graph.sourceText.includes(text));
+  return Boolean(text && graph?.actions.length && graph.coverage?.complete && instructionSourceRange(graph, text));
 }
 
 function untranslatedDisplacementUnit(value: CanonicalMeasure | undefined, locale: string): boolean {

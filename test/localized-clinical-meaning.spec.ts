@@ -4677,3 +4677,39 @@ describe("a supplied label cannot shorten its source", () => {
       .toContain("Apply to intact skin only");
   });
 });
+
+describe("supplied route, method and counted strength survive realization", () => {
+  it("keeps a text-only inhalation route in Thai", () => {
+    expect(formatSig({ route: { text: "INH" }, method: { text: "Use" },
+      doseAndRate: [{ doseQuantity: { value: 2, unit: "puff" } }] }, "long", { locale: "th" }))
+      .toContain("โดยการสูด");
+  });
+
+  it.each([
+    ["Take one and a half of a 500 mg tablet daily", "1.5 เม็ด"],
+    ["Take 2 of the 500 mg tablets daily", "2 เม็ด"]
+  ])("counts the presentation beside its strength: %s", (source, amount) => {
+    const thai = formatSig(parseSig(source).fhir, "long", { locale: "th" });
+    expect(thai).toContain(amount);
+    expect(thai).toContain("500 mg");
+  });
+
+  it("closes a persistence guard before a prospective course", () => {
+    expect(formatSig(parseSig("Take 1 tablet daily only if rash persists for the next 2 days").fhir,
+      "long", { locale: "th" })).toContain("เป็นเวลา 2 วัน");
+  });
+
+  it("keeps a complete registered indication past a meal phrase", () => {
+    const parsed = parseSig("Take 1 tablet as needed for pain after meals that persists",
+      { prnReasonMap: { "pain after meals that persists": { coding: { system: "urn:clinic", code: "p" } } } });
+    expect(parsed.items[0].fhir.timing?.repeat?.when).toBeUndefined();
+    expect(parsed.items[0].fhir.asNeededFor?.[0]?.coding?.[0]?.code).toBe("p");
+  });
+
+  it("keeps the onset indication on the rinse across a comma", () => {
+    const read = (comma: string) => parseSig(
+      "Rinse 10 mL twice daily for 30 seconds when pain starts, please call your doctor" +
+      comma + " if bleeding continues").longText;
+    expect(read(",")).toBe(read(""));
+  });
+});

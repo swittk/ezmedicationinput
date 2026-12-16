@@ -5493,7 +5493,10 @@ function referenceClocksAt(
       const connector = coordinationConnectorKind(link);
       if (connector === "disjunction") alternative = true;
       else if (relativeLimits && (connector === "conjunction" ||
-          LIST_SEPARATORS.has(link) && relation === AdviceRelation.After && selectedRelation === AdviceRelation.Before))
+          LIST_SEPARATORS.has(link) && (relation === AdviceRelation.After && selectedRelation === AdviceRelation.Before ||
+          // The reverse order closes the same window when its bounds overlap.
+          relation === AdviceRelation.Before && selectedRelation === AdviceRelation.After &&
+            clock.value < args[args.length - 1].normalized!)))
         (conjuncts ??= new Set()).add(args.length);
     }
     if (hasLead) {

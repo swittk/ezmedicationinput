@@ -1045,8 +1045,13 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
           sign.synsem.head.schedule.attachmentClass !== "procedure");
         if (event) {
           const end = cursor + event.tokens.length;
-          if (selectedPrnReasonEnd(context, reasonTokens, cursor, end, true) !== end) break;
-          selectedReasonEnd = end;
+          if (selectedPrnReasonEnd(context, reasonTokens, cursor, end, true) === end) selectedReasonEnd = end;
+          else {
+            // A registered indication may continue past the event phrase.
+            const longer = selectedPrnReasonEnd(context, reasonTokens, cursor, context.limit) ?? -1;
+            if (longer <= end) break;
+            selectedReasonEnd = longer;
+          }
         }
       }
       // A complete PRN modifier can precede its cadence without an

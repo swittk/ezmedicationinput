@@ -540,9 +540,10 @@ function elapsedProcedureConditionOwner(
     // A distinct postfix guard already licenses the following directive.
     // An adjacent onset still belongs to the measured procedure.
     let postfix = boundary;
-    while (postfix < context.limit && context.tokens[postfix].sourceStart < next.span.end) postfix++;
+    while (postfix < context.limit && (context.tokens[postfix].sourceStart < next.span.end ||
+        context.tokens[postfix].original === ",")) postfix++;
     const guarded = postfix < context.limit && isIndependentAdviceConditionLead(context, postfix, next.span.end) &&
-      !context.state.input.slice(next.span.end, context.tokens[postfix].sourceStart).trim();
+      /^[\s,]*$/u.test(context.state.input.slice(next.span.end, context.tokens[postfix].sourceStart));
     if (next.polarity === AdvicePolarity.Negate || guarded ||
         sequence && sequence.sourceEnd <= next.span.start && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(sequence)) &&
           !relationHasSemanticClass(relation, "conditional") && !relationHasSemanticClass(relation, "concessive") ||

@@ -31,7 +31,7 @@ export function completeProductMethod(source: string, label: string, locale: str
   for (const head in methods) for (const product in methods[head]) {
     const words = methods[head][product];
     if (localizedValue(words, locale) !== label) continue;
-    for (const language in words) if (words[language] === source) return true;
+    for (const language in words) if (words[language].toLowerCase() === source.toLowerCase()) return true;
   }
   return false;
 }

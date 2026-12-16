@@ -1738,6 +1738,12 @@ function expandSelectedAdjustments(
                 const remaining = oldEvents.filter(event => event !== removedEvent);
                 if (!remaining.length && !schedule.timeOfDay?.length && !schedule.eventAlternatives?.length) continue;
                 schedule.when = remaining;
+                if (!remaining.length && !schedule.eventAlternatives?.length) {
+                  // With no event left, the offset has nothing to measure from.
+                  delete schedule.offset;
+                  delete schedule.offsetMin;
+                  delete schedule.offsetMax;
+                }
                 const clocks = schedule.timeOfDay?.length ?? 0;
                 if (!schedule.eventAlternatives?.length && schedule.frequency === oldEvents.length + clocks &&
                     schedule.frequencyMax === undefined && schedule.periodMax === undefined &&

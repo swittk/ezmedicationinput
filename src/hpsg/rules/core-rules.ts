@@ -98,7 +98,7 @@ import {
   joinTokenText,
   lexicalRule,
   maximumDosePerPeriodAt,
-  medicationAmountAt, directDoseUnitAfter, doseUnitIndexAfter,
+  medicationAmountAt, directDoseUnitAfter, attributiveStrengthAfter, doseUnitIndexAfter,
   compoundDoseUnitAt,
   normalizeTokenLower,
   parseClockToken,
@@ -1419,8 +1419,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const numberEnd = (rangedNumber?.numericIndex ?? count?.numericIndex ?? start) + 1;
     // The partitive and determiner introduce the same counted presentation
     // even when an attributive product strength precedes its unit.
-    const countEnd = value !== undefined && value > 0 && value < 1
-      ? doseUnitIndexAfter(context, numberEnd) ?? numberEnd : numberEnd;
+    const countEnd = value === undefined ? numberEnd : attributiveStrengthAfter(context, numberEnd);
     const strength = context.tokens[countEnd];
     if ((rangedNumber || value !== undefined) && strength?.productStrength === "attributive" &&
         tokensAvailable(context, start, countEnd + 1 - start)) {

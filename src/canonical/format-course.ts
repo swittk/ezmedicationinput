@@ -2235,7 +2235,7 @@ function courseChoiceLabels(
         const shared: string[] = [];
         for (const [path, available] of paths) {
           if (!path) continue;
-          if (available.size !== direct.size || ![...available].every(option => direct.has(option))) break;
+          if (![...available].every(option => direct.has(option))) break;
           shared.push(path);
         }
         if (shared.length === paths.size - 1) {
@@ -2342,7 +2342,11 @@ function memberBoundaryWording(
   if (component.phaseStart) {
     const boundary = component.phaseStart;
     const quantity = treatmentStepOffsetQuantity(boundary);
-    const days = boundary.anchor === "treatment-day-start" ? exactCourseDays(quantity) : undefined;
+    let days = boundary.anchor === "treatment-day-start" ? exactCourseDays(quantity) : undefined;
+    // A compact day heading cannot restate a unit with its own wording.
+    if (days !== undefined && quantity && formatCourseTimeQuantity(quantity, words, boundaryLocale) !==
+        formatCourseTimeQuantity({ value: quantity.value, unit: getQuantityDurationUnit(quantity) }, words, boundaryLocale))
+      days = undefined;
     const point = treatmentBoundaryRangeText(boundary, words, cycleStart, boundaryLocale) ??
       courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart, boundaryLocale) ?? boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
     const knownOrigin = boundary.anchor === "treatment-start" || boundary.anchor === "treatment-day-start" ||

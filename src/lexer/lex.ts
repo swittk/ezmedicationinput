@@ -1578,8 +1578,7 @@ export function lexInput(
         countIndex--;
       const count = output[countIndex];
       const partitive = countIndex < output.length - 1 &&
-        (DOSE_FRACTION_WORDS.has(count.canonical ?? count.lower) ||
-          count.kind === LexKind.Number && count.value !== undefined && count.value > 0 && count.value < 1);
+        (DOSE_FRACTION_WORDS.has(count.canonical ?? count.lower) || (doseNumberValue(count) ?? 0) > 0);
       const beforeNoun = partitive || !connector && (previous.kind === LexKind.NumberRange || doseNumberValue(previous) !== undefined ||
         DOSE_FRACTION_WORDS.has(last) || DOSE_FRACTION_DENOMINATOR_WORDS.has(last) &&
         (doseNumberValue(output[output.length - 2]) !== undefined || completesMixedCount(output)));

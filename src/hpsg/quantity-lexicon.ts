@@ -55,6 +55,13 @@ export function doseUnitIndexAfter(context: QuantityLexicalContext, start: numbe
   return quantityTokenAvailable(context, cursor) ? cursor : undefined;
 }
 
+/** A partitive or article may precede the attributive strength that
+ * describes a counted presentation; the count still ends at that strength. */
+export function attributiveStrengthAfter(context: QuantityLexicalContext, numberEnd: number): number {
+  const past = doseUnitIndexAfter(context, numberEnd);
+  return past !== undefined && context.tokens[past].productStrength === "attributive" ? past : numberEnd;
+}
+
 const compoundDoseUnitsByHead = new Map<string, typeof COMPOUND_DOSE_UNITS>();
 // Build this data index without depending on the grammar module's initialization.
 for (const definition of lexicalVocabulary.compoundDoseUnits) {
@@ -169,9 +176,8 @@ export function medicationAmountAt(
     // Admit the full presentation as an amount boundary. Leave projection
     // of both count and strength to the strength-qualified dose rule, even
     // for a range, so a plain range sign cannot discard the strength.
-    const presentation = number && number.value > 0 && number.value < 1
-      ? doseUnitIndexAfter(context, numericIndex + 1) : numericIndex + 1;
-    if (!pairedConnector && presentation !== undefined && context.tokens[presentation]?.productStrength === "attributive" &&
+    const presentation = attributiveStrengthAfter(context, numericIndex + 1);
+    if (!pairedConnector && context.tokens[presentation]?.productStrength === "attributive" &&
         quantityTokenAvailable(context, presentation)) {
       const unit = directDoseUnitAfter(context, presentation + 1);
       return unit && range ? { ...unit, range: range.range, strengthQualified: true } : unit;

@@ -3367,7 +3367,7 @@ function instructionConditionHasAspect(condition: CanonicalInstructionCondition)
  * Neither Boolean topology nor the polarity of a daughter is flattened. */
 function samePrimaryConditionOccurrence(
   condition: MedicationCondition, selected: CanonicalInstructionCondition, negative: boolean,
-  requireFindingAgreement = false
+  requireFindingAgreement = false, acceptsLabel = false
 ): boolean {
   let conditionNegative = false;
   while (condition.kind === "not") {
@@ -3397,7 +3397,9 @@ function samePrimaryConditionOccurrence(
     if (selected.codings) for (const coding of selected.codings)
       if (!codingEquivalent(finding, coding)) return false;
   }
-  if (selected.measurement && condition.kind !== "measurement") return false;
+  // The selected action's plain description restates its measured condition.
+  if (selected.measurement && condition.kind !== "measurement" &&
+      !(acceptsLabel && condition.kind === "state" && !condition.finding && !condition.wording)) return false;
   if (condition.kind === "measurement") {
     const measurement = selected.measurement;
     if (!measurement || condition.name !== measurement.name || condition.operation !== measurement.operation ||
@@ -3427,7 +3429,8 @@ function primaryConditionOwnsSource(
     // threshold or coded finding. Uncoded source predicates still compare text.
     (!requireSelectedMeasurement || selected !== undefined ||
       condition.kind !== "measurement" && !(condition.kind === "state" && condition.finding)) &&
-    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true));
+    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true,
+      !requireSelectedMeasurement));
 }
 
 function sameInstructionConditionScope(

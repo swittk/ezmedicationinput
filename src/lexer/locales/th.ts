@@ -33,11 +33,21 @@ import meaningTerminologySource from "../meaning-terminology.json";
 import lexicalSource from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
+import { installDetector } from "../../locale-detection";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   ACTION_COORDINATION_CONNECTORS, CLOCK_LEAD_TOKENS, RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
-registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u,
+const THAI_SCRIPT = /[\u0E00-\u0E7F]/u;
+
+installDetector({
+  locale: "th",
+  priority: 100,
+  joinsAdjacentSourceTokens: true,
+  test: text => THAI_SCRIPT.test(text),
+});
+
+registerIntlMedicationSurfaceSegmenter("th", THAI_SCRIPT,
   /^[\u0E01-\u0E3A\u0E40-\u0E4E]$/);
 
 /**

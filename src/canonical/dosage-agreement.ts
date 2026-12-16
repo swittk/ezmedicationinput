@@ -622,7 +622,9 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
             const right = left?.coding && resolveWholePrnSymptom(b.wording?.text ?? b.text ?? b.name);
             if (!left?.coding || !right?.coding || left.text !== right.text ||
                 codedIdentity(code) !== codedIdentity(left.coding) ||
-                codedIdentity(code) !== codedIdentity(right.coding))
+                codedIdentity(code) !== codedIdentity(right.coding) ||
+                // A display may carry a qualifier the peer never states.
+                code.display && resolveWholePrnSymptom(code.display.trim())?.text !== left.text)
               return uncertain(state, path, a, b, "uncompared-modifier");
           }
           return sameSelectedStateWording(a, b, state, path);
@@ -907,6 +909,7 @@ function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?:
     if (!clock || !left.text || left.text !== right.text) return false;
     // Matching complete wording can corroborate one supplied clock.
     // A label with several clocks cannot identify which one was selected.
+    if ((suppliedClockWindows(left.text)?.length ?? 1) > 1) return false;
     const clocks = left.text.match(/\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?\b/gu);
     return clocks?.length === 1 && comparisonClock(clocks[0]) === clock;
   }
@@ -1525,7 +1528,8 @@ function sameBindings(
   for (const pair of pairs) {
     const a = pair.left, b = pair.right;
     const primary = a.phasePredecessors?.map(member => members.get(member));
-    if (!equalStructuredValues(primary, b.phasePredecessors))
+    // An absent and an empty list both describe a member without predecessors.
+    if (!equalStructuredValues(primary ?? [], b.phasePredecessors ?? []))
       return differenceAt(state, comparisonPath(state, pair.path, "phasePredecessors"), a.phasePredecessors, b.phasePredecessors);
     for (const key of ["schedule", "provisionalSchedule"] as const) {
       const allowance = a[key]?.recurrence?.sharedCount, otherAllowance = b[key]?.recurrence?.sharedCount;

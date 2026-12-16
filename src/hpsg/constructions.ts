@@ -770,7 +770,9 @@ function guardFinalPredicateScope(
   if (value.kind === "negation") return guardFinalPredicateScope(value.operand, selected, lexicon, options);
   if (value.kind !== "predicate") return "unresolved";
   if (value.value.kind === "measurement") return "measurement";
-  if (value.value.kind === "state" && selected.kind === "state" && selected.finding) return "condition";
+  // A selected finding or persistence qualifier already closes the predicate.
+  if (value.value.kind === "state" && selected.kind === "state" &&
+      (selected.finding || selected.wording?.aspect)) return "condition";
   return value.value.kind === "state" && Boolean(resolveSymptomDefinition(
       value.value.name, options?.prnReasonMap, options?.symptomMap)) ||
     value.dayInvariant === true || value.value.kind === "text" &&

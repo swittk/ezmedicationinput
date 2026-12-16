@@ -106,7 +106,7 @@ export function showMethodInDosePreview(method: NonNullable<CanonicalSigClause["
   if (method.text && method.text !== method.coding?.display) return false;
   const display = methodDisplayWording(method.coding, locale)?.text;
   return !!display && (!method.coding?.display || !!method.coding._display &&
-    !resolveMedicationInstructionAction(display) && !resolveMedicationInstructionActionByMethod(method.coding));
+    !resolveMedicationInstructionAction(display));
 }
 
 export function methodTextWording(
@@ -1035,8 +1035,9 @@ function uncoveredNamedCycleSource(
     }
     if (consumed && ordinal && /^(?:[,;，。]|\.(?=\s|$))/u.test(rest.slice(consumed))) {
       const tail = rest.slice(consumed + 1).trim();
-      if (tail && (!cap && cycle.maxTreatmentDays !== undefined || !repeated && cycle.cycles !== undefined)) {
-        // A separated maximum or repeat still has to agree with the typed count.
+      if (tail && (!cap && cycle.maxTreatmentDays !== undefined || !repeated && cycle.cycles !== undefined ||
+          !dayOne && definition)) {
+        // A separated maximum, repeat or definition still has to agree with the typed cycle.
         rest = source = tail;
         continue;
       }

@@ -289,7 +289,9 @@ export function lateralBodySiteDefinition(
     const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
     const own = BODY_SITE_LATERALITIES.find(entry => key.indexOf(entry.textPrefix + " ") === 0);
     const stock = own && DEFAULT_BODY_SITE_SNOMED[key];
-    if (side && own && stock?.coding?.code === site.coding.code) {
+    const local = configured && lookupBodySiteDefinition(configured, key)?.coding;
+    if (side && own && stock?.coding && (stock.coding.code === site.coding.code ||
+        local?.code === site.coding.code && codingSystemWithSnomedDefault(local) === codingSystemWithSnomedDefault(site.coding))) {
       const paired = side.textPrefix + key.slice(own.textPrefix.length);
       const target = lookupBodySiteDefinition(configured, paired) ?? DEFAULT_BODY_SITE_SNOMED[paired];
       if (target?.coding?.code) return { ...target, text: target.text ?? paired, lookupKey: paired };

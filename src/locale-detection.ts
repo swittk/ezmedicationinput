@@ -18,7 +18,8 @@ export function registerMedicationLocaleDetector(detector: MedicationLocaleDetec
   hasCustomLocaleDetector = true;
 }
 
-function installDetector(detector: MedicationLocaleDetector): void {
+/** Built-in providers install here so they do not count as custom detectors. */
+export function installDetector(detector: MedicationLocaleDetector): void {
   const locale = baseLanguageTag(detector.locale) ?? detector.locale.toLowerCase();
   const normalized: MedicationLocaleDetector = Object.assign({}, detector);
   normalized.locale = locale;
@@ -64,12 +65,3 @@ export function withMedicationSourceI18n(
   const detector = matchingMedicationLocaleDetector(sourceText);
   return !detector || detector.preserveSourceI18n === false ? i18n : { ...(i18n ?? {}), [detector.locale]: sourceText };
 }
-
-// Built-in Thai detector preserves historical auto-detection. Other languages can
-// register detectors without changing parser/HPSG core.
-installDetector({
-  locale: "th",
-  priority: 100,
-  joinsAdjacentSourceTokens: true,
-  test: (text) => /[\u0E00-\u0E7F]/u.test(text),
-});

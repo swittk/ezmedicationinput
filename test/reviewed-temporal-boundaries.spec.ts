@@ -6772,3 +6772,47 @@ it("FULL6332001022 I02 retains a relative phase origin as unlocated until a clin
       .toEqual(["2027-01-03T00:30:00+00:00"]);
   }
 });
+
+describe("known supply beside an appointment without a clock", () => {
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const stage = (value: number, schedule: object) => ({ administrations: [{
+    kind: "administration" as const, amounts: [{ quantity: { value, unit: "tab" } }], schedule }] });
+  const options = { orderedAt: "2027-01-02T00:00:00Z", timeZone: "UTC", eventClock: { CM: "08:00" },
+    durationUnit: FhirPeriodUnit.Day };
+  const induction = { ...daily, clocks: ["08:00:00"], courseLength: { value: 1, unit: "d" as const, comparator: "~" as const } };
+
+  it("counts the located visit beside a shared allowance", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      stage(1, { recurrence: { ...induction, sharedCount: { groupId: "induction", count: 2 } } }),
+      stage(2, { explicitEvents: ["2027-01-04T09:00:00Z", "2027-01-05"] })
+    ] };
+    expect(calculateTotalUnits({ ...options, dosage: course, from: "2027-01-04T09:00:00Z", durationValue: 2 }))
+      .toMatchObject({ totalUnits: 2, quantityKind: "scheduled",
+        explanation: expect.stringContaining("Subtotal only.") });
+  });
+
+  it("counts a later cycle after an unlocated visit", () => {
+    const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 1, unit: "wk" }, cycleCount: 2,
+      stages: [stage(1, { recurrence: induction }), stage(2, { explicitEvents: ["2027-01-03"] })] };
+    expect(calculateTotalUnits({ ...options, dosage: course, from: "2027-01-03T00:00:00Z", durationValue: 9 }))
+      .toMatchObject({ totalUnits: 1, explanation: expect.stringContaining("Subtotal only.") });
+  });
+});
+
+describe("limits that name separate rounds", () => {
+  const rounds = (source: string, clocks: string[]) => nextDueDoses(parseSig(source).fhir, {
+    orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+    frequencyDefaults: { byCode: { BID: clocks } }
+  });
+
+  it("pairs measured ranges with the clocks that satisfy them", () => {
+    expect(rounds("Rinse 10 mL twice daily 1 to 2 hours before 8 am and 1 to 2 hours after 12 pm",
+      ["06:30", "13:30"])).toEqual(["2027-01-01T06:30:00+00:00", "2027-01-01T13:30:00+00:00"]);
+  });
+
+  it("closes a window written with its upper bound first", () => {
+    const source = "Rinse 10 mL twice daily before 11 am, after 8 am, or before 10 pm, after 8 pm";
+    expect(rounds(source, ["09:00", "21:00"])).toHaveLength(2);
+    expect(() => rounds(source, ["06:30", "13:30"])).toThrowError();
+  });
+});

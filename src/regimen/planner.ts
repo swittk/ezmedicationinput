@@ -1868,6 +1868,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           site,
           connectorKind: semanticConnectorKind(site),
           inheritedAdministration, explicitRightUnit: rightUnit,
+          get rightOpensNumber() {
+            const kind = tokens[site.rightIndex]?.kind;
+            return kind === LexKind.Number || kind === LexKind.NumberRange;
+          },
           get rightOpensClock() {
             return parseClockToken(tokens[site.rightIndex], tokens[site.rightIndex + 1])?.tokens.length === 2;
           },
@@ -1897,7 +1901,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               }
             }
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
-            if (site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction') {
+            if (site.kind === 'comma' || site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction') {
               const contextual = sidedDaughter();
               if (contextual) return rightValue = contextual;
             }

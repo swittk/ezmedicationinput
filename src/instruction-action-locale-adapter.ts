@@ -90,6 +90,8 @@ type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "di
 
 export interface InstructionActionLocaleAdapter {
   locale: string;
+  /** Wording that states a maximum covers all targets together. */
+  collectiveDose?: RegExp;
   // A language can select its verb form from an already typed complement.
   selectLexicalRealization?(input: InstructionActionRealizationInput): InstructionActionRealizationInput;
   /** Select a registered noun under a local determiner. A lexical action
@@ -1372,7 +1374,8 @@ export function explicitlyNegatedInstruction(source: string): boolean {
 
 /** A collective maximum is independent of the site's number of targets. */
 export function collectiveDoseWarning(source: string): boolean {
-  return /\btotal\b|\bcombined\b|รวม(?:กัน|ทั้งหมด)?/iu.test(source);
+  for (const adapter of ADAPTERS.values()) if (adapter.collectiveDose?.test(source)) return true;
+  return false;
 }
 
 /** Do not call a provider to decide whether a stock translation is possible. */
@@ -2195,6 +2198,7 @@ const EN_PERSISTENT_READING = new RegExp(
 
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",
+  collectiveDose: /\btotal\b|\bcombined\b/iu,
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
   hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
   composeAttributiveSite: (_head, _qualifiers, source) => source,
@@ -2477,6 +2481,7 @@ export function selectedSiteModifierText(
 
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "th",
+  collectiveDose: /รวม(?:กัน|ทั้งหมด)?/u,
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
   bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {

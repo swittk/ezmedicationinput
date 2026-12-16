@@ -175,7 +175,8 @@ function addFieldSources(parts: FhirExtension[], sources: FhirExtension[] | unde
 
 function clockLimitExtension(limit: AdviceClockLimit): FhirExtension {
   const url = limit.relation === AdviceRelation.Before ? "beforeClockOption" : "afterClockOption";
-  const field = { ...limit.source, url, valueTime: /^\d{2}:\d{2}$/u.test(limit.time) ? limit.time + ":00" : limit.time };
+  const field = { ...limit.source, url, // FHIR time needs two-digit hours and seconds; the native value is unchanged.
+    valueTime: limit.time.replace(/^(\d):/u, "0$1:").replace(/^(\d{2}:\d{2})$/u, "$1:00") };
   if (field._valueTime) field._valueTime = quantityPrimitiveForR5(field._valueTime);
   if (field.extension) field.extension = quantityAnnotationExtensions(field.extension, "r5");
   return field;

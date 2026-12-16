@@ -1,9 +1,9 @@
 import {
   type QuantityLexicalContext, quantityTokenAvailable, plainClinicalNumberAt,
-  doseUnitIndexAfter, directDoseUnitAfter, normalizeClinicalDoseUnit, hasPrecedingMedicationAmount
+  attributiveStrengthAfter, doseUnitIndexAfter, directDoseUnitAfter, normalizeClinicalDoseUnit, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
 export {
-  quantityTokenAvailable, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
+  quantityTokenAvailable, doseNumberValue, plainClinicalNumberAt, attributiveStrengthAfter, doseUnitIndexAfter,
   compoundDoseUnitAt, directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
 import { listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";

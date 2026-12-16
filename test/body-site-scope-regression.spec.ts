@@ -646,3 +646,16 @@ describe("a negative finding with authored absence wording", () => {
       expect(result.longText).toBe("Use 1 tablet only if not fever.");
     });
 });
+
+describe("a separately timed site shares the selected dose", () => {
+  it.each([
+    "Instill 1 drop to the left eye every morning and to the right eye at bedtime",
+    "Instill 1 drop to the left eye every morning and to the right at bedtime",
+    "Instill 1 drop left eye in the morning, right eye at bedtime",
+    "Instill 1 drop left eye in the morning then right eye at bedtime"
+  ])("keeps each time on its own side: %s", source => {
+    expect(parseSig(source).items.map(item => [item.fhir.doseAndRate?.[0]?.doseQuantity?.value,
+      item.fhir.site?.text, item.fhir.timing?.repeat?.when]))
+      .toEqual([[1, "left eye", ["MORN"]], [1, "right eye", ["HS"]]]);
+  });
+});

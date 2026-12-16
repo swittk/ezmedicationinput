@@ -56,7 +56,7 @@ export function hasContinuingRelativePhase(
 export interface BoundaryFacts {
   site: BoundarySite; left: ProbeSummary; right: ProbeSummary; inheritedAdministration: boolean;
   connectorKind: CoordinationConnectorKind;
-  explicitRightUnit: boolean; rightOpensClock: boolean; rightHasProcedure: boolean; rightAfterFirstAdministration: boolean;
+  explicitRightUnit: boolean; rightOpensClock: boolean; rightOpensNumber: boolean; rightHasProcedure: boolean; rightAfterFirstAdministration: boolean;
   rightRepeatsAdministration: boolean;
   productPurpose?: { start: number; end: number };
   leftDateSpan: boolean; rightDateSpan: boolean;
@@ -212,7 +212,7 @@ const hasContinuationDoseUnit = (f: BoundaryFacts): boolean =>
     f.right.clause.dose?.value !== undefined && Boolean(f.left.clause.dose?.unit) &&
     (!f.right.clause.dose.unit || f.right.clause.dose.unit === f.left.clause.dose!.unit) &&
     // Calendar days and clock-range members are not amounts.
-    !f.rightOpensClock && /^[\d\u0e50-\u0e59]/u.test(f.right.clause.rawText) &&
+    !f.rightOpensClock && f.rightOpensNumber &&
     (f.left.hasTargets && f.right.hasTargets ||
       f.left.hasSchedule && Boolean(f.right.clause.schedule?.when?.length || f.right.clause.schedule?.timeOfDay?.length) &&
         !f.right.clause.schedule?.clockWindow);
@@ -805,6 +805,20 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
     constraint('right.explicitUnit', f => f.explicitRightUnit),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
+  ] },
+  // A separately timed daughter naming another site is its own administration.
+  // It shares the selected dose instead of adding its time to the first site.
+  { id: 'regimen.site-and-time-ellipsis', priority: 725, relation: 'coordination',
+    semanticLicense: 'dose-continuation', constraints: [
+    constraint('connector.not-adjacent', f => f.site.kind === 'comma' || coordinationOrSequence.satisfied(f)),
+    constraint('connector.not-disjunction', f => f.connectorKind !== 'disjunction'),
+    ...scheduledRight,
+    constraint('right.omitsDoseAndMethod', f => !f.right.hasDose && !f.right.method),
+    constraint('left.complete', f => f.left.complete), constraint('left.hasSchedule', f => f.left.hasSchedule),
+    constraint('left.administration', f => f.left.hasDose || f.left.method || f.inheritedAdministration),
+    constraint('left.hasTargets', f => f.left.hasTargets),
+    constraint('right.hasTargets', f => f.right.hasTargets),
+    constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets))
   ] },
   // A need or selected product purpose can close a prescription without a
   // fixed clock. An independently timed site dose in a different
