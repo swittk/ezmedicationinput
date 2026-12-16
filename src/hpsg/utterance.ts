@@ -21848,9 +21848,12 @@ function selectedOccurrenceBoundRange(synsem: HpsgSynsem, scope: "medication" | 
 function isCourseStartOnly(schedule: HpsgSynsem["head"]["schedule"]): boolean {
   return schedule?.boundsStart !== undefined && schedule.boundsEnd === undefined && schedule.duration === undefined;
 }
-function courseAcceptsDuration(origin: TextRange | undefined, tail: TextRange | undefined,
-  tailIsOrigin: boolean | undefined): boolean {
-  return !!origin && !!tail && !tailIsOrigin && origin.end <= tail.start;
+/** Ordered original daughters can supply the two complementary Course
+ * endpoints in either authored order. Neither daughter can replace an
+ * already selected origin or duration. */
+function complementaryCoursePorts(left: TextRange | undefined, leftIsOrigin: boolean | undefined,
+  right: TextRange | undefined, rightIsOrigin: boolean | undefined): boolean {
+  return !!left && !!right && !!leftIsOrigin !== !!rightIsOrigin && left.end <= right.start;
 }
 
 function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
@@ -22917,7 +22920,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   // A start date and its duration or end date occupy complementary
   // parts of one course. Retain the original span of both daughters.
   const datedCourse = overlap === ScalarModifierDimension.Course && !coordinationMarker &&
-    left.courseStartOnly && courseAcceptsDuration(left.selectedCourseRange, right.selectedCourseRange, right.courseStartOnly);
+    complementaryCoursePorts(left.selectedCourseRange, left.courseStartOnly, right.selectedCourseRange, right.courseStartOnly);
   const nextClock = overlap === ScalarModifierDimension.Time && !coordinationMarker &&
     leftTime?.clock && right.nextDayEvent && leftTime.clock.end <= right.nextDayEvent.start;
   if (overlap && !nextClock && !datedCourse && !joinsOpenTimes && !clockPair && !eventToClock && !independentEvent && !cadencePair && !signedDays && !unsignedDays && !doseLimitOverlap) return;
@@ -23232,12 +23235,13 @@ interface OpenMeasuredPhase {
   readonly link: TextRange;
   readonly occupied: number;
   readonly courseOrigin?: TextRange;
+  readonly courseRange?: TextRange;
 }
 interface OpenMeasuredPhaseQuery extends HpsgActiveConstraint, OpenMeasuredPhase {}
 
 function openMeasuredPhaseQuery(body: OpenMeasuredPhase): OpenMeasuredPhaseQuery {
   return { ...body, key: "open-measured-phase:" + [
-    body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end
+    body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end, body.courseRange?.start, body.courseRange?.end
   ].join(":") };
 }
 
@@ -23249,7 +23253,7 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
       dose.dimensions & (ScalarModifierDimension.Time | ScalarModifierDimension.Cadence) &&
       observesPendingScalarTiming(dose))
     return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions,
-      courseOrigin: dose.courseStartOnly ? dose.selectedCourseRange : undefined };
+      courseOrigin: dose.courseStartOnly ? dose.selectedCourseRange : undefined, courseRange: dose.selectedCourseRange };
   if (dose.kind === "scalar-administration" && dose.unmeasured && dose.directiveClosed &&
       !dose.bound && !dose.doseRange && !dose.guarded && !dose.incoming && !dose.outgoing &&
       !dose.unmeasuredObject && !dose.unmeasuredSite && !dose.requiredSite && !dose.requiredTime &&
@@ -23263,7 +23267,7 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
   if (dose.kind !== "scalar-administration" || !dose.bound || dose.guarded && !dose.localPrnOnly ||
       !dose.doseRange || pending.sourceRange.end > dose.doseRange.start) return;
   return { stage: "open-measured-phase", dose: dose.doseRange, link: pending.sourceRange, occupied: dose.dimensions,
-    courseOrigin: dose.selectedCourseOrigin };
+    courseOrigin: dose.selectedCourseOrigin, courseRange: dose.boundCourse };
 }
 
 function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body: OpenMeasuredPhase,
@@ -23291,14 +23295,16 @@ function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body:
   // An initial calendar origin and a following duration are two
   // complementary ports of the same Course, also after Then.
   const completesCourse = conflict === ScalarModifierDimension.Course &&
-    courseAcceptsDuration(body.courseOrigin, adjunct.selectedCourseRange, adjunct.courseStartOnly);
+    complementaryCoursePorts(body.courseRange, !!body.courseOrigin, adjunct.selectedCourseRange, adjunct.courseStartOnly);
   if (conflict && !completesCourse) return;
   const licensed = pendingScalarTimingFields(adjunct) |
     (adjunct.initialIndicationRange ? ScalarModifierDimension.Prn : 0);
   if (licensed !== adjunct.dimensions) return;
   return { ...body, occupied: body.occupied | licensed,
     courseOrigin: licensed & ScalarModifierDimension.Course
-      ? adjunct.courseStartOnly ? adjunct.selectedCourseRange : undefined : body.courseOrigin };
+      ? !completesCourse && adjunct.courseStartOnly ? adjunct.selectedCourseRange : undefined : body.courseOrigin,
+    courseRange: completesCourse ? unionTextRanges(body.courseRange, adjunct.selectedCourseRange)
+      : adjunct.selectedCourseRange ?? body.courseRange };
 }
 
 interface UtteranceScopePredicateCurrent {
@@ -23986,7 +23992,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
       context.clinicalCache.periodSeries?.local && cadence.end <= owner.read.boundCadence.start);
   const previousClock = owner.read.clockRange;
   const completesCourse = !marker && nonLimitOverlap === ScalarModifierDimension.Course &&
-    courseAcceptsDuration(owner.read.selectedCourseOrigin, course, time.courseStartOnly);
+    complementaryCoursePorts(owner.read.boundCourse, !!owner.read.selectedCourseOrigin, course, time.courseStartOnly);
   const joinsClocks = !marker && nonLimitOverlap === ScalarModifierDimension.Time && owner.read.bound &&
     !!owner.read.doseRange && !!previousClock && !!clock && time.independentClock &&
     !event && !eventChoice && !priorEvent && !owner.read.eventChoiceRange && previousClock.end <= clock.start;
@@ -24006,8 +24012,8 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     lastDayStart: day?.lastDay ?? priorDay,
     boundCadence: joinsCadence ? undefined : cadence ?? owner.read.boundCadence,
     boundPrn: prn ?? owner.read.boundPrn,
-    boundCourse: completesCourse ? unionTextRanges(owner.read.selectedCourseOrigin, course) : course ?? owner.read.boundCourse,
-    selectedCourseOrigin: course ? time.courseStartOnly ? course : undefined : owner.read.selectedCourseOrigin,
+    boundCourse: completesCourse ? unionTextRanges(owner.read.boundCourse, course) : course ?? owner.read.boundCourse,
+    selectedCourseOrigin: course ? !completesCourse && time.courseStartOnly ? course : undefined : owner.read.selectedCourseOrigin,
     boundOccurrenceRange: time.occurrenceBoundRange ?? owner.read.boundOccurrenceRange,
     boundStatedCount: time.statedCount?.range ?? owner.read.boundStatedCount,
     boundDosePeriodMaxRange: unionTextRanges(owner.read.boundDosePeriodMaxRange, time.dosePeriodMaxRange),
@@ -24969,7 +24975,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         !onset.procedureSchedule && onset.dimensions === ScalarModifierDimension.Course &&
         dose.bound && dose.directiveClosed && !dose.requiredSite && !dose.guarded && dose.doseRange &&
         origin.end <= dose.doseRange.start &&
-        (!dose.boundCourse || courseAcceptsDuration(origin, dose.boundCourse, !!dose.selectedCourseOrigin))) {
+        (!dose.boundCourse || complementaryCoursePorts(origin, true, dose.boundCourse, !!dose.selectedCourseOrigin))) {
       // The original fronted origin supplies the missing Course boundary
       // for this measured member, not another regimen or administration.
       const combined = scalarAdministrationReceiving(context, { ...dose,
