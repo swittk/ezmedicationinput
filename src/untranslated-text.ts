@@ -31,7 +31,7 @@ import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
 import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
-import { instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence
@@ -531,7 +531,9 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
     const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
     if (temporalWording && untranslatedPeriodQualifier(limit.period, locale)) return true;
     if (periodUnit && limit.period?.unit && !getQuantityDurationUnit({ unit: limit.period.unit }) &&
-        !measureUnitTranslation(limit.period, locale) && untranslatedWording({ text: limit.period.unit }, locale)) return true;
+        !measureUnitTranslation(limit.period, locale) && limit.period.unit !== temporalWording &&
+        untranslatedWording({ text: limit.period.unit,
+          _text: (limit.period as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit }, locale)) return true;
     if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
           : missingCompanionWording(metadata?._text, locale)) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||
@@ -746,8 +748,13 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     }
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
-      const translatedGroup = compoundWordingTranslation(relation.condition, locale) &&
-        selectedCompoundConditionWording(relation);
+      const translatedGroup = selectedCompoundConditionWording(relation) &&
+        compoundWordingTranslation(relation.condition, locale);
+      if (translatedGroup && relation.condition && instructionConditionHasMeasurement(relation.condition)) {
+        const coverage = conditionGuardCoverage(relation.condition, translatedGroup, locale, true, true);
+        if ((!coverage.wording || !coverage.aspects) &&
+            untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
+      }
       if (!translatedGroup) {
         if (!compatibleLocale(sourceLocale, locale) &&
             instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en") &&

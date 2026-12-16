@@ -626,7 +626,9 @@ function instructionDurationUnit(unit: string | undefined): FhirPeriodUnit | und
  * construction can distribute it; no instruction wording is reparsed here.
  */
 export function materializeTypedContinueCourseDuration(clause: CanonicalSigClause): void {
-  if (hasCourseDuration(clause.schedule)) return;
+  const field = !clause.schedule && clause.provisionalSchedule ? "provisionalSchedule" : "schedule";
+  const existing = clause[field];
+  if (hasCourseDuration(existing)) return;
   const actions = clause.instructionGraph?.actions;
   if (!actions?.length) return;
   const dose = evidenceBounds(clause, 'dose');
@@ -657,14 +659,12 @@ export function materializeTypedContinueCourseDuration(clause: CanonicalSigClaus
         : ['duration', 'durationMax', 'durationUnit'],
       note: 'A typed positive continue-treatment action contributes its Duration valence as the regimen course bound.'
     };
-    clause.schedule = {
-      ...(clause.schedule ?? {}),
-      duration: value,
-      durationMax: valueMax,
-      durationUnit: unit,
-      evidence: [...(clause.schedule?.evidence ?? [])]
+    // A duration bounds the existing cadence without resolving provisional timing.
+    const schedule = clause[field] = {
+      ...existing, duration: value, durationMax: valueMax, durationUnit: unit,
+      evidence: [...(existing?.evidence ?? [])]
     };
-    appendEvidence(clause.schedule.evidence!, cloneEvidence(evidence));
+    appendEvidence(schedule.evidence, cloneEvidence(evidence));
     appendEvidence(clause.evidence, evidence);
     return;
   }

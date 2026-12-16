@@ -1196,7 +1196,8 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
           ? getMedicationInstructionConcept(candidate.code, candidate.system) : undefined;
         if (definition?.role === "activity") {
           coding = candidate;
-          text = definition.display;
+          // A coded activity may be broader than its lexical synonym.
+          text = definition.coding?.i18n ? definition.coding.display ?? definition.display : definition.display;
           break;
         }
       }

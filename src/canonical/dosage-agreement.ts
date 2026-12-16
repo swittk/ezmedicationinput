@@ -350,27 +350,28 @@ function boundaryMeaning(boundary: CanonicalBoundary) {
       for (const locale in translations) add(translations[locale], locale);
     return labels.size ? labels : undefined;
   }
-  if (boundary.anchor === "treatment-start" && concept && (concept.coding?.length ?? 0) <= 1) {
-    const coding: FhirCoding = concept.coding?.[0] ?? { system: TREATMENT_START_SYSTEM, code: "treatment-start" };
-    if (coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start") {
-      // A generic event code does not identify which treatment was named.
-      const qualifier = (text?: string, locale?: string) => {
-        const label = text?.trim();
-        if (!label || genericTreatmentStartDisplay({ ...coding, display: label }) ||
-            label.toLowerCase() === resolveCourseLanguage(locale ?? inferMedicationLocale(label)).treatmentStart.toLowerCase())
-          return undefined;
-        return label;
-      };
-      const translated = getPrimitiveTranslations(coding._display, coding.i18n);
-      const labels: string[] = [];
-      const label = qualifier(concept.text) ?? qualifier(coding.display);
-      if (label) labels.push(label);
-      for (const locale of new Set([...Object.keys(concept.i18n ?? {}), ...Object.keys(translated ?? {})])) {
-        const text = qualifier(localizedValue(concept.i18n, locale) ?? translated?.[locale], locale);
-        if (text) labels.push(text);
-      }
-      return labels.length ? labels : undefined;
+  if (boundary.anchor === "treatment-start" && concept) {
+    const coding: FhirCoding | undefined = concept.coding?.length
+      ? concept.coding.find(item => item.system === TREATMENT_START_SYSTEM && item.code === "treatment-start")
+      : { system: TREATMENT_START_SYSTEM, code: "treatment-start" };
+    if (!coding) return concept;
+    // A generic event code does not identify which treatment was named.
+    const qualifier = (text?: string, locale?: string) => {
+      const label = text?.trim();
+      if (!label || genericTreatmentStartDisplay({ ...coding, display: label }) ||
+          label.toLowerCase() === resolveCourseLanguage(locale ?? inferMedicationLocale(label)).treatmentStart.toLowerCase())
+        return undefined;
+      return label;
+    };
+    const translated = getPrimitiveTranslations(coding._display, coding.i18n);
+    const labels: string[] = [];
+    const label = qualifier(concept.text) ?? qualifier(coding.display);
+    if (label) labels.push(label);
+    for (const locale of new Set([...Object.keys(concept.i18n ?? {}), ...Object.keys(translated ?? {})])) {
+      const text = qualifier(localizedValue(concept.i18n, locale) ?? translated?.[locale], locale);
+      if (text) labels.push(text);
     }
+    return labels.length ? new Set(labels) : undefined;
   }
   return concept;
 }
@@ -389,14 +390,16 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
       provenance: false, displacement: (x, y) => sameDuration(x, y, state, comparisonPath(state, path, "displacement")),
       displacementRange: (x, y) => sameDurationRange(x, y, state, comparisonPath(state, path, "displacementRange")),
       anchor: resolved ? false : undefined, contextCode: resolved ? false : () => {
+        // Extra site-specific codings do not make the phase name redundant.
+        if (a.anchor === "treatment-start" && ((a.contextCode?.coding?.length ?? 0) > 1 ||
+            (b.contextCode?.coding?.length ?? 0) > 1) && !sameConcept(a.contextCode, b.contextCode)) return false;
         const first = boundaryMeaning(a), second = boundaryMeaning(b);
         if (first instanceof Set || second instanceof Set) {
           if (first instanceof Set && second instanceof Set &&
               ([...first].every(label => second.has(label)) || [...second].every(label => first.has(label)))) return true;
           return state?.policy.unknownContent === "indeterminate" && uncertain(state, path, a, b, "unresolved-context");
         }
-        if (Array.isArray(first)) return Array.isArray(second) && sameSet(first, second);
-        return !Array.isArray(second) && sameConcept(first, second);
+        return sameConcept(first, second);
       },
       contextReference: resolved ? false : undefined, contextDefinition: resolved ? false : undefined,
       contextPath: resolved ? false : undefined,

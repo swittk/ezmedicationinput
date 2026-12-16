@@ -148,7 +148,7 @@ import {
   primaryInstructionOwnership,
   coversClockWindows, sourceTextCoversFrameMeaning
 } from "./instruction-graph-ownership";
-import { resolveCourseLanguage, selectedProhibitionCadence, stockActionFrequencyText, stockCadenceAdjunct, communicationCadence } from "./i18n";
+import { resolveCourseLanguage, selectedProhibitionCadence, includesStockCadence, stockActionFrequencyText, stockCadenceAdjunct, communicationCadence } from "./i18n";
 export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal, parseInstructionActions } from "./instruction-action-parser";
 export {
   frameActionDefinition,
@@ -686,11 +686,11 @@ function buildInstructionRelations(
       // as in HPSG temporal-adjunct ownership. A sentence or an intervening
       // condition does not license a link to a different action.
       const after = actions.findIndex((action) => action.span.start >= end &&
-        /^[\s,:]*$/u.test(input.slice(end, action.span.start)));
+        /^[\s,:()]*$/u.test(input.slice(end, action.span.start)));
       let before = -1;
       for (let index = actions.length - 1; index >= 0; index -= 1) {
         if (actions[index].span.end <= start &&
-            /^[\s,:]*$/u.test(input.slice(actions[index].span.end, start))) { before = index; break; }
+            /^[\s,:()]*$/u.test(input.slice(actions[index].span.end, start))) { before = index; break; }
       }
       let target = after;
       if (before >= 0 && after >= 0) {
@@ -2199,8 +2199,11 @@ function stockProhibitionTime(time: AdviceArgument, code: string, locale: string
   const label = localizedValue(time.i18n, locale) ?? stockActionFrequencyText(code, locale, time.text) ?? time.text;
   const windows = time.clockAlternatives;
   const missing = missingClockOptions(time);
-  if (!windows?.length && !missing) return label;
   const cadence = stockActionFrequencyText(code, locale);
+  if (!windows?.length && !missing) {
+    if (!cadence || !label || includesStockCadence(code, label)) return label || cadence || "";
+    return joinLocalizedTokens(locale, [cadence, label]);
+  }
   if (!windows?.length) {
     const wording = translatedArgument({ ...time, text: label }, locale);
     return cadence && !wording.toLowerCase().includes(cadence.toLowerCase())
@@ -2894,6 +2897,8 @@ function realizeAction(
   const adapter = getInstructionActionLocaleAdapter(locale);
   input = adapter.selectLexicalRealization?.(input) ?? input;
   const negated = frame.polarity === AdvicePolarity.Negate;
+  const untilTime = (realizerKey === "activity" || realizerKey === "duration-activity") &&
+    input.timeRelation === AdviceRelation.Until && input.time && !input.activity && !input.result && !input.substance;
   const relativeAction = negated && hasRelativeActivityRealization(realizerKey, input)
     ? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input) : undefined;
   const genericRealizer = ACTION_REALIZERS[realizerKey];
@@ -2915,6 +2920,7 @@ function realizeAction(
           relationHasSemanticClass(arg.relation ?? frame.relation, "accompaniment")) ||
         (realizerKey === "relation-duration" || realizerKey === "object-time") && firstArguments[AdviceArgumentRole.Amount]?.quantity
           ? adapter.render(realizerKey, input) : undefined))
+    : untilTime ? DEFAULT_ACTION_REALIZER(input)
     : genericText ?? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input);
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
@@ -3689,7 +3695,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
 
 
 /** Only live measurement daughters require the Boolean predicate's comparison output. */
-function instructionConditionHasMeasurement(condition: CanonicalInstructionCondition): boolean {
+export function instructionConditionHasMeasurement(condition: CanonicalInstructionCondition): boolean {
   if (!("operator" in condition)) return condition.measurement !== undefined;
   for (const operand of condition.operands)
     if (instructionConditionHasMeasurement(operand)) return true;
@@ -3708,7 +3714,7 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 
 /** Check each selected operand against its own part of the authored guard.
  * A qualifier on one side of OR must not be credited to the other side. */
-function conditionGuardCoverage(
+export function conditionGuardCoverage(
   condition: CanonicalInstructionCondition, body: string, locale: string,
   translated = false, requireComparisons = false
 ): { wording: boolean; aspects: boolean } {

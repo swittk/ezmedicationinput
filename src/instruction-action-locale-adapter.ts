@@ -873,6 +873,17 @@ function suppliedTimeDurationMatches(
       upper === elapsedDurationInUnit(duration.maximum, duration.unit, unit));
 }
 
+/** A separate parenthetical duration cannot stand in for the displacement. */
+function governedDelay(context: ReturnType<typeof suppliedTimeContext>, quantity: NonNullable<AdviceArgument["quantity"]>) {
+  for (let i = 1; i < context.limit; i++) {
+    const token = context.tokens[i];
+    if (token.kind === LexKind.Punctuation || token.kind === LexKind.Separator) break;
+    const duration = clinicalDurationAt(context, i, true);
+    if (duration && (i === 1 || duration.end === context.limit) && suppliedTimeDurationMatches(duration, quantity)) return true;
+  }
+  return false;
+}
+
 function suppliedDurationOnly(selected: AdviceArgument, wording: string, locale: string) {
   const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? locale);
   const duration = clinicalDurationAt(context, 0, true);
@@ -924,12 +935,11 @@ function completeAuthoredTime(
         // A governed reference can change its determiner without supplying
         // the measured delay. Keep complete labels with a trailing measure.
         if (label.limit > 1 && resolveActionRelationSurface(normalizeTokenLower(label.tokens[0])) === selected.relation) {
-          for (let index = 1; index < label.limit; index++) {
-            const measure = clinicalDurationAt(label, index, true);
-            if (measure && suppliedTimeDurationMatches(measure, selected.quantity))
-              return index === 1 && measure.end === label.limit ? selected.text : requested;
-          }
-          return selected.text;
+          const tail = selected.text.slice(source.tokens[duration.end].sourceStart).trim();
+          if (extendsInstructionWording(requested.trim(), tail)) return requested;
+          const measure = clinicalDurationAt(label, 1, true);
+          if (measure && measure.end === label.limit) return selected.text;
+          return governedDelay(label, selected.quantity) ? requested : selected.text;
         }
       }
     }
@@ -1426,10 +1436,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
         const source = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? c.locale);
         if (source.limit > 1 &&
             resolveActionRelationSurface(normalizeTokenLower(source.tokens[0])) === c.selectedTime.relation) {
-          for (let i = 1; i < source.limit; i++) {
-            const duration = clinicalDurationAt(source, i, true);
-            if (duration && suppliedTimeDurationMatches(duration, c.selectedTime.quantity)) return wording;
-          }
+          if (governedDelay(source, c.selectedTime.quantity)) return wording;
           return joinLocalizedTokens(c.locale, [c.time, wording]);
         }
       }

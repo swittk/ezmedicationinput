@@ -1455,6 +1455,8 @@ function exactTimingEventOccurrences(
   if (eventStatus) eventStatus.possible = eventStatus.possible || unresolvedEvent;
   else if (unresolvedEvent && remaining > unique.length && (quantityEstimation || !unique.length)) {
     if (unresolvedOffsetEvent) unresolvedEventOffset();
+    if (quantityEstimation && unlocatedVisitDate && !unique.length)
+      throw new UnlocatedVisit("timing-required", "An independent appointment needs an administration time.");
     if (quantityEstimation) unresolvedExplicitEventSupply();
   }
   return unique.slice(0, remaining).map(candidate =>
@@ -1590,7 +1592,7 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
           !satisfies(before[before.length === 1 ? 0 : i])) ||
         after && (beforeRound === undefined || i !== beforeRound) && (after.length !== 1 && after.length !== clocks.length ||
           !satisfies(after[after.length === 1 ? 0 : i])))
-      throw new MedicationQuantityCalculationError("timing-required",
+      throw new IncompatibleRounds("timing-required",
         "The default rounds do not satisfy the administration time limits. Specify compatible clocks.");
   }
 }
@@ -8343,7 +8345,6 @@ function nextDueDosesSingle(
       timeZone,
       clockOrigin,
       calendarEligibility,
-      requiresCompleteSupplyTiming(options),
       (options as PhaseCountOptions).explicitEventDateEligibility?.eligibleDate
     );
   }
@@ -8646,7 +8647,6 @@ function derivePriorCountFromHistory(
   timeZone: string,
   clockOrigin?: Date,
   calendarEligibility?: (date: Date) => boolean,
-  completeSupply = true,
   eligibleDate?: (date: Date) => boolean
 ): number {
   if (from <= orderedAt) {
@@ -8706,7 +8706,7 @@ function derivePriorCountFromHistory(
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
     const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter,
-      completeSupply || !historyExcludesDaypart(repeat, config, orderedAt, from, timeZone));
+      !historyExcludesDaypart(repeat, config, orderedAt, from, timeZone));
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       if (recordCandidate(orderedAt) && normalizedCount !== undefined && seen.size >= normalizedCount) {
         return count;
@@ -9929,6 +9929,11 @@ export class MedicationQuantityCalculationError extends Error {
     this.name = "MedicationQuantityCalculationError";
   }
 }
+// Distinguish an incompatible alternative from an unresolved primary plan.
+// Other timing failures must still reach the caller.
+class IncompatibleRounds extends MedicationQuantityCalculationError {}
+class UnlocatedVisit extends MedicationQuantityCalculationError {}
+
 /** Require an unambiguous phase context for numerical utilities.
  * @param course Editable course whose context may be missing or contradictory.
  * @param operation The numeric operation reported to the caller.
@@ -11152,6 +11157,7 @@ function calculateTotalUnitsSingle(
       selectedTimes = selected.times;
     }
   }
+  let incompleteRounds = false;
   if (acceptedEventCount === undefined && countFrom < endDay && !rangePlan && !unresolvedActivity &&
       !dosage.schedule?.explicitEvents?.length && maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
     // Scheduling keeps every stated clock/code as the concrete partial plan.
@@ -11172,14 +11178,21 @@ function calculateTotalUnitsSingle(
       patientInstruction: undefined,
       schedule: { ...dosage.schedule, explicitEvents: undefined, code: undefined, recurrence: maximumRepeat },
     };
-    const upperBoundTimes = dueTimes(maximumDosage, {
-      ...options,
-      quantityEstimation: true,
-      from: countFrom,
-      orderedAt: effectiveOrderedAt ?? options.orderedAt,
-      evaluateCondition: options.evaluateCondition ?? (() => true),
-      limit: 10000,
-    } as PhaseCountOptions);
+    let upperBoundTimes: string[];
+    try {
+      upperBoundTimes = dueTimes(maximumDosage, {
+        ...options,
+        quantityEstimation: true,
+        from: countFrom,
+        orderedAt: effectiveOrderedAt ?? options.orderedAt,
+        evaluateCondition: options.evaluateCondition ?? (() => true),
+        limit: 10000,
+      } as PhaseCountOptions);
+    } catch (error) {
+      if (!(error instanceof IncompatibleRounds) || !maximalTiming.frequencyMaximum || !count) throw error;
+      incompleteRounds = true;
+      upperBoundTimes = [];
+    }
     const upperCount = upperBoundTimes.filter((date) => Date.parse(date) < endDay.getTime()).length;
     if (upperCount > count) {
       count = upperCount;
@@ -11272,7 +11285,7 @@ function calculateTotalUnitsSingle(
   if (dosage.asNeeded)
     maximumExplanations.push("PRN doses may be used less frequently than the available opportunities");
   if (maximalTiming.countMaximum) maximumExplanations.push("the upper count bound was used");
-  if (maximalTiming.frequencyMaximum)
+  if (maximalTiming.frequencyMaximum && !incompleteRounds)
     maximumExplanations.push("the prescribed frequency range was evaluated for maximum supply");
   if (maximalTiming.periodMinimum) maximumExplanations.push("the shortest executable period bound was used");
   if (maximalTiming.infusionDurationMaximum) {
@@ -11310,7 +11323,11 @@ function calculateTotalUnitsSingle(
     // Numerical totals use the recognized calculation dimension; source
     // quantities and their localized display labels remain untouched.
     ...(doseUnitForLimits ? { unit: doseUnitForLimits } : {}),
-    ...(useMaximalPlan || capacityOnly
+    ...(incompleteRounds ? {
+      quantityKind: "scheduled" as const,
+      explanation: "Scheduled subtotal only. The upper frequency needs rounds compatible with the time limits." +
+        (maximumExplanations.length ? " Assumptions: " + maximumExplanations.join("; ") + "." : "")
+    } : useMaximalPlan || capacityOnly
       ? {
           quantityKind: "maximum" as const,
           explanation: `Maximum possible supply: ${maximumExplanations.join("; ")}.`,
@@ -12089,6 +12106,7 @@ function calculateCourseTotalUnits(
   let dependentInQuery = false;
   let waitingMemberInQuery = false;
   let countedIndependentAppointment = false;
+  let missingVisit: UnlocatedVisit | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   let plannedWindows = treatmentStepWindows(
     course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd);
@@ -12244,12 +12262,19 @@ function calculateCourseTotalUnits(
       if (rollingUsage && !weighted)
         memberOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
       if (member.countEligibilityStart) memberOptions.countEligibilityStart = member.countEligibilityStart;
-      const total = calculateTotalUnitsSingle(memberOptions,
-        undefined, lifetimeUsage || acceptedTimes || rangeAccepted || (options as PhaseCountOptions).roundingLimits ? {
-          usedQuantity: lifetimeUsage?.get(key) ?? 0,
-          actualPriorCount: options.priorDoseTimes?.length ?? 0,
-          acceptedTimes, rangePrior, rangeAccepted, roundingKey: key,
-        } : undefined, measuredUnit);
+      let total: TotalUnitsResult;
+      try {
+        total = calculateTotalUnitsSingle(memberOptions,
+          undefined, lifetimeUsage || acceptedTimes || rangeAccepted || (options as PhaseCountOptions).roundingLimits ? {
+            usedQuantity: lifetimeUsage?.get(key) ?? 0,
+            actualPriorCount: options.priorDoseTimes?.length ?? 0,
+            acceptedTimes, rangePrior, rangeAccepted, roundingKey: key,
+          } : undefined, measuredUnit);
+      } catch (error) {
+        if (!(error instanceof UnlocatedVisit) || !window.independentVisit) throw error;
+        missingVisit = error;
+        continue;
+      }
       if (rangeAccepted?.length && rangeUsage) {
         if (rangePrior) (rangePrior as SupplyAllocation[]).push(...rangeAccepted);
         else rangeUsage.set(key, rangeAccepted);
@@ -12281,12 +12306,14 @@ function calculateCourseTotalUnits(
   }
   // A known appointment or a later cycle can still contribute. Only the
   // owner of the complete requested interval can rule out a subtotal.
+  if (missingVisit && !countedIndependentAppointment) throw missingVisit;
   if (dependentInQuery || waitingMemberInQuery) {
     if (cycleTransitions) cycleTransitions.unresolved++;
     else requireKnownClippedSupply(entries);
   }
   const result = sumCourseUnits(entries, options, undefined, unitResult);
   const assumptions: string[] = [];
+  if (missingVisit) assumptions.push("Subtotal only. An appointment without a resolved time was not counted.");
   if (assumedTreatmentStart)
     assumptions.push(
       "Treatment start was assumed to be the requested from time because orderedAt was not supplied."

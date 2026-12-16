@@ -2630,7 +2630,7 @@ const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) =>
   let tailRelationIndex: number | undefined;
   while (targetIndex >= 0 && targetIndex + 1 < targetEnd) {
     let times = relationHasGrammarFeature(targetRelation, "timeComplement")
-      ? timeArgumentsFromParts(parts, targetIndex + 1, targetEnd, input, offset, targetRelation, targetEnd, options) : undefined;
+      ? timeArgumentsFromParts(parts, targetIndex + 1, targetEnd, input, offset, targetRelation, targetEnd, options, false, targetRelation === AdviceRelation.Until) : undefined;
     let alternativeTime = false;
     if (times) {
       // The selected Time daughter licenses an overt relation after a
@@ -3233,7 +3233,7 @@ function finishMixArguments(
     const times = !alternativeTime && targetIndex === materialTailIndex && Array.isArray(temporalTail) ? temporalTail
       : relationHasGrammarFeature(targetRelation, "timeComplement")
         ? timeArgumentsFromParts(parts, targetIndex + 1, targetEnd,
-            input, offset, targetRelation, targetEnd, options) : undefined;
+            input, offset, targetRelation, targetEnd, options, false, targetRelation === AdviceRelation.Until) : undefined;
     if (times) {
       for (const time of times) pushArgument(args, {
         ...time, relation: time.relation ?? targetRelation,
@@ -3751,7 +3751,7 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (activity) activityEnd = c.relationTargetEnd;
     }
     activity ??= knownTemporalActivity(c.parts, activityStart, activityEnd, c.input, c.options) ??
-      argumentFromParts(c.parts, activityStart, activityEnd, c.input, AdviceArgumentRole.Activity, c.options);
+      argumentFromParts(c.parts, activityStart, activityEnd, c.input, c.relation === AdviceRelation.Until ? AdviceArgumentRole.Result : AdviceArgumentRole.Activity, c.options);
   }
   if (activity && activityStart !== undefined) {
     const bounds = semanticArgumentBounds(c.parts, activityStart, activityEnd);
@@ -3764,9 +3764,8 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     };
     // The selected temporal governor belongs to the Activity; local Time
     // remains independently governed, including an unmarked immediacy modifier.
-    if (activity.role === AdviceArgumentRole.Activity &&
-        (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After ||
-          c.relation === AdviceRelation.Until && activity.conceptId)) {
+    if (c.relation === AdviceRelation.Until || activity.role === AdviceArgumentRole.Activity &&
+        (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After)) {
       activity.relation = c.relation;
       // Only Stop licenses a bare adjacent measure as an event offset.
       // Other precautions keep their elapsed Duration and Activity separate.
@@ -5450,6 +5449,9 @@ function referenceClocksAt(
       : CLOCK_LEAD_TOKENS.has(lead);
     if (at !== next && !hasLead) break;
     const clockStart = hasLead ? at + 1 : at;
+    // After a separator a decimal with its own dose unit starts a new amount.
+    if (args?.length && !hasLead && parts[clockStart]?.original.includes(".") &&
+        medicationAmountAt({ tokens: parts, options }, clockStart)?.unit) break;
     let clock = parseClockAt(parts, clockStart);
     if (!clock && relativeLimits && hasLead && !options?.eventClock?.[EventTiming.Noon]) {
       // A leading Noon is provisional until a second clock completes

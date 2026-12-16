@@ -594,7 +594,12 @@ export function qualifiedBodySiteDisplay(
   if (!display || !anatomy || !coding?.code) return undefined;
   const key = normalizeBodySiteKey(anatomy);
   const definition = DEFAULT_BODY_SITE_SNOMED[key];
-  if (!definition || definition.coding?.display === display) return undefined;
+  if (!definition) {
+    // A composed anatomy can be known without having a dictionary entry.
+    const wording = normalizeBodySiteKey(display);
+    return key && wording !== key && (" " + wording + " ").includes(" " + key + " ") ? display : undefined;
+  }
+  if (definition.coding?.display === display) return undefined;
   const wording = normalizeBodySiteKey(display);
   const named = DEFAULT_BODY_SITE_SNOMED[wording];
   if (key === wording) return undefined;

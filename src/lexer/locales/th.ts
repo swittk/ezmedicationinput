@@ -1362,11 +1362,14 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       cursor += englishRelation.length;
       continue;
     }
-    // Thai digits in a compact comparative number retain their original
+    // Thai decimals and compact comparative numbers retain their original
     // source while sharing the existing numeric grammar with ASCII digits.
     const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);
+    const next = prepared[cursor + 1];
+    const decimal = token.kind === LexKind.Number && token.lower.includes(".") &&
+      !(next && isClinicalNumericUnit(canonicalLocaleLexeme(next.lower) ?? normalizeUnit(next.lower)));
     const canonical = token.canonical ?? canonicalLocaleLexeme(token.lower) ?? clock ??
-      (/^[~≈<>≥≤]/u.test(token.lower) && /[๐-๙]/u.test(token.lower)
+      ((/^[~≈<>≥≤]/u.test(token.lower) || decimal) && /[๐-๙]/u.test(token.lower)
         ? token.lower.replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50))
         : undefined);
     const normalizedToken = Object.assign({}, token);

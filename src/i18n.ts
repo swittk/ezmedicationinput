@@ -1407,6 +1407,16 @@ export function stockFrequencyLabel(code: string, text: string): boolean | undef
   return label.toUpperCase() === code || label.toLowerCase() === english || label === thai;
 }
 
+/** The label may add an independent restriction to a complete cadence. */
+export function includesStockCadence(code: string, label: string): boolean {
+  const text = label.toLowerCase();
+  const english = EN_FREQUENCY_CODE_TEXT[code], thai = TH_FREQUENCY_CODE_TEXT[code];
+  if (thai && (text.includes(thai) || TH_WRITTEN_DAILY_COUNT[thai] && text.includes(TH_WRITTEN_DAILY_COUNT[thai]))) return true;
+  const words = " " + text.replace(/[.,;()]/gu, " ") + " ";
+  return words.includes(" " + code.toLowerCase() + " ") || !!english &&
+    (words.includes(" " + english + " ") || words.includes(" " + english.replace(/ daily$/u, " a day") + " "));
+}
+
 /** Only a complete stock label belongs to the cadence. A scalar display
  * can qualify the interval even without a separate concept text. */
 export function stockTimingLabel(
@@ -2519,7 +2529,9 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (asNeeded) {
     parts.push(asNeeded);
   }
-  if (clause.method && (!parts.length || !clause.method.text && methodTextWording(clause.method, requestedLocale)?.text))
+  if (clause.method && (!parts.length || !clause.method.text && (
+      methodTextWording(clause.method, requestedLocale)?.text ||
+      !clause.method.coding?.display && methodDisplayWording(clause.method.coding, requestedLocale)?.text)))
     parts.unshift(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod, requestedLocale));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
