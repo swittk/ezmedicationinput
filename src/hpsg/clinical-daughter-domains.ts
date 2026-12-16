@@ -1716,8 +1716,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
             at = next.span.end;
             continue;
           }
-          const pending = registeredNativeDaughter(unify, context, actual, marker);
-          const grouped = pending && registeredNativeDaughter(unify, context, pending, next);
+          const pending: HpsgSign | undefined = registeredNativeDaughter(unify, context, actual, marker);
+          const grouped: HpsgSign | undefined = pending && registeredNativeDaughter(unify, context, pending, next);
           if (!grouped || !grouped.synsem.head.schedule?.dayOfWeek || grouped.synsem.cont.coordinationMarker) return;
           groupedCalendar = true;
           actual = grouped;
