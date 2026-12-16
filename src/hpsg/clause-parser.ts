@@ -12551,11 +12551,85 @@ function uniqueLexicalProcedure(context: HpsgClauseContext, limit: number, entri
   return candidate;
 }
 
+/** A complete registered calendar enumeration owns its internal
+ * ordinals. No interior token can borrow an outer Method or become an
+ * independent Amount unless the lexical inventory supplies an actual
+ * competing clinical owner. The original calendar sign is unchanged. */
+function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const intervals: { start: number; end: number }[] = [];
+  for (let start = 0; start < context.limit; start++) {
+    let end: number | undefined;
+    for (const { sign } of starts[start] ?? []) {
+      const s = sign?.synsem, schedule = s?.head.schedule;
+      const range = schedule?.sourceRanges?.length === 1 && schedule.sourceRanges[0];
+      const enumerated = schedule?.cycleDayConstraint || schedule?.calendarEvents && schedule.calendarEvents.length > 1;
+      if (!sign || !s || !range || !enumerated || s.head.dose || s.head.method || s.valence.instructionActions?.length ||
+          s.cont.coordinationMarker || sign.selectedScheduleDaughters?.length ||
+          sign.consumedTokenIndices.length !== sign.span.end - start ||
+          range.start !== context.tokens[start].sourceStart ||
+          range.end !== context.tokens[sign.span.end - 1].sourceEnd) continue;
+      if (end !== undefined && end !== sign.span.end) { end = undefined; break; }
+      end = sign.span.end;
+    }
+    if (end !== undefined) intervals.push({ start, end });
+  }
+  if (!intervals.length) return;
+  // A calendar refinement must not replace an unsupported Amount or
+  // turn a date-only fragment into an independent treatment. Require
+  // the original measured Action and adjacent explicit recurrence.
+  const measuredEnd = new Uint8Array(context.limit + 1), qualifiedStart = new Uint8Array(context.limit + 1);
+  for (const row of starts) for (const { sign } of row ?? []) {
+    if (!sign) continue;
+    const binding = sign.synsem.head.dose?.actionBinding, amount = binding?.argument;
+    if (!binding || binding.preparation || !amount || amount.role !== AdviceArgumentRole.Amount ||
+        !amount.quantity?.unit || amount.span?.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        binding.frame.polarity || binding.frame.modality) continue;
+    measuredEnd[sign.span.end] = 1;
+  }
+  for (let at = 0; at < context.limit; at++) if (measuredEnd[at]) {
+    for (const { sign } of starts[at] ?? []) {
+      if (!sign || !sign.synsem.head.schedule || sign.synsem.head.dose ||
+          !sign.synsem.valence.temporal?.independentCadence || sign.synsem.valence.instructionActions?.length ||
+          sign.synsem.cont.coordinationMarker || sign.warnings?.length) continue;
+      qualifiedStart[sign.span.end] = 1;
+    }
+  }
+  let interior: Uint8Array | undefined, previousEnd = 0;
+  for (let i = 0; i < intervals.length; i++) {
+    const { start, end } = intervals[i];
+    // A competing overlapping calendar leaves all its native choices
+    // open, and never causes a repeated walk of that lexical interval.
+    const overlapping = previousEnd > start || i + 1 < intervals.length && intervals[i + 1].start < end;
+    previousEnd = Math.max(previousEnd, end);
+    if (overlapping || !qualifiedStart[start]) continue;
+    let independent = false;
+    for (let at = start; at < end && !independent; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        if (!sign) continue;
+        const { head, valence, cont, nonlocal } = sign.synsem;
+        if (head.method || head.dose?.unit || valence.instructionActions?.length ||
+            valence.instructionCondition || valence.prn || nonlocal?.scopeRequirements?.length ||
+            cont.instructionRelationMarkers?.some(marker => !marker.implicit) ||
+            sign.span.end > end) { independent = true; break; }
+      }
+    }
+    if (independent) continue;
+    interior ??= new Uint8Array(context.limit + 1);
+    for (let at = start + 1; at < end; at++) interior[at] = 1;
+  }
+  if (!interior) return;
+  const covered = interior;
+  const admits = (start: number, end: number) => !covered[start] && !covered[end];
+  return Object.assign(admits, { sealed: {
+    admits, end: (start: number) => covered[start] ? start : context.limit
+  } });
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar))
       return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
-        guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary;
+        guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts);
   },
 
   daughterFactors(context, starts, partition) {
