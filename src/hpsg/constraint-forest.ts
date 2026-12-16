@@ -484,15 +484,24 @@ interface QueryEdgeState {
   readonly edge: ConstraintEdge;
   readonly left: QueryPartition;
   readonly right: QueryPartition;
+  readonly before?: QueryEdgeAxis;
+  readonly after?: QueryEdgeAxis;
   leftThrough: number;
   rightThrough: number;
   pending: boolean;
   retry: Set<QueryPairState>;
 }
+interface QueryEdgeAxis {
+  through: number;
+  readonly rows: ConstraintQueryRow[];
+  readonly support: QueryJointFact[];
+}
 interface QueryPairState {
   readonly state: QueryEdgeState;
   readonly left: ConstraintQueryRow;
   readonly right: ConstraintQueryRow;
+  readonly before?: QueryJointFact;
+  readonly after?: QueryJointFact;
   delivered: boolean;
 }
 interface QueryJointPair {
@@ -543,6 +552,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     "interface" | "support" | "source" | "ready">();
   let draining = false;
   const stats = { native: 0, pairs: 0, rows: 0, arms: 0, sourceEdges: 0, witnesses: 0, transfers: 0,
+    unaryPortVisits: 0, impossiblePorts: 0, sourcePairVisits: 0,
     jointFacts: 0, jointRows: 0, jointArms: 0, jointArmVisits: 0, jointEdgeVisits: 0,
     domainSnapshots: 0, domainPairs: 0, domainEdgeVisits: 0, domainArmVisits: 0, domainOutputPairs: 0, sourceWitnesses: 0, readinessChecks: 0, readinessNotifications: 0, domainDeltaVisits: 0,
     sourceProofStates: 0, sourceProofSteps: 0, sourceProofPairs: 0, sourceProofWakeups: 0, sourceProofVersionVisits: 0, sourceProofNativeChoices: 0, sourceAnchorProbes: 0, domainNativeVisits: 0, sourceProofObservations: 0, sourceProofObservationVisits: 0 };
@@ -628,6 +638,8 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   function addEdge(owner: QueryPartition, edge: ConstraintEdge) {
     const left = ensure(edge.left), right = ensure(edge.right);
     const state: QueryEdgeState = { owner, edge, left, right,
+      before: edge.leftQuery || edge.leftSource ? { through: 0, rows: [], support: [] } : undefined,
+      after: edge.rightQuery || edge.rightSource ? { through: 0, rows: [], support: [] } : undefined,
       leftThrough: 0, rightThrough: 0, pending: false, retry: new Set() };
     left.dependents.push(state); right.dependents.push(state);
     schedule(state); stats.sourceEdges++;
@@ -1133,21 +1145,34 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     stats.domainSnapshots++;
     return slot.current;
   }
+  function extendEdgeAxis(axis: QueryEdgeAxis, partition: QueryPartition,
+    required?: ConstraintQueryRow, original?: ConstraintSourceHandle): void {
+    const through = partition.rows.length;
+    while (axis.through < through) {
+      const row = partition.rows[axis.through++];
+      stats.unaryPortVisits++;
+      const support = joint(required ? [row, required] : [row], partition.node, undefined,
+        { sources: original ? [original] : undefined });
+      // An incompatible conjunction has no possible support revision.
+      // A compatible but currently empty source still registers its
+      // original wake, so no once-unknown clinical interpretation is lost.
+      if (!support.compatible) { stats.impossiblePorts++; continue; }
+      axis.rows.push(row); axis.support.push(support);
+    }
+  }
   function pair(state: QueryEdgeState, left: ConstraintQueryRow, right: ConstraintQueryRow,
-    candidate: QueryPairState = { state, left, right, delivered: false }) {
-    const before = state.edge.leftQuery || state.edge.leftSource
-      ? joint(state.edge.leftQuery ? [left, state.edge.leftQuery] : [left], state.edge.left, undefined,
-        { sources: state.edge.leftSource ? [state.edge.leftSource] : undefined }) : undefined;
-    const after = state.edge.rightQuery || state.edge.rightSource
-      ? joint(state.edge.rightQuery ? [right, state.edge.rightQuery] : [right], state.edge.right, undefined,
-        { sources: state.edge.rightSource ? [state.edge.rightSource] : undefined }) : undefined;
+    before?: QueryJointFact, after?: QueryJointFact, candidate?: QueryPairState) {
+    stats.sourcePairVisits++;
+    if (before) readFact(before);
+    if (after) readFact(after);
     if (before && !before.value || after && !after.value) {
+      candidate ??= { state, left, right, before, after, delivered: false };
       if (before && !before.value) before.waiters.add(candidate);
       if (after && !after.value) after.waiters.add(candidate);
       return;
     }
     const value = left.term && right.term ? compose(state.edge, left.term, right.term) : null;
-    candidate.delivered = true;
+    if (candidate) candidate.delivered = true;
     if (value === false) return;
     const target = row(state.owner, value);
     let arms = target.arms.get(state.edge);
@@ -1169,14 +1194,17 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       const retries = Array.from(state.retry);
       state.retry.clear();
       for (const candidate of retries) if (!candidate.delivered)
-        pair(state, candidate.left, candidate.right, candidate);
-      const left = state.left.rows, right = state.right.rows;
+        pair(state, candidate.left, candidate.right, candidate.before, candidate.after, candidate);
+      const before = state.before, after = state.after;
+      if (before) extendEdgeAxis(before, state.left, state.edge.leftQuery, state.edge.leftSource);
+      if (after) extendEdgeAxis(after, state.right, state.edge.rightQuery, state.edge.rightSource);
+      const left = before?.rows ?? state.left.rows, right = after?.rows ?? state.right.rows;
       const oldLeft = state.leftThrough, oldRight = state.rightThrough;
-      state.leftThrough = left.length; state.rightThrough = right.length;
-      for (let i = oldLeft; i < left.length; i++)
-        for (let j = 0; j < right.length; j++) pair(state, left[i], right[j]);
+      const newLeft = state.leftThrough = left.length, newRight = state.rightThrough = right.length;
+      for (let i = oldLeft; i < newLeft; i++)
+        for (let j = 0; j < newRight; j++) pair(state, left[i], right[j], before?.support[i], after?.support[j]);
       for (let i = 0; i < oldLeft; i++)
-        for (let j = oldRight; j < right.length; j++) pair(state, left[i], right[j]);
+        for (let j = oldRight; j < newRight; j++) pair(state, left[i], right[j], before?.support[i], after?.support[j]);
     }
     pending.length = 0; through = 0; draining = false;
     const publish = Array.from(notifications);
@@ -4861,7 +4889,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             stats.receiverRowPairs++;
             composeReceiverPair(left, right, partial, leftRows[i], rightRows[j], matched);
           };
-          if (roles && (newLeft !== 1 || newRight !== 1)) {
+          if (roles && newLeft > 1 && newRight > 1) {
             const roleFor = roles;
             const index = (node: ConstraintNode, rows: readonly ReceiverProjection[],
               length: number, onLeft: boolean) => {
