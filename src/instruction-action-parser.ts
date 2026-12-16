@@ -8675,16 +8675,24 @@ export function instructionActionLexicalCandidates(
   let widerResults: InstructionActionProgram["widerResults"];
   let dates: Map<number, MedicationDateListMatch> | undefined;
   let rawStops: Int32Array | undefined, dateStops: Int32Array | undefined;
+  let sequenceStops: Uint8Array | undefined;
   function argumentStops(withDates: boolean): Int32Array {
     const previous = withDates ? dateStops : rawStops;
     if (previous) return previous;
     const boundaries = new Int32Array(parts.length + 1);
+    // Every lexical Action consults the same registered sequence boundary,
+    // including a multi-token linker. Retain one bit per actual source.
+    if (!sequenceStops) {
+      sequenceStops = new Uint8Array(parts.length);
+      for (let i = 0; i < parts.length; i++)
+        if (sequenceConnectorEnd(parts, i) !== undefined) sequenceStops[i] = 1;
+    }
     let next = parts.length;
     boundaries[next] = next;
     for (let i = next - 1; i >= 0; i--) {
       const part = parts[i];
       const date = withDates ? dates?.get(part.sourceStart) : undefined;
-      if (ACTION_SEQUENCE_MARKERS.has(key(part)) || /^[;.!?]$/u.test(part.lower) ||
+      if (sequenceStops[i] || /^[;.!?]$/u.test(part.lower) ||
           date && (date.explicitLead || date.events.length)) next = i;
       boundaries[i] = next;
     }
@@ -8793,7 +8801,7 @@ export function instructionActionLexicalCandidates(
     while (end < parts.length) {
       end = stops[end];
       if (calendarEdge !== undefined && calendarEdge <= end) { end = calendarEdge; break; }
-      if (end >= parts.length || ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) break;
+      if (end >= parts.length || sequenceStops![end]) break;
       // A recognized date owns its internal punctuation, including
       // the periods of a dotted month abbreviation.
       if (dates && definition.semanticClass === "repeat") {
