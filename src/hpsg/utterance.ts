@@ -19012,17 +19012,16 @@ function coordinatedDurationProcedure(sign: HpsgSign, options?: ParseOptions): b
       action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
       action.span.start !== sign.tokens[0].sourceStart ||
       action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
-  if (!durationProcedure(s)) {
-    // A registered object-duration predicate can discharge just its
-    // Duration in this conjunct. No open Object or Amount comes with it.
-    const duration = action.args.length === 1 ? action.args[0] : undefined;
-    if (duration?.role !== AdviceArgumentRole.Duration || !duration.quantity || !duration.span ||
-        duration.span.end !== action.span.end) return false;
-    const def = frameActionDefinition(action, options);
-    if (!def?.procedural || def.definesDose || def.primaryAdministrationHead ||
-        def.administrationDurationIntroducers?.length || def.argumentParser !== "object-duration") return false;
-  }
-  return selectedDirectiveClosure(sign).closed;
+  // Bound Action/Event techniques use their original current observation.
+  // This port is for an object-duration predicate with just its own Duration.
+  if (durationProcedure(s)) return false;
+  const duration = action.args.length === 1 ? action.args[0] : undefined;
+  if (duration?.role !== AdviceArgumentRole.Duration || !duration.quantity || !duration.span ||
+      duration.span.end !== action.span.end) return false;
+  const def = frameActionDefinition(action, options);
+  return !!def?.procedural && !def.definesDose && !def.primaryAdministrationHead &&
+    !def.administrationDurationIntroducers?.length && def.argumentParser === "object-duration" &&
+    selectedDirectiveClosure(sign).closed;
 }
 
 function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, options?: ParseOptions): number {
@@ -25974,7 +25973,7 @@ export function utteranceCurrentQuery(
   return {
     operation: procedureMemberInputs,
     native(sign) {
-      if (!durationProcedure(sign.synsem) && coordinatedDurationProcedure(sign, context.options)) {
+      if (coordinatedDurationProcedure(sign, context.options)) {
         const action = sign.synsem.valence.instructionActions![0].span;
         return { stage: "closed-procedural-conjunct", action,
           key: "closed-procedural-conjunct:" + action.start + ":" + action.end };
