@@ -3407,7 +3407,8 @@ function resolveAdministrationWindow(
     );
   // An absolute member start or its resolved predecessor locates this member;
   // a treatment-relative quantity still needs the inherited clinical origin.
-  if (absoluteStart || ownPredecessor) clinicalOpeningKnown = true;
+  if (absoluteStart) clinicalOpeningKnown = true;
+  else if (ownPredecessor) clinicalOpeningKnown = ownPredecessor.clinicalEndKnown !== false;
   // Inherited opening belongs only to an implicit first member. Explicit
   // origins retain their source-anchor eligibility when a track is grouped.
   if (index === 0 && !stage.start && (options as PhaseCountOptions | undefined)?.initialStageCompletion &&
@@ -3624,6 +3625,10 @@ function resolveAdministrationWindow(
   return window;
 }
 
+function memberCompletion(window: ResolvedAdministrationWindow, end: Date): AcceptedStageCompletion {
+  return { end, point: window.completionPoint, clinicalEndKnown: window.completionPoint ? undefined : window.clinicalOpeningKnown };
+}
+
 /** Publish actual/known completion and wake only its explicit same-track
  * successors. Each edge is visited once; ordinary stages allocate no graph. */
 function completePhaseDependency(
@@ -3652,7 +3657,7 @@ function completePhaseDependency(
       const end = window.completionEnd;
       if (!window.completionPending && end && window.administration.sourceMember !== undefined)
         completions.push({ sourceMember: window.administration.sourceMember,
-          completion: { end, point: window.completionPoint } });
+          completion: memberCompletion(window, end) });
     }
   }
   return ready;
@@ -4035,7 +4040,7 @@ function treatmentStepWindow(
         dependencies.members.add(id);
         const end = window.completionEnd;
         if (!window.completionPending && end)
-          dependencies.completed.set(id, { end, point: window.completionPoint });
+          dependencies.completed.set(id, memberCompletion(window, end));
       }
     }
     const sourceMember = administration.sourceMember;
@@ -4062,7 +4067,7 @@ function treatmentStepWindow(
       deferFiniteCompletion, capContext, ownPredecessor, cycleEnd,
       sourceMember === undefined ? undefined : replacementEnds?.get(sourceMember), detail,
       retainedCompletion && ((origin, countEligibilityStart) => retainedCompletion(sourceIndex, origin, countEligibilityStart)), capturePreludeCompletions,
-      clinicalOpeningKnown || Boolean(ownPredecessor) || Boolean(previousEnd && previousEndKnown &&
+      clinicalOpeningKnown || Boolean(previousEnd && previousEndKnown &&
         isPreviousPhaseAnchor(administration.phaseStart?.anchor) &&
         (index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion)));
     if (dependencies) window.sourceIndex = sourceIndex;
@@ -4079,7 +4084,7 @@ function treatmentStepWindow(
       latest.point = undefined;
     if (dependencies && sourceMember !== undefined && !window.completionPending && completionEnd) {
       const ready = completePhaseDependency(dependencies, sourceMember,
-        { end: completionEnd, point: window.completionPoint });
+        memberCompletion(window, completionEnd));
       for (const resolved of ready ?? []) {
         administrations.push(resolved);
         completionPending ||= Boolean(resolved.completionPending);
@@ -7339,7 +7344,7 @@ function prnMemberForExecution(
         period !== 1 || repeat.periodUnit !== DurationUnit.Day) return member;
     const selected = maximumSupply ? undefined : prepareBestEffortTiming(member).schedule?.recurrence;
     if (selected && (selected.periodUnit !== DurationUnit.Day || (selected.period ?? 1) !== 1)) return member;
-    max = positiveInteger(selected?.frequency) ?? upper;
+    max = repeat.clocks?.length ? upper : positiveInteger(selected?.frequency) ?? upper;
   } else {
     max = repeat.frequency !== undefined && period === 1 && repeat.periodUnit === DurationUnit.Day
       ? positiveInteger(repeat.frequency) : compatibleDailyCount(timing, repeat);

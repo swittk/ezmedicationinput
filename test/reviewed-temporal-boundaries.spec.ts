@@ -6589,6 +6589,27 @@ describe("FULL6332001022 clinical phase provenance and procedure supply", () => 
     { ...(fixed ? { start: { anchor: "previous-phase-end" as const } } : {}),
       administrations: [{ ...tab(2), delayMinutes: 30, schedule: { recurrence: { count: 3 } } }] }
   ] });
+  it.each([false, true])("requires a clinical end for a delayed member in reverse order=%s", reverse => {
+    const administrations: Member[] = [
+      { ...tab(1), sourceMember: 1, schedule: { recurrence: { ...daily, clocks: ["12:00:00"], courseLength: { value: 1, unit: day } } } },
+      { ...tab(2), sourceMember: 2, phasePredecessors: [1], delayMinutes: 30, schedule: { recurrence: { count: 3 } } }
+    ];
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: reverse ? administrations.reverse() : administrations }] };
+    const query = { from: start, timeZone: "UTC", limit: 3 };
+    const noon = "2027-01-02T12:00:00+00:00";
+    expect(nextDueDoses(course, query)).toEqual([noon]);
+    expect(nextDueDoses(course, { ...query, orderedAt: start })).toEqual([noon, "2027-01-03T00:30:00+00:00"]);
+  });
+
+  it("admits the second PRN clock only when the frequency permits it", () => {
+    const due = (frequencyMax?: number) => nextDueDoses({
+      doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }], asNeeded: true,
+      timing: { repeat: { ...daily, frequencyMax, timeOfDay: ["08:00:00", "20:00:00"] } }
+    }, { from: start, timeZone: "UTC", limit: 2 });
+    expect(due(2)).toEqual(["2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+    expect(due()).toEqual(["2027-01-02T08:00:00+00:00", "2027-01-03T08:00:00+00:00"]);
+  });
+
   it.each(formNames)("I02 does not locate a delayed successor from the query in %s", name => {
     const input = form(phase(true), name);
     for (const from of ["2027-01-02T08:00:00Z", "2027-01-02T09:00:00Z"]) {

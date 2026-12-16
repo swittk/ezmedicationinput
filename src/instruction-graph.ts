@@ -2706,7 +2706,7 @@ function realizeAction(
     const additionalTime = arg.role === AdviceArgumentRole.Time && firstTime !== undefined;
     const additionalActivity = arg.role === AdviceArgumentRole.Activity && firstArguments[AdviceArgumentRole.Activity] !== undefined;
     if (arg.role === AdviceArgumentRole.Time) {
-      if (!localCadence && frame.predicate.semanticClass === "communicate") {
+      if (!localCadence && frame.predicate.semanticClass === "communicate" && !missingClockOptions(arg)) {
         localCadence = communicationCadence(arg, locale);
         if (localCadence) continue;
       }

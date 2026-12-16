@@ -1245,11 +1245,13 @@ function inheritSequentialPhases(
             if (!inheritsReference) fields.push(key);
           }
         }
-        if (selectedWeeks && inheritsReference && inheritedRecurrence && !hasLocalAnchor &&
-            (schedule.timeOfDay?.length || schedule.when?.length) && !schedule.eventAlternatives?.length) {
-          // The selected weekday interval supplied no independent count. The
-          // resolved reference supplies each unified position on its eligible day.
-          schedule.frequency = schedule.dayOfWeek!.length * ((schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0));
+        if (selectedWeeks && inheritsReference && inheritedRecurrence && !hasLocalAnchor) {
+          // Split positions have separate allowances. A unified choice needs
+          // enough slots for all positions in one branch, never both branches.
+          const choicePositions = !split && schedule.eventAlternatives?.length && sameAlternativeAnchorCount
+            ? alternativeAnchorCount : 0;
+          const positions = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) + choicePositions;
+          if (positions) schedule.frequency = schedule.dayOfWeek!.length * positions;
         }
         if (inheritsReference) {
           if (retained && inheritedRecurrence && clause.clinicalAdjuncts?.conditionTarget?.localException)

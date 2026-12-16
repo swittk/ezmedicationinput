@@ -893,6 +893,16 @@ function completeAuthoredTime(
       if (duration && duration.end + 1 < source.limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
           selected.relation && resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation) {
         const label = suppliedTimeContext(requested, inferMedicationLocale(requested) ?? locale);
+        // A translation in another language may supply only the anchor.
+        // Without its measured lead, retain the complete authored direction.
+        if (inferMedicationLocale(requested) !== inferMedicationLocale(selected.text)) {
+          let measured = false;
+          for (let index = 0; index < label.limit; index++) {
+            const measure = clinicalDurationAt(label, index, true);
+            if (measure && suppliedTimeDurationMatches(measure, selected.quantity)) { measured = true; break; }
+          }
+          if (!measured) return selected.text;
+        }
         const anchorStart = duration.end + 1;
         // A bare anchor label can end before a governed qualification.
         // Compare complete lexical tokens, never a prefix of one word.

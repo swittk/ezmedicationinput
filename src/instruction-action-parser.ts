@@ -2790,7 +2790,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail
       ? relationHasGrammarFeature(c.relation, "timeComplement")
         ? timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true) ??
-          argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
+          argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input,
+            c.relation === AdviceRelation.Until ? AdviceArgumentRole.Result : AdviceArgumentRole.Time, options)
         // A temporal event nominal remains an Activity; it never becomes an
         // executable clock or steals its governor's preceding object.
         : relationHasSemanticClass(c.relation, "temporal") &&

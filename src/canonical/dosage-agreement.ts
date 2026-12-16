@@ -331,6 +331,19 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
 
 function boundaryMeaning(boundary: CanonicalBoundary) {
   const concept = boundary.contextCode;
+  if (concept?.coding?.length === 1 && !concept.i18n && !concept.text) {
+    const coding = concept.coding[0] as FhirCoding;
+    if (coding.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" && coding.code === boundary.anchor &&
+        !coding._display && !coding.i18n) {
+      const label = coding.display?.trim();
+      if (!label) return undefined;
+      const words = resolveCourseLanguage(inferMedicationLocale(label));
+      const stock = boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase
+        : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
+        : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart : undefined;
+      if (stock && label.toLowerCase() === stock.toLowerCase()) return undefined;
+    }
+  }
   if (boundary.anchor === "treatment-start" && concept && (concept.coding?.length ?? 0) <= 1) {
     const coding: FhirCoding = concept.coding?.[0] ?? { system: TREATMENT_START_SYSTEM, code: "treatment-start" };
     if (coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start") {

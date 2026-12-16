@@ -1433,7 +1433,7 @@ export function stockTimingLabel(
     }
   }
   const descriptor = timingPreviewDescriptor(timingCodeMeaning(coding) ?? code);
-  if (descriptor?.when?.length !== 1 || descriptor.periodUnit) return undefined;
+  if (descriptor?.when?.length !== 1) return undefined;
   const event = descriptor.when[0], label = text.trim().toLowerCase();
   return label === code.toLowerCase() || EVENT_TIMING_TOKENS[label] === event ||
     label === EN_WHEN_TEXT[event] || label === WHEN_TEXT_THAI[event];

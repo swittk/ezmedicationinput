@@ -151,7 +151,7 @@ export function directDoseUnitAfter(
  * Consumers use the same bounded end before considering another constituent. */
 export function medicationAmountAt(
   context: QuantityLexicalContext, index: number
-): { end: number; unit?: string; range?: CanonicalDoseRange; rangeConnectorIndex?: number } | undefined {
+): { end: number; unit?: string; range?: CanonicalDoseRange; rangeConnectorIndex?: number; strengthQualified?: true } | undefined {
   const token = context.tokens[index];
   if (!token || !quantityTokenAvailable(context, index)) return undefined;
   // Reuse an admitted dimensional daughter before ordinary amount morphology.
@@ -172,8 +172,10 @@ export function medicationAmountAt(
     const presentation = number && number.value > 0 && number.value < 1
       ? doseUnitIndexAfter(context, numericIndex + 1) : numericIndex + 1;
     if (!pairedConnector && presentation !== undefined && context.tokens[presentation]?.productStrength === "attributive" &&
-        quantityTokenAvailable(context, presentation))
-      return directDoseUnitAfter(context, presentation + 1);
+        quantityTokenAvailable(context, presentation)) {
+      const unit = directDoseUnitAfter(context, presentation + 1);
+      return unit && range ? { ...unit, range: range.range, strengthQualified: true } : unit;
+    }
     const unit = directDoseUnitAfter(context, numericIndex + 1);
     if (!unit) return undefined;
     if (range) return { end: unit.end, unit: unit.unit, range: range.range };

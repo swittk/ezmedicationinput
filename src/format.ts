@@ -137,7 +137,7 @@ export function methodTextWording(
     }
   }
   if (text) return { text };
-  const retained = !method.text && !method.coding && firstTranslationContent(method._text);
+  const retained = !scalar && !method.coding?.display?.trim() && firstTranslationContent(method._text);
   return retained ? { text: retained, retained: true } : undefined;
 }
 

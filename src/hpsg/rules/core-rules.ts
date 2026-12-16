@@ -1381,7 +1381,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return percentBodyAreaDose;
     }
     const amount = medicationAmountAt(context, start);
-    if (amount?.range && amount.unit) {
+    if (amount?.range && amount.unit && !amount.strengthQualified) {
       const rangeTokens = context.tokens.slice(start, amount.end);
       const signs = [lexicalSign({
         type: "dose-sign", rule: "hpsg.lex.dose.completeRange",

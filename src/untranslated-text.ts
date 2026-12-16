@@ -111,7 +111,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const method = resolveMedicationInstructionActionForMethod({ text, coding });
     const manner = method ? undefined : registeredMethodManner({ text, coding });
     definition = method ?? manner;
-    if (!definition && !text && !coding?.display) {
+    if (!text && !coding?.display) {
       const display = methodDisplayWording(coding, locale);
       if (display) return Boolean(display.retained);
     }
@@ -662,7 +662,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const siteLocale = graph && a.target?.text && compatibleLocale(sourceLocale, locale) &&
     instructionSourceRange(graph, a.target.text) ? sourceLocale : undefined;
   if (untranslatedWording(a.route, locale, "route", undefined, routeLocale) ||
-      untranslatedWording(a.method, locale, "method", undefined, methodLocale) ||
+      untranslatedWording(a.method, locale, "method", undefined, methodLocale,
+        selectMedicationInstructionMethodCoding(a.method?.coding) as FhirCoding | undefined) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, siteLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale, true)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
