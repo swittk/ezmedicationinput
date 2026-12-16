@@ -7577,6 +7577,18 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (!active) return;
       if (!scope.request.live()) { closeScope(scope); return; }
       if (scope.nodes.has(node)) return;
+      const source = scope.request.current.span, onLeft = scope.request.neighborsOnLeft;
+      const sealed = admits?.sealed;
+      if (sealed && (onLeft ? node.end === source.start : source.end === node.start)) {
+        const start = onLeft ? node.start : source.start, end = onLeft ? source.end : node.end;
+        const split = onLeft ? node.end : source.end;
+        // The same registered span/split proof gates the original staged
+        // edges. An ordinary reader of such an edge cannot use another
+        // source before it projects that source or subscribes to its proof.
+        if (!sealed.admits(start, end)) return;
+        const splits = sealed.splits?.(start, end);
+        if (splits && splits.indexOf(split) < 0) return;
+      }
       // Already published native chart operands use their ordinary posting.
       // A withheld native source still needs its original source request.
       if (isNativeNode(node) && !node.nativeDeferred) return;
