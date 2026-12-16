@@ -79,9 +79,9 @@ import {
   abbreviatedRouteDoseUnit, ROUTE_SITE_PREPOSITIONS,
   ROUTE_GOVERNORS,
   SITE_ANCHORS,
-  SITE_FILLERS,
-  LATERAL_MODIFIER_WORDS
+  SITE_FILLERS
 } from "../lexical-classes";
+import { ellipticalSideAt } from "./site-rules";
 import {
   cloneMethodCoding,
   isMedicationAdministrationMethod,
@@ -441,12 +441,10 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
   if (span !== 1) return false;
   const token = context.tokens[start];
   if (!token || !SITE_ANCHORS.has(normalizeTokenLower(token))) return false;
-  // With inherited anatomy, a governed side is a Site, as in "in the right".
-  if (context.inheritedSite) {
-    let next = start + 1;
-    while (next < context.limit && SITE_FILLERS.has(normalizeTokenLower(context.tokens[next]))) next++;
-    if (next < context.limit && LATERAL_MODIFIER_WORDS.has(normalizeTokenLower(context.tokens[next]))) return true;
-  }
+  // "in the right" governs a side; it is never the intranasal abbreviation.
+  let side = start + 1;
+  while (side < context.limit && SITE_FILLERS.has(normalizeTokenLower(context.tokens[side]))) side++;
+  if (side < context.limit && ellipticalSideAt(context, side) === 'side') return true;
   const maxEnd = Math.min(context.limit, start + 7);
   for (let end = start + 2; end <= maxEnd; end += 1) {
     const following = context.tokens.slice(start + 1, end);

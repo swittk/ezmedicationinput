@@ -56,7 +56,7 @@ export function hasContinuingRelativePhase(
 export interface BoundaryFacts {
   site: BoundarySite; left: ProbeSummary; right: ProbeSummary; inheritedAdministration: boolean;
   connectorKind: CoordinationConnectorKind;
-  explicitRightUnit: boolean; rightHasProcedure: boolean; rightAfterFirstAdministration: boolean;
+  explicitRightUnit: boolean; rightOpensClock: boolean; rightHasProcedure: boolean; rightAfterFirstAdministration: boolean;
   rightRepeatsAdministration: boolean;
   productPurpose?: { start: number; end: number };
   leftDateSpan: boolean; rightDateSpan: boolean;
@@ -205,7 +205,17 @@ const hasContinuationDoseUnit = (f: BoundaryFacts): boolean =>
     (!f.right.method || f.right.clause.schedule?.timingReference === 'previous' &&
       equalStructuredValues(f.left.clause.method, f.right.clause.method)) &&
     f.right.hasDose &&
-    (Boolean(f.left.clause.dose?.unit) || f.inheritedAdministration && f.left.hasDose && !f.left.method);
+    (Boolean(f.left.clause.dose?.unit) || f.inheritedAdministration && f.left.hasDose && !f.left.method) ||
+  // "1 tab qam and 2 qhs": a conjoined bare amount with its own time or
+  // anatomy elides the same unit.
+  f.site.kind === 'coordination' && f.connectorKind === 'conjunction' && !f.right.method &&
+    f.right.clause.dose?.value !== undefined && Boolean(f.left.clause.dose?.unit) &&
+    (!f.right.clause.dose.unit || f.right.clause.dose.unit === f.left.clause.dose!.unit) &&
+    // Calendar days and clock-range members are not amounts.
+    !f.rightOpensClock && /^[\d\u0e50-\u0e59]/u.test(f.right.clause.rawText) &&
+    (f.left.hasTargets && f.right.hasTargets ||
+      f.left.hasSchedule && Boolean(f.right.clause.schedule?.when?.length || f.right.clause.schedule?.timeOfDay?.length) &&
+        !f.right.clause.schedule?.clockWindow);
 
 /** Mixed anchors share one day only when the existing daypart window proves
  * their authored order. No event clock is chosen; overlapping/wrapping ranges

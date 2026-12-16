@@ -2043,6 +2043,8 @@
     "left",
     "right"
   ],
+  "adverbialSideWords": ["right"],
+  "adverbialSideFollowers": ["after", "before", "following", "prior", "away", "now"],
   "productStrengthConnectors": [
     "of"
   ],

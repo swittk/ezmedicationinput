@@ -282,6 +282,19 @@ export function lateralBodySiteDefinition(
     if (stock && local?.code === site.coding.code && codingSystemWithSnomedDefault(local) === codingSystemWithSnomedDefault(site.coding))
       identity = bodySiteSelectionIdentity(stock);
   }
+  // Some registered pairs ("left thigh"/"right thigh") have their own codes
+  // without a laterality table entry. Select the registered opposite nominal.
+  if (!identity && site.coding?.code && site.text) {
+    const key = normalizeBodySiteKey(site.text);
+    const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
+    const own = BODY_SITE_LATERALITIES.find(entry => key.indexOf(entry.textPrefix + " ") === 0);
+    const stock = own && DEFAULT_BODY_SITE_SNOMED[key];
+    if (side && own && stock?.coding?.code === site.coding.code) {
+      const paired = side.textPrefix + key.slice(own.textPrefix.length);
+      const target = lookupBodySiteDefinition(configured, paired) ?? DEFAULT_BODY_SITE_SNOMED[paired];
+      if (target?.coding?.code) return { ...target, text: target.text ?? paired, lookupKey: paired };
+    }
+  }
   if (!identity) {
     const head = uncodedLateralSiteHead(site, configured);
     if (!head || lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;

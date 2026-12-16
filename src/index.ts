@@ -1,3 +1,4 @@
+import { ellipticalSideAt } from "./hpsg/rules/site-rules";
 import { formatCycleScheduleWarning } from "./i18n";
 import { deserializeCanonicalContext, PROVISIONAL_TIMING_EXTENSION_URL } from "./fhir";
 import { nativeTargetVocabulary } from "./body-site-target";
@@ -737,7 +738,7 @@ function* iterateCoordinatedSegmentStates(
     const state = takeBoundaryParsedState(
       boundaryPlan, segment.start, segment.end, segment.text
     ) ?? parseClauseState(segment.text, options);
-    applyCarryForward(state, carry);
+    applyCarryForward(state, carry, options);
     yield state;
     updateCarryForward(carry, state);
   }
@@ -2187,7 +2188,7 @@ function buildParseResults(
     buildParseResult(state, options, projection, sequence, compileStandaloneAdministration));
 }
 
-function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {
+function applyCarryForward(internal: ParserState, carry: SegmentCarry, options?: ParseOptions): void {
   const routeChanged = internal.routeCode && carry.routeCode
     ? internal.routeCode !== carry.routeCode
     : Boolean(internal.routeText && carry.routeText && internal.routeText !== carry.routeText);
@@ -2214,7 +2215,11 @@ function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {
     internal.unit = carry.unit;
   }
 
-  if (!internal.siteText && !internal.siteCoding && (carry.siteText || carry.siteCoding)) {
+  // An unexpanded side word contradicts the donor's anatomy. Keep its wording
+  // instead of assigning the previous side to this administration.
+  if (!internal.siteText && !internal.siteCoding && (carry.siteText || carry.siteCoding) &&
+      !internal.tokens.some((_, index) =>
+        ellipticalSideAt({ tokens: internal.tokens, options, dateSpans: [] }, index))) {
     internal.siteText = carry.siteText;
     internal.siteI18n = carry.siteI18n;
     internal.siteSource = carry.siteSource;

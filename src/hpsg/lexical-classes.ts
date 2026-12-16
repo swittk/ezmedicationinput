@@ -907,6 +907,8 @@ export const OCULAR_ROUTE_CODES = routeCodeSet(source.ocularRouteCodes);
 export const HARD_SEGMENT_BOUNDARY_TOKENS = setOf(source.hardSegmentBoundaryTokens);
 export const CLAUSE_LEAD_WORDS = setOf(source.clauseLeadWords);
 export const LATERAL_MODIFIER_WORDS = setOf(source.lateralModifierWords);
+export const ADVERBIAL_SIDE_WORDS = setOf(source.adverbialSideWords);
+export const ADVERBIAL_SIDE_FOLLOWERS = setOf(source.adverbialSideFollowers);
 
 /** Explicit temporal construction vocabulary; no medication or specialty-specific dispatch. */
 

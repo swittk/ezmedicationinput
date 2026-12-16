@@ -620,7 +620,7 @@ describe("a coordinated amount keeps its own side", () => {
 
   it("does not read a timing intensifier as the other side", () => {
     expect(administrations("1 drop left eye and 2 drops right after shower"))
-      .toEqual([[1, "left eye"], [2, "left eye"]]);
+      .toEqual([[1, "left eye"], [2, undefined]]);
   });
 });
 

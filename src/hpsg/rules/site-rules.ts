@@ -40,6 +40,10 @@ import {
   mapIntervalUnit
 } from "../timing-lexicon";
 import {
+  SITE_FILLERS,
+  LATERAL_MODIFIER_WORDS,
+  ADVERBIAL_SIDE_WORDS,
+  ADVERBIAL_SIDE_FOLLOWERS,
   ACTION_COORDINATION_CONNECTORS,
   ACTION_SEQUENCE_MARKERS,
   BODY_SITE_BARE_NOMINAL_PREFIXES,
@@ -106,8 +110,45 @@ function inheritedLateralSite(context: HpsgClauseContext, token: Token) {
   return laterality && lateralBodySiteDefinition(context.inheritedSite, laterality.code, context.options?.siteCodeMap);
 }
 
+type ScheduleLexicalContext = Pick<HpsgClauseContext, 'tokens' | 'options' | 'dateSpans'>;
+
+/** Classify a side word that has no anatomical head of its own, as in
+ * "in the right" or "2 drops right daily". A locative governor makes it a side.
+ * A bare adverb ("right after") stays ambiguous and licenses no anatomy. */
+export function ellipticalSideAt(
+  context: ScheduleLexicalContext, index: number
+): 'side' | 'ambiguous' | undefined {
+  const token = context.tokens[index];
+  if (!token || !LATERAL_MODIFIER_WORDS.has(normalizeTokenLower(token))) return undefined;
+  let before = index - 1;
+  while (before >= 0 && SITE_FILLERS.has(normalizeTokenLower(context.tokens[before]))) before--;
+  const previous = context.tokens[before];
+  const previousLower = previous && normalizeTokenLower(previous);
+  const governed = previousLower !== undefined && SITE_ANCHORS.has(previousLower);
+  const next = context.tokens[index + 1];
+  const nextLower = next && normalizeTokenLower(next);
+  if (nextLower !== undefined && ADVERBIAL_SIDE_FOLLOWERS.has(nextLower)) {
+    if (!governed && ADVERBIAL_SIDE_WORDS.has(normalizeTokenLower(token))) return 'ambiguous';
+  } else if (nextLower !== undefined) {
+    const connector = ACTION_COORDINATION_CONNECTORS.has(nextLower) || ACTION_SEQUENCE_MARKERS.has(nextLower);
+    // "right and left eyes" shares a following anatomical head.
+    const following = context.tokens[index + 2];
+    if (connector && following && LATERAL_MODIFIER_WORDS.has(normalizeTokenLower(following))) return undefined;
+    if (!connector && !isPunctuation(nextLower) && !SITE_ANCHORS.has(nextLower) &&
+        !scheduleStarts(context, index + 1) &&
+        !resolveActionRelationSurfaceCandidates(nextLower).length &&
+        explicitDoseLexicalEnd(context.tokens, index + 1, context.options, context.tokens.length) === undefined)
+      return undefined;
+  }
+  // An ungoverned side only completes an amount or opens a coordinated member.
+  return governed || previousLower === undefined || previous.kind === LexKind.Number ||
+    isPunctuation(previousLower) || ACTION_COORDINATION_CONNECTORS.has(previousLower) ||
+    ACTION_SEQUENCE_MARKERS.has(previousLower) ||
+    normalizeUnit(previousLower, context.options) ? 'side' : undefined;
+}
+
 /** Shared lexical boundaries for site attachment and site coordination. */
-function temporalRelationStarts(context: HpsgClauseContext, index: number): boolean {
+function temporalRelationStarts(context: ScheduleLexicalContext, index: number): boolean {
   const token = context.tokens[index];
   if (!token) return false;
   return context.dateSpans.some(span =>
@@ -115,7 +156,7 @@ function temporalRelationStarts(context: HpsgClauseContext, index: number): bool
   );
 }
 
-function scheduleStarts(context: HpsgClauseContext, index: number): boolean {
+function scheduleStarts(context: ScheduleLexicalContext, index: number): boolean {
   const token = context.tokens[index];
   if (!token) return false;
   const lower = normalizeTokenLower(token);
@@ -1072,13 +1113,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
-    // The inherited anatomy's side may lead its amount ("right 2 drops") or
-    // close it before timing ("2 drops right daily").
-    if (context.inheritedSite && (start === 0
-        ? explicitDoseLexicalEnd(context.tokens, start + 1, context.options, context.limit) !== undefined
-        : (start + 1 === context.limit || scheduleStarts(context, start + 1) &&
-            !resolveActionRelationSurfaceCandidates(normalizeTokenLower(context.tokens[start + 1])).length) &&
-          explicitDoseLexicalEnd(context.tokens, 0, context.options, context.limit) === start)) {
+    // The inherited anatomy's side may lead or close the elliptical member.
+    if (context.inheritedSite && ellipticalSideAt(context, start) === 'side') {
       const definition = inheritedLateralSite(context, first);
       if (definition) {
         const sourceText = joinTokenText([first]), range = rangeFromTokens([first]);
