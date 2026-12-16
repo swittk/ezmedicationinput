@@ -20988,11 +20988,15 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
   };
 }
 
+function scheduledRepeatSlots(slots: number | undefined): boolean {
+  return slots === RepeatFields.Scheduled || !!(slots && slots & RepeatFields.ClosedInterval);
+}
+
 function projectIndependentActions(input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.repeatSlots) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
-    const marker = scalar.repeatSlots === RepeatFields.Scheduled ? 8 : 0;
+    const marker = scheduledRepeatSlots(scalar.repeatSlots) ? 8 : 0;
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
       nativeConstraints: { administration, juxtaposition: !!marker, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
@@ -23370,7 +23374,7 @@ function repeatPhaseObservation(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance" || right.stage !== "measured-repeat" ||
-      right.source.repeatSlots !== RepeatFields.Scheduled) return;
+      !scheduledRepeatSlots(right.source.repeatSlots)) return;
   if (state.members === 1 && state.pending &&
       (left.stage === "implicit-delimiter" || left.stage === "sequence-marker" || left.stage === "conjunction-marker"))
     return right;

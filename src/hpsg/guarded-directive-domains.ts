@@ -3139,7 +3139,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152
 }
 
 // These flags record candidate roles only. The adjacent source must
@@ -3197,7 +3197,7 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
 }
 
-function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, end: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
+function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, end: number, terminal: boolean): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   if (a.kind === "scalar-unification" && a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
       !(a.repeatSlots & (RepeatFields.Need | RepeatFields.Marked)) && b.kind === "scope-predicate") {
     const selected = selectSchema(a.traits, b.traits, undefined, undefined, true);
@@ -3233,15 +3233,29 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, end: n
   // Each adjunct spends a distinct slot. The original native join
   // owns the argument values and all alternative attachment orders.
   const fields = b.repeatModifier ?? RepeatFields.Timing;
+  // A limit and cadence together close the repeat. Do not admit a
+  // partial schedule ahead of an unbound continuation.
+  const bound = RepeatFields.Count | RepeatFields.Course;
+  const bareModifier = !!a.repeatSlots && (fields === RepeatFields.Cadence
+    ? !(a.repeatSlots & bound) || terminal
+    : (fields === RepeatFields.Count || fields === RepeatFields.Course) &&
+      !(a.repeatSlots & bound) && (!!(a.repeatSlots & RepeatFields.Cadence) ? terminal : !terminal));
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
-      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need) || a.repeatSlots & RepeatFields.Bare && fields === RepeatFields.Cadence ||
+      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
       b.type === "schedule-sign" && b.schedule) {
     const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify") return;
+    // A following indication, continuation or recipient can still own the interval.
+    // Only the complete clause can inherit an immediate predecessor's dose here.
+    const slots = a.repeatSlots | fields;
+    const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
+    const closed = terminal && (slots === bare || slots === (bare | RepeatFields.Count) ||
+      slots === (bare | RepeatFields.Course));
     return repeatState(scalarConstraint(selected.motherType, a.traits | b.traits, false, false, a.prn, false,
-      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), a.repeatSlots | fields);
+      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
+      closed ? slots | RepeatFields.ClosedInterval : slots);
   }
   if (a.repeatSlots === RepeatFields.SelectAmount && b.type === "dose-sign" && a.pendingEnd === end && !b.members)
     return repeatState(scalarConstraint("head-complement-phrase", a.traits | b.traits, false, false, false, false,
@@ -3751,7 +3765,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
 
       if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && a.repeatSlots ||
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {
-        return repeatJoin(a, b, context.tokens[end - 1].sourceEnd);
+        return repeatJoin(a, b, context.tokens[end - 1].sourceEnd, end === context.limit);
       }
       if (a.kind === "scope-predicate" && a.clinical && a.marked && b.kind === "procedure-action") {
         const target = scalarConstraint("instruction-sign", b.scopeTraits, false, false, false, false,
