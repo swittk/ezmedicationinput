@@ -31,7 +31,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, weekdayNominalAt } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, registeredElapsedStartEndAt, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1720,10 +1720,15 @@ function pendingDimensionalDuration(sign: HpsgSign, context: HpsgClauseContext |
 
 /** A measured Action may still owe its original anatomical recipient.
  * Certify the pending Amount/Site order without filling either slot. */
+function isFixedElapsedStartArgument(argument: AdviceFrame["args"][number]): boolean {
+  return isElapsedRepeatReference(argument) && argument.relation === AdviceRelation.In &&
+    !argument.quantity?.range && !argument.quantity?.comparator && fixedElapsedStartUnit(argument.quantity?.unit);
+}
+
 function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
-  selectedClocks: readonly string[] | undefined): boolean {
+  selectedClocks: readonly string[] | undefined, context: HpsgClauseContext | undefined): boolean {
   let amount: TextRange | undefined, site: TextRange | undefined, clocks: Set<string> | undefined;
-  let clockStart = Infinity, clockEnd = -1;
+  let timeStart = Infinity, timeEnd = -1;
   for (const argument of action.args) {
     const span = argument.span;
     if (!span || span.end <= end) continue;
@@ -1733,19 +1738,28 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
       amount = span;
     } else if (argument.role === AdviceArgumentRole.Site && !site) {
       site = span;
+    } else if (isFixedElapsedStartArgument(argument) && span.start >= timeEnd) {
+      timeStart = Math.min(timeStart, span.start);
+      timeEnd = span.end;
     } else if (argument.role === AdviceArgumentRole.Time && argument.normalized &&
         selectedClocks?.length && (!argument.relation || argument.relation === AdviceRelation.On) &&
-        span.start >= clockEnd && (clocks ??= new Set(selectedClocks)).has(argument.normalized)) {
+        span.start >= timeEnd && (clocks ??= new Set(selectedClocks)).has(argument.normalized)) {
       // This Time is already selected by the same Action. Keep the
       // complete unresolved extent; do not transfer its value to Site.
-      clockStart = Math.min(clockStart, span.start);
-      clockEnd = span.end;
+      timeStart = Math.min(timeStart, span.start);
+      timeEnd = span.end;
     } else return false;
   }
-  return !!site && Math.max(site.end, clockEnd, amount?.end ?? -1) === action.span.end &&
-    (clockEnd < 0 || site.end <= clockStart || clockEnd <= site.start) &&
-    (bound || !!amount && amount.end <= clockStart &&
-      (amount.end <= site.start || site.end <= amount.start));
+  if (!site || timeEnd >= 0 && site.end > timeStart && timeEnd > site.start ||
+      !bound && (!amount || amount.end > timeStart || amount.end > site.start && site.end > amount.start)) return false;
+  const argumentEnd = Math.max(site.end, timeEnd, amount?.end ?? -1);
+  if (argumentEnd === action.span.end) return true;
+  // The lexical Action's covering extent may include its elapsed start
+  // without making the start a Site argument. Only the original timing
+  // daughter can establish this outstanding suffix.
+  if (!context || timeEnd >= 0 || argumentEnd >= action.span.end) return false;
+  const at = exactSourceTokenIndex(context.tokens, "ends", argumentEnd) + 1;
+  return at > 0 && registeredElapsedStartEndAt(context, at) === action.span.end;
 }
 
 // A closed Calendar restriction is a typed adjunct, never a new dose.
@@ -1898,7 +1912,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           !!(head.schedule?.duration || head.schedule?.administrationDuration || head.schedule?.administrationDurationRange),
           !!method.durationValence, !!hold.target.site)) continue;
       if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
-          !!hold.target.dose, hold.target.timeOfDay)) continue;
+          !!hold.target.dose, hold.target.timeOfDay, context)) continue;
       if (method.durationValence && !head.dose && !hold.target.dose &&
           (!action.args.length || pendingDimensionalDuration(sign, context, action, end))) continue;
       if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
@@ -1974,9 +1988,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       // The same selected administration has an authored elapsed-start
       // argument. Keep its measured Amount available while the native
       // adjunct binds that outstanding interval; do not close it here.
-      if (!guarded && binding && !binding.preparation && hold.target.dose && pending.quantity &&
-          isElapsedRepeatReference(pending) && pending.relation === AdviceRelation.In &&
-          !pending.quantity.range && !pending.quantity.comparator && fixedElapsedStartUnit(pending.quantity.unit) &&
+      if (!guarded && binding && !binding.preparation && hold.target.dose && isFixedElapsedStartArgument(pending) &&
           selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) continue;
       // An explicitly unresolved interval has no Clock value. The
       // original Time daughter still discharges its exact Action extent.
