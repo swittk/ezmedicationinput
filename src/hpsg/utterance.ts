@@ -25929,8 +25929,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (first && last && dimensions === observed && !modifier.coordinationMarker &&
         !modifier.route && !modifier.procedureSchedule && ordered &&
         (!course || !lastTiming || lastTiming.end <= course.start) &&
-        (!prior ? !!(cadence || course || time && modifier.independentClock && modifier.hasClock) &&
-          (!course || modifier.frontedCourse) :
+        (!prior ? !!(cadence || course) && (!course || modifier.frontedCourse) :
           !(prior.dimensions & dimensions) && last.end <= prior.range.start) &&
         last.end <= context.tokens[split].sourceStart) {
       // The original closed timing prefix still belongs to the preceding
