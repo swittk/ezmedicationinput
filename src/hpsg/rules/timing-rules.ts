@@ -3749,6 +3749,27 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     return prefixes ? [maximal, ...prefixes] : [maximal];
   }
 
+  function soleMeasuredClockGovernor(context: HpsgClauseContext, start: number): boolean {
+    // A closed list can replace its internal clock offers only when one
+    // registered, positively measured Action can take it as a unit.
+    // A signed, procedural or second Action keeps the original open
+    // dependency, even if its clocks are at the end of the input.
+    const boundary = context.tokens[start].sourceStart;
+    let owner: number | undefined;
+    let measured = false;
+    for (const candidate of prepareInstructionCandidates(context).actions) {
+      const frame = candidate.frame;
+      if (frame.span.start >= boundary) continue;
+      if (frame.predicate.semanticClass !== "administration" || frame.polarity || frame.modality ||
+          owner !== undefined && owner !== frame.span.start) return false;
+      owner = frame.span.start;
+      if (candidate.dose?.actionBinding?.argument.span &&
+          candidate.dose.actionBinding.argument.span.end <= boundary && !candidate.dose.actionBinding.preparation)
+        measured = true;
+    }
+    return measured;
+  }
+
   function terminalClockChoice(context: HpsgClauseContext): HpsgSign | null {
     const known = terminal.get(context);
     if (known !== undefined) return known;
@@ -3767,7 +3788,9 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!previous || coordinationConnectorKind(normalizeTokenLower(previous)) === "unknown") {
         const candidates = match(context, start, true);
         for (const candidate of candidates)
-          if (candidate.synsem.head.schedule?.eventAlternatives) { sign = candidate; break; }
+          if (candidate.synsem.head.schedule?.eventAlternatives && soleMeasuredClockGovernor(context, start)) {
+            sign = candidate; break;
+          }
       }
       break;
     }
