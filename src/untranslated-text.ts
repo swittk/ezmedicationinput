@@ -635,9 +635,12 @@ function untranslatedSpatialTarget(
 function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
-  const predicateLocale = (condition?: MedicationCondition) =>
-    condition?.kind === "measurement" && !(graph && condition.text && instructionSourceRange(graph, condition.text))
-      ? undefined : sourceLocale;
+  const untranslatedPredicate = (condition?: MedicationCondition): boolean => {
+    if (condition?.kind === "not") return untranslatedPredicate(condition.condition);
+    if (condition?.kind === "all" || condition?.kind === "any") return condition.conditions.some(untranslatedPredicate);
+    const owned = condition?.kind !== "measurement" || graph && condition.text && instructionSourceRange(graph, condition.text);
+    return untranslatedCondition(condition, locale, owned ? sourceLocale : undefined);
+  };
   // A ratio can carry the infusion material on its numerator without a separate volume.
   const carrierMaterial = a.carrierMaterial ?? syntax?.clinicalQuantity?.carrierMaterial?.text;
   const routeLocale = graph && a.route?.text && compatibleLocale(sourceLocale, locale) &&
@@ -660,8 +663,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
       carrierMaterial && untranslatedWording({ text: carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
-      untranslatedCondition(a.predicate, locale, predicateLocale(a.predicate)) ||
-      untranslatedCondition(a.calendarPredicate, locale, predicateLocale(a.calendarPredicate)) ||
+      untranslatedPredicate(a.predicate) ||
+      untranslatedPredicate(a.calendarPredicate) ||
       untranslatedBoundary(a.phaseStart, locale) || untranslatedBoundary(a.phaseEnd, locale) ||
       untranslatedDisplacementUnit(a.phaseOrigin, locale) ||
       untranslatedSafety(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, locale) || untranslatedLimits(a.limits, locale)) return true;
@@ -773,8 +776,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedPeriodQualifier(repeat.endOffset, locale))) return true;
   const length = repeat?.courseLength ?? a.anchoredLength?.quantity;
   const range = repeat?.courseLengthRange ?? a.anchoredLength?.range;
-  if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedPeriodQualifier(length ?? range?.low, locale) ||
-      untranslatedCourseUnit(range?.high, locale) || untranslatedPeriodQualifier(range?.high, locale)) return true;
+  const missingLength = (measure?: CanonicalMeasure) => untranslatedPeriodQualifier(measure, locale) ||
+    untranslatedCourseUnit(measure, locale) && !measureUnitTranslation(measure, locale);
+  if (missingLength(length ?? range?.low) || missingLength(range?.high)) return true;
   const occurrenceDuration = repeat?.occurrenceDurationRange;
   if (untranslatedVerbatimMeasure(occurrenceDuration?.low, locale) ||
       untranslatedVerbatimMeasure(occurrenceDuration?.high, locale)) return true;

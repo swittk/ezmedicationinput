@@ -2202,7 +2202,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       break;
     }
   }
-  let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
+  let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
+    definitionCanRepresentPrimaryAdministration(c.definition) ? AdviceArgumentRole.Object : undefined);
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The complete selected nominal owns its labels, not its contained Time.
     const labels = selectedDoseSlotObjectLabels(selectedDoseSlot, object.text, !selectedMeasuredDoseSlot);
@@ -6267,7 +6268,7 @@ export function parseInstructionActionProgram(
         const relation = actionArgumentRelation(key(parts[index + 1]));
         if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
           const clock = referenceClocksAt(parts, index + 1, sourceText, baseOffset, options, true);
-          if (clock && measuredAdministrationAt(parts, clock.end, options)) {
+          if (clock && measuredAdministrationAt(parts, clock.end + (key(parts[clock.end]) === "," ? 1 : 0), options)) {
             end = index;
             break;
           }
@@ -6487,6 +6488,13 @@ export function parseInstructionActionProgram(
       }
       let nextPrefixed = prefixedActionAt(parts, index, options, false,
         key(parts[index - 1]) === "," && (negative || scopedWithout || activeWithout || localWithoutGovernor));
+      if (nextPrefixed?.preposedModifier?.index === index && nextPrefixed.match &&
+          relationHasGrammarFeature(resolveActionRelationSurface(key(parts[index - 1])), "activityFallback") &&
+          actionActivityForm(parts, nextPrefixed.actionIndex, nextPrefixed.actionIndex + nextPrefixed.match.length,
+            nextPrefixed.match.definition, options) === "nonfinite") {
+        index = nextPrefixed.actionIndex + nextPrefixed.match.length - 1;
+        continue;
+      }
       if (nextPrefixed?.preposedModifier?.index === index &&
           nextPrefixed.preposedModifier.argument.conceptId === "immediacy" && index > argumentStart) {
         // A complete local medication referent already licenses its postposed

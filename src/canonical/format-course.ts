@@ -570,7 +570,7 @@ export function rateRangePreview(
   const low = range.low,
     high = range.high;
   const unit = (q: CanonicalMeasure | undefined) => doseStyle
-    ? measureUnitTranslation(q, locale) ?? nativeDoseEndpointLabel(q, localization)?.[doseStyle] ?? q?.unit ?? getDoseQuantityUnit(q)
+    ? measureUnitTranslation(q, locale) ?? nativeDoseEndpointLabel(q, localization)?.[doseStyle] ?? q?.unit ?? (getDoseQuantityUnit(q) || undefined) ?? rateUnit(q, locale)
     : rateUnit(q, locale, getDoseQuantityUnit(q));
   const lowComparator = getQuantityComparator(low);
   const highComparator = getQuantityComparator(high);
@@ -1015,7 +1015,7 @@ export function formatDoseLimits(
   let rendered = "";
   const readable = (quantity: CanonicalMeasure): string => {
     const unit = measureUnitTranslation(quantity, environment.locale) ??
-      quantity.unit ?? getDoseQuantityUnit(quantity) ?? quantity.code;
+      quantity.unit ?? (getDoseQuantityUnit(quantity) || undefined) ?? rateUnit(quantity, environment.locale);
     const value = quantity.value !== undefined && Number.isFinite(quantity.value)
       ? String(quantity.value) : words.unspecified;
     return (getQuantityComparator(quantity) ?? "") + value + (unit ? " " + unit : "");
@@ -1024,7 +1024,7 @@ export function formatDoseLimits(
     const fallback = readable(quantity);
     if (quantity.value === undefined || !Number.isFinite(quantity.value)) return fallback;
     const unit = measureUnitTranslation(quantity, environment.locale) ??
-      quantity.unit ?? getDoseQuantityUnit(quantity, false);
+      quantity.unit ?? (getDoseQuantityUnit(quantity, false) || undefined) ?? (quantity.code ? undefined : rateUnit(quantity, environment.locale));
     // An unrecognized code is visible source data, not a licensed unit label.
     if (!unit && quantity.code) return fallback;
     const dose = { value: quantity.value, unit, comparator: getQuantityComparator(quantity) };
@@ -1527,7 +1527,7 @@ function appendSeparateAmounts(
     // entries and other roles remain complete, labelled native amounts.
     if (labelled && amount.quantity) {
       const unit = measureUnitTranslation(amount.quantity, env.locale) ??
-        amount.quantity.unit ?? getDoseQuantityUnit(amount.quantity);
+        amount.quantity.unit ?? (getDoseQuantityUnit(amount.quantity) || undefined) ?? rateUnit(amount.quantity, env.locale);
       const fallback = (amount.quantity.value === undefined ? words.unspecified
         : (getQuantityComparator(amount.quantity) ?? "") + amount.quantity.value) + (unit ? " " + unit : "");
       const dose = amount.quantity.value !== undefined
@@ -1552,7 +1552,8 @@ function appendSeparateAmounts(
           const low = amount.range.low?.value !== undefined ? amount.range.low : undefined;
           const high = amount.range.high?.value !== undefined ? amount.range.high : undefined;
           const unit = measureUnitTranslation(low, env.locale) || low?.unit || getDoseQuantityUnit(low) ||
-            measureUnitTranslation(high, env.locale) || high?.unit || getDoseQuantityUnit(high) || undefined;
+            measureUnitTranslation(high, env.locale) || high?.unit || getDoseQuantityUnit(high) ||
+            rateUnit(low, env.locale) || rateUnit(high, env.locale);
           dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
         }
         const custom = formatDose !== native.dose ? formatDose.call(env.localization, dose, style, scope) : undefined;

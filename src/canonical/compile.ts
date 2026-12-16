@@ -29,7 +29,7 @@ import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
-import { siteReferenceWording, getPrimitiveTranslation } from "../fhir-translations";
+import { siteReferenceWording, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { hasNativeRouteWording, resolveSigWordingLocale } from "../i18n";
 
 const quantity = (
@@ -719,7 +719,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     const unitIdentity = a.target || a.siteReference || quantity.unit == null || translatedUnit?.trim()
       ? getDoseQuantityUnit(quantity) || undefined : undefined;
     result.dose={value:quantity.value,
-      unit:translatedUnit?.trim() ? translatedUnit : quantity.unit ?? unitIdentity,unitIdentity};
+      unit:translatedUnit?.trim() ? translatedUnit : quantity.unit ?? unitIdentity ?? firstTranslationContent(unitElement),unitIdentity};
     if (base?.dose?.defaulted) {
       result.dose.defaulted = true;
       result.dose.defaultedUnit = base.dose.defaultedUnit;
@@ -734,7 +734,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     const unitIdentity = getDoseQuantityUnit(endpoint) ||
       getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined;
     result.dose={range:{low:value.range.low?.value,high:value.range.high?.value},
-      unit: translatedUnit?.trim() ? translatedUnit : unitIdentity};
+      unit: translatedUnit?.trim() ? translatedUnit : unitIdentity ??
+        firstTranslationContent((endpoint as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit)};
     if (distinctLabels || translatedUnit?.trim()) result.dose.unitIdentity = unitIdentity;
   }else result.dose=undefined;
   if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;

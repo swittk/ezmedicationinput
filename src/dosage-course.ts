@@ -904,13 +904,13 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     // The original extension remains attached when its meaning is unfamiliar.
   }
   let problem = value.details?.text ?? value.details?.coding?.find(coding => coding.display)?.display;
+  const findingLabel = problem;
   if (problem === undefined) for (const coding of value.details?.coding ?? []) {
     if (!coding.system || !coding.code) continue;
     const definition = findSymptomDefinitionByCoding(coding.system, coding.code);
     problem = definition?.text ?? definition?.coding?.display;
     if (problem !== undefined) break;
   }
-  const findingLabel = problem;
   problem ??= value.code?.text;
   // Exact measurement names/displays and an authored observation coding label
   // identify the observation before details such as posture. A generic or

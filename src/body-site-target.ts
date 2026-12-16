@@ -627,7 +627,13 @@ function placedBodySite(coding: FhirCoding | FhirR6Coding, anatomy: string): str
   const target = { code: selected?.coding?.code ?? coding.code, system: codingSystemWithSnomedDefault(coding) };
   // A single anatomy code can name one site or a pair. Placement
   // replaces the selected label only if it also names the pair.
-  if (bodySiteWordingIncludesTarget(display, target, undefined, selected?.administrationTargetCount)) return display;
+  const stock = getBodySiteText(coding as BodySiteCode);
+  if (stock && normalizeBodySiteKey(stock) !== normalizeBodySiteKey(anatomy) &&
+      display.toLowerCase().startsWith(stock.toLowerCase() + " (") && display.endsWith(")"))
+    return anatomy + display.slice(stock.length);
+  if ((!stock || normalizeBodySiteKey(stock) === normalizeBodySiteKey(anatomy) ||
+      normalizeBodySiteKey(display).includes(normalizeBodySiteKey(anatomy)) || selected?.administrationTargetCount) &&
+      bodySiteWordingIncludesTarget(display, target, undefined, selected?.administrationTargetCount)) return display;
   return anatomy + " (" + display + ")";
 }
 

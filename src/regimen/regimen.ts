@@ -1615,7 +1615,8 @@ function expandSelectedAdjustments(
             retainTreatmentDays(schedule, selected.state);
             schedule.when = [selected.event];
             const donor = selected.state.primaryClause.schedule!;
-            if (schedule.frequency === undefined && donor.period === 1 && donor.periodUnit === "d" &&
+            if (schedule.frequency === undefined && schedule.frequencyMax === undefined && schedule.period === undefined &&
+                schedule.periodMax === undefined && schedule.periodUnit === undefined && donor.period === 1 && donor.periodUnit === "d" &&
                 donor.frequency === donor.when?.length && donor.frequency && !donor.frequencyMax && !donor.periodMax)
               Object.assign(schedule, { frequency: 1, period: 1, periodUnit: donor.periodUnit });
             if (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)

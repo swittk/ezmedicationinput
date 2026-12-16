@@ -1084,8 +1084,8 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
           field.url === "text" && field.valueString === node.text)?._valueString);
         const first = labels(left), second = labels(right);
         for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {})])) {
-          const x = compoundWordingTranslation(left, locale) ?? a;
-          const y = compoundWordingTranslation(right, locale) ?? b;
+          const x = compoundWordingTranslation(left, locale) ?? localizedValue(first, locale) ?? a;
+          const y = compoundWordingTranslation(right, locale) ?? localizedValue(second, locale) ?? b;
           if (x !== y) {
             if (!state || state.policy.unknownContent === "exact") return false;
             uncertain(state, path, x, y, "uncompared-modifier");
@@ -1109,6 +1109,7 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
     const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
       field.url === "measurement")?.extension?.find(field => field.url === "text")?._valueString);
     const first = labels(left), second = labels(right);
+    if (state?.policy.unknownContent === "exact" && !equalStructuredValues(first, second)) return false;
     for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {}),
       ...Object.keys(left.i18n ?? {}), ...Object.keys(right.i18n ?? {})])) {
       const selected = (node: typeof left) => measurementConditionWordingCovered(node, locale)

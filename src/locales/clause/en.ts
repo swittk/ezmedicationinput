@@ -1701,11 +1701,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
 
 function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string, locale: string): string | undefined {
   const system = codingSystemWithSnomedDefault(instruction.coding);
-  const translation = selectedInstructionTranslation(instruction, locale);
+  const definition = instruction.coding?.code && system !== undefined
+    ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
+  const translation = selectedInstructionTranslation(instruction, locale, definition);
   let text: string | undefined;
   if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
-    const definition = system !== undefined
-      ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
     const authored = translation ?? instruction.text ?? instruction.coding.display;
     text = !translation && definition && isStockAdditionalInstructionWording(authored, definition)
       ? verb ? `${verb} slowly` : "Slowly"

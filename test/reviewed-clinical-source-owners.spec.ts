@@ -858,6 +858,9 @@ describe("FULL6271593562 elapsed indication and alternative consequent", () => {
           const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
           expect(english).toMatch(/\botherwise\s*[,;:]?\s*(?:please\s+)?call\s+your\s+doctor\b/iu);
           const rinse = english.split(/\botherwise\b/iu)[0];
+          expect(rinse).toMatch(/\brinse\s+10\s*mL\b/i);
+          expect(rinse).toMatch(/\btwice daily\b/i);
+          expect(rinse).toMatch(/(?<![\d.])30 seconds\b/i);
           expect(rinse).toMatch(/\brinse\b(?:(?![.;]|\bcall\b).)*\b(?:if|when|as needed for)\s+(?:a\s+)?sore\s+throat\b/iu);
         } else expect(member.asNeeded).not.toBe(true);
         expect(input).toStrictEqual(before);

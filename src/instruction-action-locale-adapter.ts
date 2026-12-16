@@ -5,7 +5,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
   ALTERNATE_INTERVAL_QUANTITIES, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
-  compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  CALENDAR_EXCLUSION_TOKENS, compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
@@ -241,9 +241,18 @@ function sameCompleteTemporalInstructionLabel(text: string, display: string): bo
 }
 
 /** A translated Coding labels its own display, never a separate direction. */
-export function selectedInstructionTranslation(instruction: CanonicalAdditionalInstructionExpr, locale: string): string | undefined {
-  return localizedValue(instruction.i18n, locale) ??
-    (!instruction.text?.trim() || instruction.text === instruction.coding?.display
+export function selectedInstructionTranslation(instruction: CanonicalAdditionalInstructionExpr, locale: string,
+    definition?: ReturnType<typeof import("./advice").findAdditionalInstructionDefinitionByCoding>): string | undefined {
+  const selected = localizedValue(instruction.i18n, locale);
+  if (selected) return selected;
+  if (definition && instruction.i18n && !instruction.text?.trim()) {
+    for (const language in instruction.i18n) {
+      const label = instruction.i18n[language]?.trim();
+      if (label && label !== definition.text && label !== definition.coding?.display &&
+          label !== localizedValue(definition.i18n, language)) return label;
+    }
+  }
+  return (!instruction.text?.trim() || instruction.text === instruction.coding?.display
       ? localizedValue(instruction.coding?.i18n, locale) : undefined);
 }
 
@@ -724,7 +733,7 @@ function suppliedCadenceQualifier(
 function suppliedTimeAnchorQualifier(
   tokens: readonly LexToken[], start: number, limit: number, lead: string
 ): boolean {
-  let qualified = tokens[start - 1]?.lower === "(" && tokens[limit]?.lower === ")" ||
+  let qualified = CALENDAR_EXCLUSION_TOKENS.has(lead) || tokens[start - 1]?.lower === "(" && tokens[limit]?.lower === ")" ||
     !!suppliedCadenceQualifier(tokens, start, limit, lead);
   for (let boundary = start; !qualified && boundary + 1 < limit; boundary++) {
     const relation = resolveActionRelationSurface(normalizeTokenLower(tokens[boundary]));

@@ -2761,6 +2761,8 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
     // zero offset. Their event anchors remain individually typed; OR remains
     // a choice and is NOT flattened into multiple simultaneous events.
     let tailStart = cursor + 1;
+    if (connector === "," && context.tokens[tailStart] &&
+        coordinationConnectorKind(normalizeTokenLower(context.tokens[tailStart])) === "conjunction") tailStart++;
     const firstTail = context.tokens[tailStart];
     if (!firstTail || context.state.consumed.has(firstTail.index)) break;
     const firstKey = normalizeTokenLower(firstTail);

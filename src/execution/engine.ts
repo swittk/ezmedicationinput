@@ -8580,12 +8580,17 @@ function recordedUseInWindow(
   }
   return last && { count, last };
 }
-function missingDaypart(repeat: CanonicalRecurrence, config: NextDueDoseConfig) {
-  if (repeat.anchors?.length !== 1 || !repeat.clocks?.length ||
-      repeat.frequency !== repeat.clocks.length + 1 || resolvedEventOffsetMinutes(repeat) !== undefined) return undefined;
-  const anchor = repeat.anchors[0];
-  return config.eventClock?.[anchor] || anchor === TimingEvent.Noon
-    ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
+function missingDayparts(repeat: CanonicalRecurrence, config: NextDueDoseConfig) {
+  if (!repeat.anchors?.length || !repeat.clocks?.length ||
+      repeat.frequency !== repeat.clocks.length + repeat.anchors.length || resolvedEventOffsetMinutes(repeat) !== undefined) return;
+  const ranges = [];
+  for (const anchor of repeat.anchors) {
+    if (config.eventClock?.[anchor] || anchor === TimingEvent.Noon) continue;
+    const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
+    if (!range) return;
+    ranges.push(range);
+  }
+  return ranges.length ? ranges : undefined;
 }
 /** A missing daypart cannot spend a count outside its civil hours.
  * On consecutive dates check both sides of midnight. A full intervening
@@ -8593,17 +8598,17 @@ function missingDaypart(repeat: CanonicalRecurrence, config: NextDueDoseConfig) 
 function historyExcludesDaypart(
   repeat: CanonicalRecurrence, config: NextDueDoseConfig, start: Date, end: Date, zone: string
 ): boolean {
-  const range = missingDaypart(repeat, config);
-  if (!range) return false;
+  const ranges = missingDayparts(repeat, config);
+  if (!ranges) return false;
   const first = getTimeParts(start, zone), last = getTimeParts(new Date(end.getTime() - 1), zone);
   if (calendarOffsetTransition(start, end, zone) !== undefined) return false;
   if (first.year !== last.year || first.month !== last.month || first.day !== last.day) {
-    return range.startHour < range.endHour && first.hour >= range.endHour && last.hour < range.startHour &&
+    return ranges.every(range => range.startHour < range.endHour && first.hour >= range.endHour && last.hour < range.startHour) &&
       getLocalDayNumber(new Date(end.getTime() - 1), zone) === getLocalDayNumber(start, zone) + 1;
   }
-  return range.startHour <= range.endHour
+  return ranges.every(range => range.startHour <= range.endHour
     ? first.hour >= range.endHour || last.hour < range.startHour
-    : first.hour >= range.endHour && last.hour < range.startHour;
+    : first.hour >= range.endHour && last.hour < range.startHour);
 }
 
 function derivePriorCountFromHistory(
@@ -9759,7 +9764,7 @@ function countScheduleEvents(
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
     const review = !!clockReview && reviewDailyPositions(repeat);
-    const needAllPositions = normalizedCount !== 1 || !historyExcludesDaypart(repeat, config, from, to, timeZone);
+    const needAllPositions = !historyExcludesDaypart(repeat, config, from, to, timeZone);
     const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, needAllPositions, review);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       const immediateSource = orderedAt ?? from;
@@ -12623,7 +12628,7 @@ function successorIntervalStart(
     // the first known clock. Prove the whole gap before using that clock
     // as the duration origin. Supply still needs every prescribed position.
     const probeDaypart = eventConfig && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
-      missingDaypart(repeat, eventConfig);
+      missingDayparts(repeat, eventConfig);
     const eventEntries = eventDays && eventConfig
       ? resolveExplicitClockEntries(dosage, repeat, eventConfig, eventDays.size > 0, !probeDaypart) : undefined;
     const checkOpening = (first?: Date) => {

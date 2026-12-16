@@ -4471,7 +4471,8 @@ function instructionGraphCondition(
       const measured = realizeCodedCondition(condition, targetLocale);
       // Keep the complete selected label beside the live Boolean comparisons.
       // An identical actual output needs no duplicate copy of that label.
-      selectedInlineBody = measured && measured !== selected
+      selectedInlineBody = measured && measured !== selected &&
+          !conditionGuardCoverage(condition, selected, targetLocale, false, true).wording
         ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
     } else if (condition && "operator" in condition && instructionConditionHasAspect(condition)) {
       selectedInlineBody = coordinatedAspectWording(condition, selected, targetLocale);

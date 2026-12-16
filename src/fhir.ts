@@ -118,7 +118,9 @@ export function isolateProvisionalTiming(row: FhirDosage | FhirR6Dosage): void {
   if (!timing || !row.modifierExtension) return;
   row.modifierExtension = row.modifierExtension.map(marker => {
     if (marker.url !== PROVISIONAL_TIMING_EXTENSION_URL || marker.valueBoolean !== true) return marker;
-    const { valueBoolean, ...rest } = marker;
+    const { valueBoolean, _valueBoolean, ...rest } = marker;
+    if (_valueBoolean) row.extension = [...(row.extension ?? []),
+      { url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [marker] }] as typeof row.extension;
     delete row.timing;
     return { ...rest, valueTiming: timing };
   }) as typeof row.modifierExtension;
@@ -1366,7 +1368,8 @@ function codeableConceptTranslationI18n(
   let textFallback = fallback;
   if (fallback && display) {
     const source = concept?.text?.trim();
-    if (!source || !coding?.display || normalizeSymptomKey(source) === normalizeSymptomKey(coding.display)) {
+    if (!source || (coding?.display ? normalizeSymptomKey(source) === normalizeSymptomKey(coding.display) :
+        defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding?.code, undefined) === fallback)) {
       textFallback = withTranslationFallback(display, fallback);
     } else if (coding?.display &&
         defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback) {

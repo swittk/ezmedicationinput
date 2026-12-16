@@ -2991,7 +2991,7 @@ function formatAdditionalInstructionThai(
   // retain it whole unless the caller supplied its Thai realization. Comma
   // and semicolon presentation alone do not add meaning to full stock wording.
   const authoredWording = definition && !isStockAdditionalInstructionWording(instruction.text, definition);
-  const translation = selectedInstructionTranslation(instruction, locale);
+  const translation = selectedInstructionTranslation(instruction, locale, definition);
   const selectedTranslation = translation && translation !== definition?.i18n?.th;
   if (definition && !authoredWording && !selectedTranslation && instruction.coding?.code === SLOWLY_QUALIFIER_CODE)
     return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;

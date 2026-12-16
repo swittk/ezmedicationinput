@@ -2774,7 +2774,7 @@ describe("FULL621954 complete clinical preview oracles", () => {
         expect(text.match(locale === "en" ? /\bimmediately\b/giu : /ทันที/gu) ?? [])
           .toHaveLength(source.includes("immediately") ? 1 : 0);
         expect(text).toMatch(locale === "en"
-          ? /\bthen spit out(?: immediately)?\.?$/iu
+          ? /(?:[.;,]\s*|\band\s+)then spit out(?: immediately)?\.?$/iu
           : /(?:จากนั้น|แล้ว)บ้วนทิ้ง(?:ทันที)?\.?$/u);
         expect(text).toMatch(locale === "en"
           ? /\bswish\s+(?<![\d.])5\s*mL\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit\b).)*?\bfor\s+(?<![\d.])30\s+seconds\b/iu
