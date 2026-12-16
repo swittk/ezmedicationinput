@@ -24421,6 +24421,17 @@ function scalarMemberTransport(state: UtteranceConstraint,
   "join" | "retain" | "retain-right" | "incompatible" | undefined {
   const closed = !state.pending && state.members > 1;
   const one = !state.pending && state.members === 1;
+  if (one && left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
+      right.stage === "terminal-directive-observation" && right.precedingAmount) {
+    const prior = left.receiving.body, marker = left.receiving.marker;
+    const following = right.precedingAmount.doseRange, link = marker.sourceRange;
+    if (prior.bound && prior.doseRange && !left.source.signedNegative && !marker.implicit && link &&
+        (marker.coordination === "conjunction" || marker.coordination === "disjunction") &&
+        prior.doseRange.end <= link.start && link.end <= following.start)
+      // The existing marker separates two actual Amounts. A terminal
+      // directive cannot collapse those Amounts into a single owner.
+      return "incompatible";
+  }
   if (closed && left.stage === "scalar-members" && left.hasAmountSource && left.hasIndependentLink &&
       !left.trailingAlternative && right.stage === "scalar-source" && right.source.type === "route-sign" &&
       right.receiving?.kind === "scalar-modifier" && right.receiving.route &&
@@ -25683,11 +25694,22 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return retainSignedMember(right, right.featureBound, right.precedingTime, left.receiving?.marker);
     if (!state.pending && left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier") {
       const read = left.receiving, time = read.timeFrontier?.event, marker = read.coordinationMarker;
-      if (time && !read.procedureSchedule && !read.route && !(read.dimensions & ~ScalarModifierDimension.Time) &&
-          (!right.precedingAmount || time.end <= right.precedingAmount.doseRange.start) &&
-          (!marker || marker.coordination === "conjunction" && marker.sourceRange &&
-           time.end <= marker.sourceRange.start && marker.sourceRange.end <= context.tokens[split].sourceStart))
-        return retainSignedMember(right, left.source.features + right.featureBound, time);
+      if (time && !read.procedureSchedule && !read.route &&
+          !(read.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) &&
+          pendingScalarTimingFields(read) === read.dimensions &&
+          (!right.precedingAmount || time.end <= right.precedingAmount.doseRange.start)) {
+        const extentEnd = Math.max(time.end, read.selectedCourseRange?.end ?? time.end,
+          read.selectedCadenceRange?.end ?? time.end);
+        const boundary = marker?.sourceRange, next = context.tokens[split].sourceStart;
+        if (extentEnd <= next && (!marker || marker.coordination === "conjunction" && boundary &&
+            (extentEnd <= boundary.start && boundary.end <= next ||
+             !right.precedingAmount && !right.precedingTime && right.signedTarget && boundary.end <= time.start))) {
+          const precedingTiming = read.dimensions !== ScalarModifierDimension.Time
+            ? { range: { start: context.tokens[start].sourceStart, end: extentEnd }, dimensions: read.dimensions }
+            : right.precedingTiming;
+          return retainSignedMember({ ...right, precedingTiming }, left.source.features + right.featureBound, time);
+        }
+      }
     }
     if (!state.pending && left.stage === "detached-amount" && right.precedingTime &&
         left.doseRange.end <= right.precedingTime.start)
