@@ -21618,9 +21618,20 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
   eventChoice = false, followsCourse = false): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const temporal = valence.temporal;
-  const dayOnset = !dose && !recipient && temporal?.singleDayOnset && temporal.dayOnset &&
-    !temporal.independentPhaseOrigin && head.schedule?.phaseStartReference === "treatment-day-start" &&
-    (temporal.dayOnset.event ? nextDayFragment(sign) : !temporal.eventAnchors?.length);
+  const onset = temporal?.dayOnset;
+  const continuing = temporal?.continuingOnset && !temporal.singleDayOnset;
+  // An actual authored onset may start an ongoing course rather than
+  // select one displaced day. Both retain the original origin source.
+  const dayOnset = !dose && !recipient && (temporal?.singleDayOnset || continuing) && onset &&
+    !temporal?.independentPhaseOrigin && head.schedule?.phaseStartReference === "treatment-day-start" &&
+    (onset.event ? continuing
+      ? head.schedule.when?.length === 1 && head.schedule.when[0] === onset.event &&
+        temporal?.eventAnchors?.length === 1 && temporal.eventAnchors[0].onset && !temporal.eventAnchors[0].owner &&
+        equalStructuredValues(temporal.eventAnchors[0].sourceRange, onset.sourceRange)
+      : nextDayFragment(sign) : !temporal?.eventAnchors?.length);
+  const openEnded = head.schedule?.openEndedStart && head.schedule.boundsStart !== undefined &&
+    head.schedule.boundsEnd === undefined && head.schedule.duration === undefined &&
+    head.schedule.sourceRanges?.length === 1;
   // A registered activity window has an authored counseling surface,
   // but is observed as one temporal restriction. Its text remains on
   // the lexical source; it neither grants cadence nor adds an Action.
@@ -21635,6 +21646,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
   return onlyDefinedFields(head, dose ? ["dose", "route", "schedule"] : ["route", "schedule"]) &&
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, ...NEXT_ORIGIN, "dayOfWeek", "timeOfDay", "when",
       "dayOfMonth", "calendarEvents", "clockWindow", "eventWindow", "unresolvedClock",
+      ...(openEnded ? ["openEndedStart"] : []),
       "cycleDayConstraint", "repeatCycle", "repeatCount",
       "administrationDuration", "administrationDurationMax", "administrationDurationComparator",
       "administrationDurationUnit", "administrationDurationRange",
@@ -21646,7 +21658,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []), ...((windowInstruction || unresolvedInstruction) ? ["instructions"] : []),
       ...(guarded ? ["instructionConditionAntecedents"] : [])]) &&
     onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors", "durations",
-      ...(dayOnset ? ["dayOnset", "singleDayOnset"] : []), "recurrenceRanges", "independentFrequency", "independentCadence", "independentPhaseOrigin", "periodHeader", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
+      ...(dayOnset ? ["dayOnset", continuing ? "continuingOnset" : "singleDayOnset"] : []), "recurrenceRanges", "independentFrequency", "independentCadence", "independentPhaseOrigin", "periodHeader", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
       ...(dose ? ["doseRanges"] : recipient ? [] : ["coordinationRanges"])]) &&
     onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections",
       ...(localCalendarExclusion(cont.clinicalAdjunct) ? ["clinicalAdjunct"] : []),
