@@ -1,3 +1,4 @@
+import { exactSourceTokenIndex } from "../source-ranges";
 import { hardConditionDelimiter } from "../condition-source";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { weeklyWeekdayFromSurface } from "../lexical-classes";
@@ -3110,7 +3111,23 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     const durationRelation = resolveActionRelationSurface(lower, ["temporal"]);
     const courseDuration = durationRelation === AdviceRelation.For
       ? durationNominalAt(context.tokens, start, context.limit) : undefined;
-    const elapsed = durationRelation && !courseDuration
+    // A local elapsed onset followed by a delimiter can still receive
+    // the same Method's separately licensed runtime. Keep the original
+    // Course candidate as well; native binding selects the real owner.
+    const priorIntervalEnd = courseDuration && context.tokens[start - 1]?.original === ","
+      ? context.tokens[start - 2] : undefined;
+    const priorMethod = priorIntervalEnd && selectedActionValenceAt(context, priorIntervalEnd.sourceStart, priorIntervalEnd.sourceEnd);
+    const afterElapsedOnset = priorIntervalEnd && priorMethod?.frame.args.some(argument => {
+      const range = argument.span;
+      if (argument.role !== AdviceArgumentRole.Duration || !range ||
+          range.end !== priorIntervalEnd.sourceEnd || !argument.quantity ||
+          argument.quantity.range || argument.quantity.comparator) return false;
+      const first = exactSourceTokenIndex(context.tokens, "starts", range.start);
+      const governor = first > 0 ? context.tokens[first - 1] : undefined;
+      const relation = governor && resolveActionRelationSurface(normalizeTokenLower(governor), ["temporal"]);
+      return relation === AdviceRelation.In && (!argument.relation || argument.relation === relation);
+    });
+    const elapsed = durationRelation && (!courseDuration || afterElapsedOnset)
       ? precedingMethodDurationAt(context, start, lower) : undefined;
     if (elapsed) {
       const members = context.tokens.slice(start + 1, elapsed.end);
@@ -3129,7 +3146,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
             members.length === 2 && members[0].kind === LexKind.Number) {
           sign.ownedScheduleDaughterStart = start + 1;
         }
-        return [sign];
+        return courseDuration ? [sign, courseDuration] : [sign];
       }
     }
     if (relativeInterval) return [relativeInterval];

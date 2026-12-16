@@ -26656,6 +26656,10 @@ export function utteranceCurrentQuery(
       if (scalar?.localProcedureActivity === "bound" && left.stage === "independent-source" &&
           left.source.activityAnchor && right.stage === "scalar-source" && right.source.localProcedureActivity === "open")
         return scalarSourceQuery(scalar, scalarProcedureFields(scalar, left.memberFields));
+      if (scalar?.administrationMeasure === "marked" &&
+          (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+          right.stage === "scalar-source" && right.source.administrationMeasure === "local")
+        return scalarSourceQuery(scalar, right.memberFields, right.receiving);
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
         // its resulting Dose presence does not execute that producer again.
@@ -26859,6 +26863,10 @@ export function utteranceCurrentQuery(
           left.source.activityAnchor && right.stage === "scalar-source" && right.source.localProcedureActivity === "open")
         return { stage: "scalar-source", source: scalar,
           memberRead: { fields: scalarProcedureFields(scalar, left.memberRead.fields) } };
+      if (scalar?.administrationMeasure === "marked" &&
+          (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+          right.stage === "scalar-source" && right.source.administrationMeasure === "local")
+        return { ...right, source: scalar };
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar,
           (left.stage === "scalar-source" ? left.memberRead.fields : 0) |
@@ -26906,7 +26914,7 @@ export function utteranceCurrentQuery(
         const source = query.source;
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
-        if (source.type === "site-relative-clause") return undefined;
+        if (source.type === "site-relative-clause" || source.administrationMeasure === "marked") return undefined;
         if (source.pendingProcedureActivityEnd !== undefined || source.amountOwner ||
             source.elapsedDemand || source.elapsedPoint) return undefined;
         if (!query.receiving && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&

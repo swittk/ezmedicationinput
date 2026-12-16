@@ -24,7 +24,7 @@ const FHIR_DAYS_OF_WEEK = new Set<string>([
   FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday, FhirDayOfWeek.Sunday
 ]);
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
-import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { administrationMeasure, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -1396,6 +1396,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localMeasuredAdviceTarget?: true;
   readonly calendarExclusion?: true;
   readonly courseQualifier?: true;
+  readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureActivityEnd?: number;
@@ -1784,6 +1785,11 @@ function calendarExclusionSource(source: ScalarUnificationConstraint): ScalarUni
 
 // This is a bounded, typed Calendar adjunct source. An unresolved
 // lexical reading retains provenance only; it supplies no exclusion value.
+function withAdministrationMeasure(source: ScalarUnificationConstraint, status: "local" | "marked"): ScalarUnificationConstraint {
+  const key = source.key + "|administration-measure:" + status;
+  return { ...source, key, countFreeKey: key, administrationMeasure: status };
+}
+
 function positionedCalendarSource(source: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = source.key + "|positioned-time";
   return { ...source, key, countFreeKey: key, positionedTime: true };
@@ -2121,6 +2127,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     result = { ...result, localMeasuredAdviceTarget: true, key, countFreeKey: key };
   }
   const timing = head.schedule;
+  if (!guarded && administrationMeasure(sign.synsem) && !cont.coordinationMarker)
+    result = withAdministrationMeasure(result, "local");
   // Only a registered Calendar-governor construction owns the tokens
   // before its typed nominal. A generic connector can cover the same
   // tokens but cannot discharge that dependency on a signed selector.
@@ -3170,6 +3178,7 @@ const SignedAlternativeMarkerRole = 1 << 25, SignedAlternativePeerRole = 1 << 26
 const LocalProcedureActivityRole = 1 << 23;
 const SignedTimeScopeRole = 8192;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
+const LocalMeasureDelimiter = 1 << 28;
 const DirectiveConjunctLeft = 65536, DirectiveConjunctRight = 131072;
 
 type IndependentActionInput = PredicateBoundaryConstraint | IndependentActionConstraint | MarkedIndependentActionConstraint | ImplicitThenConstraint |
@@ -3935,7 +3944,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const state = active as IndependentActionInput;
       const sparse = sequenceRoles(sequenceInput(state));
       if (state.kind === "procedure-sequence-marker" && state.relation === AdviceRelation.Then)
-        return { left: sparse.left | RepeatMarker, right: sparse.right };
+        return { left: sparse.left | RepeatMarker | (state.implicit ? LocalMeasureDelimiter : 0), right: sparse.right };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
@@ -3943,7 +3952,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: sparse.left | (!state.nonfinite && state.sequence ? LocalProcedureActivityRole : 0), right: sparse.right };
       if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right | 64 };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
-      if (state.kind === "predicate-boundary") return { left: RepeatMarker | HoldBoundary | sparse.left, right: PredicateBoundaryRole | sparse.right };
+      if (state.kind === "predicate-boundary") return { left: RepeatMarker | HoldBoundary | sparse.left |
+        (state.sequence?.implicit ? LocalMeasureDelimiter : 0), right: PredicateBoundaryRole | sparse.right };
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
@@ -3980,7 +3990,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           state.directiveCoordination === "ancillary");
         return { left: scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
+          right: scalar | sparse.right | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
@@ -3992,7 +4002,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? 8 : 0) | scalar,
         right: (state.stage === "recipient" ? 8 : 0) | scalar
       };
-      if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left | (state.calendarBoundary ? HoldBoundary : 0), right: sparse.right };
+      if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left | (state.calendarBoundary ? HoldBoundary : 0) |
+        (state.sequence ? LocalMeasureDelimiter : 0), right: sparse.right };
       if (state.kind === "marked-independent-actions") return { left: 0, right: 0 };
       const marked = !state.incoming && !state.terminal && state.members >= 2 && state.amountFree &&
         state.commandRole === BoundaryRole.Open && state.eventsInherited;
@@ -4047,6 +4058,20 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      const measureDelimiter = a.kind === "procedure-sequence-marker" ? a :
+        a.kind === "implicit-then-marker" || a.kind === "predicate-boundary" ? a.sequence : undefined;
+      if (measureDelimiter?.implicit && measureDelimiter.relation === AdviceRelation.Then &&
+          b.kind === "scalar-unification" && b.administrationMeasure === "local") {
+        const delimiter = context.tokens[start]?.original;
+        if (delimiter !== "," && delimiter !== ";") return;
+        const selected = selectSchema(measureDelimiter.traits, b.traits, undefined, undefined, false);
+        if (selected?.construction.kind !== "head-marker" || selected.construction.headSide !== "right") return;
+        // Keep this as local measured valence. Its original native
+        // construction checks the target before consuming the delimiter.
+        return withAdministrationMeasure(scalarConstraint(selected.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+          b.route, b.schedule, b.prn, b.cycle, b.clause, 0, b.owned, false,
+          b.sourceWidth + measureDelimiter.spanEnd - measureDelimiter.spanStart, false), "marked");
+      }
 
       if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && (a.repeatSlots || a.elapsedDemand) ||
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {
