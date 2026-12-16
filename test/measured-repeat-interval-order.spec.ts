@@ -101,3 +101,28 @@ it.each([
     expect(calculateTotalUnits({ ...right, dosage }).totalUnits).toBe(joined ? 3 : 4);
   }
 });
+
+it.each([
+  ["Take 1 tablet now, then repeat 2 tablets for 3 doses every 6 hours", false],
+  ["Take 1 tablet now, repeat 2 tablets up to 3 doses every 6 hours", true],
+  ["กิน 1 เม็ดทันที แล้วกินซ้ำ 2 เม็ด จำนวน 3 ครั้ง ทุก 6 ชั่วโมง", false]
+] as const)("keeps a preceding occurrence bound on the later measured cadence in %s", (source, maximum) => {
+  for (const dosage of views(source)) {
+    const course = importCanonicalCourse(dosage);
+    expect(course.stages.map(stage => stage.administrations.map(row => row.amounts?.[0].quantity?.value))).toEqual([[1], [2]]);
+    const first = course.stages[0].administrations[0], next = course.stages[1].administrations[0];
+    expect(first.schedule?.recurrence?.period).toBeUndefined();
+    expect(next.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h", [maximum ? "countMax" : "count"]: 3 });
+    expect(nextDueDosesDetailed(dosage, { ...query, durationValue: 3, limit: 12 }).map(d => d.time.slice(11, 16))).toEqual(times);
+  }
+});
+
+it("starts a preceding course bound after the initial dose, without a simultaneous second dose", () => {
+  for (const dosage of views("Take 1 tablet now, repeat 2 tablets for 2 days every 6 hours")) {
+    const course = importCanonicalCourse(dosage);
+    expect(course.stages.map(stage => stage.administrations.map(row => row.amounts?.[0].quantity?.value))).toEqual([[1], [2]]);
+    const due = nextDueDosesDetailed(dosage, { ...query, durationValue: 4, limit: 12 });
+    expect(due.map(d => d.time.slice(11, 16))).toEqual([...times, "00:00", "06:00", "12:00", "18:00", "00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 4, limit: 12 }).totalUnits).toBe(17);
+  }
+});

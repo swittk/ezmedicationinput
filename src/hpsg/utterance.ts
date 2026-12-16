@@ -7972,7 +7972,7 @@ function composeAdjunct(
     ? connectiveSigns.get(adjunct) : undefined;
   const local = delimiter && implicitCoordinationDelimiter(delimiter)
     ? selectedActionAdjunctDaughters(head, adjunct, head.synsem, targetDaughter,
-        context.deps.sourceText, sourceRange(delimiter)) : undefined;
+        context.deps.sourceText, sourceRange(delimiter), context.options) : undefined;
   // A Time consumed by the indicated action cannot also be the
   // standing cadence of the earlier administration.
   if (local) {

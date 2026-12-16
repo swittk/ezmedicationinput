@@ -2127,10 +2127,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       (schedule.duration ? RepeatFields.Course : 0) |
       (schedule.count || schedule.countMax ? RepeatFields.Count : 0) |
       (schedule.occurrenceCap ? RepeatFields.PeriodLimit : 0);
-    if (repeatModifier) {
-      const key = timed.key + "|modifier:" + repeatModifier;
-      return { ...timed, repeatModifier, key, countFreeKey: key };
-    }
+    if (repeatModifier) return withRepeatModifier(timed, repeatModifier);
   }
   return clinical ? measuredClinicalScalar(timed) : timed;
 }
@@ -2816,6 +2813,12 @@ function composeScalarConstraintFields(
     !earlier && !supply ? later : undefined;
   if (!members && open?.compoundEventEnd) return withBoundedEventMeasure(result, open);
   if (exclusion || carryExclusion) return calendarExclusionSource(result);
+  // A composed Schedule retains each independent temporal feature. Its
+  // derived clause type must not hide the count and cadence from a consumer.
+  if (!members && left.repeatModifier && right.repeatModifier &&
+      !(left.repeatModifier & right.repeatModifier) &&
+      boundedRepeatSchedule(left.repeatModifier | right.repeatModifier))
+    return withRepeatModifier(result, left.repeatModifier | right.repeatModifier);
   if (left.positionedTime || right.positionedTime) {
     const positioned = positionedCalendarSource(result);
     return left.immediate || right.immediate ? immediateSource(positioned) : positioned;
@@ -3300,6 +3303,11 @@ export function leadingImplicitActionConstraint(source: IndependentActionConstra
   return markedActionConstraint(source);
 }
 
+function withRepeatModifier(value: ScalarUnificationConstraint, repeatModifier: number): ScalarUnificationConstraint {
+  const key = value.key + "|modifier:" + repeatModifier;
+  return { ...value, repeatModifier, key, countFreeKey: key };
+}
+
 function immediateSource(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = value.key + "|immediate";
   return { ...value, immediate: true, key, countFreeKey: key };
@@ -3312,6 +3320,14 @@ export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
   Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304
+}
+
+/** Independent occurrence limits and courses refine an actual cadence.
+ * Neither one alone supplies an interval or completes a measured successor. */
+function boundedRepeatSchedule(fields: number): boolean {
+  const limits = RepeatFields.Count | RepeatFields.Course;
+  return !!(fields & RepeatFields.Cadence) && !!(fields & limits) &&
+    !(fields & ~(RepeatFields.Cadence | limits));
 }
 
 // These flags record candidate roles only. The adjacent source must
@@ -3493,7 +3509,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   if (a.repeatSlots === RepeatFields.SelectAmount && b.type === "dose-sign" && a.pendingEnd === end && !b.members)
     return repeatState(scalarConstraint("head-complement-phrase", a.traits | b.traits, false, false, false, false,
       a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Measured);
-  if (a.repeatSlots === RepeatFields.Measured && b.type === "schedule-sign" && b.schedule)
+  if (a.repeatSlots === RepeatFields.Measured && b.schedule &&
+      (b.type === "schedule-sign" || !!b.repeatModifier && boundedRepeatSchedule(b.repeatModifier)))
     return repeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, true, false, false,
       a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Scheduled);
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Head && !(a.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) && b.type === "prn-sign" && b.prn) {
@@ -3932,7 +3949,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: scalar | sparse.right | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
-            (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
+            (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
             (state.type === "schedule-sign" || state.type === "clause-sign" || state.type === "head-marker-phrase" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
       }

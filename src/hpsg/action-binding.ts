@@ -16,9 +16,10 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventT
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, coordinationConnectorKind, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
-import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
+import { argumentEventTiming, frameActionDefinition, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
+import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { registeredMethodFeature } from "./method-lexicon";
-import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
+import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, ParseOptions, TextRange } from "../types";
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
@@ -957,7 +958,7 @@ export function selectLocalActionAdjuncts(
  * manner valence. Their selected owner determines execution before projection. */
 export function selectedActionAdjunctDaughters(
   left: HpsgConditionInput, right: HpsgConditionInput, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
-  sourceText?: (start: number, end: number) => string, indicationMarker?: TextRange
+  sourceText?: (start: number, end: number) => string, indicationMarker?: TextRange, options?: ParseOptions
 ): { left: HpsgSynsem; right: HpsgSynsem; consumedTokenIndices: number[] } | undefined {
   const bind = (targetSign: HpsgConditionInput, adjunctSign: HpsgConditionInput, target: HpsgSynsem, adjunct: HpsgSynsem) => {
     const prn = adjunct.valence.prn, temporal = adjunct.valence.temporal;
@@ -1063,6 +1064,24 @@ export function selectedActionAdjunctDaughters(
     }
     if (!owner || !actions || selectedActionAttachment(owner, target.head.dose, target.head.method)!== "procedure")
       return undefined;
+    // A complete independent recurrence and its own count can constrain the
+    // adjoining measured administration. A provisional procedure reading of
+    // Repeat must not spend just the count and leave the cadence behind.
+    const dose = target.head.dose, amount = owner.args[0], measured = target.valence.temporal?.doseRanges;
+    const count = constraints?.length === 1 ? constraints[0] : undefined;
+    const cadence = temporal?.recurrenceRanges?.length === 1 ? temporal.recurrenceRanges[0] : undefined;
+    if (owner.predicate.semanticClass === "repeat" && owner.force === AdviceForce.Sequence && !owner.polarity &&
+        !owner.modality && owner.args.length === 1 && acceptsElidedRepeatDose(frameActionDefinition(owner, options)) &&
+        !!dose?.unit && !dose.defaulted && !dose.occurrenceMaximum &&
+        dose.attachmentClass !== "procedure" && !target.head.schedule && !prn && !references?.length &&
+        amount.span?.end === owner.span.end &&
+        (dose.actionBinding?.frame === owner && dose.actionBinding.argument === amount ||
+          amount.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(amount) && measured?.length === 1 &&
+          measured[0].start === amount.span.start && measured[0].end === amount.span.end) &&
+        schedule?.period && temporal?.independentCadence && count && !count.owner && !count.selectedScope &&
+        (count.value.count !== undefined || count.value.countMax !== undefined) && cadence &&
+        owner.span.end <= count.sourceRange.start && owner.span.end <= cadence.start &&
+        (count.sourceRange.end <= cadence.start || cadence.end <= count.sourceRange.start)) return undefined;
     // A Repeat can retain a lexical PRN even under negation. This
     // selects its local adjunct without authorizing a medication dose.
     const localNeed = references?.length || owner.predicate.semanticClass === "repeat" ||

@@ -11304,7 +11304,7 @@ function prepareComplexCombineDaughters(
     ? { ...selectedRight, head: { ...selectedRight.head, schedule: undefined },
         valence: { ...selectedRight.valence, temporal: undefined } } : selectedRight;
   const actionAdjunct = operation === "unify" && hasActionAdjunctOperands(selectedLeft, selectedRight)
-    ? selectedActionAdjunctDaughters(left, right, indicated ?? selectedLeft, adjunct, context.sourceText) : undefined;
+    ? selectedActionAdjunctDaughters(left, right, indicated ?? selectedLeft, adjunct, context.sourceText, undefined, context.options) : undefined;
   if (actionAdjunct) {
     selectedLeft = selectedGuardedAdjunct(actionAdjunct.left);
     selectedRight = selectedGuardedAdjunct(actionAdjunct.right);
