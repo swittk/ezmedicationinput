@@ -2608,7 +2608,7 @@ function independentAdviceOperand(value: ScalarUnificationConstraint | GuardedSc
 function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   return value.kind === "scalar-unification" && value.members === 1 &&
     value.pendingProcedureActivityEnd === undefined && !value.directiveScope &&
-    (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget);
+    (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget === true);
 }
 
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
