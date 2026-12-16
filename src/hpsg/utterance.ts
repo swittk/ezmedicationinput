@@ -1929,7 +1929,8 @@ function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bo
 function closedScopedAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   const conditions = valence.instructionConditionAntecedents;
-  if (head.method || head.dose || head.schedule || head.route || valence.prn ||
+  const procedure = head.method?.headClass === "procedure" && !head.method.doseReference ? head.method : undefined;
+  if (head.method && !procedure || head.dose || head.schedule || head.route || valence.prn ||
       !actions?.length || !cont.scopeClosed || cont.utterance || cont.clinicalAdjunct?.withholding ||
       valence.instructionWithholding?.length || conditions?.length !== 1 || !closed(sign) ||
       !selectedDirectiveClosure(sign).closed) return false;
@@ -1939,7 +1940,16 @@ function closedScopedAdvice(sign: HpsgSign): boolean {
   let independent = false;
   for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
-    if (owners.current(scope.frames[i]) !== action || action.predicate.semanticClass === "administration" ||
+    const object = action.args.length === 1 ? action.args[0] : undefined;
+    // The native scope lowering may already have dropped the non-dosing
+    // Method. A closed literal object with no Amount, Timing or typed
+    // medication reference still supplies only the authored advice.
+    const literalAdvice = (sign.type === "conditional-instruction-phrase" ||
+      sign.type === "utterance-adjunct-phrase" && sign.construction?.operation === "scope") &&
+      !scope.clinicalGuard && !scope.prnReading && object?.role === AdviceArgumentRole.Object &&
+      !!object.span && !object.quantity && !object.medicationReferenceI18n;
+    if (owners.current(scope.frames[i]) !== action || action.predicate.semanticClass === "administration" &&
+        !literalAdvice && !(procedure && selectedActionOwnsMethod(action, procedure)) ||
         action.polarity || action.modality ||
         action.force !== AdviceForce.Sequence && action.force !== AdviceForce.Instruction) return false;
     independent ||= !isFollowUpAction(action);
@@ -1963,7 +1973,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
-  if (implicit && adjacent && closedScopedAdvice(right))
+  if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" && closedScopedAdvice(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
   if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };

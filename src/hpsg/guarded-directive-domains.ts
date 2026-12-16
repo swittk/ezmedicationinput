@@ -1892,6 +1892,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  // The same scoped-advice port accepts a genuinely closed procedural
+  // Method and its literal Object, without supplying an executable dose.
+  if (localObject && !head.dose && !head.schedule && !valence.prn && pendingStart === undefined && pendingEnd === undefined) {
+    const key = result.key + "|closed-procedure-scope-target";
+    result = { ...result, localProcedureScopeTarget: true, key, countFreeKey: key };
+  }
   const timing = head.schedule;
   // Only a registered Calendar-governor construction owns the tokens
   // before its typed nominal. A generic connector can cover the same
@@ -3466,8 +3472,6 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     const value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign);
-
-
     if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.pendingProcedureActivityEnd === undefined && value.siteBoundary) {
       return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
         sign.span.start, sign.span.end, value.owned) };
@@ -3703,6 +3707,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
 
       if (leftScalar && rightScalar) {
+        if (rightScalar.kind === "scalar-unification" && rightScalar.localProcedureScopeTarget &&
+            leftScalar.kind === "scope-predicate" && !leftScalar.marked) return;
         // Each independent command already owns the complete recurrence
         // up to the next label. It cannot join that label as one adjunct.
         const series = context.clinicalCache.periodSeries;
