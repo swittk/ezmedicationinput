@@ -25412,7 +25412,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       : { ...left, trailingAlternative: right }) as P;
   if (right.stage === "instruction-text" && right.separatedText &&
       context.tokens[split - 1].sourceEnd <= right.separatedText.start &&
-      (state.pending && state.members > 0 && left.stage === "pending-scalars" &&
+      (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
         left.hasAmountSource && retainsScalarMemberMarker(active, left.marker) ||
        !state.pending && state.members > 1 && left.stage === "scalar-members" &&
         (!("multiple" in left) || left.multiple) && left.hasAmountSource))
