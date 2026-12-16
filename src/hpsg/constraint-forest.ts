@@ -558,6 +558,10 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     sourceProofStates: 0, sourceProofSteps: 0, sourceProofPairs: 0, sourceProofWakeups: 0, sourceProofVersionVisits: 0, sourceProofNativeChoices: 0, sourceAnchorProbes: 0, domainNativeVisits: 0, sourceProofObservations: 0, sourceProofObservationVisits: 0 };
   const jointIds = new WeakMap<object, number>();
   const jointFacts = new Map<string, QueryJointFact>();
+  const unaryJoint = new WeakMap<ConstraintQueryRow, QueryJointFact>();
+  type PairMemo = WeakMap<ConstraintQueryRow, WeakMap<ConstraintQueryRow, QueryJointFact>>;
+  const sourceIndependentPairs: PairMemo = new WeakMap();
+  const sourcePairs = new WeakMap<QueryJointFact, PairMemo>();
   let nextJointId = 0, nextPartitionId = 0;
   const domains = new WeakMap<QueryJointFact, QueryDomainSlot>();
 
@@ -788,6 +792,27 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   }
   function joint(rows: readonly ConstraintQueryRow[], node = rows[0].node,
     obligation?: QueryObligation, restrictions?: QueryRestrictions): QueryJointFact {
+    // Repeated exact source obligations reuse the original fact and its
+    // monotone readiness. The full normalizer still owns a novel conjunction.
+    const sources = restrictions?.sources;
+    const simple = !obligation && !restrictions?.modes?.length && !restrictions?.groups?.length;
+    const first = rows[0], second = rows[1];
+    const unary = simple && rows.length === 1 && !sources?.length && first.node === node;
+    let pairMemo: PairMemo | undefined;
+    if (unary) {
+      const existing = unaryJoint.get(first);
+      if (existing) return readFact(existing);
+    } else if (simple && rows.length === 2 && first.node === node && second.node === node &&
+        (!sources?.length || sources.length === 1 && sources[0].node === node)) {
+      if (!sources?.length) pairMemo = sourceIndependentPairs;
+      else {
+        const source = (sources[0] as QueryDomainSlot).fact;
+        pairMemo = sourcePairs.get(source);
+        if (!pairMemo) sourcePairs.set(source, pairMemo = new WeakMap());
+      }
+      const existing = pairMemo.get(first)?.get(second);
+      if (existing) return readFact(existing);
+    }
     const values = [...rows], requestedModes = [...(restrictions?.modes ?? [])];
     const requestedGroups = [...(restrictions?.groups ?? [])];
     let compatible = true;
@@ -849,6 +874,12 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         if (groups.length || values.length !== 1 || modes.length)
           for (const edge of supportEdges(fact)) fact.pending.add(edge);
       }
+    }
+    if (unary) unaryJoint.set(first, fact);
+    if (pairMemo) {
+      let supports = pairMemo.get(first);
+      if (!supports) pairMemo.set(first, supports = new WeakMap());
+      supports.set(second, fact);
     }
     return readFact(fact);
   }
