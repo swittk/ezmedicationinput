@@ -18280,7 +18280,23 @@ function extendCore(
   // A phase-local adjunct has just one recipient in a strictly
   // increasing sequence. Keep the preliminary demand before that
   // recipient, including its original selection and failure ordering.
-  const localEdge = !deferredPosition && (deferredSchedule || !distribute ||
+  // A postposed PRN after an explicitly ordered, independently measured
+  // and timed member belongs to that member, not to the earlier dose.
+  const localPrn = headSide === "left" && !value.pending && edge > 0 && !edgeMember.choice &&
+    !adjunct.synsem.valence.instructionCondition?.clinicalGuard
+    ? adjunct.synsem.valence.prn ?? adjunct.synsem.valence.instructionCondition?.prnReading : undefined;
+  const prnRange = localPrn?.enabled ? localPrn.sourceRange : undefined;
+  const prior = value.members[edge - 1];
+  const localPrnAmount = prnRange && !prior.choice && separateMeasuredAmounts(prior, edgeMember)
+    ? doseSource(memberSigns.get(edgeMember)!) : undefined;
+  const ownsTailPrn = localPrnAmount && prnRange &&
+    value.links.some(link => link.to === edge && link.from === edge - 1 &&
+      link.kind === "sequence" && !link.implicit && !link.condition) &&
+    (adjacent.valence.temporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
+      localPrnAmount.end <= clock.sourceRange.start && clock.sourceRange.end <= prnRange.start) ||
+      adjacent.valence.temporal?.recurrenceRanges?.some(range =>
+        localPrnAmount.end <= range.start && range.end <= prnRange.start));
+  const localEdge = !deferredPosition && (ownsTailPrn || deferredSchedule || !distribute ||
     !entirePhrase && sequence);
   const firstRequest = localEdge ? edge : 0, afterRequest = localEdge ? edge + 1 : memberCount;
   for (let request = demandEdge ? -1 : firstRequest; request < afterRequest;
@@ -21325,6 +21341,7 @@ interface ScalarAdministrationReceivingRead {
   readonly lastDayStart?: number;
   readonly boundCadence?: TextRange;
   readonly boundPrn?: TextRange;
+  readonly localPrnOnly?: true;
   readonly boundCourse?: TextRange;
   readonly boundCourseResult?: TextRange;
   readonly boundOccurrenceRange?: TextRange;
@@ -21432,6 +21449,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     read.indicationRange?.start, read.indicationRange?.end, read.left, right, Number(juxtaposition)].join("|") +
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
     (read.clinicalQuantity ? "|clinical-quantity" : "") +
+    (read.localPrnOnly ? "|local-prn" : "") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.unmeasuredSite ? "|site:" + read.unmeasuredSite.start + ":" + read.unmeasuredSite.end : "") +
@@ -21829,7 +21847,11 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   const read = scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound, incoming, outgoing, literalAmount,
     lastDayStart: bound && sign.synsem.head.schedule?.dayOfWeek?.length && timing?.constraints?.length === 1
       ? timing.constraints[0].sourceRange.start : undefined,
-    boundCadence: cadence, boundPrn: prn, boundCourse: bound ? selectedScalarCourseRange(sign.synsem) : undefined,
+    boundCadence: cadence, boundPrn: prn,
+    localPrnOnly: prn && !sign.synsem.cont.clinicalAdjunct?.condition &&
+      !sign.synsem.valence.instructionConditionAntecedents?.some(row => row.clinicalGuard || !row.prnReading?.enabled)
+      ? true : undefined,
+    boundCourse: bound ? selectedScalarCourseRange(sign.synsem) : undefined,
     boundOccurrenceRange: bound ? selectedOccurrenceBoundRange(sign.synsem) : undefined,
     boundStatedCount: bound ? selectedScalarCount(sign.synsem)?.range : undefined,
     boundDosePeriodMaxRange: bound ? selectedDoseLimitRange(sign, "maxDosePerPeriod") : undefined,
@@ -22142,7 +22164,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // This condition guards the actual measured source. It does not add a
     // PRN licence or change which observations its cadence can inherit.
     if (source.measuredClinicalScope) {
-      const body = scalarAdministrationReceiving(context, { ...scopeTarget, guarded: true }, start, end);
+      const body = scalarAdministrationReceiving(context, { ...scopeTarget, guarded: true, localPrnOnly: undefined }, start, end);
       // Predicate closure does not consume the body's outgoing link.
       return scopedMarker ? markedBoundModifier(body, scopedMarker.marker, start) : body;
     }
@@ -22155,6 +22177,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     const indicationRange = !administration.guarded && administration.indicationEligible && amount &&
       targetStart === amount.start && targetEnd === amount.end ? predicate.indicationRange : undefined;
     return scalarAdministrationReceiving(context, { ...administration, guarded: true,
+      localPrnOnly: source.prn && !administration.guarded ? true : administration.localPrnOnly,
       boundPrn: predicate.indicationRange ?? administration.boundPrn,
       dimensions: administration.dimensions | ScalarModifierDimension.Prn, indicationRange }, start, end);
   }
@@ -23079,13 +23102,15 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
     // A scheduled Method can carry the same unfilled Amount port as a
     // bare scheduled phase. The original sequence still selects its donor.
     return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
-  if (dose.kind !== "scalar-administration" || !dose.bound || dose.guarded || !dose.doseRange ||
-      pending.sourceRange.end > dose.doseRange.start) return;
+  // A selected local PRN still belongs to this closed measured recipient.
+  // A clinical/timing guard with an outstanding dependency is not that port.
+  if (dose.kind !== "scalar-administration" || !dose.bound || dose.guarded && !dose.localPrnOnly ||
+      !dose.doseRange || pending.sourceRange.end > dose.doseRange.start) return;
   return { stage: "open-measured-phase", dose: dose.doseRange, link: pending.sourceRange, occupied: dose.dimensions };
 }
 
 function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body: OpenMeasuredPhase,
-  adjunct: ScalarReceivingRead | undefined): OpenMeasuredPhase | undefined {
+  adjunct: ScalarReceivingRead | undefined, localPrnScope = false): OpenMeasuredPhase | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (!state?.pending || state.members !== 1 || state.pending.kind !== "sequence" ||
       state.pending.sourceRange.start !== body.link.start || state.pending.sourceRange.end !== body.link.end ||
@@ -23093,6 +23118,10 @@ function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body:
   // This is an actual feature-free source. It changes source support,
   // not the pending member's selected clinical slots.
   if (adjunct.kind === "empty-marker") return body;
+  if (localPrnScope && adjunct.kind === "scope-predicate" && body.dose &&
+      !(body.occupied & ScalarModifierDimension.Prn) && adjunct.indicationRange &&
+      body.dose.end <= adjunct.indicationRange.start)
+    return { ...body, occupied: body.occupied | ScalarModifierDimension.Prn };
   if (adjunct.kind === "scalar-recipient") {
     if (adjunct.coordinationMarker ||
         (body.occupied & adjunct.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax))) return;
@@ -26072,8 +26101,15 @@ export function utteranceCurrentQuery(
             right.stage === "bound-amount-owner" ? right.read : right.receiving);
           if (body) return openMeasuredPhaseQuery(body);
         }
-        if (left.stage === "open-measured-phase" && right.stage === "scalar-source" && isConstructedUtterance(active)) {
-          const body = refineOpenMeasuredPhase(active, left, right.receiving);
+        if (left.stage === "open-measured-phase" && left.dose && right.stage === "scope-predicate" &&
+            right.source.clinical && !right.source.executable && isConstructedUtterance(active))
+          // The original measured scope has no port for an advice-only
+          // clinical observation. Its separately registered local PRN is
+          // still eligible on its actual lexical daughter.
+          return undefined;
+        if (left.stage === "open-measured-phase" && (right.stage === "scalar-source" ||
+            right.stage === "scope-predicate" && !right.source.clinical) && isConstructedUtterance(active)) {
+          const body = refineOpenMeasuredPhase(active, left, right.receiving, right.stage === "scope-predicate");
           if (body) return openMeasuredPhaseQuery(body);
         }
         if (ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
@@ -26256,8 +26292,15 @@ export function utteranceCurrentQuery(
             right.stage === "bound-amount-owner" ? right.read : right.receiving);
           if (body) return body;
         }
-        if (left.stage === "open-measured-phase" && right.stage === "scalar-source" && isConstructedUtterance(active)) {
-          const body = refineOpenMeasuredPhase(active, left, right.receiving);
+        if (left.stage === "open-measured-phase" && left.dose && right.stage === "scope-predicate" &&
+            right.source.clinical && !right.source.executable && isConstructedUtterance(active))
+          // The original measured scope has no port for an advice-only
+          // clinical observation. Its separately registered local PRN is
+          // still eligible on its actual lexical daughter.
+          return undefined;
+        if (left.stage === "open-measured-phase" && (right.stage === "scalar-source" ||
+            right.stage === "scope-predicate" && !right.source.clinical) && isConstructedUtterance(active)) {
+          const body = refineOpenMeasuredPhase(active, left, right.receiving, right.stage === "scope-predicate");
           if (body) return body;
         }
         if (ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
