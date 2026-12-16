@@ -28594,8 +28594,16 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     });
   const nativeBoundary = sealed ? (() => {
     const splits: number[][] = [], introducers = new Map<AdviceFrame, TextRange>();
+    const completeFrom = new Int32Array(limit), markerThrough = new Int32Array(limit);
     for (const arm of members) {
-      if (arm.start) splits[arm.end] = [arm.priorEnd];
+      if (arm.start) {
+        splits[arm.end] = [arm.priorEnd];
+        const sign = independentBoundary(arm.priorEnd);
+        if (sign && marker(sign)?.kind === "sequence") {
+          completeFrom.fill(arm.end, arm.priorEnd, arm.start);
+          markerThrough.fill(arm.start, arm.priorEnd, arm.start);
+        }
+      }
       const first = arm.guards[0].span.end;
       if (first + 1 !== arm.head.span.start) continue;
       // The chosen prefix can belong to the consequent rather than the
@@ -28655,6 +28663,13 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     const admitsOperands = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource) =>
       retainsMember(left) && retainsMember(right);
     return Object.assign(admits, { sealed: { admits, admitsOperands,
+      admitsOperation(operation: object, start: number, split: number, end: number) {
+        // The exterior ordering link selects this actual closed guard and
+        // consequent as one recipient. The lexical linker may itself have
+        // several tokens, but no incomplete result is an outward member.
+        return operation !== utteranceRule || !completeFrom[start] || split > markerThrough[start] ||
+          end <= markerThrough[start] || end === completeFrom[start];
+      },
       end: (start: number) => start === 0 ? limit : Math.abs(localEnd[start]),
       splits: (start: number, end: number) => start === 0 ? splits[end] : undefined
     } });

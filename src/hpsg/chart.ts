@@ -4453,7 +4453,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   const admitDaughters = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign,
     acceptance: HpsgMotherAcceptance, staged = false): boolean => {
-    if (dependencyCut?.sealed?.admitsOperands?.(left, right) === false) return false;
+    if (dependencyCut?.sealed?.admitsOperands?.(left, right) === false ||
+        dependencyCut?.sealed?.admitsOperation?.(rule, left.span.start, left.span.end, right.span.end) === false) return false;
     if (staged && !admitsStagedSpan(left.span.start, right.span.end, acceptance.observeLive)) return false;
     // The forest evaluates native admission outside an ordinary interval release.
     // Its existing acceptance provenance does not subscribe to that temporary override.
@@ -4506,6 +4507,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (left.nativeSign && right.nativeSign) return currentPair(rule, left.nativeSign, right.nativeSign, acceptance);
       if (!canCombine(rule, left, right) ||
           dependencyCut?.sealed?.admitsOperands?.(left, right) === false ||
+          dependencyCut?.sealed?.admitsOperation?.(rule, left.span.start, left.span.end, right.span.end) === false ||
           !admitsStagedSpan(left.span.start, right.span.end, acceptance.observeLive)) return false;
       const leftDaughter = left.nativeSign ?? left;
       const rightDaughter = right.nativeSign ?? right;

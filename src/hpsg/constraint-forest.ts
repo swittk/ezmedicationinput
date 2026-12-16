@@ -83,6 +83,8 @@ export type ForestSpanAdmission = ((start: number, end: number,
     admits(start: number, end: number): boolean;
     end(start: number): number;
     splits?(start: number, end: number): readonly number[] | undefined;
+    /** A registered operation can require a complete local dependency at this boundary. */
+    admitsOperation?(operation: object, start: number, split: number, end: number): boolean;
     /** Compare fully observed independent daughters before their product. */
     admitsOperands?(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean;
   };
@@ -4864,7 +4866,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const completeStaticPairs = new WeakMap<ConstraintNode, WeakSet<ConstraintNode>>();
     const fragmentStaticPairs = new WeakMap<ConstraintNode, WeakSet<ConstraintNode>>();
     const pair = (left: ConstraintNode, right: ConstraintNode, partial = false) => {
-      if (admits?.sealed?.admits(left.start, right.end) === false) return;
+      if (admits?.sealed?.admits(left.start, right.end) === false ||
+          admits?.sealed?.admitsOperation?.(rule, left.start, left.end, right.end) === false) return;
       const splits = admits?.sealed?.splits?.(left.start, right.end);
       if (splits && splits.indexOf(left.end) < 0) return;
       if (permitsScope && !permitsScope(left.start, right.end)) {
@@ -7616,7 +7619,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         // The same registered span/split proof gates the original staged
         // edges. An ordinary reader of such an edge cannot use another
         // source before it projects that source or subscribes to its proof.
-        if (!sealed.admits(start, end)) return;
+        if (!sealed.admits(start, end) ||
+            sealed.admitsOperation?.(scope.request.rule, start, split, end) === false) return;
         const splits = sealed.splits?.(start, end);
         if (splits && splits.indexOf(split) < 0) return;
       }
