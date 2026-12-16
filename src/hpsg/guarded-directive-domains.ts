@@ -1332,6 +1332,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
+  readonly calendarNominalStart?: number;
+  readonly governedCalendar?: true;
   readonly measuredProhibition?: "bare" | "time" | "need" | "both";
   readonly relativeTime?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
@@ -1846,6 +1848,16 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
   const timing = head.schedule;
+  // Only a registered Calendar-governor construction owns the tokens
+  // before its typed nominal. A generic connector can cover the same
+  // tokens but cannot discharge that dependency on a signed selector.
+  if (timing?.dayOfWeek?.length && valence.temporal?.constraints?.some(constraint =>
+      constraint.value.dayOfWeek?.length && constraint.value.sourceRanges?.[0] &&
+      constraint.sourceRange.start === sign.tokens[0].sourceStart &&
+      constraint.sourceRange.start < constraint.value.sourceRanges[0].start)) {
+    const key = result.key + "|governed-calendar";
+    result = { ...result, governedCalendar: true, key, countFreeKey: key };
+  }
   if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
       timing.calendarEvents?.length || timing.eventAlternatives?.length)) result = positionedCalendarSource(result);
   if (calendarExclusion) return calendarExclusionSource(result);
@@ -2114,7 +2126,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       selectedActionOrigin(directives[0].frame) === selectedActionOrigin(action)) {
     const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, time.span.end, "target");
-    if (targeted) return calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? true : undefined);
+    if (targeted) return calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? time.span.start : undefined);
     const key = open.key + "|calendar-hold";
     return { ...open, calendarHold: "open", key, countFreeKey: key };
   }
@@ -2324,7 +2336,7 @@ function composeScalarConstraintFields(
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target");
     if (left.calendarHold === "targeted") return calendarState(held, "dated");
-    if (left.calendarHold === "marked") return calendarState(held, "selected", left.calendarSequence, left.calendarSiteReference);
+    if (left.calendarHold === "marked") return calendarState(held, "selected", left.calendarSequence, left.calendarNominalStart);
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
@@ -2724,10 +2736,11 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
 }
 
 function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>,
-  calendarSequence?: true, calendarSiteReference?: true): ScalarUnificationConstraint {
+  calendarSequence?: true, calendarNominalStart?: number): ScalarUnificationConstraint {
+  const calendarSiteReference = calendarNominalStart === undefined ? undefined : true;
   const key = value.key + "|calendar:" + calendarHold + (calendarSequence ? ":sequence" : "") +
-    (calendarSiteReference ? ":site-reference" : "");
-  return { ...value, calendarHold, calendarSequence, calendarSiteReference, key, countFreeKey: key };
+    (calendarSiteReference ? ":site-reference:" + calendarNominalStart : "");
+  return { ...value, calendarHold, calendarSequence, calendarSiteReference, calendarNominalStart, key, countFreeKey: key };
 }
 const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
@@ -3540,6 +3553,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       // The unmarked calendar is an argument of a following clinical predicate.
       // Without that daughter it cannot license a standalone hold.
+      if (a.kind === "scalar-unification" && a.calendarHold === "marked" &&
+          a.calendarNominalStart !== undefined && context.tokens[_split].sourceStart < a.calendarNominalStart &&
+          b.kind === "scalar-unification" && !b.governedCalendar) return;
       if (a.kind === "scalar-unification" && a.calendarHold === "targeted" &&
           !context.clinicalCache.conditionLookahead?.get(end)?.some(sign =>
             sign.synsem.valence.instructionCondition?.clinicalCondition)) return;
@@ -3558,7 +3574,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return calendarState(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
           false, false, false, false, b.clause, 1, calendarBoundary.owned + b.owned, true,
           calendarBoundary.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"), "marked",
-          a.kind === "implicit-then-marker" ? true : undefined, b.calendarSiteReference);
+          a.kind === "implicit-then-marker" ? true : undefined, b.calendarNominalStart);
       }
       if (b.kind === "scalar-unification" && b.calendarHold === "selected" && a.kind === "scalar-unification") {
         if (b.calendarSiteReference || a.members !== 1 || !a.schedule || !a.scopeOwner || a.pendingEnd !== undefined ||
