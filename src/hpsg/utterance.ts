@@ -17956,8 +17956,11 @@ function extendCore(
         (link.phaseBoundary ? adjacent.valence.temporal?.independentCadence &&
           (adjunct.synsem.valence.prn?.enabled || pendingRepeatIndication(context, adjunct.span.end))
           : adjunct.synsem.valence.temporal?.independentCadence && !adjacent.valence.prn && !adjunct.synsem.valence.prn))) return;
-  const distribute = earlier !== undefined || preparation || markedAnatomy || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
-    !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase));
+  // A closed advice scope has an authored Action and predicate of its
+  // own. It does not distribute that Action across preceding dose phases.
+  const localAdvice = headSide === "left" && closedScopedAdvice(adjunct);
+  const distribute = !localAdvice && (earlier !== undefined || preparation || markedAnatomy || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
+    !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
   const deferredSchedule = headSide === "left" && distribute && defersScheduleAtBoundary(adjunct, value.pending?.kind === "coordination");
@@ -17978,9 +17981,9 @@ function extendCore(
     target.sourceActionRanges?.length === 1 &&
     target.sourceActionRanges[0].start === selectedCondition.boundWithholdingActions[0].span.start &&
     target.sourceActionRanges[0].end === selectedCondition.boundWithholdingActions[0].span.end;
-  const entirePhrase = earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || markedAnatomy ||
+  const entirePhrase = !localAdvice && (earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || markedAnatomy ||
     adjunct.type === "utterance-adjunct-phrase" && !indicated && !boundedPosition || !!namedRecipientScope ||
-    headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
+    headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate));
   // A preposed calendar modifier belongs to its actual adjacent Amount.
   // Shared Times can retain that owner; a new authored Amount opens a new scope.
   const adjunctHasCalRestriction = hasCalendarRestriction(adjunct.synsem);
@@ -17990,7 +17993,7 @@ function extendCore(
   const calendarAmount = pendingDate || headSide === "right" && !entirePhrase && !targets &&
     !adjunct.synsem.valence.instructionActions?.length && adjunctHasCalRestriction
     ? doseSource(memberSigns.get(edgeMember)!) : undefined;
-  let domainStart = 0, domainEnd = memberCount - 1;
+  let domainStart = localAdvice ? edge : 0, domainEnd = memberCount - 1;
   let conditionalPair = false;
   if (conditionalTargets) {
     for (let i = 0; i < conditionalTargets.length; i++) if (conditionalTargets[i].quantifier === "both") { conditionalPair = true; break; }
@@ -25200,6 +25203,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const read = left.stage === "scalar-source" ? left.receiving : undefined;
     const measured = read?.kind === "scalar-administration" && read.bound &&
       read.directiveClosed && read.doseRange && read.doseRange.end <= right.link.start;
+    // A finite closed scalar phase can supply its own authored amount
+    // without a selected lexical Method (e.g. an abbreviated instruction).
+    const literal = read?.kind === "scalar-administration" && !read.guarded &&
+      read.literalAmount !== undefined && ownsScalarAmount(read) &&
+      !!(read.dimensions & ScalarModifierDimension.Course) && !read.incoming && !read.outgoing &&
+      read.doseRange && read.doseRange.end <= right.link.start &&
+      (!read.boundCourse || read.boundCourse.end <= right.link.start) &&
+      context.tokens[split - 1].sourceEnd <= right.link.start && right.dose && right.link.end <= right.dose.start;
     const terminal = left.stage === "terminal-directive-observation" &&
       !left.outerPending && !left.leadingGuard && !left.prefix && !left.directiveAlternative &&
       !left.trailingAlternative && right.dose && context.tokens[split - 1].sourceEnd <= right.link.start &&
@@ -25211,7 +25222,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // The native join already consumed the phase link. The closed first
     // member cannot supply or change the next Amount; its actual scope
     // stays on its own original edge.
-    if (measured || terminal || unmeasured)
+    if (measured || literal || terminal || unmeasured)
       return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
   }
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
@@ -26239,6 +26250,7 @@ export function utteranceCurrentQuery(
       const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
 
 
+
       if (producer === utteranceProduction) {
         const anatomicalScope = anatomicalCalendarScopeObservation(active);
         if (anatomicalScope) return anatomicalScope;
@@ -26435,6 +26447,7 @@ export function utteranceCurrentQuery(
       return independentSourceQuery(source, right.source.site && right.ownerAtTail, left.memberFields | right.memberFields);
     },
     transfer(producer, active, left, right, start, split, end) {
+
 
 
       if (producer === utteranceProduction) {

@@ -4,7 +4,8 @@ import { importCanonicalCourse, parseSig } from "../src";
 it.each([
   ["", []],
   ["Take 1 tablet daily. ", [1]],
-  ["1 tab PO QAM x7d; 2 tabs PO HS x7d. ", [1, 2]]
+  ["1 tab PO QAM x7d; 2 tabs PO HS x7d. ", [1, 2]],
+  ["1 tab PO BID x7d then Take 1 tablet daily. ", [1, 1]]
 ] as const)("retains the guarded literal action, not a dose from the antecedent: %j", (prefix, expectedDoses) => {
   const source = prefix + "If you miss a dose, take it as soon as you remember" + (prefix ? "." : "");
   const parsed = parseSig(source);
