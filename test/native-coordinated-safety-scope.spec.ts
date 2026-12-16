@@ -50,3 +50,15 @@ it("keeps a configured symptom on both selected actions without a new lexical sh
     ]);
   }
 });
+
+it("uses the custom action's declared safety port without replacing its vocabulary", () => {
+  const options = { instructionActionMap: { "sit down": { code: "clinic-seat", display: "Sit down",
+    semanticClass: "procedure" as const, procedural: false, safetyScopeTarget: true as const } } };
+  for (const graph of graphs(parseSig("If dizzy, sit down and call your doctor", options))) {
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["clinic-seat", "call"]);
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "conjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    expect(graph.relations?.filter(relation => relation.kind === "if").map(relation => relation.toActionIndex)).toEqual([0, 1]);
+  }
+});

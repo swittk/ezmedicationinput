@@ -2181,7 +2181,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   const value = withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), "ancillary");
   return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
-    !!directive.safetyScopeTarget);
+    independent && !!directive.safetyScopeTarget);
 }
 
 /** This port is a lexical Directive declaration, not an inferred effect of
