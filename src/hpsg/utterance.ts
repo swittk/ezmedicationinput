@@ -26684,6 +26684,15 @@ export function utteranceCurrentQuery(
 
 
       if (producer === utteranceProduction) {
+        // A left scalar adjunct without an Action member does not add or
+        // replace the sole member of a constructed utterance.
+        const scalarAdjunct = left.stage === "detached-amount" ||
+          left.stage === "scalar-source" && left.source.kind === "scalar-unification" &&
+            left.source.members === 0;
+        if (scalarAdjunct && right.stage === "scalar-source" &&
+            right.source.kind === "scalar-unification" && right.source.members === 1 &&
+            isConstructedUtterance(active) && (active as UtteranceConstraint).members === 1)
+          return right;
         const anatomicalScope = anatomicalCalendarScopeObservation(active);
         if (anatomicalScope) return anatomicalScope;
         // A predicate beyond an explicitly recorded separate conjunction
