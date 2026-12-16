@@ -26875,7 +26875,10 @@ export function utteranceCurrentQuery(
           // The selected Action owns source outside this operand. Keep
           // its pending inputs in the original unification production.
           return undefined;
-        return projectScalarReceiving(source, query.receiving, start);
+        const received = projectScalarReceiving(source, query.receiving, start);
+        // Without a receiving read, a scalar that projects no standalone
+        // operand has no role at this incidence; that is a proved exclusion.
+        return received === null && !query.receiving ? undefined : received;
       }
       if (producer === independentActions && (query.stage === "procedure-program-observation" || query.stage === "measured-repeat") && query.source.key === active.key)
         return projectIndependentActions(active, start);
