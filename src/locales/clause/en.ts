@@ -29,7 +29,7 @@ import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySiteTa
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, methodDisplayWording, methodTextWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, showMethodInDosePreview, methodDisplayWording, methodTextWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -915,7 +915,7 @@ function formatSite(
     const sourceSite = resolveBodySitePhrase(authored, undefined, { allowTerminalModifierInheritance: true });
     text = bodySiteTextWithInheritedLaterality(text, undefined, sourceSite?.resolutionCanonical,
       getInstructionActionLocaleAdapter(locale)) ?? text;
-    if (text) text = siteLabelKeepingSource(authored, text, wordingLocale);
+    if (text && !sourceSite?.nominalModifiers?.length) text = siteLabelKeepingSource(authored, text, wordingLocale);
     if (sourceSite?.nominalModifiers?.length && text) {
       const translatedSite = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
       if (translatedSite?.resolutionCanonical === sourceSite.resolutionCanonical) {
@@ -1326,9 +1326,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       parts.push("PRN");
     }
   }
-  if (clause.method && (!parts.length || !clause.method.text && (
-      methodTextWording(clause.method, locale)?.text ||
-      !clause.method.coding?.display && methodDisplayWording(clause.method.coding, locale)?.text)))
+  if (clause.method && (!parts.length || showMethodInDosePreview(clause.method, locale)))
     parts.unshift(resolveMethodVerb(clause, resolveRouteGrammar(clause, routeDisplay?.code), resolvedMethod, locale));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }

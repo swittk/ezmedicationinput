@@ -1830,9 +1830,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         }
         // One elliptical-side reading serves every connector: the daughter
         // names only "right"/"left" and borrows the selected left anatomy.
-        const sidedDaughter = (right: ProbeSummary): ProbeSummary | undefined => {
-          const selectedSite = right.clause.site;
-          if (selectedSite?.coding || selectedSite?.i18n || right.method || !(right.hasDose || right.hasSchedule)) return undefined;
+        let checkedSide = false;
+        const sidedDaughter = (): ProbeSummary | undefined => {
+          if (checkedSide) return inheritedSiteProbe?.probe;
+          checkedSide = true;
           let sideIndex = -1;
           for (let cursor = site.rightIndex; cursor < tokens.length && tokens[cursor].sourceStart < end; cursor++) {
             if (!LATERAL_MODIFIER_WORDS.has(lexeme(tokens[cursor])) ||
@@ -1841,6 +1842,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             break;
           }
           if (sideIndex < 0) return undefined;
+          const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
+          const selectedSite = right.clause.site;
+          if (selectedSite?.coding || selectedSite?.i18n || right.method || !(right.hasDose || right.hasSchedule)) return undefined;
           const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
           const anatomy = left.clause.site;
           if (!left.complete || !(left.hasDose || left.hasSchedule) || !anatomy) return undefined;
@@ -1859,7 +1863,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           inheritedSiteProbe = { probe: contextual, site: anatomy };
           return contextual;
         };
-        admitElidedSide = () => { sidedDaughter(rightValue ?? (rightValue = evidence.probe(rightStart, end))); };
+        admitElidedSide = () => { sidedDaughter(); };
         proposals.push(...grammaticalProposals({
           site,
           connectorKind: semanticConnectorKind(site),
@@ -1894,7 +1898,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             }
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
             if (site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction') {
-              const contextual = sidedDaughter(right);
+              const contextual = sidedDaughter();
               if (contextual) return rightValue = contextual;
             }
             if ((right.complete && right.hasSchedule) || right.hasDose || right.method ||

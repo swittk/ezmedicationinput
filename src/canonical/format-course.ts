@@ -2078,7 +2078,7 @@ export function formatCanonicalCourse(
   if (
     sourceReplayAllowed && oneOrCourse.instruction &&
     // An R5 carrier can retain a header and a separate course safety action.
-    (oneOrCourse.stages.length !== 0 || !courseAction) &&
+    (!courseAction || headerInstruction?.includes(courseAction)) &&
     (options === undefined ||
       options.realizationMode === "roundtrip" ||
       (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse) && !courseAction) ||

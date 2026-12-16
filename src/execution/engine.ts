@@ -1590,6 +1590,15 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
     const satisfies = (limit: AdviceClockLimit): boolean => {
       const anchor = normalizeClock(limit.time);
       if (!limit.quantity) return limit.relation === "before" ? time < anchor : time > anchor;
+      const range = limit.quantity.range;
+      if (range && !limit.quantity.comparator && range.low !== undefined && range.high !== undefined &&
+          range.low >= 0 && range.high >= range.low && Number.isFinite(range.high)) {
+        const unit = getQuantityDurationUnit(limit.quantity);
+        const seconds = unit && INFUSION_TIME_SECONDS[unit];
+        if (!seconds) return false;
+        const delay = difference(time, anchor) * (limit.relation === "before" ? -1 : 1);
+        return delay >= range.low * seconds * 1000 && delay <= range.high * seconds * 1000;
+      }
       return difference(time, anchor) === displacement(limit);
     };
     if (limits.choices?.some(options =>

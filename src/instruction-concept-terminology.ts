@@ -15,7 +15,7 @@ import {
 export const MEDICATION_INSTRUCTION_CONCEPT_SYSTEM = source.system;
 
 export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
-  return argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.After &&
+  return argument.role === AdviceArgumentRole.Time && (argument.relation === AdviceRelation.After || argument.relation === AdviceRelation.Before) &&
     argument.quantity !== undefined && argument.conceptId === undefined &&
     argument.normalized === undefined && argument.text.length > 0;
 }
@@ -23,7 +23,7 @@ export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
 /** Both resolved and unresolved relative instruction times remain review-only. */
 export function isFirstAdministrationReference(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Time &&
-    (argument.conceptId === "after-first-administration" || isAuthoredMeasuredTime(argument));
+    (argument.conceptId === "after-first-administration" || argument.relation === AdviceRelation.After && isAuthoredMeasuredTime(argument));
 }
 
 export function isMedicationDosageFormConcept(conceptId: string | undefined): boolean {

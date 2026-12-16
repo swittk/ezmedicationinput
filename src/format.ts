@@ -99,6 +99,16 @@ function includesMethodHead(
 
 /** A translated verb alone cannot replace a whole method that also
  * specifies placement or technique. Share the selection with the audit. */
+export function showMethodInDosePreview(method: NonNullable<CanonicalSigClause["method"]>, locale: string): boolean {
+  const text = methodTextWording(method, locale)?.text;
+  if (text && (!method.text || !resolveMedicationInstructionAction(text) &&
+      !!resolveMedicationInstructionAction(method.text))) return true;
+  if (method.text && method.text !== method.coding?.display) return false;
+  const display = methodDisplayWording(method.coding, locale)?.text;
+  return !!display && (!method.coding?.display || !!method.coding._display &&
+    !resolveMedicationInstructionAction(display) && !resolveMedicationInstructionActionByMethod(method.coding));
+}
+
 export function methodTextWording(
   method: { text?: string; _text?: FhirR6PrimitiveElement; coding?: { code?: string; system?: string; display?: string; _display?: FhirR6PrimitiveElement } } | undefined, locale: string
 ): { text: string; retained?: boolean } | undefined {

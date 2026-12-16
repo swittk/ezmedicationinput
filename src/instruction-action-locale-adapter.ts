@@ -282,9 +282,9 @@ export function localizedTemporalInstruction(
       coding.display !== undefined && sameCompleteTemporalInstructionLabel(instruction.text, coding.display)
       ? localizedValue(coding.i18n, locale) : undefined);
   let suppliedText = instruction.text ?? coding.display;
-  if (coding.i18n && (!suppliedText || isRegisteredTemporalInstructionText(suppliedText, concept,
-      inferMedicationLocale(suppliedText) ?? locale))) for (const language in coding.i18n) {
-    const label = coding.i18n[language];
+  for (const labels of [instruction.i18n, coding.i18n]) if (labels && (!suppliedText || isRegisteredTemporalInstructionText(suppliedText, concept,
+      inferMedicationLocale(suppliedText) ?? locale))) for (const language in labels) {
+    const label = labels[language];
     if (label && !isRegisteredTemporalInstructionText(label, concept, language)) {
       suppliedText = label;
       break;
@@ -1438,6 +1438,13 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
             resolveActionRelationSurface(normalizeTokenLower(source.tokens[0])) === c.selectedTime.relation) {
           if (governedDelay(source, c.selectedTime.quantity)) return wording;
           return joinLocalizedTokens(c.locale, [c.time, wording]);
+        }
+        // An anchor alone supplies neither the displacement nor its governor.
+        if (source.limit && c.selectedTime.relation && !clinicalDurationAt(source, 0, true) &&
+            !governedDelay(source, c.selectedTime.quantity) &&
+            !resolveActionRelationSurface(normalizeTokenLower(source.tokens[0]))) {
+          const lead = localizeAdviceRelation(c.selectedTime.relation, c.locale, "temporal") ?? c.selectedTime.relation;
+          return joinLocalizedTokens(c.locale, [c.time, lead, wording]);
         }
       }
       return wording;

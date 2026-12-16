@@ -26,7 +26,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, registeredMethodManner, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
+  defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, registeredMethodManner, showMethodInDosePreview, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
 import { siteTranslationWording, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -2532,9 +2532,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (asNeeded) {
     parts.push(asNeeded);
   }
-  if (clause.method && (!parts.length || !clause.method.text && (
-      methodTextWording(clause.method, requestedLocale)?.text ||
-      !clause.method.coding?.display && methodDisplayWording(clause.method.coding, requestedLocale)?.text)))
+  if (clause.method && (!parts.length || showMethodInDosePreview(clause.method, requestedLocale)))
     parts.unshift(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod, requestedLocale));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }

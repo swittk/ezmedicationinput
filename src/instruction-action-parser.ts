@@ -1,7 +1,7 @@
 import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "./medication-condition";
-import { eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { elapsedDurationInUnit, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -2768,6 +2768,20 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
     }
   }
+  // Communication measures immediately preceding a temporal governor
+  // describe the offset of the call, not its duration.
+  if (c.definition.semanticClass === "communicate" && duration?.quantity && !duration.relation &&
+      duration.span && durationIndex !== undefined && !c.conditionalTail &&
+      (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex &&
+      relIndex + 1 < segmentEnd && c.relationTargetEnd === segmentEnd) {
+    const object = durationIndex > argumentStart
+      ? argumentFromParts(parts, argumentStart, durationIndex, input, AdviceArgumentRole.Object, options) : undefined;
+    return { ownsFrameRelation: true, tailRelationIndex: -1, args: parsedArgs(object, {
+      role: AdviceArgumentRole.Time, relation: c.relation, quantity: duration.quantity,
+      text: sourceFor(parts, durationIndex, segmentEnd, input), span: rangeFor(parts, durationIndex, segmentEnd, offset)
+    }) };
+  }
   // A complete event followed by its ungoverned duration is one measured
   // target Time. An explicit For-duration and a quantity-first nominal retain
   // their existing duration/nominal owners.
@@ -5237,8 +5251,17 @@ function elapsedArgumentEndsAt(parts: Lexeme[], index: number, options?: ParseOp
 function clockMeasureAt(parts: Lexeme[], start: number, input: string, offset: number, wordingOnly = false) {
   if (!parts[start] || ACTION_DURATION_LEAD_TOKENS.has(key(parts[start]))) return undefined;
   const lead = shortProcedureDurationAt(parts, start, input, offset);
-  // A mixed lead is complete authored wording, but it cannot be
-  // represented by one quantity for clock displacement or agreement.
+  // Clock limits need a common elapsed unit for both endpoints. Keep
+  // authored text and normalize only the quantity used for comparison.
+  if (!wordingOnly && lead && !lead.duration.quantity && !lead.duration.relation) {
+    const range = clinicalDurationAt({ tokens: parts, limit: lead.end }, start, true, shortProcedureDurationUnit)?.range;
+    if (range?.low?.unit && range.high?.unit && range.low.value !== undefined && range.high.value !== undefined) {
+      const unit = range.low.unit;
+      const high = elapsedDurationInUnit(range.high.value, range.high.unit, unit);
+      if (high !== undefined && high >= range.low.value)
+        lead.duration.quantity = { unit, range: { low: range.low.value, high } };
+    }
+  }
   return lead && (lead.duration.quantity || wordingOnly) && !lead.duration.relation ? lead : undefined;
 }
 

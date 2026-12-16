@@ -581,7 +581,13 @@ function courseOwnsDuration(arg: AdviceArgument, schedule: NonNullable<Canonical
 function sameRegisteredActivity(arg: AdviceArgument, activity: { text: string; coding?: AdviceArgument["coding"] }): boolean {
   if (!arg.text.trim() || !activity.text.trim()) return false;
   const definition = instructionConceptDefinitionForWording(arg.text, arg.coding);
-  return !!definition && definition.code === instructionConceptDefinitionForWording(activity.text, activity.coding)?.code;
+  if (!definition || definition.code !== instructionConceptDefinitionForWording(activity.text, activity.coding)?.code)
+    return false;
+  // A lexical activity may be narrower than its external Coding display.
+  // Use the same distinction as the wording selector before dropping it.
+  for (const locale in definition.coding?.i18n)
+    if (localizedInstructionConceptText(arg, locale) !== localizedInstructionConceptText(activity, locale)) return false;
+  return true;
 }
 
 /** Apply the selected primary's live schedule/site in one display-only pass.
@@ -1179,8 +1185,9 @@ export function coversClockWindows(
   // When that vocabulary cannot read the label, try its source language.
   // A mixed-unit lead can cover the bounds when keeping the label.
   // Replacing it with generated clocks requires a representable lead.
-  const supplied = suppliedClockWindows(label, locale, retainWording) ??
-    (locale ? suppliedClockWindows(label, undefined, retainWording) : undefined);
+  const wordingOnly = retainWording && !options[0]?.quantity;
+  const supplied = suppliedClockWindows(label, locale, wordingOnly) ??
+    (locale ? suppliedClockWindows(label, undefined, wordingOnly) : undefined);
   if (!supplied || supplied.length !== options.length) return false;
   for (let i = 0; i < supplied.length; i++) {
     const word = supplied[i], option = options[i];

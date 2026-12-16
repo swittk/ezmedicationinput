@@ -4282,7 +4282,9 @@ function retainedGuardBody(
           arg.span.start < span.end + width && arg.span.end > span.end))
       end += width;
   }
-  return conditionRelationBody(wording.slice(before.length, end), relation.kind);
+  const candidate = wording.slice(before.length, end);
+  const body = conditionRelationBody(candidate, relation.kind);
+  return body === candidate ? undefined : body;
 }
 
 /** A translated action may have a different length or its own Time. Anchor
@@ -5201,7 +5203,7 @@ function completeDirectGuard(
     }
   }
   const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
-    terminal, body, coded ? directNode.text : undefined);
+    terminal, body, coded || relation.conditionTiming && !body ? directNode.text : undefined);
   if (text === null) return false;
   let stop = guardStop ?? directNode.text.length;
   if (text && guardStop === undefined && relation.conditionTiming && !terminal) {
