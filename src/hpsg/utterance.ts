@@ -23263,17 +23263,8 @@ function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body:
   if (adjunct.kind !== "scalar-modifier" || adjunct.coordinationMarker || adjunct.procedureSchedule ||
       adjunct.route || !adjunct.dimensions ||
       (body.occupied & adjunct.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax))) return;
-  let licensed = 0;
-  if (adjunct.timeFrontier?.event || adjunct.timeFrontier?.clock) licensed |= ScalarModifierDimension.Time;
-  if (adjunct.selectedCadenceRange || adjunct.pairedCadence || adjunct.eventCadence) licensed |= ScalarModifierDimension.Cadence;
-  if (adjunct.selectedCourseRange) licensed |= ScalarModifierDimension.Course;
-  if (adjunct.initialIndicationRange) licensed |= ScalarModifierDimension.Prn;
-  if (adjunct.statedCount) licensed |= ScalarModifierDimension.StatedCount;
-  if (adjunct.dosePeriodMaxRange) licensed |= ScalarModifierDimension.DosePeriodMax;
-  if (adjunct.doseAdminMaxRange) licensed |= ScalarModifierDimension.DoseAdminMax;
-  // Calendar, ordinal and closed-window restrictions are fields of an
-  // already selected measured phase, not separate dose owners.
-  licensed |= adjunct.dimensions & scalarRestrictions;
+  const licensed = pendingScalarTimingFields(adjunct) |
+    (adjunct.initialIndicationRange ? ScalarModifierDimension.Prn : 0);
   if (licensed !== adjunct.dimensions) return;
   return { ...body, occupied: body.occupied | licensed };
 }
@@ -24334,8 +24325,25 @@ function scalarLocalTime(input: UtteranceCurrent | UtteranceCurrentConstraint): 
   return !!dimensions && !(dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course | ScalarModifierDimension.PeriodHeader));
 }
 
-/** Only native ranges which have already selected their owner contribute
- * to a pending member refinement. No missing timing axis is inferred. */
+/** One receiving projection for the already selected timing fields of a
+ * measured or pending instruction. Values and evidence remain on the
+ * registered source; only its finite occupied ports are transferred. */
+function pendingScalarTimingFields(read: ScalarModifierReceivingRead): number {
+  const frontier = read.timeFrontier;
+  return (read.position?.day ? ScalarModifierDimension.Day : 0) |
+    (frontier?.clock || frontier?.event || read.position?.time ? ScalarModifierDimension.Time : 0) |
+    (frontier?.authoredTime ? ScalarModifierDimension.AuthoredTime : 0) |
+    (frontier?.activity ? ScalarModifierDimension.ActivityTime : 0) |
+    (read.selectedCadenceRange || read.pairedCadence || read.eventCadence ? ScalarModifierDimension.Cadence : 0) |
+    (read.selectedCourseRange ? ScalarModifierDimension.Course : 0) |
+    (read.occurrenceBoundRange ? ScalarModifierDimension.OccurrenceBound : 0) |
+    (read.openOccurrenceRange ? ScalarModifierDimension.OpenOccurrence : 0) |
+    (read.statedCount ? ScalarModifierDimension.StatedCount : 0) |
+    (read.dosePeriodMaxRange ? ScalarModifierDimension.DosePeriodMax : 0) |
+    (read.doseAdminMaxRange ? ScalarModifierDimension.DoseAdminMax : 0) |
+    (read.dimensions & scalarRestrictions);
+}
+
 function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean {
   if (!read.dimensions || read.route || read.procedureSchedule) return false;
   const time = read.timeFrontier?.clock ?? read.timeFrontier?.event;
@@ -24343,15 +24351,7 @@ function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean
   const positionTime = read.position?.time ? read.position.lastTime : undefined;
   const cadence = read.selectedCadenceRange ?? (read.eventCadence ? read.timeFrontier?.event : undefined);
   const course = read.selectedCourseRange;
-  const header = read.dimensions & ScalarModifierDimension.PeriodHeader;
-  const observed = header | (read.dayOnset || read.independentPhaseOrigin || read.civilPhase ? ScalarModifierDimension.PhaseOrigin : 0) |
-    (time || positionTime !== undefined ? ScalarModifierDimension.Time : 0) |
-    (day ? ScalarModifierDimension.Day : 0) |
-    (cadence || read.pairedCadence ? ScalarModifierDimension.Cadence : 0) | (course ? ScalarModifierDimension.Course : 0) |
-    (read.occurrenceBoundRange ? ScalarModifierDimension.OccurrenceBound : 0) |
-    (read.statedCount ? ScalarModifierDimension.StatedCount : 0) |
-    (read.dosePeriodMaxRange ? ScalarModifierDimension.DosePeriodMax : 0) |
-    (read.doseAdminMaxRange ? ScalarModifierDimension.DoseAdminMax : 0);
+  const observed = pendingScalarTimingFields(read);
   const marker = read.coordinationMarker;
   if (marker && (marker.implicit || marker.coordination !== "disjunction" || !marker.sourceRange ||
       !course || Math.max(course.end, time?.end ?? 0, positionTime ?? 0, day?.lastDay ?? 0, cadence?.end ?? 0) > marker.sourceRange.start))
