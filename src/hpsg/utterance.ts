@@ -25918,12 +25918,19 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const cadence = modifier.selectedCadenceRange, course = modifier.selectedCourseRange;
     const observed = (time ? ScalarModifierDimension.Time : 0) |
       (cadence ? ScalarModifierDimension.Cadence : 0) | (course ? ScalarModifierDimension.Course : 0);
-    const first = time ?? cadence ?? course, last = course ?? cadence ?? time, beforeCourse = cadence ?? time;
+    const preferred = time ?? cadence;
+    // The original signed adjunct leaves the earlier timing on the
+    // receiving medication. Its independent Clock and Cadence slots can
+    // flank one another in either order without swapping either owner.
+    const ordered = !time || !cadence || time.end <= cadence.start || cadence.end <= time.start;
+    const first = time && cadence && cadence.start < time.start ? cadence : preferred ?? course;
+    const lastTiming = time && cadence && cadence.end > time.end ? cadence : preferred;
+    const last = course ?? lastTiming;
     if (first && last && dimensions === observed && !modifier.coordinationMarker &&
-        !modifier.route && !modifier.procedureSchedule &&
-        (!time || !cadence || time.end <= cadence.start) &&
-        (!course || !beforeCourse || beforeCourse.end <= course.start) &&
-        (!prior ? !!(cadence || course) && (!course || modifier.frontedCourse) :
+        !modifier.route && !modifier.procedureSchedule && ordered &&
+        (!course || !lastTiming || lastTiming.end <= course.start) &&
+        (!prior ? !!(cadence || course || time && modifier.independentClock && modifier.hasClock) &&
+          (!course || modifier.frontedCourse) :
           !(prior.dimensions & dimensions) && last.end <= prior.range.start) &&
         last.end <= context.tokens[split].sourceStart) {
       // The original closed timing prefix still belongs to the preceding

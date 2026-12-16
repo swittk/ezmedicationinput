@@ -29,3 +29,27 @@ it.each([
       evaluateCondition: condition => evaluateMedicationCondition(condition, doesNotMeet) })).toHaveLength(1);
   }
 });
+
+it.each([
+  ["the 20 mg dose", []],
+  ["the 20:00 dose", ["2026-12-07T18:00:00+00:00"]],
+  ["the 10 mg dose", ["2026-12-07T18:00:00+00:00", "2026-12-07T20:00:00+00:00"]],
+] as const)("keeps timed occurrences while applying the exact authored selector: %s", (target, due) => {
+  const source = "Take 20 mg daily at 18:00 and 20:00. If dizzy, hold " + target + ".";
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  if (target === "the 10 mg dose")
+    expect(parsed.warnings).toContain("Unresolved medication-condition target: confirm which administration the instruction refers to.");
+  const start = "2026-12-07T00:00:00Z", end = "2026-12-08T00:00:00Z";
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(form));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.flatMap(row => row.schedule?.recurrence?.clocks ?? [])).toEqual(["18:00:00", "20:00:00"]);
+    for (const row of rows) expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 20, unit: "mg" });
+    const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2 };
+    const active = nextDueDoses(wire, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, { dizzy: true }) });
+    expect(active.filter(value => value < end)).toEqual(due);
+    const inactive = nextDueDoses(wire, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, { dizzy: false }) });
+    expect(inactive).toEqual(["2026-12-07T18:00:00+00:00", "2026-12-07T20:00:00+00:00"]);
+  }
+});
