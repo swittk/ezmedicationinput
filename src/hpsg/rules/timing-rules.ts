@@ -2703,9 +2703,30 @@ function inPeriodSeries(context: HpsgClauseContext, start: number): boolean {
     if (kind || series[0]?.unit === FhirPeriodUnit.Week) {
       for (const stage of series) starts.add(stage.tokenStart);
     }
-    cache.periodSeries = { starts, kind };
+    // An Action may provisionally own a clock and the next label as one
+    // Object. That series still needs its reference resolved by the full
+    // temporal construction before individual labels can act locally.
+    let local = !!kind;
+    for (let i = 1; local && i < series.length; i++) {
+      const head = context.tokens[series[i - 1].tokenEnd];
+      const action = selectedActionValenceAt(context, head.sourceStart, head.sourceEnd);
+      const boundary = series[i].start;
+      if (!action || action.frame.args.some(arg => arg.span && arg.span.end > boundary)) local = false;
+    }
+    cache.periodSeries = { starts, kind, local };
   }
   return cache.periodSeries.starts.has(start);
+}
+
+/** Only a registered sequence of measured commands owns its header
+ * numbers. An isolated unit followed by a number can still start a dose. */
+export function measuredPeriodOrdinal(context: HpsgClauseContext, start: number): boolean {
+  for (let i = Math.max(0, start - 2); i < start; i++) {
+    const header = ordinalPeriodStageHeaderAt(context.tokens, i);
+    if (header && start < header.tokenEnd && inPeriodSeries(context, i) &&
+        context.clinicalCache.periodSeries?.local) return true;
+  }
+  return false;
 }
 
 function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {

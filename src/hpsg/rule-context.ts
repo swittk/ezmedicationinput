@@ -299,7 +299,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Only the daughters of a complete lexical range maximum exclude
      * overlapping cadence, date-list and duration fallbacks. */
     maximumRangeTokenIndices?: Set<number>;
-    periodSeries?: { starts: Set<number>; kind?: "independent" | "measured" };
+    periodSeries?: { starts: Set<number>; local?: boolean; kind?: "independent" | "measured" };
     /** A recognized per-time expression still owns its numeral when no rate
      * head licenses it. Scalar-dose fallback must not detach that numeral. */
     unlicensedRateTokenIndices?: Set<number>;

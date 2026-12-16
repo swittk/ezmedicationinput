@@ -18,7 +18,7 @@ import {
   phaseDoseNouns as fixedLexicalPhaseDoseNouns,
   phaseTargetLinkers as fixedLexicalPhaseTargetLinkers
 } from "../lexical-classes.json";
-import { pendingClockEndpoint, pendingClockRange, closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { measuredPeriodOrdinal, pendingClockEndpoint, pendingClockRange, closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
@@ -2180,6 +2180,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
+    if (token.kind === LexKind.Number && measuredPeriodOrdinal(context, start)) return [];
     if (coordinatedTimedDuration(context, start)) return [];
     const unresolvedEnd = unresolvedTimedMeasureEnd(context, start);
     if (token.invalidFraction || unresolvedEnd !== undefined) {

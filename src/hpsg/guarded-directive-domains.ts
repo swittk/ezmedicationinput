@@ -3607,6 +3607,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
       if (leftScalar && rightScalar) {
+        // Each independent command already owns the complete recurrence
+        // up to the next label. It cannot join that label as one adjunct.
+        const series = context.clinicalCache.periodSeries;
+        if (series?.kind === "independent" && series.local && series.starts.has(_split) &&
+            leftScalar.kind !== "scope-predicate" && rightScalar.kind !== "scope-predicate" &&
+            leftScalar.schedule && rightScalar.schedule && !leftScalar.members &&
+            !(leftScalar.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
         if (leftScalar.kind === "scalar-unification" && !leftScalar.members &&
             (leftScalar.type === "dose-sign" && rightScalar.kind === "scalar-unification" &&
               rightScalar.type === "connector-sign" && registeredGuardOwnsScalarLink(context, start, end) ||

@@ -21200,7 +21200,7 @@ interface UtterancePendingScopedScalarsCurrent {
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
 const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048,
-  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536, OpenOccurrence = 131072, PhaseOrigin = 262144, AdminDuration = 524288, CycleDay = 1048576, RepeatCycle = 2097152 }
+  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536, OpenOccurrence = 131072, PhaseOrigin = 262144, AdminDuration = 524288, CycleDay = 1048576, RepeatCycle = 2097152, PeriodHeader = 4194304 }
 
 // Retain separate occupancy for restrictions that can accompany a cadence.
 // Their actual dates, intervals and interpretation stay on the selected sign.
@@ -21222,7 +21222,7 @@ function scalarRestrictionDimensions(schedule: HpsgSynsem["head"]["schedule"]): 
 const scalarRestrictions = ScalarModifierDimension.MonthDay | ScalarModifierDimension.CalendarDate |
   ScalarModifierDimension.ClockWindow | ScalarModifierDimension.ActivityWindow | ScalarModifierDimension.UnresolvedClock |
   ScalarModifierDimension.PhaseOrigin | ScalarModifierDimension.AdminDuration |
-  ScalarModifierDimension.CycleDay | ScalarModifierDimension.RepeatCycle;
+  ScalarModifierDimension.CycleDay | ScalarModifierDimension.RepeatCycle | ScalarModifierDimension.PeriodHeader;
 
 /** Receiving occupancy for the two different registered Time sources.
  * The originating graph edge retains all branch witnesses and values. */
@@ -21519,7 +21519,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []), ...((windowInstruction || unresolvedInstruction) ? ["instructions"] : []),
       ...(guarded ? ["instructionConditionAntecedents"] : [])]) &&
     onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors", "durations",
-      ...(dayOnset ? ["dayOnset", "singleDayOnset"] : []), "recurrenceRanges", "independentFrequency", "independentCadence", "independentPhaseOrigin", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
+      ...(dayOnset ? ["dayOnset", "singleDayOnset"] : []), "recurrenceRanges", "independentFrequency", "independentCadence", "independentPhaseOrigin", "periodHeader", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
       ...(dose ? ["doseRanges"] : recipient ? [] : ["coordinationRanges"])]) &&
     onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections",
       ...(localCalendarExclusion(cont.clinicalAdjunct) ? ["clinicalAdjunct"] : []),
@@ -21534,7 +21534,10 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
 
 function scalarModifierDimensions(sign: HpsgSign): number {
   const s = sign.synsem, schedule = s.head.schedule;
-  return scalarRestrictionDimensions(schedule) | (schedule?.dayOfWeek?.length ? ScalarModifierDimension.Day : 0) |
+  // A labelled day or week occupies one header slot. Its unit, ordinal
+  // and open end stay on the original temporal sign for phase resolution.
+  return (s.valence.temporal?.periodHeader ? ScalarModifierDimension.PeriodHeader : 0) |
+    scalarRestrictionDimensions(schedule) | (schedule?.dayOfWeek?.length ? ScalarModifierDimension.Day : 0) |
     (schedule?.timeOfDay?.length || schedule?.when?.length ? ScalarModifierDimension.Time : 0) |
     (scalarActivityTime(s) ? ScalarModifierDimension.ActivityTime : 0) |
     (scalarAuthoredEventTime(s) ? ScalarModifierDimension.AuthoredTime : 0) |
@@ -21944,6 +21947,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
       left, right, eventFragment: false, clockFragment: false, independentClock: false, bareEvent: false,
       frontedCourse: false, constraints };
   }
+  if (valence.temporal?.periodHeader && !context.clinicalCache.periodSeries?.local) return;
   const alternatives = head.schedule?.eventAlternatives;
   const event = cont.eventSelections?.length === 1 ? cont.eventSelections[0] : undefined;
   // Only observe the branch vector already owned by a registered Event.
@@ -21972,7 +21976,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   if (!followingCourseRange && duration?.some(value => value.followsCourse)) return;
 
   if (coordinationMarker && !head.schedule || valence.prn && !prn ||
-      Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || scalarRestrictionDimensions(head.schedule) || occurrenceBoundRange || openOccurrenceRange ||
+      Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || valence.temporal?.periodHeader || scalarRestrictionDimensions(head.schedule) || occurrenceBoundRange || openOccurrenceRange ||
         dosePeriodMaxRange || doseAdminMaxRange || statedCount)) return;
   const dimensions = scalarModifierDimensions(sign) | (division ? ScalarModifierDimension.Division : 0) | (eventChoice ? ScalarModifierDimension.Time : 0);
   if (!dimensions && !head.route) return;
@@ -23742,7 +23746,8 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   const overlap = owner.read.dimensions & observed;
   const nonLimitOverlap = overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
   const joinsCadence = !marker && nonLimitOverlap === ScalarModifierDimension.Cadence &&
-    !!cadence && !!owner.read.boundCadence && owner.read.boundCadence.end <= cadence.start;
+    !!cadence && !!owner.read.boundCadence && (owner.read.boundCadence.end <= cadence.start ||
+      context.clinicalCache.periodSeries?.local && cadence.end <= owner.read.boundCadence.start);
   const previousClock = owner.read.clockRange;
   const joinsClocks = !marker && nonLimitOverlap === ScalarModifierDimension.Time && owner.read.bound &&
     !!owner.read.doseRange && !!previousClock && !!clock && time.independentClock &&
@@ -24072,7 +24077,7 @@ function scalarLocalTime(input: UtteranceCurrent | UtteranceCurrentConstraint): 
   if (input.stage !== "scalar-source" || input.receiving?.kind !== "scalar-modifier" ||
       input.receiving.coordinationMarker) return false;
   const { dimensions } = input.receiving;
-  return !!dimensions && !(dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course));
+  return !!dimensions && !(dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course | ScalarModifierDimension.PeriodHeader));
 }
 
 /** Only native ranges which have already selected their owner contribute
@@ -24084,7 +24089,8 @@ function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean
   const positionTime = read.position?.time ? read.position.lastTime : undefined;
   const cadence = read.selectedCadenceRange ?? (read.eventCadence ? read.timeFrontier?.event : undefined);
   const course = read.selectedCourseRange;
-  const observed = (read.dayOnset || read.independentPhaseOrigin ? ScalarModifierDimension.PhaseOrigin : 0) |
+  const header = read.dimensions & ScalarModifierDimension.PeriodHeader;
+  const observed = header | (read.dayOnset || read.independentPhaseOrigin ? ScalarModifierDimension.PhaseOrigin : 0) |
     (time || positionTime !== undefined ? ScalarModifierDimension.Time : 0) |
     (day ? ScalarModifierDimension.Day : 0) |
     (cadence || read.pairedCadence ? ScalarModifierDimension.Cadence : 0) | (course ? ScalarModifierDimension.Course : 0) |
@@ -24295,6 +24301,12 @@ function incompatibleScalarAmounts(source: ScalarUnificationConstraint | Guarded
     return value?.kind === "scalar-administration" ? value
       : value?.kind === "marked-bound-modifier" ? value.body : undefined;
   }
+  // Distinct daughter spans cannot share the same lexical header.
+  // The schedule unifier rejects two distinct periodHeader objects.
+  if ("receiving" in left && "receiving" in right &&
+      left.receiving && "dimensions" in left.receiving &&
+      right.receiving && "dimensions" in right.receiving &&
+      left.receiving.dimensions & right.receiving.dimensions & ScalarModifierDimension.PeriodHeader) return true;
   const a = read(left), b = read(right), first = a?.doseRange, last = b?.doseRange;
   if (!first || !last || first.end > last.start) return false;
   if (source.measuredClinicalScope && ownsScalarAmount(a) && ownsScalarAmount(b)) return true;
@@ -26589,6 +26601,12 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     return active;
   },
   compose(context, leftInput, rightInput, _start, _split, end): UtteranceConstraint | undefined {
+    // In a certified sequence of self-contained measured commands each
+    // Amount and cadence already has a unique local owner. Match the
+    // prefix extension used by juxtaposed, including packed daughters.
+    const series = context.clinicalCache.periodSeries;
+    if (series?.kind === "independent" && series.local && series.starts.has(_split) &&
+        (_start !== 0 || end !== context.limit && !series.starts.has(end))) return;
     const left = leftInput as UtteranceConstraint, right = rightInput as UtteranceConstraint;
     const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
     // Native observations also describe a transported foreign constituent.
