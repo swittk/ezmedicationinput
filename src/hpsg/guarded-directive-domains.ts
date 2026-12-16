@@ -1,3 +1,4 @@
+import { framesStartingAt } from "./procedural-context";
 import { closedAdviceAmount } from "./action-scope";
 import { isElapsedRepeatReference, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
@@ -2245,8 +2246,25 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   // A complete negative clause with no adjacent authored alternative
   // keeps its own ordinary receiver; this sparse lexical role is for the
   // connector immediately next to its original selected Directive.
-  const next = context?.tokens[sign.span.end];
-  if (!next || coordinationConnectorKind(normalizeTokenLower(next)) !== "disjunction") return;
+  const next = context?.tokens[sign.span.end], peerStart = context?.tokens[sign.span.end + 1]?.sourceStart;
+  if (!context || !next || peerStart === undefined ||
+      coordinationConnectorKind(normalizeTokenLower(next)) !== "disjunction") return;
+  // Open only this typed port when its original source can supply a
+  // nonexplicit measured Action. A separately authored negative Action
+  // cannot discharge this port; it keeps its own declared coordination.
+  let measuredPeer = false;
+  for (const peer of framesStartingAt(context, peerStart)) {
+    const directive = intrinsicActionDirective(peer);
+    if (peer.span.start !== peerStart || !directive || directive.explicit || directive.dependent ||
+        directive.complementRelation || peer.polarity || peer.modality) continue;
+    for (const argument of peer.args)
+      if (argument.role === AdviceArgumentRole.Amount && argument.quantity && argument.span) {
+        measuredPeer = true;
+        break;
+      }
+    if (measuredPeer) break;
+  }
+  if (!measuredPeer) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   const first = sign.tokens[0], last = sign.tokens[sign.tokens.length - 1];
