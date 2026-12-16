@@ -1566,7 +1566,9 @@ function appendSeparateAmounts(
 export function defaultAmountRoleWording(role: NonNullable<CanonicalAmount["role"]>): string | undefined {
   const element = (role as { _text?: FhirR6PrimitiveElement })._text;
   return role.text ? undefined :
-    getPrimitiveTranslation(element, resolveSigWordingLocale()) ?? firstTranslationContent(element);
+    getPrimitiveTranslation(element, resolveSigWordingLocale()) ?? firstTranslationContent(element) ??
+    (role.coding?.some(item => item.display?.trim()) ? undefined :
+      role.coding?.map(item => firstTranslationContent((item as FhirCoding)._display)).find(Boolean));
 }
 
 function selectedPatientInstruction(a: CanonicalAdministration, locale?: string): string | undefined {
@@ -1716,6 +1718,7 @@ function formatCanonicalBaseNative(
     if (lower || upper) displayClause = { ...displayClause, [displayTimingKey]: {
       ...durationTiming,
       ...(lower ? { durationUnit: undefined, durationUnitLabel: lower } : {}),
+      ...(upper && durationTiming.duration === undefined ? { durationUnit: undefined } : {}),
       ...(upper ? { durationMaxUnit: undefined, durationMaxUnitLabel: upper } : {})
     } };
   }

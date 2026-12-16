@@ -2883,15 +2883,15 @@ describe("Independent component timing and supplied wording", () => {
   });
 
   it("requires a direct call to name the registered wound finding even when the broader code matches", () => {
-    for (const name of ["itching", "wound itch", "wound itching"]) {
+    for (const useText of [true, false]) for (const name of ["itching", "wound itch", "wound itching"]) {
       const source = "If " + name + ", call the clinic", start = source.indexOf("call");
       const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
         actions: [{ force: AdviceForce.Instruction, sourceText: source.slice(start),
           span: { start, end: source.length }, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
           args: [{ role: AdviceArgumentRole.Object, text: "the clinic" }] }],
         relations: [{ kind: AdviceRelation.If, toActionIndex: 0, span: { start: 0, end: start - 2 },
-          condition: { role: AdviceArgumentRole.Condition, text: "", coding: { system, code: "418363000",
-            display: "Wound itching" } } }] };
+          condition: { role: AdviceArgumentRole.Condition, text: useText ? "wound itching" : "", coding: { system, code: "418363000",
+            display: useText ? undefined : "Wound itching" } } }] };
       for (const input of variants({ ...tablet, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
         additionalInstruction: [{ text: source, _text: withPrimitiveTranslation(undefined, "en", source) }],
         extension: [buildInstructionGraphExtension(graph)!] })) {
@@ -6475,8 +6475,10 @@ describe("known timing remains visible without becoming executable", () => {
       modifierExtension: [provisional]
     }] }] };
     const r5 = fresh(toFhirR5Dosages(source));
-    expect(r5[0].timing?.repeat).not.toHaveProperty("startOffset");
-    expect(r5[0].timing?.repeat).not.toHaveProperty("endOffset");
+    expect(r5[0].timing).toBeUndefined();
+    const repeat = r5[0].modifierExtension?.find(marker => marker.url === provisional.url)?.valueTiming?.repeat;
+    expect(repeat).not.toHaveProperty("startOffset");
+    expect(repeat).not.toHaveProperty("endOffset");
     for (const input of [source, importCanonicalCourse(source), r5, fresh(toDosageDetails(r5))]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.schedule).toBeUndefined();

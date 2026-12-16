@@ -846,6 +846,23 @@ function sameMissingClockOptions(left: AdviceArgument, right: AdviceArgument, st
   return !!state && uncertain(state, comparisonPath(state, path, "clockAlternatives"), a, b, "unknown-value");
 }
 
+function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument") {
+  const anchor = (arg: AdviceArgument) => {
+    const typed = comparisonClock(arg.normalized) ?? argumentEventTiming(arg);
+    if (typed || arg.normalized || !arg.text || arg.clockAlternatives?.length) return typed;
+    const clock = comparisonClock(arg.text.trim());
+    if (clock) return clock;
+    const windows = suppliedClockWindows(arg.text);
+    if (windows?.length === 1 && !windows[0].and?.length && windows[0].relation === arg.relation)
+      return comparisonClock(windows[0].time);
+  };
+  const a = anchor(left), b = anchor(right);
+  if (a !== undefined || b !== undefined) return a === b;
+  if (left.normalized || right.normalized || left.conceptId || left.clockAlternatives?.length ||
+      left.text === right.text || state?.policy.unknownContent === "ignore") return true;
+  return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");
+}
+
 function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument"): boolean {
   return left.relation === right.relation && left.administrationTargetCount === right.administrationTargetCount &&
     left.conceptId === right.conceptId &&
@@ -854,9 +871,8 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
     sameClockAlternatives(left.clockAlternatives, right.clockAlternatives, state) &&
     sameMissingClockOptions(left, right, state, path) &&
     (left.role !== AdviceArgumentRole.Time || !left.clockAlternatives?.length && !left.quantity ||
-      (state?.policy.unknownContent === "exact" ? left.normalized === right.normalized :
-        (comparisonClock(left.normalized) ?? argumentEventTiming(left)) ===
-          (comparisonClock(right.normalized) ?? argumentEventTiming(right)))) &&
+      (state?.policy.unknownContent === "exact" ? left.normalized === right.normalized && left.text === right.text :
+        sameMeasuredAnchor(left, right, state, path))) &&
     (!left.clockAlternatives?.length || left.text === right.text ||
       ((!left.text || sameClockAlternatives(left.clockAlternatives, suppliedClockWindows(left.text))) &&
        (!right.text || sameClockAlternatives(right.clockAlternatives, suppliedClockWindows(right.text))))) &&
@@ -1093,9 +1109,10 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
     const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
       field.url === "measurement")?.extension?.find(field => field.url === "text")?._valueString);
     const first = labels(left), second = labels(right);
-    for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {})])) {
+    for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {}),
+      ...Object.keys(left.i18n ?? {}), ...Object.keys(right.i18n ?? {})])) {
       const selected = (node: typeof left) => measurementConditionWordingCovered(node, locale)
-        ? localizedValue(node.i18n, locale) : measurementTextTranslation(node, locale);
+        ? localizedValue(node.i18n, locale) : measurementTextTranslation(node, locale) ?? localizedValue(node.i18n, locale);
       const a = selected(left), b = selected(right);
       if (a === b || (a ?? left.measurement.text) === (b ?? right.measurement.text)) continue;
       if (!state || state.policy.unknownContent === "exact") return false;
@@ -1457,9 +1474,11 @@ function sameBindings(
     const primary = a.phasePredecessors?.map(member => members.get(member));
     if (!equalStructuredValues(primary, b.phasePredecessors))
       return differenceAt(state, comparisonPath(state, pair.path, "phasePredecessors"), a.phasePredecessors, b.phasePredecessors);
-    const allowance = a.schedule?.recurrence?.sharedCount, otherAllowance = b.schedule?.recurrence?.sharedCount;
-    if (allowance && otherAllowance && !bindIdentity(allowances, reverseAllowances, allowance.groupId, otherAllowance.groupId))
-      return differenceAt(state, comparisonPath(state, pair.path, "schedule.recurrence.sharedCount"), allowance, otherAllowance);
+    for (const key of ["schedule", "provisionalSchedule"] as const) {
+      const allowance = a[key]?.recurrence?.sharedCount, otherAllowance = b[key]?.recurrence?.sharedCount;
+      if (allowance && otherAllowance && !bindIdentity(allowances, reverseAllowances, allowance.groupId, otherAllowance.groupId))
+        return differenceAt(state, comparisonPath(state, pair.path, key + ".recurrence.sharedCount"), allowance, otherAllowance);
+    }
     for (let x = a.choice, y = b.choice; x || y; x = x.nested, y = y.nested) {
       if (!x || !y || !bindIdentity(groups, reverseGroups, x.groupId, y.groupId))
         return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);

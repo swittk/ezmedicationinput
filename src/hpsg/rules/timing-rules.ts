@@ -1,3 +1,4 @@
+import { routeLexicalRule } from "./core-rules";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import type { CanonicalBoundary } from "../../canonical/course";
@@ -1782,9 +1783,20 @@ function qualifiedEventAdviceForwardAt(
         const eventAlternative: readonly [EventTiming, EventTiming] | undefined =
           executable && left.timings.length === 1 && right.timings.length === 1
             ? [left.timings[0], right.timings[0]] : undefined;
+        let route = action?.verbRouteHint;
+        if (eventAlternative && frame && route) {
+          const rule = routeLexicalRule();
+          for (let i = 0; i < context.limit; i++) {
+            const token = context.tokens[i];
+            if (token.sourceStart < frame.span.start || token.sourceStart >= frame.span.end) continue;
+            const explicit = rule.match(context, i).find(sign =>
+              sign.tokens[sign.tokens.length - 1].sourceEnd <= frame.span.end)?.synsem.head.route;
+            if (explicit) { route = explicit.code; break; }
+          }
+        }
         const registered = !frame || action
           ? resolveRegisteredAdditionalInstruction(
-              context.state.input.slice(span.start, span.end), span, action, eventAlternative) : undefined;
+              context.state.input.slice(span.start, span.end), span, action, eventAlternative, route) : undefined;
         if (registered?.frames.length === 0) {
           const trailing = index > 0 && !/^[.!?;]$/u.test(context.tokens[index - 1].original);
           // A fronted pair can be inside its selected frame or immediately
@@ -2765,6 +2777,13 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
     const tailEvent = relatedEventTimingExpression(tailExpression.parts, relation);
     const tailTiming = tailEvent?.timing;
     if (!tailEvent || !tailTiming) break;
+    const qualifiedTail = qualifiedMealStateNominalEnd(context.tokens, tailStart, context.options, context.state.input);
+    if (qualifiedTail !== undefined && qualifiedTail > tailStart + tailEvent.length) {
+      const list = relatedEventSpanAt(context, tailStart, relation, true, 1, undefined, index =>
+        qualifiedMealStateNominalEnd(context.tokens, index, context.options, context.state.input));
+      return authoredEventOffset(context, context.tokens.slice(start, list?.next ?? qualifiedTail),
+        "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
+    }
     const prefixes = context.tokens.slice(cursor + 1, tailStart);
     if (prefixes.some(token => context.state.consumed.has(token.index))) break;
     tokens.push(connective, ...prefixes, ...tailExpression.members.slice(0, tailEvent.length));

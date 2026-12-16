@@ -466,7 +466,13 @@ function tryNumericRangeToken(
         if (from && (completeClockOperand(right, input, locale) ||
             clockWithFollowingSuffix(right, 0, surfaces, index + 1, input, locale))) {
           const divider = buildToken(start.original[seam], [start], input, position, position + 1, true);
-          return { tokens: [left, divider, right], nextIndex: index + 1 };
+          const operand = (token: LexToken) => {
+            const parts = boundedLocaleTokens(token, input, locale, true);
+            if (parts.length < 2) return [token];
+            return parts.map(part => ({ ...part, sourceStart: token.sourceStart + part.sourceStart,
+              sourceEnd: token.sourceStart + part.sourceEnd }));
+          };
+          return { tokens: [...operand(left), divider, ...operand(right)], nextIndex: index + 1 };
         }
       }
     }

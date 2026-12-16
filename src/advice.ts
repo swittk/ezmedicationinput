@@ -2656,7 +2656,8 @@ export function resolveRegisteredAdditionalInstruction(
   sourceText: string,
   span: TextRange,
   selectedAction: MedicationInstructionActionDefinition | undefined,
-  eventAlternative?: readonly [EventTiming, EventTiming]
+  eventAlternative?: readonly [EventTiming, EventTiming],
+  route = selectedAction?.verbRouteHint
 ): ParsedAdditionalInstruction | undefined {
   // Templates describe stock actions. A caller-selected definition retains
   // its own predicate and arguments even when its surface completes stock advice.
@@ -2670,7 +2671,7 @@ export function resolveRegisteredAdditionalInstruction(
   // An event pair proves timing, not an oral administration. Use the selected
   // action's route capability before adding the registered oral wording.
   const wording = eventAlternative && rule.eventAlternativeWording &&
-    selectedAction?.verbRouteHint !== RouteCode["Oral route"]
+    route !== RouteCode["Oral route"]
     ? rule.eventAlternativeWording : rule.definition;
   const instruction: ParsedAdditionalInstruction = {
     text: wording.text ?? sourceText,

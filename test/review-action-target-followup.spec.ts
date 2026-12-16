@@ -1839,14 +1839,16 @@ describe("631776 independent graph meaning and registered action components", ()
   });
 
   it("distinguishes the clock under equal measured condition offsets", () => {
-    const at = (normalized: string) => inputs({ sourceText: "", sourceLocale: "en", actions: [item("", [])],
+    const at = (normalized: string | undefined, text = "") => inputs({ sourceText: "", sourceLocale: "en", actions: [item("", [])],
       relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "dizziness" },
-        conditionTiming: { role: A.Time, text: "", normalized, relation: R.Before,
+        conditionTiming: { role: A.Time, text, normalized, relation: R.Before,
           quantity: { value: 30, unit: "min" } } }] });
     const first = at("08:00"), later = at("10:00"), same = at("08:00:00");
     const breakfast = at("CM"), dinner = at("CV");
+    const early = at(undefined, "30 minutes before 08:00"), late = at(undefined, "30 minutes before 09:00");
     for (const [index, input] of first.entries()) {
       expect(compareDosages(input, later[index]).status).toBe("different");
+      expect(compareDosages(early[index], late[index]).status).not.toBe("equivalent");
       expect(compareDosages(breakfast[index], dinner[index]).status).toBe("different");
       expect(compareDosages(input, same[index]).status).not.toBe("different");
     }
@@ -4098,7 +4100,7 @@ describe("Independent qualifications in clinical agreement", () => {
     expect(compareDosages(early, late, clinical).status).toBe("different");
   });
 
-  function call(posture: string, value = 90): import("../src/types").FhirR6DosageInstruction {
+  function call(posture: string, value = 90, leaf = false): import("../src/types").FhirR6DosageInstruction {
     const text = "SBP < " + value + " mmHg";
     const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "", actions: [{
       force: AdviceForce.Instruction, predicate: { lemma: "call", semanticClass: "communication", display: "Call" },
@@ -4106,7 +4108,8 @@ describe("Independent qualifications in clinical agreement", () => {
     }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, condition: {
       role: AdviceArgumentRole.Condition, text: "", measurement: { kind: "measurement", name: "sbp",
         operation: "lt", unit: "mmHg", value, text },
-      sourceExtensions: [{ url: "measurement", extension: [{ url: "text", valueString: text,
+      i18n: leaf ? { "en-GB": posture + " " + text } : undefined,
+      sourceExtensions: leaf ? undefined : [{ url: "measurement", extension: [{ url: "text", valueString: text,
         _valueString: withPrimitiveTranslation(undefined, "en-GB", posture + " " + text) }] }]
     } }] };
     return { step: [{ component: [{ timing: { repeat: daily }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
@@ -4115,6 +4118,7 @@ describe("Independent qualifications in clinical agreement", () => {
 
   it("keeps the rendered pressure posture separate from the numeric cutoff", () => {
     const standing = call("standing"), seated = call("seated");
+    expect(compareDosages(call("standing", 90, true), call("seated", 90, true), clinical).status).toBe("indeterminate");
     expect(preview(standing, "en-GB")).toContain("standing SBP < 90 mmHg");
     expect(preview(seated, "en-GB")).toContain("seated SBP < 90 mmHg");
     expect(compareDosages(standing, call("standing"), clinical).status).toBe("equivalent");
@@ -4229,6 +4233,7 @@ describe("Selected clinical wording and temporal complements", () => {
   it.each(["08:00", "08:00:00"])("keeps the full mixed-unit lead before %s", clock => {
     for (const input of reinsert(clock, false)) {
       expect(label(input)).toContain(phrase);
+      expect(label(input)).toMatch(/(?:^|[.;]\s*)reinsert the ring\b/iu);
       expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args[1])
         .toMatchObject({ normalized: clock, text: phrase });
     }
@@ -5077,6 +5082,19 @@ describe("Dose, schedule and wording across clinical representations", () => {
     const input = { step: [{ component: [{ doseAndRate: [{ type, doseQuantity: { value: 2, unit: "tab" } }] }] }] };
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(label);
   });
+  it("keeps a translation-only role without a scalar identifier in both formats", () => {
+    const label = "เฉพาะขนาดยาเริ่มต้น";
+    const type = { coding: [{ _display: withPrimitiveTranslation(undefined, "th", label) }] };
+    const row = { doseAndRate: [{ type, doseQuantity: { value: 2, unit: "tab" } }] };
+    for (const input of [row, { step: [{ component: [row] }] }])
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(label);
+  });
+  it("preserves Thai minute fields and the effective route for paired meal advice", () => {
+    for (const [suffix, time] of [["", "8:00"], [" 30 นาที", "8:30"], [" ๔๕ นาที", "8:45"]])
+      expect(parseSig("รับประทาน 1 เม็ดทุกวัน เวลา 8 นาฬิกา" + suffix).longText).toContain(time);
+    expect(parseSig("Take 1 tablet sublingually with or after meals").longText).not.toMatch(/take with or after food/i);
+    expect(parseSig("Take 1 tablet with or after meals").longText).toMatch(/take with or after food/i);
+  });
   it("keeps a catheter technique beside a generic route translation", () => {
     const route = { text: "via IV catheter", _text: withPrimitiveTranslation(undefined, "en-GB", "intravenous") };
     const order = { route, doseAndRate: [{ doseQuantity: { value: 2, unit: "mL" } }] };
@@ -5182,6 +5200,33 @@ describe("Dose, schedule and wording across clinical representations", () => {
     const from = "2027-01-01T00:00:00Z";
     expect(nextDueDoses({ kind: "course", stages: [{ administrations: reversed ? administrations.reverse() : administrations }] },
       { from, orderedAt: from, timeZone: "UTC", limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+  });
+  it("retains the daily share of an increased meal dose after an earlier hold", () => {
+    const parsed = parseSig("Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast and dinner for 7 days, " +
+      "hold the after-dinner dose if dizzy, then increase only the after-breakfast dose to 2 tablets for 7 days");
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const dose = importCanonicalCourse(input).stages[1].administrations.find(m => m.amounts?.[0].quantity?.value === 2);
+      expect(dose?.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", anchors: ["PCM"] });
+    }
+  });
+  it("does not count a blocked day as evidence of maximum ranged supply", () => {
+    const administrations = ["07:00:00", "20:00:00"].map((clock, i) => ({
+      kind: "administration" as const, asNeeded: true, excludedDates: i ? undefined : ["2027-01-03"],
+      amounts: [{ range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }],
+      limits: [{ scope: "period" as const, amount: { value: 3, unit: "tab" }, period: { value: 12, unit: "h" } }],
+      schedule: { recurrence: { clocks: [clock], sharedCount: { groupId: "split", count: 2, sameAdministration: true as const },
+        frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        occurrenceCap: { max: 1, period: 6, periodUnit: FhirPeriodUnit.Hour } } }
+    }));
+    const from = "2027-01-02T07:00:00Z";
+    expect(calculateTotalUnits({ dosage: { kind: "course", stages: [{ administrations }] },
+      from, orderedAt: from, timeZone: "UTC", priorDoseTimes: ["2027-01-02T06:00:00Z"],
+      durationValue: 65, durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(4);
+  });
+  it("counts a paired refinement of a broad eye site", () => {
+    const coding = [{ system, code: "81745001", display: "both eyes" }];
+    expect(getBodySiteAdministrationTargetCount({ text: "eye", coding })).toBe(2);
+    expect(getBodySiteAdministrationTargetCount({ text: "left eye", coding })).not.toBe(2);
   });
   it("keeps an earlier precise appointment when the later date has no clock", () => {
     const course = { kind: "course" as const, stages: [

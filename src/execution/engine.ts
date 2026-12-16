@@ -4649,7 +4649,7 @@ interface SharedCycleCountAllowance extends CycleCountAllowance {
   /** Initial remaining count for the query, independent of later plan selection. */
   rangeCapacity?: number;
   /** A sufficient uniform maximum, proved by separated eligible opportunities. */
-  rangeWitness?: { remaining: number; quantity: number; maximum: number; historyAfter: number; after?: number } | null;
+  rangeWitness?: { remaining: number; quantity: number; maximum: number; historyAfter: number; after?: number; daily?: Map<CycleCountAllowance, number> } | null;
 }
 interface CycleEventQuota extends CycleCountAllowance {
   /** A deliberately overlapping course retains its own daily PRN allowance. */
@@ -5936,7 +5936,10 @@ function chronologicalCapAcceptor(
         if (witness && witness.remaining > 0) {
           const at = new Date(event.at), after = witness.after ?? -Infinity;
           const occurrence = policy.occurrence;
-          if (memberRange && rangeDoseFits(witness.quantity, memberRange) &&
+          const day = event.calendarAllowance;
+          const used = day && witness.daily?.get(day) || 0;
+          if ((!day || used < (state.rangePlan.quotas.get(day) ?? 0)) &&
+              memberRange && rangeDoseFits(witness.quantity, memberRange) &&
               (memberRange.strictHigh ? witness.quantity < memberRange.high : witness.quantity <= memberRange.high) &&
               (quantityCaps ?? []).every(cap => {
                 const since = quantityCapWindowStart(at, cap, zone);
@@ -5948,6 +5951,7 @@ function chronologicalCapAcceptor(
                 (elapsedOccurrencePeriod(occurrence)
                   ? quantityCapWindowStart(at, occurrence, zone) >= after
                   : occurrenceCapBucketKey(at, occurrence, zone) !== occurrenceCapBucketKey(new Date(after), occurrence, zone)))) {
+            if (day) (witness.daily ??= new Map()).set(day, used + 1);
             witness.after = event.at;
             witness.remaining--;
           }
@@ -8116,7 +8120,8 @@ function nextDueDosesSingle(
   const occurrence: AdmissionCap | undefined = getTimingOccurrenceCap(dosage.schedule?.recurrence);
   if (quantityCaps.length || occurrence?.[prnDailyMaximum]) {
     const requestLimit = Math.floor(limit);
-    let candidateLimit = Math.min(10000, Math.max(16, requestLimit * 4));
+    let candidateLimit = requestLimit === 1 && !options.priorDoseTimes?.length && !quantityCaps.length
+      ? 1 : Math.min(10000, Math.max(16, requestLimit * 4));
     const unsafeguarded: CanonicalAdministration = withoutOccurrenceCap({
       ...dosage,
       limits: dosage.limits?.filter((limit) => limit.scope !== "period"),

@@ -651,12 +651,13 @@ describe("FULL626717 modifier-led coordinated procedure ownership", () => {
         expect(text).toContain("08:00");
         expect(text).toMatch(locale === "en" ? /\bbefore\b/iu : /ก่อน/u);
         expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
+        expect(text).not.toMatch(/\b(?:do not|never|don't)\s+(?:rinse|spit out)\b|(?:ห้าม|อย่า)(?:ล้าง|บ้วนทิ้ง)/iu);
         const rinseStart = text.search(locale === "en" ? /\bRinse\b/iu : /ล้าง/u);
         const spitStart = text.search(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
         expect(rinseStart).toBeGreaterThanOrEqual(0);
         expect(spitStart).toBeGreaterThan(rinseStart);
         const rinseText = text.slice(rinseStart, spitStart), spitText = text.slice(spitStart);
-        const duration = locale === "en" ? /(?<!\d)30 seconds\b/iu : /(?<!\d)30 วินาที/u;
+        const duration = locale === "en" ? /(?<![\d.])30 seconds\b/iu : /(?<![\d.])30 วินาที/u;
         expect(rinseText).toMatch(locale === "en" ? /(?<![\d.])10\s*mL\b/iu : /(?<![\d.])10\s*มิลลิลิตร/u);
         expect(rinseText).toMatch(locale === "en" ? /\btwice daily\b/iu : /วันละ\s*2\s*ครั้ง/u);
         expect(rinseText).toMatch(duration);

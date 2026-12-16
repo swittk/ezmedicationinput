@@ -1527,6 +1527,11 @@ describe("FULL6267172150 provider and continuation ownership", () => {
       expect(providerClocks).toContainEqual(expect.objectContaining({
         original: "octoclock", canonical: "08:00:00", kind: "TIME_LIKE", sourceStart: 17, sourceEnd: 26
       }));
+      for (const separator of ["", " "]) {
+        const window = parseSig("Take 1 tablet at 8am-10" + separator + "hours-local", { locale: "en" });
+        expect(window.meta.canonical.clauses[0].schedule?.clockWindow)
+          .toMatchObject({ start: "08:00:00", end: "10:00:00" });
+      }
       const temporary = q626717.getMedicationLexerLocalePack("en")!;
       q626717.registerMedicationLexerLocalePack({ locale: "en", apply: previous.apply });
       expect(q626717.getMedicationLexerLocalePack("en")?.clockSuffixSequences)
@@ -5372,10 +5377,10 @@ describe("C38 unresolved temporal constituents", () => {
     expect(step).toBeDefined();
     if (!step) throw new Error("Expected the selected R6 administration step");
     for (const row of [toFhirR5Dosages(parsed.fhir, parsed.course)[0], step.component[0]]) {
-      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
-      expect(row.modifierExtension).toContainEqual({
-        url: "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing", valueBoolean: true
-      });
+      expect(row.timing).toBeUndefined();
+      expect(row.modifierExtension?.find(marker =>
+        marker.url === "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing")
+        ?.valueTiming?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
     }
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];

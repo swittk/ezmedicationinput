@@ -1328,8 +1328,11 @@ describe("qualified meal and bounded offset constituent boundaries", () => {
       expect(member.provisionalSchedule?.recurrence?.offset).toBeUndefined();
       expect(member.provisionalSchedule?.recurrence?.offsetMin).toBeUndefined();
       expect(member.provisionalSchedule?.recurrence?.offsetMax).toBeUndefined();
-      if (fixture.days) expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
-      else expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      expect(row.timing).toBeUndefined();
+      const bounds = row.modifierExtension?.find(marker =>
+        marker.url === "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing")?.valueTiming?.repeat?.boundsDuration;
+      if (fixture.days) expect(bounds).toMatchObject({ value: fixture.days, code: "d" });
+      else expect(bounds).toBeUndefined();
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       expect(text.split(fixture.phrase)).toHaveLength(2);
       expect(text).not.toContain("with meals");

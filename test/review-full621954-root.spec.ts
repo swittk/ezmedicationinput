@@ -175,6 +175,8 @@ describe("FULL622223 root condition and complete symptom ownership", () => {
         ]);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
           .toMatchObject({ totalUnits: 40, unit: "mL" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/if sore throat,?\s+(?:then,?\s+)?call your doctor/iu);
         expect(course.instruction).toBe(source);
         expect(input).toStrictEqual(saved);
       }
@@ -1491,7 +1493,7 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
           expect.soft(th, fixture.id + index).toMatch(/(?:^|[.;]\s*)ห้ามกลืนถ้า\s*your throat is numb(?:[.]|$)/iu);
           expect.soft(th.match(/กลืน/gu), fixture.id + index).toHaveLength(1);
         } else {
-          const positiveHold = /(?:^|[.!?;]\s*|\band\s+)hold\b[^.!?;]*\bif your throat is numb\b/i;
+          const positiveHold = /(?:^|[.!?;]\s*|\band\s+)hold\b[^.!?;]*\bif your throat is numb(?=[.!?;]|$)/i;
           const holds = en.match(/\bhold\b/giu) ?? [];
           if (holds.length) {
             expect.soft(holds, fixture.id + index).toHaveLength(1);

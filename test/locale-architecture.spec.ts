@@ -1703,8 +1703,8 @@ describe("FULL621954 complete locale wording and audit", () => {
           }
           expect(short).toContain("100"); expect(short).toContain("2");
           expect(short).toMatch(locale === "th"
-            ? /สูงสุดต่อครั้ง:\s*2\s*เม็ด(?:\s|[.;]|$)/u
-            : /maximum per administration:\s*2\s+(?:tab|tablets?)(?:\s|[.;]|$)/iu);
+            ? /สูงสุดต่อครั้ง:\s*2\s*เม็ด(?=\s*(?:[.;]|$))/u
+            : /maximum per administration:\s*2\s+(?:tab|tablets?)(?=\s*(?:[.;]|$))/iu);
           expect(short).toBe(plainShort);
           return short;
         } } });
@@ -1743,8 +1743,8 @@ describe("FULL621954 complete locale wording and audit", () => {
             expectAffirmativeDose(text, locale, index === 2 ? "short" : "long");
             expect(text.split(";")[0], JSON.stringify({ locale, index, text, defaults })).toMatch(guard);
             expect(text).toMatch(locale === "en"
-              ? /maximum per administration:\s*2\s+(?:tab|tablets?)(?:\s|[.;]|$)/iu
-              : /สูงสุดต่อครั้ง:\s*2\s*เม็ด(?:\s|[.;]|$)/u);
+              ? /maximum per administration:\s*2\s+(?:tab|tablets?)(?=\s*(?:[.;]|$))/iu
+              : /สูงสุดต่อครั้ง:\s*2\s*เม็ด(?=\s*(?:[.;]|$))/u);
           }
           return context.formatDefault("short");
         } } });

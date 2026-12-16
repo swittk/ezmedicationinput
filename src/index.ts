@@ -1,5 +1,5 @@
 import { formatCycleScheduleWarning } from "./i18n";
-import { deserializeCanonicalContext } from "./fhir";
+import { deserializeCanonicalContext, PROVISIONAL_TIMING_EXTENSION_URL } from "./fhir";
 import { nativeTargetVocabulary } from "./body-site-target";
 import { normalizedPrnReasonText } from "./prn";
 import { siteReferenceWording, firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
@@ -1209,6 +1209,7 @@ function appendSourceLessRateRanges(
 
 /** Compact clauses cannot carry independent phase origins, references or qualified ranges. */
 function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolean {
+  if (dosage.modifierExtension?.some(marker => marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueTiming)) return true;
   // Primitive companions can declare unknown counts/cadence. The native
   // importer owns that distinction; compact clauses cannot retain it.
   const repeat = dosage.timing?.repeat;
@@ -1276,7 +1277,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
       defaultAmountRoleWording(primary.type))) return true;
   if (primary?.type?.coding?.some(coding => coding._display) &&
       (suppliedAmountRoleWording(primary.type, resolveSigWordingLocale(options?.locale, options?.i18n)) ||
-       !primary.type.text && suppliedAmountRoleWording(primary.type, resolveSigWordingLocale()))) return true;
+       defaultAmountRoleWording(primary.type))) return true;
   if ((dosage.doseAndRate?.length ?? 0) > 1 || primary?.type && hasAmountRole(primary.type)) return true;
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&
       !dosage.text?.trim()) return true;

@@ -817,9 +817,13 @@ function inferredBodySiteTargetCount(
   const coding = Array.isArray(codings)
     ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
     : codings;
-  // Count the selected anatomy before composing any placement label.
-  const text = typeof site === "string" ? site :
-    (site.text && compatibleBodySiteText(site.text, coding)) || resolveBodySiteTargetText(site, options);
+  // A more specific paired anatomy can refine a broad code. A same-code
+  // alias or placement alone cannot override an authored singular site.
+  const authored = typeof site === "string" ? site : site.text && compatibleBodySiteText(site.text, coding);
+  const paired = coding?.display && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(coding.display)];
+  const refined = authored && paired && paired.administrationTargetCount && paired.coding?.code &&
+    paired.coding.code !== coding?.code && resolveBodySiteTargetText(site, options) === coding?.display;
+  const text = refined ? coding?.display : authored || resolveBodySiteTargetText(site, options);
   const key = text && nativeTargetVocabulary(options) ? (options?.bodySiteContext ?? "") + "\u0000" + text : undefined;
   const known = key === undefined ? undefined : defaultTargetCounts.get(key);
   let count: number | undefined;

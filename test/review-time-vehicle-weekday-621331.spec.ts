@@ -1038,6 +1038,7 @@ describe("FULL623865 complete selected timing owners", () => {
       } else if (expected.kind === "procedureActivity") {
         expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []).some(action => action.predicate.lemma === "call")).toBe(true);
         const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text).toMatch(/(?:^|[.;]\s*)take 1 tablet(?: orally)? once daily(?=[.;]|$)/iu);
         expect(text).toMatch(/(?:^|[.;]\s*)(?:after swimming,?\s+call your doctor|call your doctor after swimming)(?=[.;]|$)/iu);
       } else if (expected.kind === "comparisonPreview") {
         expect(members).toHaveLength(1); expect(members[0].predicate).toMatchObject({ kind: "measurement", name: expected.name, operation: "gt", value: 38, unit: expected.unit });
@@ -1380,6 +1381,7 @@ describe("FULL624627 clinical offset, denominator and wording boundaries", () =>
         expect(members[0].schedule?.recurrence?.activityTiming).toBeUndefined();
         expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []).some(action => action.predicate.lemma === "call")).toBe(true);
         const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text).toMatch(/(?:^|[.;]\s*)take 1 tablet(?: orally)? once daily(?=[.;]|$)/iu);
         const clauses = text.split(/[.;\n]+/u);
         const call = clauses.filter(clause => /\bcall your doctor\b/iu.test(clause));
         const administration = clauses.filter(clause => /\btake\b[^.;\n]*\btablet\b/iu.test(clause));

@@ -18,13 +18,15 @@ export function englishRelativeEventDescription(
   const parts = lead.split(/\s+/u);
   if (NEXT_DAY_START_LEADS.has(parts[0]) &&
       (parts.length === 1 || parts.length === 2 && EVENT_PREPOSITIONS.has(parts[1]))) return {};
+  const range = measured && parts[1] === "to" && Number.isFinite(Number(parts[0])) && Number.isFinite(Number(parts[2]));
+  if (range) parts.splice(0, 2);
   if (measured && parts.length >= 3 && (Number.isFinite(Number(parts[0])) || /^\d+\/[1-9]\d*$/u.test(parts[0])) &&
       getQuantityDurationUnit({ unit: parts[1] }) && TEMPORAL_RELATION_LEAD_WORDS.has(parts[2])) {
     // The registered relation may occupy more than its leading word.
     const phrase = RELATION_PHRASES.get(parts[2])?.find(candidate =>
       candidate.parts.every((part, i) => parts[2 + i] === part));
     const start = 2 + (phrase?.parts.length ?? 1);
-    return parts.length === start ? {} : { occurrence: description.split(/\s+/u).slice(start).join(" ") };
+    return parts.length === start ? {} : { occurrence: description.split(/\s+/u).slice(start + (range ? 2 : 0)).join(" ") };
   }
   return undefined;
 }

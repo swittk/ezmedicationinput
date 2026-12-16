@@ -269,8 +269,11 @@ describe("qualified meal event alternatives", () => {
       expect(schedule?.recurrence?.offsetMin).toBeUndefined();
       expect(schedule?.recurrence?.offsetMax).toBeUndefined();
       expect(member.choice).toBeUndefined();
-      if (fixture.days) expect(rows[0].timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
-      else expect(rows[0].timing?.repeat?.boundsDuration).toBeUndefined();
+      if (fixture.unresolvedOffset) expect(rows[0].timing).toBeUndefined();
+      const wireTiming = fixture.unresolvedOffset ? rows[0].modifierExtension?.find(marker =>
+        marker.url === "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing")?.valueTiming : rows[0].timing;
+      if (fixture.days) expect(wireTiming?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
+      else expect(wireTiming?.repeat?.boundsDuration).toBeUndefined();
       expect(rows[0].additionalInstruction?.some(instruction => instruction.coding?.length)).toBeFalsy();
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
@@ -975,9 +978,12 @@ describe("shared measured quantities before one event governor", () => {
       const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
       expect(rows).toHaveLength(1);
       expect(course.stages[0].administrations[0].schedule).toBeUndefined();
-      expect(rows[0].timing?.repeat?.when ?? []).toEqual([]);
-      expect(rows[0].timing?.repeat?.offset).toBeUndefined();
-      expect(rows[0].timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+      expect(rows[0].timing).toBeUndefined();
+      const repeat = rows[0].modifierExtension?.find(marker =>
+        marker.url === "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing")?.valueTiming?.repeat;
+      expect(repeat?.when ?? []).toEqual([]);
+      expect(repeat?.offset).toBeUndefined();
+      expect(repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toContain("30 minutes or 1 hour before a light breakfast");
       expect(course.instruction).toBe(source);

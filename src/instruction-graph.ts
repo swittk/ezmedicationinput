@@ -2650,6 +2650,7 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
   return left.role === AdviceArgumentRole.Time &&
     (left.relation ?? inherited) === (right.relation ?? inherited) &&
     equalStructuredValues(left.clockAlternatives, right.clockAlternatives) &&
+    equalStructuredValues(missingClockOptions(left), missingClockOptions(right)) &&
     (left.normalized ?? left.conceptId ?? left.text) === (right.normalized ?? right.conceptId ?? right.text) &&
     sameArgumentQuantity(left, right);
 }
@@ -4339,7 +4340,9 @@ function coveredConditionSupplement(
       const coding = selected.coding ?? selected.codings?.[0];
       const display = sharedConditionDisplay(selected);
       const named = display && resolveWholePrnSymptom(display);
+      const authored = selected.text && resolveWholePrnSymptom(selected.text);
       if (finding && coding && codingEquivalent(finding.coding, coding) &&
+          (!selected.text || authored && authored.text === finding.text && codingEquivalent(authored.coding, coding)) &&
           (!display || named && named.text === finding.text && codingEquivalent(named.coding, coding))) return undefined;
     }
     return "(" + guard + ")";

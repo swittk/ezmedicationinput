@@ -1231,6 +1231,9 @@ function excludedDoseNominal(
     if (suffix && selectedClock.tokens.indexOf(suffix) >= 0) nominal.push(suffix);
     const count = (headFirst ? point : clockStart + 1) + selectedClock.tokens.length;
     if (!headFirst && !doseHead(words[count - 1])) return;
+    const tail = resolveActionRelationSurface(words[count] ?? "") === AdviceRelation.On ? count + 1 : count;
+    const days = tail < nominal.length && weekdayNominalAt({ tokens: nominal, options: context.options }, tail);
+    if (days) return own(days.end, { allocationUnresolved: true });
     return own(count, count === nominal.length ? { timeOfDay: [selectedClock.value] } : { allocationUnresolved: true });
   } else {
     const selected: MedicationDoseSlotEventSelection = {};

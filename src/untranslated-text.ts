@@ -635,6 +635,9 @@ function untranslatedSpatialTarget(
 function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
+  const predicateLocale = (condition?: MedicationCondition) =>
+    condition?.kind === "measurement" && !(graph && condition.text && instructionSourceRange(graph, condition.text))
+      ? undefined : sourceLocale;
   // A ratio can carry the infusion material on its numerator without a separate volume.
   const carrierMaterial = a.carrierMaterial ?? syntax?.clinicalQuantity?.carrierMaterial?.text;
   const routeLocale = graph && a.route?.text && compatibleLocale(sourceLocale, locale) &&
@@ -657,8 +660,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
       carrierMaterial && untranslatedWording({ text: carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
-      untranslatedCondition(a.predicate, locale, sourceLocale) ||
-      untranslatedCondition(a.calendarPredicate, locale, sourceLocale) ||
+      untranslatedCondition(a.predicate, locale, predicateLocale(a.predicate)) ||
+      untranslatedCondition(a.calendarPredicate, locale, predicateLocale(a.calendarPredicate)) ||
       untranslatedBoundary(a.phaseStart, locale) || untranslatedBoundary(a.phaseEnd, locale) ||
       untranslatedDisplacementUnit(a.phaseOrigin, locale) ||
       untranslatedSafety(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, locale) || untranslatedLimits(a.limits, locale)) return true;

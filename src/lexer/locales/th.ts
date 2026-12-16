@@ -680,6 +680,23 @@ function thaiDigitClockAt(
   const first = tokens[start];
   if (!/^[0-9๐-๙]/u.test(first.original) || first.productStrength) return;
   const at = first.sourceStart;
+  const spoken = /^([0-9๐-๙]{1,2})\s*นาฬิกา\s*([0-9๐-๙]{1,2})\s*นาที/u.exec(input.slice(at));
+  if (spoken) {
+    const stop = at + spoken[0].length;
+    let end = start;
+    while (end < tokens.length && tokens[end].sourceEnd < stop) end++;
+    if (tokens[end]?.sourceEnd === stop) {
+      const clock = fragmentToken(first, input, at, stop);
+      clock.canonical = (spoken[1] + ":" + ("0" + spoken[2]).slice(-2))
+        .replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50));
+      clock.kind = LexKind.TimeLike;
+      clock.value = undefined;
+      for (let i = start + 1; i <= end; i++)
+        for (const surface of tokens[i].surfaceIndices)
+          if (clock.surfaceIndices.indexOf(surface) < 0) clock.surfaceIndices.push(surface);
+      return { clock, end: end + 1 };
+    }
+  }
   const matched = /^[0-9๐-๙]{1,2}(?::[0-9๐-๙]+(?::[0-9๐-๙]+)*(?:\.[0-9๐-๙]+)?|\.[0-9๐-๙]{2})(?![0-9๐-๙:]|\.[0-9๐-๙])/u.exec(input.slice(at));
   if (!matched || !first.derived && !/[๐-๙]/u.test(matched[0])) return;
   const stop = at + matched[0].length;
@@ -726,7 +743,7 @@ function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string, clo
   // Repeated suffix probes own only this operand. Keep the original
   // source and absolute offsets for constructing the selected tokens.
   const window = clockSuffixProbe ? input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd) : input;
-  const hasDigitClock = window.includes(":") || window.includes(".") && /[0-9๐-๙]/u.test(window);
+  const hasDigitClock = window.includes("นาฬิกา") || window.includes(":") || window.includes(".") && /[0-9๐-๙]/u.test(window);
   if (hasDigitClock) tokens = splitThaiClockConnectors(tokens, input);
   let result: LexToken[] | undefined;
   for (let index = 0; index < tokens.length; index += 1) {

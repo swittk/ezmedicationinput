@@ -958,6 +958,7 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
             value.details?.coding?.filter(detail => detail.system && detail.code).length === 1;
           if (unlabelledFinding || state.name === stateName ||
               state.wording?.coding?.system === observedFinding.system && state.wording.coding.code === observedFinding.code ||
+              state.wording?.codings?.some(item => item.system === observedFinding.system && item.code === observedFinding.code) ||
               sameFinding(state.name) && sameFinding(stateName))
             state.finding = finding;
         }

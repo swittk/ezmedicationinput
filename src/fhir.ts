@@ -111,6 +111,29 @@ export const PROVISIONAL_TIMING_EXTENSION_URL = "urn:ezmedicationinput:Structure
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
 
+// Review-only timing travels inside the modifier. Readers that predate the
+// modifier must never see an ordinary executable Timing on these rows.
+export function isolateProvisionalTiming(row: FhirDosage | FhirR6Dosage): void {
+  const timing = row.timing;
+  if (!timing || !row.modifierExtension) return;
+  row.modifierExtension = row.modifierExtension.map(marker => {
+    if (marker.url !== PROVISIONAL_TIMING_EXTENSION_URL || marker.valueBoolean !== true) return marker;
+    const { valueBoolean, ...rest } = marker;
+    delete row.timing;
+    return { ...rest, valueTiming: timing };
+  }) as typeof row.modifierExtension;
+}
+
+// Decode the earlier boolean spelling too. Keep the source object immutable.
+export function readProvisionalTiming<T extends FhirDosage | FhirR6Dosage>(row: T): T {
+  if (row.timing || !row.modifierExtension) return row;
+  const selected = row.modifierExtension.find(marker => marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueTiming);
+  if (!selected) return row;
+  const { valueTiming, ...rest } = selected;
+  return { ...row, timing: valueTiming, modifierExtension: row.modifierExtension.map(marker =>
+    marker === selected ? { ...rest, valueBoolean: true } : marker) };
+}
+
 /** Read the recognized cycle constraint without interpreting narrative text.
  * @param dosage Editable R5/R6-compatible dosage with a retained known modifier.
  */
@@ -2316,6 +2339,7 @@ export function canonicalToFhir(
   if (repeat?.when?.length && repeat.timeOfDay?.length)
     dosage.timing!.repeat = projectTimingClocks(repeat);
 
+  if (!clause.schedule && clause.provisionalSchedule) isolateProvisionalTiming(dosage);
   return dosage;
 }
 
@@ -2559,6 +2583,7 @@ function readRepeatExtensions(repeat: FhirR6TimingRepeat) {
 }
 
 export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): CanonicalSigClause {
+  dosage = readProvisionalTiming(dosage);
   const clause = deserializeCanonicalContext(dosage, options);
   clause.clinicalAdjuncts = clinicalAdjunctsFromFhir(dosage);
   const repeat = dosage.timing?.repeat ?? {};

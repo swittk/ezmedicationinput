@@ -145,7 +145,7 @@ import {
   DOSAGE_DOSE_ALLOCATION_EXTENSION_URL,
   buildConditionAllocationUnresolvedExtension, conditionAllocationTargetFromExtension,
   ANCHORED_COURSE_DURATION_EXTENSION_URL,
-  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL,
+  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL, isolateProvisionalTiming, readProvisionalTiming,
 } from "../fhir";
 import {
   getQuantityComparator,
@@ -866,6 +866,7 @@ function baseAdministration(
   format: "r5" | "r6",
   sourceContext = false
 ): CanonicalAdministration {
+  raw = readProvisionalTiming(raw);
   const input = raw as EzDosage;
   const target = format === "r6" ? (raw as FhirR6Dosage).site?.concept : input.site;
   const {
@@ -2610,6 +2611,7 @@ function administrationToWire(
     }
     if (projected) output[field] = projected;
   }
+  if (!a.schedule && a.provisionalSchedule) isolateProvisionalTiming(output as FhirDosage | FhirR6Dosage);
   if (agreedSourceFields)
     agreedSourceFields.push({ url: "projectionFingerprint", valueString:
       retainedSourceProjectionFingerprint(a.provenance!.data) ?? dosageClinicalProjectionFingerprint(output as FhirR6Dosage) });
