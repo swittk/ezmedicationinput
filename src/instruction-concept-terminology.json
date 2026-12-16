@@ -1350,6 +1350,7 @@
     {
       "code": "missed-contraceptive-pill",
       "role": "condition",
+      "conditionDomain": "medication-occurrence",
       "display": "you miss a contraceptive pill",
       "i18n": {
         "th": "ลืมยาเม็ดคุมกำเนิด"
@@ -1371,6 +1372,7 @@
     {
       "code": "missed-medication-dose",
       "role": "condition",
+      "conditionDomain": "medication-occurrence",
       "display": "you miss a dose",
       "i18n": {
         "th": "ลืมใช้ยา"
@@ -1396,6 +1398,7 @@
     {
       "code": "missed-hormone-tablet",
       "role": "condition",
+      "conditionDomain": "medication-occurrence",
       "display": "you miss a hormone tablet",
       "i18n": {
         "th": "ลืมยาเม็ดฮอร์โมน"

@@ -1,5 +1,5 @@
 import { closedAdviceAmount } from "./action-scope";
-import { isElapsedRepeatReference } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
@@ -2551,6 +2551,7 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly clinical?: true;
   /** The existing lexical guard declares an executable clinical predicate. */
   readonly executable?: true;
+  readonly occurrenceAdvice?: true;
   readonly marked?: true;
   readonly type: HpsgSign["type"];
   readonly traits: number;
@@ -2592,9 +2593,11 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const traits = signTraits(sign), sourceWidth = sign.tokens.length;
-  const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable)].join("|");
+  const occurrenceAdvice = clinical && !executable && isMedicationOccurrenceCondition(predicate.predicate);
+  const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable),
+    Number(occurrenceAdvice)].join("|");
   return { kind: "scope-predicate", clinical: clinical ? true : undefined,
-    executable: executable ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
+    executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
     owned, key, countFreeKey: key };
 }
 
@@ -2663,7 +2666,7 @@ export function composeScopePredicateConstraint(
       !scalarScopeReceivingRoles(target).scopeTarget) return;
   const directive = target.directiveScope === "target";
   const advice = independentAdviceOperand(target);
-  const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !predicate.executable;
+  const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !!predicate.occurrenceAdvice;
   const procedure = localProcedureScopeTarget(target) || measuredAdvice;
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
@@ -3649,7 +3652,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
         const traits = a.traits | SIGN_TRAIT_BITS.marked;
         const sourceWidth = a.sourceWidth + b.sourceWidth, owned = a.owned + b.owned;
-        const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.executable)].join("|");
+        const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.executable),
+          Number(!!a.occurrenceAdvice)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
       }
       // The unmarked calendar is an argument of a following clinical predicate.

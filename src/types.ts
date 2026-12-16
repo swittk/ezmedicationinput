@@ -1243,6 +1243,8 @@ export interface AdviceClockLimit {
 }
 
 export interface AdviceArgument {
+  /** Registered predicate observes a particular prior medication occurrence, not a symptom. */
+  conditionDomain?: "medication-occurrence";
   role: AdviceArgumentRole;
   /** This Manner carries its own Action's PRN, independent of the dose. */
   asNeeded?: true;
@@ -1726,6 +1728,8 @@ export interface MedicationInstructionConceptDefinition {
   role: AdviceArgumentRole;
   /** The registered activity can itself close an instruction predicate. */
   conditionEvent?: true;
+  /** This condition is about a medication occurrence rather than a patient finding. */
+  conditionDomain?: AdviceArgument["conditionDomain"];
   /** An authored following duration measures this selected activity. */
   measuredActivity?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */

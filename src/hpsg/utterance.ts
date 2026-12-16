@@ -25967,7 +25967,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // attached to their original incidence, not to a replacement reading.
     return terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth, undefined, { predicate: left.source });
   if (left.stage !== "scope-predicate" || !left.source.marked) return;
-  if (left.source.clinical && !left.source.executable && state.members === 1 &&
+  if (left.source.occurrenceAdvice && state.members === 1 &&
       right.stage === "scalar-source" && right.source.localMeasuredAdviceTarget)
     return terminalScopedProcedure(right.source.features + 2 * left.source.sourceWidth);
   if (left.source.clinical && right.stage === "scalar-source" && right.source.localProcedureActivity === "bound") {

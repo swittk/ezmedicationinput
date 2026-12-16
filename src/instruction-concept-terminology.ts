@@ -11,6 +11,7 @@ import {
   type AdviceFrame,
   AdviceRelation,
   FhirCoding,
+  type CanonicalInstructionCondition,
   MedicationInstructionConceptDefinition,
   MedicationInstructionConceptInput,
   ParseOptions
@@ -156,6 +157,7 @@ interface ConceptSource {
   code: string;
   role: AdviceArgumentRole;
   conditionEvent?: true;
+  conditionDomain?: AdviceArgument["conditionDomain"];
   measuredActivity?: true;
   administrationSiteReference?: true;
   impliedArgument?: MedicationInstructionConceptDefinition["impliedArgument"];
@@ -296,6 +298,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     role: sourceDefinition.role,
     localInstructionObject: sourceDefinition.localInstructionObject,
     conditionEvent: sourceDefinition.conditionEvent,
+    conditionDomain: sourceDefinition.conditionDomain,
     measuredActivity: sourceDefinition.measuredActivity,
     administrationSiteReference: sourceDefinition.administrationSiteReference,
     impliedArgument: sourceDefinition.impliedArgument ? { ...sourceDefinition.impliedArgument } : undefined,
@@ -320,6 +323,7 @@ function normalizeCustomDefinition(
     role: input.role ?? AdviceArgumentRole.Free,
     localInstructionObject: input.localInstructionObject,
     conditionEvent: input.conditionEvent,
+    conditionDomain: input.conditionDomain,
     measuredActivity: input.measuredActivity,
     administrationSiteReference: input.administrationSiteReference,
     impliedArgument: input.impliedArgument ? { ...input.impliedArgument } : undefined,
@@ -450,6 +454,7 @@ export function argumentFromConceptDefinition(
     text: sourceText,
     normalized: definition.display,
     conceptId: definition.code,
+    ...(definition.conditionDomain ? { conditionDomain: definition.conditionDomain } : {}),
     ...(definition.administrationSiteReference && !definition.components?.length
       ? { administrationSiteReference: true as const } : {}),
     ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
@@ -466,6 +471,14 @@ export function getMedicationInstructionConcept(
     ? DEFAULT_BY_CODE.get(code)
     : DEFAULT_BY_CODING.get(system + "|" + code);
   return definition;
+}
+
+/** Read the selected registered predicate, never its rendered wording.
+ * Counted situation operands can retain only their canonical concept id. */
+export function isMedicationOccurrenceCondition(predicate: CanonicalInstructionCondition | undefined): boolean {
+  if (!predicate || !("role" in predicate) || predicate.role !== AdviceArgumentRole.Condition) return false;
+  return predicate.conditionDomain === "medication-occurrence" || !!predicate.conceptId &&
+    getMedicationInstructionConcept(predicate.conceptId)?.conditionDomain === "medication-occurrence";
 }
 
 export function listMedicationInstructionConcepts(): MedicationInstructionConceptDefinition[] {

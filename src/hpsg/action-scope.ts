@@ -11,7 +11,7 @@ import { closedCadenceNominalEnd, hasCadenceOrLimit } from "./rules/timing-rules
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { getMedicationInstructionConcept, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { getMedicationInstructionConcept, isMedicationOccurrenceCondition, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { hasDayOfWeekMeaning, hasEventTimingMeaning, hasTimingAbbreviationMeaning, hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { actionMatchAt } from "../instruction-action-parser";
@@ -2502,8 +2502,8 @@ export function closedAdviceAmount(target: HpsgSynsem, frame: AdviceFrame): bool
 export function amountIsPredicateScopedAdvice(target: HpsgSynsem, frames: readonly AdviceFrame[],
   predicate: HpsgSynsem["valence"]["instructionCondition"]): boolean {
   return !!predicate?.clinicalCondition && !predicate.clinicalGuard && !predicate.prnReading &&
-    !predicate.alternative && frames.length === 1 && predicate.sourceEnd <= frames[0].span.start &&
-    closedAdviceAmount(target, frames[0]);
+    !predicate.alternative && isMedicationOccurrenceCondition(predicate.predicate) &&
+    frames.length === 1 && predicate.sourceEnd <= frames[0].span.start && closedAdviceAmount(target, frames[0]);
 }
 
 /** The actual complete head determines whether this predicate is a dose guard
