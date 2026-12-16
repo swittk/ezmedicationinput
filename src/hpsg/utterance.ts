@@ -1946,8 +1946,9 @@ function closedScopedAdvice(sign: HpsgSign): boolean {
     // medication reference still supplies only the authored advice.
     const literalAdvice = (sign.type === "conditional-instruction-phrase" ||
       sign.type === "utterance-adjunct-phrase" && sign.construction?.operation === "scope") &&
-      !scope.clinicalGuard && !scope.prnReading && object?.role === AdviceArgumentRole.Object &&
-      !!object.span && !object.quantity && !object.medicationReferenceI18n;
+      !scope.clinicalGuard && !scope.prnReading && !!object?.span &&
+      (object.role === AdviceArgumentRole.Object && !object.quantity && !object.medicationReferenceI18n ||
+       object.role === AdviceArgumentRole.Amount && !!object.quantity);
     if (owners.current(scope.frames[i]) !== action || action.predicate.semanticClass === "administration" &&
         !literalAdvice && !(procedure && selectedActionOwnsMethod(action, procedure)) ||
         action.polarity || action.modality ||
@@ -25966,6 +25967,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // attached to their original incidence, not to a replacement reading.
     return terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth, undefined, { predicate: left.source });
   if (left.stage !== "scope-predicate" || !left.source.marked) return;
+  if (left.source.clinical && !left.source.executable && state.members === 1 &&
+      right.stage === "scalar-source" && right.source.localMeasuredAdviceTarget)
+    return terminalScopedProcedure(right.source.features + 2 * left.source.sourceWidth);
   if (left.source.clinical && right.stage === "scalar-source" && right.source.localProcedureActivity === "bound") {
     const bound = terminalDirectiveBound(right.source.features + 2 * left.source.sourceWidth);
     return { ...bound, localProcedureActivity: true, scopedTail: true, key: bound.key + ":scoped-procedure" };
@@ -26266,6 +26270,7 @@ export function utteranceCurrentQuery(
 
 
 
+
       if (producer === utteranceProduction) {
         const anatomicalScope = anatomicalCalendarScopeObservation(active);
         if (anatomicalScope) return anatomicalScope;
@@ -26462,6 +26467,7 @@ export function utteranceCurrentQuery(
       return independentSourceQuery(source, right.source.site && right.ownerAtTail, left.memberFields | right.memberFields);
     },
     transfer(producer, active, left, right, start, split, end) {
+
 
 
 

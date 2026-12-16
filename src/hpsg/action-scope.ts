@@ -2485,12 +2485,34 @@ export function selectedUnresolvedEventTiming(
   return;
 }
 
+/** An isolated authored Amount can remain on its advice Action, without
+ * introducing any new standing cadence or inheriting an adjacent dose. */
+export function closedAdviceAmount(target: HpsgSynsem, frame: AdviceFrame): boolean {
+  const { head, cont, valence } = target, dose = head.dose, binding = dose?.actionBinding;
+  const arg = frame.args[0], method = head.method;
+  return !!binding && !binding.preparation && !dose?.defaulted &&
+    frame.predicate.semanticClass === "administration" && !frame.polarity && !frame.modality &&
+    frame.args.length === 1 && arg?.role === AdviceArgumentRole.Amount && !!arg.quantity &&
+    selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
+    (method?.headClass !== "administration" || selectedActionOwnsMethod(frame, method)) &&
+    !head.schedule && !valence.prn && !cont.utterance && !cont.eventSelections?.length &&
+    !valence.instructionConditionAntecedents?.length;
+}
+
+export function amountIsPredicateScopedAdvice(target: HpsgSynsem, frames: readonly AdviceFrame[],
+  predicate?: HpsgConditionFeature): boolean {
+  return !!predicate?.clinicalCondition && !predicate.clinicalGuard && !predicate.prnReading &&
+    !predicate.alternative && frames.length === 1 && predicate.sourceEnd <= frames[0].span.start &&
+    closedAdviceAmount(target, frames[0]);
+}
+
 /** The actual complete head determines whether this predicate is a dose guard
  * or an instruction condition. A reference Time keeps its measured follow-up local. */
 export function conditionTargetIsAdministration(
   target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false,
   predicate?: HpsgSynsem["valence"]["instructionCondition"]
 ): boolean {
+  if (preposed && amountIsPredicateScopedAdvice(target, frames, predicate)) return false;
   const referenced = frames.length ? referenceOrigins(target) : undefined;
   if (frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
       frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||

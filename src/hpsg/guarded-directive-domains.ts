@@ -1,3 +1,4 @@
+import { closedAdviceAmount } from "./action-scope";
 import { isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
@@ -1313,6 +1314,7 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly localProcedureScopeTarget?: true;
+  readonly localMeasuredAdviceTarget?: true;
   readonly calendarExclusion?: true;
   readonly courseQualifier?: true;
   readonly positionedTime?: true;
@@ -1897,6 +1899,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (localObject && !head.dose && !head.schedule && !valence.prn && pendingStart === undefined && pendingEnd === undefined) {
     const key = result.key + "|closed-procedure-scope-target";
     result = { ...result, localProcedureScopeTarget: true, key, countFreeKey: key };
+  }
+  if (!guarded && action && pendingStart === undefined && pendingEnd === undefined &&
+      closedAdviceAmount(sign.synsem, action)) {
+    const key = result.key + "|closed-advice-amount";
+    result = { ...result, localMeasuredAdviceTarget: true, key, countFreeKey: key };
   }
   const timing = head.schedule;
   // Only a registered Calendar-governor construction owns the tokens
@@ -2656,7 +2663,8 @@ export function composeScopePredicateConstraint(
       !scalarScopeReceivingRoles(target).scopeTarget) return;
   const directive = target.directiveScope === "target";
   const advice = independentAdviceOperand(target);
-  const procedure = localProcedureScopeTarget(target);
+  const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !predicate.executable;
+  const procedure = localProcedureScopeTarget(target) || measuredAdvice;
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
@@ -2670,6 +2678,7 @@ export function composeScopePredicateConstraint(
     ~(SIGN_TRAIT_BITS.condition | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"]);
   traits |= SIGN_TRAIT_BITS.adjunct;
   if (target.members) traits |= SIGN_TRAIT_BITS.procedure;
+  if (measuredAdvice) traits &= ~(SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.complement);
   if (predicate.executable && !directive) traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
   let original = scalarConstraint(selected.motherType, traits,
     target.route, target.schedule, target.prn || !directive && !advice && !procedure && !predicate.executable, target.cycle, target.clause, target.members,
