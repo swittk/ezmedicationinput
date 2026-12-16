@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { nativeCombinationAuditProgram, unregisteredNativeCombinationReferences } from "./check-native-combination-registry.mjs";
 
 test("raw pairing cannot be imported, aliased, destructured or passed to a callback", () => {
@@ -54,4 +55,18 @@ test("raw grammar constructors cannot escape the registered named-pair compiler"
   const lines = new Set(violations.filter(value => value.includes("__combination_producer_negative_fixture"))
     .map(value => Number(value.split(":")[1])));
   assert.deepEqual([...lines].sort((a,b)=>a-b), [4,5,6,7,10,11,12]);
+});
+
+
+test("the registered Time relation cannot be deleted or bypassed in a real receiver", () => {
+  const grammar = resolve("src/hpsg/native-combination-registry.ts");
+  const consumer = resolve("src/hpsg/action-scope.ts");
+  const removed = readFileSync(grammar, "utf8").replace(
+    "scheduledPositionRelation: declareStrategy", "unusedScheduledPositionRelation: declareStrategy");
+  const bypass = readFileSync(consumer, "utf8").replace(
+    "nativeCombinationStrategies.scheduledPositionRelation.run(", "((before, after, marker) => ({ kind: 'choose', range: marker.sourceRange }))(");
+  for (const [file, changed] of [[grammar, removed], [consumer, bypass]]) {
+    const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram(new Map([[file, changed]])));
+    assert.ok(violations.some(value => value.includes("clockPositionChoice must consume the registered scheduledPositionRelation")));
+  }
 });

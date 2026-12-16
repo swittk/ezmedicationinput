@@ -29,12 +29,48 @@ function unalias(symbol, checker) {
   return symbol;
 }
 
+/** These existing grammar operations must take their source relation
+ * from one registered strategy. A name, import or local reimplementation
+ * is not the same receiver. */
+const scheduledPositionConsumers = [
+  ["hpsg/utterance.ts", "transferScalarReceiving"],
+  ["hpsg/utterance.ts", "boundTimeJoin"],
+  ["hpsg/action-scope.ts", "clockPositionChoice"]
+];
+
+function missingScheduledPositionReceipts(program, checker) {
+  const checks = new Map(scheduledPositionConsumers.map(([file, receiver]) =>
+    [receiver, { file: resolve(app, file), seen: false }]));
+  function hasReceipt(node) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "run") {
+      const strategy = node.expression.expression;
+      if (ts.isPropertyAccessExpression(strategy) && strategy.name.text === "scheduledPositionRelation" &&
+          unalias(checker.getSymbolAtLocation(strategy.name), checker)?.declarations?.some(d =>
+            resolve(d.getSourceFile().fileName) === registry)) return true;
+    }
+    return ts.forEachChild(node, child => hasReceipt(child) || undefined) === true;
+  }
+  for (const file of new Set([...checks.values()].map(check => check.file))) {
+    const source = program.getSourceFile(file);
+    for (const statement of source?.statements ?? []) {
+      if (!ts.isFunctionDeclaration(statement) || !statement.body) continue;
+      const check = checks.get(statement.name?.text);
+      if (check?.file === file) check.seen = hasReceipt(statement.body);
+    }
+  }
+  const rejected = [];
+  for (const [receiver, check] of checks)
+    if (!check.seen) rejected.push(relative(root, check.file) + ": " + receiver + " must consume the registered scheduledPositionRelation");
+  return rejected;
+}
+
 /** Audit actual bound symbols, not spellings. Aliases, destructuring,
  * imports, callback arguments and literal computed properties retain the
  * same raw operation. Only the registry can name the raw pair iterator. */
 export function unregisteredNativeCombinationReferences(program) {
   const checker = program.getTypeChecker();
-  const rejected = [];
+  const rejected = missingScheduledPositionReceipts(program, checker);
   for (const file of program.getSourceFiles()) {
     const name = resolve(file.fileName);
     const local = relative(app, name);

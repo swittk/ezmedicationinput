@@ -1,3 +1,4 @@
+import { nativeCombinationStrategies } from "./native-combination-registry";
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { hardConditionDelimiter } from "./condition-source";
@@ -22780,9 +22781,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   const rightSingle = rightTime && !(rightTime.clock && rightTime.eventChoice) ? rightTime.clock ?? rightTime.eventChoice : undefined;
   const joinsOpenTimes = leftTime && rightTime && leftSingle && rightSingle && !!leftTime.clock !== !!rightTime.clock &&
     !(left.coordinationMarker && right.coordinationMarker) &&
-    (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") &&
-    !coordinationMarker.implicit && markerRange &&
-    leftSingle.end <= markerRange.start && markerRange.end <= rightSingle.start;
+    nativeCombinationStrategies.scheduledPositionRelation.run(leftSingle, rightSingle, coordinationMarker);
   // The native event production can first read either [Event link] or
   // [link immediate]. In either bracketing this qualifier belongs to the
   // right Event. Keep that original source open, without counting a
@@ -23183,29 +23182,30 @@ function boundTimeChoiceQuery(value: UtteranceBoundTimeChoice): UtteranceBoundTi
  * conjunct. The temporal conjunction remains in its ordinary unifier. */
 function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: ScalarReceivingRead | undefined,
   connector: ScalarCoordinationReceivingRead["marker"] | undefined): UtteranceBoundTimeChoice | null | undefined {
-  if (connector?.coordination === "disjunction" && !connector.implicit && connector.sourceRange &&
-      antecedent?.kind === "scalar-administration" && antecedent.bound && !antecedent.guarded &&
+  if (antecedent?.kind === "scalar-administration" && antecedent.bound && !antecedent.guarded &&
       antecedent.doseRange && antecedent.ownedEventRange && !antecedent.clockRange && !antecedent.eventChoiceRange &&
       successor?.kind === "scalar-modifier" && !successor.coordinationMarker && !successor.route &&
       !successor.procedureSchedule && successor.dimensions === ScalarModifierDimension.Time &&
-      successor.timeFrontier?.event && antecedent.ownedEventRange.end <= connector.sourceRange.start &&
-      connector.sourceRange.end <= successor.timeFrontier.event.start)
-    return { stage: "bound-time-choice", dose: antecedent.doseRange, firstTime: antecedent.ownedEventRange,
-      events: successor.timeFrontier.event, link: connector.sourceRange };
+      successor.timeFrontier?.event) {
+    const binding = nativeCombinationStrategies.scheduledPositionRelation.run(
+      antecedent.ownedEventRange, successor.timeFrontier.event, connector);
+    if (binding?.kind === "choose")
+      return { stage: "bound-time-choice", dose: antecedent.doseRange, firstTime: antecedent.ownedEventRange,
+        events: successor.timeFrontier.event, link: binding.range };
+  }
   if (antecedent?.kind !== "scalar-administration" || !antecedent.bound || antecedent.guarded ||
       !antecedent.doseRange || !antecedent.clockRange || antecedent.eventChoiceRange ||
       successor?.kind !== "scalar-modifier" || successor.coordinationMarker ||
       successor.dimensions !== ScalarModifierDimension.Time || !successor.eventChoice ||
-      successor.timeFrontier?.clock || !successor.timeFrontier?.eventChoice ||
-      !connector || connector.implicit || !connector.sourceRange ||
-      antecedent.clockRange.end > connector.sourceRange.start ||
-      connector.sourceRange.end > successor.timeFrontier.eventChoice.start) return null;
-  if (connector.coordination === "conjunction")
+      successor.timeFrontier?.clock || !successor.timeFrontier?.eventChoice) return null;
+  const binding = nativeCombinationStrategies.scheduledPositionRelation.run(
+    antecedent.clockRange, successor.timeFrontier.eventChoice, connector);
+  if (!binding) return null;
+  if (binding.kind === "together")
     return !antecedent.hasEventSelection && !(antecedent.dimensions &
       ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Prn)) ? undefined : null;
-  if (connector.coordination !== "disjunction") return null;
   return { stage: "bound-time-choice", dose: antecedent.doseRange, firstTime: antecedent.clockRange,
-    events: successor.timeFrontier.eventChoice, link: connector.sourceRange };
+    events: successor.timeFrontier.eventChoice, link: binding.range };
 }
 /** The open scalar phase owns local timing, with an actual Dose or
  * an outstanding administration reference. Its link awaits the

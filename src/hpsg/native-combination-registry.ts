@@ -1,3 +1,4 @@
+import type { TextRange } from "../types";
 import { DaughterRoleRows, visitDaughterRoleDelta } from "./daughter-role-incidence";
 
 const nativePair = Symbol("registered-native-pair");
@@ -88,7 +89,30 @@ function independentIntervals(count: number,
   return true;
 }
 
+/** The lexical/source witness is the separator between its actual typed
+ * positions. Grammar productions, not this receipt, select the Dose. */
+interface AuthoredPositionLink {
+  readonly coordination: "conjunction" | "disjunction";
+  readonly sourceRange?: TextRange;
+  readonly implicit?: true;
+}
+
+function scheduledPositionRelation(before: TextRange, after: TextRange, link?: AuthoredPositionLink) {
+  const range = link?.sourceRange;
+  if (!range || link.implicit || before.end > range.start || range.end > after.start) return;
+  switch (link.coordination) {
+    case "conjunction": return { kind: "together", range } as const;
+    case "disjunction": return { kind: "choose", range } as const;
+  }
+}
+
 export const nativeCombinationStrategies = {
+  scheduledPositionRelation: declareStrategy({
+    partners: "Original typed scheduled positions on the two sides of an authored connector.",
+    distinction: "Conjunctive positions stay together; disjunction selects exactly one operand.",
+    sharing: "The same ordered source witness is used by native receipt and materialization.",
+    growth: "One range comparison per original connector, independent of downstream alternatives."
+  }, scheduledPositionRelation),
   correlatedArmDelta: declareStrategy({
     partners: "Original arms of the same source edge and current receiving conjunction.",
     distinction: "All jointly required child supports and their observation modes.",

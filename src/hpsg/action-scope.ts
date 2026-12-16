@@ -1,3 +1,4 @@
+import { nativeCombinationStrategies } from "./native-combination-registry";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList } from "./source-history";
 import type { ProcedureSequenceSource } from "./procedure-sequence-source";
@@ -1301,8 +1302,11 @@ export function clockPositionChoice(s: HpsgSynsem) {
   if (!clocks || s.valence.temporal?.coordinationRanges?.some(edge => edge.coordination === "disjunction")) return;
   const link = marker.sourceRange;
   const split = clocks.findIndex(point => link.end <= point.sourceRange.start);
-  if (split <= 0 || clocks[split - 1].sourceRange.end > link.start) return;
-  return { clocks, link, split };
+  if (split <= 0) return;
+  const relation = nativeCombinationStrategies.scheduledPositionRelation.run(
+    clocks[split - 1].sourceRange, clocks[split].sourceRange, marker);
+  if (relation?.kind !== "choose") return;
+  return { clocks, link: relation.range, split };
 }
 
 /** A relative Clock discharges the unique selected head's Time valence.
