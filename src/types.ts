@@ -2108,7 +2108,7 @@ export interface CanonicalScheduleExpr {
   /** Present on imported schedules when an event names the single explicit clock. */
   clockQualifier?: EventTiming;
   /** Exclusive event-offset daughters, lowered to ordinary native choice members. */
-  eventAlternatives?: Array<Pick<CanonicalScheduleExpr, "when" | "offset" | "offsetMin" | "offsetMax" | "count">>;
+  eventAlternatives?: Array<Pick<CanonicalScheduleExpr, "when" | "timeOfDay" | "offset" | "offsetMin" | "offsetMax" | "count">>;
   /** Required cycle-day eligibility; do not execute the independent cadence until resolved. */
   cycleDayConstraint?: CanonicalCycleDayConstraint;
   /** Typed whole-course interval for a recurring active/rest construction. */

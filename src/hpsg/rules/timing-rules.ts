@@ -37,7 +37,7 @@ import {
 import { annotateLexTokens, getDayOfWeekMeaning, TokenWordClass } from "../../lexer/meaning";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type AdviceArgument, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type CanonicalAdditionalInstructionExpr, type FhirCoding, type FhirQuantity, type ParseOptions } from "../../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type AdviceArgument, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type CanonicalAdditionalInstructionExpr, type FhirCoding, type FhirQuantity, type ParseOptions, type TextRange } from "../../types";
 import {
   eventTimingExpressionAt,
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
@@ -3451,17 +3451,37 @@ export function unresolvedTimedMeasureEnd(context: HpsgClauseContext, index: num
 }
 
 type ClockConnector = { token: Token; coordination: "conjunction" | "disjunction" };
+const nativeClockChoices = new WeakMap<NonNullable<HpsgScheduleFeature["eventAlternatives"]>, TextRange>();
+
+export function selectedClockChoiceRange(alternatives: HpsgScheduleFeature["eventAlternatives"]): TextRange | undefined {
+  return alternatives && nativeClockChoices.get(alternatives);
+}
+
 
 function clockListSign(
   consumed: Token[], timeOfDay: string[], clockArguments: AdviceArgument[] | undefined,
   clockConnectors?: ClockConnector[]
 ): HpsgSign {
+  let isChoice = !!clockConnectors?.length && clockConnectors.length === timeOfDay.length - 1;
+  if (isChoice) for (const connector of clockConnectors!)
+    if (connector.coordination !== "disjunction") { isChoice = false; break; }
+  let schedule: HpsgScheduleFeature = { timeOfDay };
+  if (isChoice) {
+    const alternatives: NonNullable<HpsgScheduleFeature["eventAlternatives"]> = [];
+    for (let i = 0; i < timeOfDay.length; i++) {
+      const span = clockArguments?.[i]?.span;
+      alternatives.push({ timeOfDay: [timeOfDay[i]], sourceRanges: span ? [span] : undefined });
+    }
+    nativeClockChoices.set(alternatives, { start: consumed[0].sourceStart,
+      end: consumed[consumed.length - 1].sourceEnd });
+    schedule = { eventAlternatives: alternatives };
+  }
   const sign = lexicalSign({
     type: "schedule-sign",
     rule: "hpsg.lex.schedule.timeOfDay",
     tokens: consumed,
     synsem: {
-      head: { schedule: { timeOfDay } },
+      head: { schedule },
       valence: { temporal: {
         ...(clockConnectors ? { coordinationRanges: clockConnectors.map(({ token, coordination }) =>
           ({ start: token.sourceStart, end: token.sourceEnd, coordination })) } : {}),
@@ -3552,7 +3572,8 @@ function unresolvedClockRange(context: HpsgClauseContext, start: number, end: nu
 }
 
 export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.timeOfDay", (context, start) => {
+  const terminal = new WeakMap<HpsgClauseContext, HpsgSign | null>();
+  function match(context: HpsgClauseContext, start: number, allowClosedChoice: boolean): HpsgSign[] {
     const windowHead = context.tokens[start];
     if (windowHead && context.clinicalCache.quantityTokenIndices?.has(windowHead.index)) return [];
     const windowHeadLower = windowHead ? normalizeTokenLower(windowHead) : "";
@@ -3609,6 +3630,8 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     const clockRelation = CLOCK_LEAD_TOKENS.has(leadLower)
       ? resolveActionRelationSurface(leadLower) : undefined;
     let pendingSeparator: Token | undefined;
+    let initialClock: HpsgSign | undefined;
+    let choiceRun = false;
     let prefixes: HpsgSign[] | undefined;
     while (cursor < context.limit) {
       const token = context.tokens[cursor];
@@ -3701,8 +3724,14 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
         break;
       }
       const separatorLower = normalizeTokenLower(separator);
-      if (!isClockListSeparator(separatorLower)) {
-        break;
+      const disjunction = !isClockListSeparator(separatorLower) &&
+        coordinationConnectorKind(separatorLower) === "disjunction";
+      if (choiceRun ? !disjunction : !isClockListSeparator(separatorLower) &&
+          (!allowClosedChoice || !disjunction || timeOfDay.length !== 1 || !CLOCK_LEAD_TOKENS.has(leadLower))) break;
+      if (disjunction && !choiceRun && timeOfDay.length !== 1) break;
+      if (disjunction && !choiceRun) {
+        initialClock = clockListSign(consumed.slice(), timeOfDay.slice(), clockArguments?.slice(), clockConnectors?.slice());
+        choiceRun = true;
       }
       pendingSeparator = separator;
       cursor += 1;
@@ -3712,7 +3741,45 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const maximal = clockListSign(consumed, timeOfDay, clockArguments, clockConnectors);
+    if (maximal.synsem.head.schedule?.eventAlternatives) {
+      const close = maximal.span.end;
+      if (close !== context.limit && !(close + 1 === context.limit && hardConditionDelimiter(context.tokens[close])))
+        return initialClock ? [initialClock] : [];
+    }
     return prefixes ? [maximal, ...prefixes] : [maximal];
+  }
+
+  function terminalClockChoice(context: HpsgClauseContext): HpsgSign | null {
+    const known = terminal.get(context);
+    if (known !== undefined) return known;
+    // This is the existing clock rule's closed, explicitly governed
+    // complement, computed once regardless of lexical query order.
+    // If a previous connector can share that governor, the phrase
+    // grammar still owns the interaction, not this closed lexical row.
+    let start = context.limit - 1;
+    if (start >= 0 && hardConditionDelimiter(context.tokens[start])) start--;
+    let sign: HpsgSign | null = null;
+    for (; start >= 0; start--) {
+      const token = context.tokens[start];
+      if (hardConditionDelimiter(token)) break;
+      if (!CLOCK_LEAD_TOKENS.has(normalizeTokenLower(token))) continue;
+      const previous = context.tokens[start - 1];
+      if (!previous || coordinationConnectorKind(normalizeTokenLower(previous)) === "unknown") {
+        const candidates = match(context, start, true);
+        for (const candidate of candidates)
+          if (candidate.synsem.head.schedule?.eventAlternatives) { sign = candidate; break; }
+      }
+      break;
+    }
+    terminal.set(context, sign);
+    return sign;
+  }
+
+  return lexicalRule("hpsg.lex.schedule.timeOfDay", (context, start) => {
+    const closed = terminalClockChoice(context);
+    if (closed && start >= closed.span.start && start < closed.span.end)
+      return start === closed.span.start ? [closed] : [];
+    return match(context, start, false);
   });
 }
 

@@ -1,3 +1,4 @@
+import { selectedClockChoiceRange } from "./rules/timing-rules";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { registeredNativeDaughter } from "./daughter-relation";
@@ -22117,8 +22118,9 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   // The original marked mother retains the selection, not its lexical syntax.
   // There is no single calendar position: keep the actual alternatives
   // on the source, and expose only their Time occupancy to this receiver.
-  const eventChoice = !!alternatives?.length && event?.representation === "schedule" &&
-    event.coordination === "disjunction" && event.timing?.schedule.eventAlternatives === alternatives &&
+  const clockChoice = selectedClockChoiceRange(alternatives);
+  const eventChoice = !!alternatives?.length && (!!clockChoice || event?.representation === "schedule" &&
+    event.coordination === "disjunction" && event.timing?.schedule.eventAlternatives === alternatives) &&
     !head.schedule?.dayOfWeek?.length && !head.schedule?.when?.length;
   if (source.kind !== "scalar-unification" || !scalarReceiverShape(sign, division, false, false, eventChoice, true)) return;
   const position = eventChoice ? undefined : schedulePosition(sign.synsem);
@@ -22171,7 +22173,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
         !clocks[0].owner && clocks[0].selectedScope !== "procedure" && !clocks[0].relation &&
         head.schedule?.timeOfDay?.length && !head.schedule.when?.length)
       clockTime = clocks[0].sourceRange;
-    if (eventChoice && anchors?.length && event?.timing?.anchors === anchors &&
+    if (eventChoice && anchors?.length && event && event.timing?.anchors === anchors &&
         !event.owner && !event.administration) {
       // Eligibility of the original ownerless Time conjunction: both
       // sides contribute disjoint source ranges and only the registered
@@ -22192,8 +22194,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     (dimensions & ~(qualifierDimensions | ScalarModifierDimension.Day)) === ScalarModifierDimension.Time
     ? selectedScalarEventRange(sign.synsem) : undefined;
   const unresolvedClock = head.schedule?.unresolvedClock;
-  const timeFrontier = clockTime || eventTime || independentEvent || unresolvedClock
-    ? { clock: clockTime, eventChoice: eventTime, event: independentEvent, unresolvedClock } : undefined;
+  const timeFrontier = clockTime || eventTime || clockChoice || independentEvent || unresolvedClock
+    ? { clock: clockChoice ? undefined : clockTime, eventChoice: clockChoice ?? eventTime, event: independentEvent, unresolvedClock } : undefined;
   const immediateNeutral = !anchors?.length && !clocks?.length && !timing?.independentCadence;
   const cadenceNeutral = !anchors?.length && !clocks?.length && !ranges?.length && !valence.prn;
   const qualifierOccurrence = anchors?.length === 1 && anchors[0].event === EventTiming.Immediate &&
