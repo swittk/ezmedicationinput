@@ -779,6 +779,16 @@ describe("FULL6271593562 complete selected directions and choice scope", () => {
     expect(en).toContain("Choose one: (1) or (2).");
     expect(en).toContain("Choose one: (3) or (4) only if (2).");
     expect(th).toContain("เลือกอย่างใดอย่างหนึ่ง: (3) หรือ (4) เฉพาะเมื่อ (2).");
+    expect(en).toMatch(/\(2\) \(3\)[^.;]*\b3 tablets[^.;]*2027-01-01T09:00/u);
+    expect(en).toMatch(/\(2\) \(4\)[^.;]*\b5 tablets[^.;]*2027-01-02T08:00/u);
+    expect(th).toMatch(/\(2\) \(3\)[^.;]*3 เม็ด[^.;]*1\/1\/2570 เวลา 09:00/u);
+    expect(th).toMatch(/\(2\) \(4\)[^.;]*5 เม็ด[^.;]*2\/1\/2570 เวลา 08:00/u);
+    for (const [branch, time, value] of [["early", "2027-01-01T09:00:00+00:00", 3],
+      ["delayed", "2027-01-02T08:00:00+00:00", 5]] as const) {
+      const selected = nextDueDosesDetailed(input, { ...query, limit: 10,
+        alternativeChoices: { "dose-plan": "loading", "start-plan": branch } });
+      expect(selected.map(item => [item.time, item.administration.amounts?.[0].quantity?.value])).toEqual([[time, value]]);
+    }
     const doses = nextDueDosesDetailed(input, { ...query, limit: 10,
       alternativeChoices: { "dose-plan": "standard" } });
     expect(doses).toHaveLength(1);
@@ -3586,6 +3596,8 @@ describe("localized withholding on independently readable courses", () => {
         " unless " + english + "(?:[.]|$)", "iu"));
       if (condition === "มีไข้") {
         expect(th).toMatch(/^(?:รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*?เว้นแต่\s*มีไข้|(?:ห้าม|อย่า|ไม่ให้)รับประทาน[^.;]*?(?:ถ้า|เมื่อ)มีไข้)(?:[.]|$)/u);
+      } else if (condition === "rash develops") {
+        expect(th).toMatch(/^รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด\s*วันละ 2 ครั้ง\s*เว้นแต่\s*(?:ปัจจุบัน: มีผื่น; ข้อความเดิม: )?rash develops/u);
       } else expect(th).toContain("เว้นแต่");
       expect.soft(th.split(condition)).toHaveLength(callback ? 3 : 2);
       if (condition === "เวียนศีรษะ") expect(th).toMatch(/^รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*เว้นแต่\s*เวียนศีรษะ/u);

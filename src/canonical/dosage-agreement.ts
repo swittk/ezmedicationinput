@@ -38,7 +38,7 @@ import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConfli
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
 import { resolveCourseLanguage } from "../i18n";
-import { TREATMENT_START_SYSTEM, genericTreatmentStartDisplay, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartDisplay, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
 import { localizedValue } from "../localization";
@@ -524,6 +524,23 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
             return values;
           };
           if (!sameSet(qualifiers(a.wording), qualifiers(b.wording))) return false;
+          if (state?.policy.unknownContent !== "ignore") {
+            const labels = (wording?: AdviceArgument) => {
+              const values: string[] = [];
+              for (const part of wording?.components ?? []) {
+                if (part.role !== "qualifier" || !part.coding?.code) continue;
+                const text = part.text.trim();
+                const site = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
+                const translations = getPrimitiveTranslations(part.coding._display, part.coding.i18n);
+                const translated = translations && Object.keys(translations).some(key => translations[key] === text);
+                const label = site?.i18n?.en ?? site?.text ?? (translated ? part.coding.display ?? text : text);
+                values.push(codedIdentity(part.coding) + "\0" + label);
+              }
+              return values;
+            };
+            if (!sameSet(labels(a.wording), labels(b.wording)))
+              return !!state && uncertain(state, path, a.wording, b.wording, "uncompared-modifier");
+          }
         }
         if ((a.wording?.measurement || b.wording?.measurement) &&
             !sameCondition(a.wording?.measurement, b.wording?.measurement, state,

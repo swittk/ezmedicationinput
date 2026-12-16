@@ -6342,7 +6342,7 @@ describe("FULL6290763737 independent actions and condition fields", () => {
 
   it("FULL6302684421 I08 keeps a measured reference when its label changes the determiner", () => {
     const source = "15 minutes after the first dose";
-    for (const label of ["after your first dose", "15 minutes after your first dose"]) {
+    for (const label of ["your first dose", "after your first dose", "15 minutes after your first dose"]) {
       const time = group("argument", code("role", "time"), code("relation", "after"), str("text", source),
         group("quantity", { url: "value", valueDecimal: 15 }, str("unit", "min")), translation(label));
       graphViews([call(time)], preview => {
@@ -7340,6 +7340,15 @@ describe("Complete and incomplete clock wording on imported instructions", () =>
     const r5 = [{ extension: [extension] }];
     return [r5, importCanonicalCourse(r5), api.toDosageDetails(r5)] as const;
   }
+
+  it("retains the complete missed-dose advice over a bare time display", () => {
+    const label = "If you miss a dose, resume at the usual time the next day.";
+    const coding = [{ system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+      code: "usual-regimen-time", display: "the usual time", _display: withPrimitiveTranslation(undefined, "en", label) }];
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], additionalInstruction: [{ coding }] };
+    for (const input of [[row], { step: [{ component: [row] }] }])
+      expect(preview(input, "th")).toContain(label);
+  });
 
   it("keeps terminal punctuation on the wire and the usual time inline", () => {
     const display = "the usual time.";

@@ -859,8 +859,11 @@ function inferredBodySiteTargetCount(
   if (!bodySiteWordingIncludesTarget(text, { code: coding.code }, undefined, 2)) return undefined;
   // A singular selection from a paired anatomy does not prescribe both sides.
   const words = normalizeBodySiteKey(text).split(" ");
-  for (let i = 1; i < words.length; i++)
-    if (BODY_SITE_PARTITIVE_CONNECTORS.has(words[i]) &&
-        (words[i - 1] === "1" || BODY_SITE_SINGULAR_SELECTORS.has(words[i - 1]) || DOSE_NUMBER_WORDS.get(words[i - 1]) === 1)) return undefined;
+  for (let i = 1; i < words.length; i++) {
+    const selector = words[i - 1];
+    if (selector !== "1" && !BODY_SITE_SINGULAR_SELECTORS.has(selector) && DOSE_NUMBER_WORDS.get(selector) !== 1) continue;
+    if (BODY_SITE_PARTITIVE_CONNECTORS.has(words[i]) ||
+        DEFAULT_BODY_SITE_SNOMED[words[i]]?.coding?.code === coding.code) return undefined;
+  }
   return 2;
 }

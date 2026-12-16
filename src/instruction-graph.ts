@@ -41,7 +41,7 @@ import {
   instructionDirectivePrefixCoversSource,
   hasRelativeActivityRealization,
   realizeTimeArgument,
-  stockConditionalActionWording, stockProhibitionWording,
+  stockConditionalActionWording, stockProhibitionWording, collectiveDoseWarning, explicitlyNegatedInstruction,
   hasSelectedActionWording, matchesNativeNegatedWording,
   conditionWordingCoversTime, extendsInstructionWording,
   qualifiedPointSource, qualifiedPointWording, selectedConditionTimeWording,
@@ -2879,7 +2879,12 @@ function realizeAction(
         codingSystemWithSnomedDefault(target.coding) === SNOMED_SYSTEM) {
       const paired = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(target.text)];
       const visible = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(site)];
-      if (paired?.administrationTargetCount === 2 && paired.coding?.code === target.coding.code &&
+      const collective = frame.sourceText && collectiveDoseWarning(frame.sourceText);
+      if (collective && frame.polaritySource !== "shared" &&
+          explicitlyNegatedInstruction(frame.sourceText))
+        return trimSemanticText(frame.sourceText);
+      if (!collective && clause?.dose?.allocation !== "total" &&
+          paired?.administrationTargetCount === 2 && paired.coding?.code === target.coding.code &&
           visible?.coding?.code === target.coding.code)
         input.perTargetSite = localizedValue(paired.perTargetI18n, locale) ?? paired.perTargetText;
     }
@@ -3448,7 +3453,8 @@ export function sharedConditionDisplay(
     return retained;
   }
   for (let index = condition.coding ? 0 : 1; index < entries.length; index++) {
-    if (entries[index].display?.trim() !== display) return undefined;
+    const label = entries[index].display?.trim();
+    if (label ? label !== display : !codingEquivalent(first, entries[index])) return undefined;
   }
   return display;
 }
@@ -4471,9 +4477,10 @@ function instructionGraphCondition(
       const measured = realizeCodedCondition(condition, targetLocale);
       // Keep the complete selected label beside the live Boolean comparisons.
       // An identical actual output needs no duplicate copy of that label.
-      selectedInlineBody = measured && measured !== selected &&
-          !conditionGuardCoverage(condition, selected, targetLocale, false, true).wording
-        ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
+      const covered = conditionGuardCoverage(condition, selected, targetLocale, false, true);
+      selectedInlineBody = measured && measured !== selected && !covered.wording
+        ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"])
+        : !covered.aspects ? coordinatedAspectWording(condition, selected, targetLocale) : selected;
     } else if (condition && "operator" in condition && instructionConditionHasAspect(condition)) {
       selectedInlineBody = coordinatedAspectWording(condition, selected, targetLocale);
     } else if (condition && !("operator" in condition) && condition.measurement) {

@@ -5862,6 +5862,19 @@ describe("C37 ordinary clinical ownership", () => {
     }
   });
 
+  it("keeps breakfast and dinner on each referenced alternate Monday", () => {
+    const parsed = parseSig("Take 1 tablet before breakfast and dinner for 7 days; then take 2 tablets at the same times every other Monday.");
+    const options = { ...query, from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", limit: 18,
+      eventClock: { CM: "08:00", CV: "20:00", ACM: "07:30", ACV: "19:30" } };
+    for (const input of views(parsed)) {
+      expect(nextDueDoses(input, options).slice(14)).toEqual([
+        "2027-01-11T07:30:00+00:00", "2027-01-11T19:30:00+00:00",
+        "2027-01-25T07:30:00+00:00", "2027-01-25T19:30:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 35, durationUnit: day }))
+        .toMatchObject({ totalUnits: 22, unit: "tab" });
+    }
+  });
   it("retains both referenced doses on each alternate Monday", () => {
     const source = "Take 1 tablet at 08:00 and 20:00 for 7 days; then take 2 tablets at the same times every other Monday.";
     const parsed = parseSig(source);

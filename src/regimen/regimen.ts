@@ -1246,10 +1246,10 @@ function inheritSequentialPhases(
           }
         }
         if (selectedWeeks && inheritsReference && inheritedRecurrence && !hasLocalAnchor &&
-            schedule.timeOfDay?.length && !schedule.when?.length && !schedule.eventAlternatives?.length) {
+            (schedule.timeOfDay?.length || schedule.when?.length) && !schedule.eventAlternatives?.length) {
           // The selected weekday interval supplied no independent count. The
-          // resolved reference now supplies each clock dose on its eligible day.
-          schedule.frequency = schedule.dayOfWeek!.length * schedule.timeOfDay.length;
+          // resolved reference supplies each unified position on its eligible day.
+          schedule.frequency = schedule.dayOfWeek!.length * ((schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0));
         }
         if (inheritsReference) {
           if (retained && inheritedRecurrence && clause.clinicalAdjuncts?.conditionTarget?.localException)

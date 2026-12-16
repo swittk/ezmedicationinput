@@ -5,7 +5,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
   ALTERNATE_INTERVAL_QUANTITIES, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
-  CALENDAR_EXCLUSION_TOKENS, compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  directivesStartingWith, CALENDAR_EXCLUSION_TOKENS, compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
@@ -282,7 +282,8 @@ export function localizedTemporalInstruction(
       coding.display !== undefined && sameCompleteTemporalInstructionLabel(instruction.text, coding.display)
       ? localizedValue(coding.i18n, locale) : undefined);
   let suppliedText = instruction.text ?? coding.display;
-  if (!suppliedText && coding.i18n) for (const language in coding.i18n) {
+  if (coding.i18n && (!suppliedText || isRegisteredTemporalInstructionText(suppliedText, concept,
+      inferMedicationLocale(suppliedText) ?? locale))) for (const language in coding.i18n) {
     const label = coding.i18n[language];
     if (label && !isRegisteredTemporalInstructionText(label, concept, language)) {
       suppliedText = label;
@@ -687,6 +688,8 @@ function suppliedCadenceQualifier(
     const interval = compactIntervalParts(lead), unit = interval && mapIntervalUnit(interval.unitSurface);
     return interval && unit ? { frequency: 1, period: interval.period, periodMax: interval.periodMax, unit } : undefined;
   }
+  if (hasDayOfWeekMeaning(tokens[start]) || WEEKDAY_ARGUMENTS.has(lead))
+    return suppliedWeekdayList(tokens, start, limit);
   if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) {
     // Only a complete registered frequency phrase can extend this label.
     // Recognition of the label does not construct or select a schedule.
@@ -715,7 +718,11 @@ function suppliedCadenceQualifier(
       : { frequency: 1, period: duration.value, periodMax: duration.maximum, unit: duration.unit };
   }
   // A complete weekday list retains its own ordered connective wording.
-  for (let cursor = start + (alternate ? 2 : 1); cursor < limit;) {
+  return suppliedWeekdayList(tokens, start + (alternate ? 2 : 1), limit);
+}
+
+function suppliedWeekdayList(tokens: readonly LexToken[], start: number, limit: number): true | undefined {
+  for (let cursor = start; cursor < limit;) {
     const day = tokens[cursor++];
     if (!hasDayOfWeekMeaning(day) && !WEEKDAY_ARGUMENTS.has(normalizeTokenLower(day))) return undefined;
     if (cursor === limit) return true;
@@ -901,6 +908,9 @@ function completeAuthoredTime(
         if (nominal && (nominal.determiner === "definite" || nominal.determiner === "indefinite") &&
             (nominal.head.trim().toLowerCase() === requested.trim().toLowerCase() ||
              namesAnchor(anchorStart + 1))) return selected.text;
+        const requestedNominal = getInstructionActionLocaleAdapter(locale).qualifiedObjectNominal?.(requested, "");
+        if (nominal?.determiner === "definite" && requestedNominal?.determiner === "addressee" &&
+            requestedNominal.head.toLowerCase() === nominal.head.toLowerCase()) return selected.text;
         // A governed reference can change its determiner without supplying
         // the measured delay. Keep complete labels with a trailing measure.
         if (label.limit > 1 && resolveActionRelationSurface(normalizeTokenLower(label.tokens[0])) === selected.relation) {
@@ -1328,6 +1338,18 @@ export function stockConditionalActionWording(locale: string): boolean {
     if (key !== "bodySiteTranslation" && key !== "cadenceAdjunct" && adapter[key] !== stock[key]) return false;
   }
   return true;
+}
+
+export function explicitlyNegatedInstruction(source: string): boolean {
+  const tokens = suppliedLexicalTokens(source, inferMedicationLocale(source) ?? "en", true);
+  return !!tokens.length && directivesStartingWith(normalizeTokenLower(tokens[0])).some(prefix =>
+    prefix.polarity === AdvicePolarity.Negate && prefix.parts.length < tokens.length &&
+    prefix.parts.every((part, index) => normalizeTokenLower(tokens[index]) === part));
+}
+
+/** A collective maximum is independent of the site's number of targets. */
+export function collectiveDoseWarning(source: string): boolean {
+  return /\btotal\b|\bcombined\b|รวม(?:กัน|ทั้งหมด)?/iu.test(source);
 }
 
 /** Do not call a provider to decide whether a stock translation is possible. */

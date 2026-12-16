@@ -5399,8 +5399,98 @@ describe("Dose, schedule and wording across clinical representations", () => {
         .toContain("except the 8 PM dose and the bedtime dose");
     }
   });
-  it("does not end a continuing left-eye branch at a new right-eye count", () => {
-    const member = (side: string, sourceMember: number, position: { clocks?: string[]; anchors?: EventTiming[]; count?: number },
+  it("shows a single three-dose allowance when the second stage repeats its upper bound", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [1, 2].map(value => ({ administrations: [{
+      kind: "administration", amounts: [{ quantity: { value, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["08:00:00"],
+        sharedCount: { groupId: "G", count: 3, countMax: value === 2 ? 3 : undefined } } }
+    }] })) };
+    for (const input of conditionCourseViews(course)) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/total of 3 administrations/gu)).toHaveLength(1);
+      expect(text).toContain("1 tablet");
+      expect(text).toContain("2 tablets");
+    }
+  });
+  it("retains persistence beside an independently measured translated trigger", () => {
+    const body = "SBP < 90 mmHg or dizziness", sourceText = "Do not drive if " + body;
+    const graph: CanonicalInstructionGraph = {
+      sourceText, sourceLocale: "th", actions: [{
+        force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, predicate: { lemma: "drive", display: "Drive", semanticClass: "activity" },
+        relation: AdviceRelation.If, args: [{ role: AdviceArgumentRole.Condition, relation: AdviceRelation.If, text: body,
+          span: { start: 16, end: sourceText.length }, i18n: { en: body } }], span: { start: 0, end: sourceText.length }, sourceText
+      }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if " + body, span: { start: 13, end: sourceText.length },
+        condition: { operator: "any", text: body, operands: [
+          { role: AdviceArgumentRole.Condition, text: "SBP < 90 mmHg",
+            measurement: { kind: "measurement", name: "sbp", operation: "lt", value: 90, unit: "mmHg", text: "SBP < 90 mmHg" } },
+          { role: AdviceArgumentRole.Condition, text: "dizziness", aspect: "persists" }
+        ] } }]
+    };
+    const row = { extension: [buildInstructionGraphExtension(graph)!] };
+    for (const input of [[row], { step: [{ component: [row] }] }])
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not drive if SBP < 90 mmHg or dizziness persists.");
+  });
+  it("does not infer two simultaneous applications from alternating heels", () => {
+    const coding = [{ system, code: "362804005" }];
+    expect(getBodySiteAdministrationTargetCount({ text: "one heel at a time (alternate heels)", coding })).not.toBe(2);
+    expect(getBodySiteAdministrationTargetCount({ text: "both heels after washing", coding })).toBe(2);
+  });
+  it("keeps an independent left-eye placement and laterality once", () => {
+    for (const label of ["lower conjunctival sac", "lower conjunctival sac of the left eye"]) {
+      const site = { text: "left eye", coding: [{ system, code: "1290031003" }],
+        _text: withPrimitiveTranslation(undefined, "en-GB", label) };
+      const doseAndRate = [{ doseQuantity: { value: 1, unit: "drop" } }];
+      for (const input of [{ site, doseAndRate }, { step: [{ component: [{ site: { concept: site }, doseAndRate }] }] }]) {
+        const text = formatSig(input, "long", { locale: "en-GB", realizationMode: "normalized" });
+        expect(text).toContain("lower conjunctival sac");
+        expect(text.match(/left eye/giu)).toHaveLength(1);
+        expect(text).toContain("1 drop");
+      }
+    }
+  });
+  it("does not equate opposite knees through a broad skin code", () => {
+    const order = (text: string): CanonicalCourse => ({ kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      predicate: { kind: "state", name: "itching", expected: true, wording: {
+        role: AdviceArgumentRole.Condition, text: "itching",
+        components: [{ role: "qualifier", text, coding: { system, code: "39937001" } }]
+      } }
+    }] }] });
+    expect(compareDosages(order("left knee"), order("left knee")).status).toBe("equivalent");
+    expect(compareDosages(order("left knee"), order("right knee")).status).toBe("indeterminate");
+  });
+  it("keeps a total warning across both eyes out of per-eye wording", () => {
+    const source = "Do not instill more than 2 drops total across both eyes";
+    const graph = fresh(parseSig("Do not instill 2 drops in each eye daily.").meta.canonical.clauses[0].instructionGraph!);
+    const frame = graph.actions[0];
+    graph.sourceText = frame.sourceText = source;
+    frame.span.end = source.length;
+    frame.args = frame.args.filter(argument => argument.role !== AdviceArgumentRole.Time);
+    for (const argument of frame.args) {
+      delete argument.span;
+      if (argument.role === AdviceArgumentRole.Site) argument.text = "both eyes";
+    }
+    const row = { extension: [buildInstructionGraphExtension(graph)!] };
+    for (const input of [[row], { step: [{ component: [row] }] }]) {
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(source);
+      expect(text).not.toContain("ข้างละ");
+    }
+  });
+  it("does not schedule immediately before an unclocked registered meal as STAT", () => {
+    const parsed = parseSig("Take 1 tablet immediately before protein shake", {
+      instructionConceptMap: { "protein shake": { code: "shake", role: AdviceArgumentRole.MealState, display: "protein shake" } }
+    });
+    for (const input of conditionCourseViews(parsed.meta.canonical.course!)) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/1 tablet.*immediately before protein shake/iu);
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" })).toEqual([]);
+    }
+  });
+  it.each(["right eye", "Saturday only"])("does not end a continuing left-eye branch at a new count for %s", variant => {
+    const member = (side: string, sourceMember: number, position: { clocks?: string[]; anchors?: EventTiming[]; count?: number; dayOfWeek?: ["sat"] },
         branchId?: string) => ({
       kind: "administration" as const, target: { text: side + " eye" }, sourceMember,
       amounts: [{ quantity: { value: 1, unit: "drop" } }],
@@ -5408,7 +5498,9 @@ describe("Dose, schedule and wording across clinical representations", () => {
       choice: branchId ? { groupId: "meal", branchId } : undefined
     });
     const phase = (first: boolean) => [
-      member(first ? "left" : "right", first ? 1 : 4, { clocks: ["08:00:00"], count: first ? undefined : 1 }),
+      member(first || variant === "Saturday only" ? "left" : "right", first ? 1 : 4,
+        { clocks: ["08:00:00"], count: first ? undefined : 1,
+          dayOfWeek: !first && variant === "Saturday only" ? ["sat"] : undefined }),
       member("left", 2, { anchors: [EventTiming.Dinner] }, "dinner"),
       member("left", 3, { anchors: [EventTiming.Breakfast] }, "breakfast")
     ];

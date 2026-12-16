@@ -648,7 +648,7 @@ export function formatCourseChoices<T>(
 // A successor can retain a policy while starting a new allowance or
 // continuing without a finite count. Labels belong to the allowance.
 function previewAllowanceKey(shared: NonNullable<CanonicalScheduleExpr["sharedCount"]>): string {
-  return `${shared.count ?? ""}:${shared.countMax ?? ""}:${shared.groupId}`;
+  return `${shared.count ?? ""}:${shared.countMax ?? shared.count ?? ""}:${shared.groupId}`;
 }
 
 function formatGroupedMembers<T>(

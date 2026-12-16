@@ -6627,6 +6627,16 @@ function commonPositionClock(member: CanonicalAdministration): string | undefine
     ? normalizeClock(repeat.clocks[0]) : undefined;
 }
 
+/** An unqualified clock repeats daily. More specific calendar selections
+ * cannot inherit a counted completion from a different set of days. */
+function samePositionCalendar(left: CanonicalAdministration, right: CanonicalAdministration): boolean {
+  const a = left.schedule?.recurrence, b = right.schedule?.recurrence;
+  return (a?.period ?? 1) === (b?.period ?? 1) && (a?.periodUnit ?? "d") === (b?.periodUnit ?? "d") &&
+    a?.periodMax === b?.periodMax && a?.weekdayOrdinal === b?.weekdayOrdinal &&
+    equalStructuredValues(a?.dayOfWeek, b?.dayOfWeek) && equalStructuredValues(a?.monthDays, b?.monthDays) &&
+    equalStructuredValues(left.calendarPredicate, right.calendarPredicate);
+}
+
 function sameChoicePath(a: CanonicalChoice | undefined, b: CanonicalChoice | undefined): boolean {
   while (a && b) {
     if (a.groupId !== b.groupId || a.branchId !== b.branchId) return false;
@@ -6674,6 +6684,7 @@ function selectedAlternativeCourse(
             const clock = counted ? commonPositionClock(component) : undefined;
             const shared = clock !== undefined && previous?.some(prior =>
               selected.has(prior) && commonPositionClock(prior) === clock &&
+              samePositionCalendar(prior, component) &&
               prior.targetCount === component.targetCount &&
               equalStructuredValues(prior.target, component.target) &&
               equalStructuredValues(prior.siteReference, component.siteReference) &&

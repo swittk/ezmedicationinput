@@ -1407,9 +1407,11 @@ describe("FULL624627 clinical offset, denominator and wording boundaries", () =>
         expect(en).not.toMatch(new RegExp(
           "(?:^|[.;\\n])\\s*(?:If|When)\\b[^.;\\n]*" + expected.english +
           "(?:(?!\\b(?:not|unless)\\b)[^.;\\n])*\\bTake\\b", "iu"));
+        expect(en.match(/\b\d+(?:\.\d+)?\s*tablets?\b/giu)?.every(value => /^1\s*tablet/iu.test(value))).toBe(true);
+        expect(th.match(/\d+(?:\.\d+)?\s*เม็ด/gu)?.every(value => /^1\s*เม็ด/u.test(value))).toBe(true);
         expect(en.toLowerCase()).toContain(expected.english); expect(th).toContain(expected.thai);
         expect(en).toMatch(/(?:^|[.;\n])\s*Take\b[^.;\n]*\b1\s+tablets?\b[^.;\n]*\b(?:once daily|daily|once a day)\b/iu);
-        expect(th).toMatch(/(?:^|[.;\n])\s*รับประทาน(?:(?!ห้าม|อย่า|งด|ไม่|[.;\n]).)*?1\s*เม็ด(?:(?![.;\n]).)*?(?:วันละครั้ง|วันละ\s*1\s*ครั้ง)/u);
+        expect(th).toMatch(/(?:^|[.;\n])\s*รับประทาน(?:(?!ห้าม|อย่า|งด|ไม่|[.;\n]).)*?(?<![\d.])1\s*เม็ด(?:(?![.;\n]).)*?(?:วันละครั้ง|วันละ\s*1\s*ครั้ง)/u);
         expect(en).toMatch(new RegExp(
           "(?:^|[.;\\n])\\s*(?:Take\\b[^.;\\n]*\\bunless|Do not take\\b[^.;\\n]*\\bif)\\s+(?:you have )?" +
           expected.english + "\\s*(?:[.;\\n]|$)", "iu"));
@@ -4156,6 +4158,10 @@ describe("Independent rinse rounds and shared clock windows", () => {
       expect(() => nextDueDosesDetailed(dosage, query)).toThrowError(unresolved);
       expect(() => calculateTotalUnits({ dosage, ...query, ...duration })).toThrowError(unresolved);
       const expected = ["2027-01-04T07:30:00+00:00", "2027-01-06T07:30:00+00:00"];
+      const late = { ...early, frequencyDefaults: { byCode: { QOD: ["08:30"] } } };
+      expect(() => nextDueDoses(dosage, late)).toThrowError(unresolved);
+      expect(() => nextDueDosesDetailed(dosage, late)).toThrowError(unresolved);
+      expect(() => calculateTotalUnits({ dosage, ...late, ...duration })).toThrowError(unresolved);
       expect(nextDueDoses(dosage, early)).toEqual(expected);
       expect(nextDueDosesDetailed(dosage, early).map(item => item.time)).toEqual(expected);
       expect(calculateTotalUnits({ dosage, ...early, ...duration })).toMatchObject({ totalUnits: 20, unit: "mL" });
@@ -4525,6 +4531,8 @@ describe("Selected Call and Drive qualifiers across instruction views", () => {
   }
 
   it("keeps a measured Call lead exactly once before a compact interval", () => {
+    for (const input of wireViews(clockOrEventRow("08:00", "08:00 Mondays and Thursdays")))
+      expect(preview(input)).toBe("Call the clinic 15 minutes before 08:00 Mondays and Thursdays.");
     for (const text of ["08:00 daily except Sundays", "15 minutes before 08:00 daily except Sundays"])
       for (const input of wireViews(clockOrEventRow("08:00", text)))
         expect.soft(preview(input)).toBe("Call the clinic 15 minutes before 08:00 daily except Sundays.");

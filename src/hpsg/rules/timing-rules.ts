@@ -1535,7 +1535,8 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         const relationToken = context.tokens[start + 1];
         if (relationToken &&
             mealRelationFromToken(normalizeTokenLower(relationToken)) &&
-            resolveEventTimingExpression(eventExpressionPartsAt(context, start + 2).parts)) {
+            (resolveEventTimingExpression(eventExpressionPartsAt(context, start + 2).parts) ||
+              qualifiedMealStateNominalEnd(context.tokens, start + 2, context.options, context.state.input) !== undefined)) {
           return [];
         }
       }
@@ -2739,15 +2740,15 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
   const expression = eventExpressionPartsAt(context, start + 2);
   const event = relatedEventTimingExpression(expression.parts, relation);
   const timing = event?.timing;
-  if (!event || !timing) return undefined;
   const qualifiedEnd = qualifiedMealStateNominalEnd(context.tokens, start + 2, context.options, context.state.input);
-  if (qualifiedEnd !== undefined && qualifiedEnd > start + 2 + event.length) {
+  if (qualifiedEnd !== undefined && (!event || qualifiedEnd > start + 2 + event.length)) {
     const list = relatedEventSpanAt(context, start + 2, relation, true, 1, undefined, index =>
       index === start + 2 ? qualifiedEnd :
         qualifiedMealStateNominalEnd(context.tokens, index, context.options, context.state.input));
     return authoredEventOffset(context, context.tokens.slice(start, list?.next ?? qualifiedEnd),
       "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
   }
+  if (!event || !timing) return undefined;
   const tokens = [immediate, relationToken, ...expression.members.slice(0, event.length)];
   const events: EventTiming[] = [timing];
   let cursor = start + 2 + event.length;
