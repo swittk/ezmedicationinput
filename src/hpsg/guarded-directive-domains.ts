@@ -1340,6 +1340,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
   readonly measuredClinicalScope?: true;
+  readonly declaredSafetyScope?: true;
   readonly directiveCoordination?: "ancillary" | "marked-ancillary" | "marked-target" | "coordinated";
   readonly kind: "scalar-unification";
   readonly type: HpsgSign["type"];
@@ -2165,7 +2166,8 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // Its registered medication effect stays unavailable absent its actual
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const independent = !!(sequence && !followUp &&
-    frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect);
+    (directive?.safetyScopeTarget ||
+      frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect));
   if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp))) ||
       !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp || frame.polarity || frame.modality ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
@@ -2178,7 +2180,17 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
       hasDirectiveGovernor(valence.instructionActions)) return;
   const value = withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), "ancillary");
-  return retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent);
+  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
+    !!directive.safetyScopeTarget);
+}
+
+/** This port is a lexical Directive declaration, not an inferred effect of
+ * a verb name or a dose. The original scope operation still selects the
+ * clinical predicate and the actual affected Actions. */
+function retainDeclaredSafetyScope(value: ScalarUnificationConstraint, declared: boolean): ScalarUnificationConstraint {
+  if (!declared || value.declaredSafetyScope) return value;
+  const key = value.key + "|safety-scope";
+  return { ...value, declaredSafetyScope: true, key, countFreeKey: key };
 }
 
 function retainRegisteredFollowUp<T extends ScalarUnificationConstraint>(value: T, followUp: boolean): T {
@@ -2249,9 +2261,9 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       source.schedule, false, false, source.clause, source.members, source.owned + marker.owned,
       source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
       source.directiveScope, source.signedNegative);
-    return retainIndependentAdvice(retainRegisteredFollowUp(
+    return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(
       withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary"), !!source.followUp),
-    !!source.independentAdvice);
+      !!source.independentAdvice), !!source.declaredSafetyScope);
   }
   if (!first || !second) return;
   const leftMarked = first.directiveCoordination === "marked-target" || first.directiveCoordination === "marked-ancillary";
@@ -2268,12 +2280,13 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     (value === marked ? SIGN_TRAIT_BITS["marked-action"] : 0);
   const schema = selectSchema(traits(first), traits(second), undefined, undefined, false);
   if (schema?.construction.operation !== "coordinate-actions") return;
-  return retainIndependentAdvice(retainRegisteredFollowUp(withDirectiveCoordination(scalarConstraint(schema.motherType,
+  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(withDirectiveCoordination(scalarConstraint(schema.motherType,
     (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
     target.route, target.schedule, false, false, target.clause, first.members + second.members,
     first.owned + second.owned, !independent, first.sourceWidth + second.sourceWidth, false,
     undefined, undefined, independent ? undefined : "target", target.signedNegative),
-  "coordinated"), !!(first.followUp || second.followUp)), independent);
+  "coordinated"), !!(first.followUp || second.followUp)), independent),
+    !!(first.declaredSafetyScope || second.declaredSafetyScope));
 }
 
 /** The original ordered schema supplies the construction part of I.
@@ -2577,7 +2590,7 @@ export function composeScopePredicateConstraint(
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
-  if (advice && !predicate.executable) return;
+  if (advice && !predicate.executable && !target.declaredSafetyScope) return;
   if (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, true);
   if (!selected || selected.construction.operation !== "scope" ||
