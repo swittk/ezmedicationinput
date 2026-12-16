@@ -21848,7 +21848,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     lastDayStart: bound && sign.synsem.head.schedule?.dayOfWeek?.length && timing?.constraints?.length === 1
       ? timing.constraints[0].sourceRange.start : undefined,
     boundCadence: cadence, boundPrn: prn,
-    localPrnOnly: prn && !sign.synsem.cont.clinicalAdjunct?.condition &&
+    localPrnOnly: context.clinicalCache.explicitPhaseSequence && prn && !sign.synsem.cont.clinicalAdjunct?.condition &&
       !sign.synsem.valence.instructionConditionAntecedents?.some(row => row.clinicalGuard || !row.prnReading?.enabled)
       ? true : undefined,
     boundCourse: bound ? selectedScalarCourseRange(sign.synsem) : undefined,
@@ -22177,7 +22177,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     const indicationRange = !administration.guarded && administration.indicationEligible && amount &&
       targetStart === amount.start && targetEnd === amount.end ? predicate.indicationRange : undefined;
     return scalarAdministrationReceiving(context, { ...administration, guarded: true,
-      localPrnOnly: source.prn && !administration.guarded ? true : administration.localPrnOnly,
+      localPrnOnly: context.clinicalCache.explicitPhaseSequence && source.prn && !administration.guarded
+        ? true : administration.localPrnOnly,
       boundPrn: predicate.indicationRange ?? administration.boundPrn,
       dimensions: administration.dimensions | ScalarModifierDimension.Prn, indicationRange }, start, end);
   }
