@@ -24790,7 +24790,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (right.stage === "closed-procedural-conjunct") {
     if (left.stage === "conjunction-marker" && !right.pending && state.members === 1 &&
         state.pending?.kind === "coordination" && !state.pending.implicit && !state.pending.condition &&
-        equalStructuredValues(state.pending, left.pending) &&
+        retainsPendingTimeMarker(active, left.receiving?.marker) &&
         state.pending.sourceRange.end <= right.action.start) {
       const pending = state.pending;
       return { ...right, pending, key: right.key + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end };
