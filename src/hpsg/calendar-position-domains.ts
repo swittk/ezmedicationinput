@@ -598,18 +598,23 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
     if (member.clock ? !ownsClock(starts, time, member.clock) : scalarEventAt(starts, time.span.start) !== time) return;
     const dayFirst = daySign.span.end === time.span.start;
     const governorStart = dayFirst ? start : time.span.end;
-    let governor: HpsgSign | undefined;
-    for (const { sign } of starts[governorStart] ?? []) {
-      if (!sign || sign.span.end !== daySign.span.start) return;
-      const syntax = sign.synsem.cont.eventSyntax;
-      if (isCalendarGovernor(syntax)) {
-        if (governor) return;
-        governor = sign;
-      } else if (!(syntax?.kind === "head" && syntax.heads.length === 1 && syntax.heads[0].nominalRelation) &&
-          !(sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
-            !sign.synsem.cont.instructionRelationMarkers?.length)) return;
+    let day: HpsgSign | undefined;
+    if (governorStart === daySign.span.start &&
+        closedCalendarDayAt(starts, governorStart, context.limit) === daySign) day = daySign;
+    else {
+      let governor: HpsgSign | undefined;
+      for (const { sign } of starts[governorStart] ?? []) {
+        if (!sign || sign.span.end !== daySign.span.start) return;
+        const syntax = sign.synsem.cont.eventSyntax;
+        if (isCalendarGovernor(syntax)) {
+          if (governor) return;
+          governor = sign;
+        } else if (!(syntax?.kind === "head" && syntax.heads.length === 1 && syntax.heads[0].nominalRelation) &&
+            !(sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
+              !sign.synsem.cont.instructionRelationMarkers?.length)) return;
+      }
+      day = governor && combineEvent(governor, daySign);
     }
-    const day = governor && combineEvent(governor, daySign);
     if (!day) return;
     const first = dayFirst ? day : time, second = dayFirst ? time : day;
     let local: HpsgSign | undefined = first;
@@ -649,6 +654,29 @@ export function positionTimeAt(starts: Daughters, low: number) {
   return { time, when, clock };
 }
 
+/** Some registered providers publish the selected weekday already closed,
+ * including its overt governor. Use that same lexical source rather than
+ * requiring another governor daughter at a position it already owns. */
+function closedCalendarDayAt(starts: Daughters, start: number, limit: number): HpsgSign | undefined {
+  let selected: HpsgSign | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    const schedule = sign?.synsem.head.schedule, temporal = sign?.synsem.valence.temporal;
+    if (!sign || sign.type !== "schedule-sign" || sign.span.end > limit ||
+        schedule?.dayOfWeek?.length !== 1 || temporal?.constraints?.length !== 1 ||
+        temporal.clocks?.length || temporal.eventAnchors?.length || temporal.recurrenceRanges?.length ||
+        sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers?.length ||
+        sign.synsem.nonlocal?.scopeRequirements?.length || sign.warnings?.length) continue;
+    const constraint = temporal.constraints[0], range = constraint.sourceRange;
+
+    if (constraint.selectedScope || constraint.argument || constraint.value.dayOfWeek?.length !== 1 ||
+        constraint.value.dayOfWeek[0] !== schedule.dayOfWeek[0] ||
+        range.start !== sign.tokens[0].sourceStart || range.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
+    if (selected && selected !== sign) return;
+    selected = sign;
+  }
+  return selected;
+}
+
 export function calendarPositionAt(starts: Daughters, low: number, limit: number, sharedGovernor = false, trailingDay = false) {
   // A measured position has both a governed Day argument and a local
   // Time. Bind the same two source ranges in either constituent order.
@@ -670,14 +698,15 @@ export function calendarPositionAt(starts: Daughters, low: number, limit: number
   // positions. A following bare Day must be a complete, unique nominal.
   const bare = sharedGovernor && starts[low]?.length === 1 ? starts[low]![0].sign : undefined;
   const preceding = bare?.type === "schedule-sign" && bare.synsem.head.schedule?.dayOfWeek?.length === 1 &&
-    bare.synsem.valence.temporal?.constraints?.length === 1 ? bare : governedDay(low);
+    bare.synsem.valence.temporal?.constraints?.length === 1 ? bare :
+    closedCalendarDayAt(starts, low, limit) ?? governedDay(low);
   const position = positionTimeAt(starts, preceding?.span.end ?? low);
   if (!position) return;
   const { time, when, clock } = position;
   // The selected Method can own a Day directly after its Time.
   // A competing nominal or a different constraint stays unbound.
   const direct = trailingDay && starts[time.span.end]?.length === 1 ? starts[time.span.end]![0].sign : undefined;
-  const daySign = preceding ?? governedDay(time.span.end) ??
+  const daySign = preceding ?? governedDay(time.span.end) ?? closedCalendarDayAt(starts, time.span.end, limit) ??
     (direct?.type === "schedule-sign" && direct.synsem.head.schedule?.dayOfWeek?.length === 1 &&
       direct.synsem.valence.temporal?.constraints?.length === 1 ? direct : undefined);
   if (!daySign) return;

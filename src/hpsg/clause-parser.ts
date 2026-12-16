@@ -12896,6 +12896,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   independentMembers(context, starts, grammar, partial) {
     const native = nativePhraseGrammar(context, grammar);
+    // One fully witnessed calendar position per clause participates in the
+    // original coordination before provisional partial Time spans compete.
+    if (native && !partial && canPlanNativeUnification(context.deps)) {
+      const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
+      if (paired) return paired;
+    }
     let phaseRead = false, knownPhases: ReturnType<typeof measuredPhaseDomains>;
     // A complete set of measured commands can contain a smaller
     // temporal coordination. Resolve the full predicate scopes first.
