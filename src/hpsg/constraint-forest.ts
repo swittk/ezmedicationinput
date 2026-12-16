@@ -1,3 +1,4 @@
+import { DaughterRoleRows, visitDaughterRoleDelta } from "./daughter-role-incidence";
 import { ObligationAgenda } from "./obligation-agenda";
 import type { NativeUnificationSource } from "./unification";
 import type { HpsgChartProvisional, HpsgChartProvisionalOwner } from "./chart";
@@ -2103,7 +2104,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   relations?: ForestDaughterRelations<TContext>,
   rankEnvelope?: ForestRankEnvelope<TContext>,
   deductions?: ForestDeductions<TContext>, currentPair?: ConstraintPairAdmission<TContext>) {
-  const newStats = () => ({ topologyReuses: 0, graphGoalActivations: 0, fragmentComponentInputVisits: 0, fragmentComponentFindProbes: 0, fragmentComponentMerges: 0, fragmentGoalInputVisits: 0, fragmentGoalHeapProbes: 0, fragmentGoalActivations: 0, skippedFragmentGoals: 0, fragmentOrderComparisons: 0, graphGoalSourceVisits: 0, graphGoalInputVisits: 0, graphGoalHeapProbes: 0, graphGoalRoleProbes: 0, graphPrefixPredictions: 0, graphGoalDependencyVisits: 0, deferredSpanProbes: 0, deferredPairWakes: 0, deferredEndpointVisits: 0, nativeGoalWakeVisits: 0, boundaryNativeVisits: 0, boundaryInputVisits: 0, boundaryGoalExpansions: 0, boundaryRangeActivations: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
+  const newStats = () => ({ topologyReuses: 0, graphGoalActivations: 0, fragmentComponentInputVisits: 0, fragmentComponentFindProbes: 0, fragmentComponentMerges: 0, fragmentGoalInputVisits: 0, fragmentGoalHeapProbes: 0, fragmentGoalActivations: 0, skippedFragmentGoals: 0, fragmentOrderComparisons: 0, graphGoalSourceVisits: 0, graphGoalInputVisits: 0, graphGoalHeapProbes: 0, graphGoalRoleProbes: 0, graphPrefixPredictions: 0, graphGoalDependencyVisits: 0, deferredSpanProbes: 0, deferredPairWakes: 0, deferredEndpointVisits: 0, nativeGoalWakeVisits: 0, boundaryNativeVisits: 0, boundaryInputVisits: 0, boundaryGoalExpansions: 0, boundaryRangeActivations: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverRoleRows: 0, receiverRowPairs: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
       ordinaryExcludedEdges: 0, ordinarySourceCuts: 0, ordinarySourceReplays: 0, ordinaryDeliveries: 0, roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, inputIncidenceVisits: 0, indexedNativeChoices: 0, usedNativeChoices: 0, inputPrimingVisits: 0, inputSourceIndexVisits: 0, inputSupportRechecks: 0, sourceReceiverCandidates: 0, sourceReceiverAttempts: 0, sourceReceiverDeliveries: 0, sourceObservationReads: 0, sourceValueIndexVisits: 0, sourceReceiverQueryVisits: 0, sourceReceiverIndexVisits: 0, sourceReceiverAppendVisits: 0, sourceReceiverOrderComparisons: 0, sourceInputDeltaVisits: 0, sourceInputChangedVisits: 0, sourceInputAnchorVisits: 0, sourceInputAdvanceVisits: 0, requestEdgeVisits: 0, requestArms: 0, requestOverlapChecks: 0, requestActivationReads: 0, requestActivationWrites: 0, requestActivationProofs: 0, requestActivationHistoryChecks: 0, requestActivationHeapChecks: 0, requestOwnershipChecks: 0, requestOwnershipProbes: 0, inputDomainProofVisits: 0, inputDomainArmVisits: 0, inputCohortSeedVisits: 0, inputCohorts: 0, inputCohortUpper: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, payloads: 0, payloadPublications: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, excludedEdges: 0, excludedRuns: 0, excludedPartners: 0, retainedFailures: 0, retainedVisits: 0, goalNodes: 0, restarts: 0,
@@ -4015,6 +4016,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       leftThrough: number; rightThrough: number;
     }
     const receiverViews = new WeakMap<ConstraintNode, ReceiverView>();
+    const leftReceiverRows = new WeakMap<ConstraintNode, DaughterRoleRows>();
+    const rightReceiverRows = new WeakMap<ConstraintNode, DaughterRoleRows>();
     const changedReceiverInterfaces = new WeakSet<ConstraintNode>();
     const receiverDependents = new WeakMap<ConstraintNode, ReceiverPairState[]>();
     const completeReceiverPairs = new WeakMap<ConstraintNode, WeakMap<ConstraintNode, ReceiverPairState>>();
@@ -4851,13 +4854,38 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           }
           const leftRows = receiverRows(left, partial), rightRows = receiverRows(right, partial);
           const oldLeft = state.leftThrough, oldRight = state.rightThrough;
-          state.leftThrough = leftRows.length; state.rightThrough = rightRows.length;
-          for (let i = oldLeft; i < leftRows.length; i++)
-            for (let j = 0; j < rightRows.length; j++)
-              composeReceiverPair(left, right, partial, leftRows[i], rightRows[j]);
-          for (let i = 0; i < oldLeft; i++)
-            for (let j = oldRight; j < rightRows.length; j++)
-              composeReceiverPair(left, right, partial, leftRows[i], rightRows[j]);
+          const newLeft = state.leftThrough = leftRows.length;
+          const newRight = state.rightThrough = rightRows.length;
+          if (!newLeft || !newRight || oldLeft === newLeft && oldRight === newRight) return;
+          const visit = (i: number, j: number, matched = false) => {
+            stats.receiverRowPairs++;
+            composeReceiverPair(left, right, partial, leftRows[i], rightRows[j], matched);
+          };
+          if (roles && (newLeft !== 1 || newRight !== 1)) {
+            const roleFor = roles;
+            const index = (node: ConstraintNode, rows: readonly ReceiverProjection[],
+              length: number, onLeft: boolean) => {
+              const owners = onLeft ? leftReceiverRows : rightReceiverRows;
+              let index = owners.get(node);
+              if (!index) owners.set(node, index = new DaughterRoleRows());
+              index.extend(length, i => {
+                stats.receiverRoleRows++;
+                const active = rows[i].active;
+                if (active === undefined) return 0;
+                const ports = active ? roleFor(active) : operandRoles(node);
+                return onLeft ? ports.left : ports.right;
+              });
+              return index;
+            };
+            visitDaughterRoleDelta(index(left, leftRows, newLeft, true),
+              index(right, rightRows, newRight, false), oldLeft, oldRight, newLeft, newRight,
+              (i, j) => visit(i, j, true));
+          } else {
+            for (let i = oldLeft; i < newLeft; i++)
+              for (let j = 0; j < newRight; j++) visit(i, j);
+            for (let i = 0; i < oldLeft; i++)
+              for (let j = oldRight; j < newRight; j++) visit(i, j);
+          }
           return;
         }
         // A new native port can revive an originally refused incidence, but
@@ -4873,12 +4901,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
     };
     function composeReceiverPair(left: ConstraintNode, right: ConstraintNode, partial: boolean,
-      leftRow: ReceiverProjection, rightRow: ReceiverProjection) {
+      leftRow: ReceiverProjection, rightRow: ReceiverProjection, matchedRoles = false) {
       const a = leftRow.active, b = rightRow.active;
       if (a === undefined || b === undefined) return;
       // A query is obligated only at this actual permitted receiver incidence.
       // A disjoint or excluded row cannot make another supported row unknown.
-      if (roles) {
+      if (roles && !matchedRoles) {
         const leftRoles = a ? roles(a) : operandRoles(left);
         const rightRoles = b ? roles(b) : operandRoles(right);
         if (!(leftRoles.left & rightRoles.right)) return;
