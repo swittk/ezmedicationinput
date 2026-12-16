@@ -24202,6 +24202,14 @@ function scalarMemberTransport(state: UtteranceConstraint,
   "join" | "retain" | "retain-right" | "incompatible" | undefined {
   const closed = !state.pending && state.members > 1;
   const one = !state.pending && state.members === 1;
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource && left.hasIndependentLink &&
+      !left.trailingAlternative && right.stage === "scalar-source" && right.source.type === "route-sign" &&
+      right.receiving?.kind === "scalar-modifier" && right.receiving.route &&
+      !right.receiving.dimensions && !right.receiving.coordinationMarker)
+    // An actual Route refines the existing recipient; it does not remove
+    // the independent phase link or replace the group's Amount source.
+    // Original adjunct composition still checks donor Method compatibility.
+    return "retain";
   if (closed && state.members === 2 && left.stage === "scalar-members" && left.hasAmountSource &&
       (right.stage === "scope-predicate" && !right.source.marked ||
        right.stage === "terminal-directive-observation" && right.directiveAlternative === "local")) return "retain";
