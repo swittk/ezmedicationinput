@@ -2524,12 +2524,30 @@ function scopedInstruction(
   // and arguments. Only independent instructions belong in the scope
   // alongside the complete Action. Keep coded, translated and opaque
   // rows and never change an inherited scope.
-  if (localRows && newScope?.instructions) {
+  if (newScope?.instructions) {
     const rows = newScope.instructions;
     let retained: HpsgInstructionFeature[] | undefined;
     for (let i = 0; i < rows.length; i++) {
-      if (localRows.has(rows[i])) retained ??= rows.slice(0, i);
-      else if (retained) retained.push(rows[i]);
+      const row = rows[i], copied = row.frames?.length === 1 ? row.frames[0] : undefined;
+      // A bare row can be a second view of the exact selected Action,
+      // produced by a different lexical construction. Its own scope
+      // already carries that frame and the outer row carries the complete
+      // conditioned wording. Do not let the duplicate row multiply
+      // independent daughter proofs. Any additional authored fact stays.
+      let duplicate = false;
+      if (copied && copied.sourceText && row.text === copied.sourceText &&
+          copied.span.start >= condition.targetStart && copied.span.end <= condition.targetEnd) {
+        let plain = true;
+        for (const key of Object.keys(row) as Array<keyof HpsgInstructionFeature>) {
+          if (key === "text" || key === "frames" || row[key] === undefined) continue;
+          plain = false;
+          break;
+        }
+        const owner = plain ? occurrences.current(copied) : undefined;
+        duplicate = !!owner && ownedFrames.has(owner) && (owner === copied || equalStructuredValues(owner, copied));
+      }
+      if (duplicate || localRows?.has(row)) retained ??= rows.slice(0, i);
+      else if (retained) retained.push(row);
     }
     if (retained) newScope.instructions = retained.length ? retained : undefined;
   }
