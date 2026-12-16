@@ -12,6 +12,7 @@ export const englishScriptBoundary = /[A-Za-z]/u;
 export function englishRelativeEventDescription(
   description: string, event: string, measured: boolean
 ): { occurrence?: string } | undefined {
+  if (measured) description = description.replace(/^(\d+(?:\.\d+)?)\s*[-–—]\s*(?=\d)/u, "$1 to ");
   const text = description.toLowerCase();
   if (!text.endsWith(event.toLowerCase())) return undefined;
   const lead = text.slice(0, -event.length).trim();

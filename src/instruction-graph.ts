@@ -2931,7 +2931,7 @@ function realizeAction(
     let preparationPhrases: string[] | undefined;
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
-      if (adjunct === siteCadence && adjunct.text && !adjunct.coding && !adjunct.conceptId && !adjunct.i18n) {
+      if (adjunct === siteCadence && adjunct.text && !missingClockOptions(adjunct) && !adjunct.coding && !adjunct.conceptId && !adjunct.i18n) {
         // A complete cadence is not a point in time. Do not prefix it with
         // the direct-Time governor a second time.
         const phrase = stockCadenceAdjunct(adjunct.text, locale);

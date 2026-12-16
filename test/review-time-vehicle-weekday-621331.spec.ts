@@ -1945,6 +1945,7 @@ describe("FULL6254296665 hold, continuation and qualified timing ownership", () 
             .toThrow("no executable frequency or dosing time");
           for (const locale of ["en", "th"] as const) {
             const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+            expect(text).toMatch(/\b1\s*(?:tablet|เม็ด)/iu);
             expect(text.replace(/\s+/gu, "").toLowerCase()).toContain("everymorningmealwithmilk");
             expect(text).not.toMatch(/breakfast|อาหารเช้า/iu);
           }
@@ -4201,6 +4202,17 @@ describe("independent clinical labels on course boundaries and indications", () 
         anchor: "treatment-start", contextCode: { ...label, coding: [treatment] }
       });
       expect(formatSig(input, "long", { locale: "th" })).toContain(label.i18n.th);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+    }
+    // A label alone does not establish a numeric treatment offset.
+    const scheduled = projectCanonicalCourse({ ...course, stages: [{ ...course.stages[0],
+      start: { ...course.stages[0].start!, displacement: { value: 0, unit: "d" } }
+    }] });
+    for (const input of [fresh(scheduled.fhir), fresh(scheduled.fhirNext)]) {
+      const start = "2027-01-01T00:00:00Z";
+      const due = nextDueDosesDetailed(input, { orderedAt: start, from: start, timeZone: "UTC", limit: 1 });
+      expect(due.map(item => item.time)).toEqual(["2027-01-01T08:00:00+00:00"]);
+      expect(due[0].administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
     }
   });
 
@@ -4513,6 +4525,9 @@ describe("Selected Call and Drive qualifiers across instruction views", () => {
   }
 
   it("keeps a measured Call lead exactly once before a compact interval", () => {
+    for (const text of ["08:00 daily except Sundays", "15 minutes before 08:00 daily except Sundays"])
+      for (const input of wireViews(clockOrEventRow("08:00", text)))
+        expect.soft(preview(input)).toBe("Call the clinic 15 minutes before 08:00 daily except Sundays.");
     for (const text of ["08:00 q48h", "15 minutes before 08:00 q48h"])
       for (const input of wireViews(clockOrEventRow("08:00", text)))
         expect.soft(preview(input)).toBe("Call the clinic 15 minutes before 08:00 q48h.");
@@ -4524,6 +4539,11 @@ describe("Selected Call and Drive qualifiers across instruction views", () => {
     for (const [wording, windows] of [
       ["before 8 am or before 8 pm", [
         { relation: before, time: "08:00:00" }, { relation: before, time: "20:00:00" }
+      ]],
+      ["before 8 am, after 12 pm and before 2 pm, or after 8 pm", [
+        { relation: before, time: "08:00:00" },
+        { relation: after, time: "12:00:00", and: [{ relation: before, time: "14:00:00" }] },
+        { relation: after, time: "20:00:00" }
       ]],
       ["after 8 am, before 11 am, or after 8 pm, before 10 pm", [
         { relation: after, time: "08:00:00", and: [{ relation: before, time: "11:00:00" }] },
@@ -4538,6 +4558,13 @@ describe("Selected Call and Drive qualifiers across instruction views", () => {
         const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
         const action = graph.actions.find(item => item.predicate.lemma === "gargle");
         expect.soft(action?.args.find(arg => arg.clockAlternatives)?.clockAlternatives, wording).toEqual(windows);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day });
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text).toContain("Gargle 10 mL for 30 seconds");
+        expect(text).toContain(wording);
+        expect(text).toContain("twice daily");
       }
     }
   });
@@ -4668,8 +4695,10 @@ describe("Relative clock limits in dosage alternatives", () => {
         expect(nextDueDoses(dosage, options(valid)).map(due => due.slice(11, 16))).toEqual([valid]);
         const quantity = (at: string) => calculateTotalUnits({ dosage, ...options(at), durationValue: 2, durationUnit: FhirPeriodUnit.Day });
         expect(quantity(valid)).toMatchObject({ totalUnits: (i + 1) * 2, unit: "tab" });
-        expect(() => nextDueDoses(dosage, options(boundary))).toThrow(/time limits/);
-        expect(() => quantity(boundary)).toThrow(/time limits/);
+        for (const invalid of [boundary, i ? "16:00" : "09:00"]) {
+          expect(() => nextDueDoses(dosage, options(invalid))).toThrow(/time limits/);
+          expect(() => quantity(invalid)).toThrow(/time limits/);
+        }
       }
     }
   });

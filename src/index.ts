@@ -1302,16 +1302,17 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
     doseRangeNeedsEndpointPreview(range, resolveSigWordingLocale(options?.locale, options?.i18n))));
 }
 
-// Decode immutable course inputs once. Options and live formatting remain
+// Reuse immutable rows only while the ordered row identities match. Options and live formatting remain
 // outside the decoded view, including regional and custom wording.
 type PreviewInput = FhirR6DosageInstructionInput | FhirDosage[];
-let coursePreviews = new WeakMap<PreviewInput, CanonicalCourse>();
+let coursePreviews = new WeakMap<PreviewInput, { course: CanonicalCourse; rows?: FhirDosage[] }>();
 let coursePreviewCount = 0;
 function previewCourse(input: PreviewInput): CanonicalCourse {
   const reusable = nativeTargetVocabulary();
   if (reusable) {
     const known = coursePreviews.get(input);
-    if (known) return known;
+    if (known && (!Array.isArray(input) || known.rows?.length === input.length &&
+        input.every((row, index) => row === known.rows![index]))) return known.course;
   }
   const course = Array.isArray(input)
     ? courseFromR5(input, undefined, undefined, undefined, true)
@@ -1321,7 +1322,7 @@ function previewCourse(input: PreviewInput): CanonicalCourse {
       coursePreviews = new WeakMap();
       coursePreviewCount = 0;
     }
-    coursePreviews.set(input, course);
+    coursePreviews.set(input, { course, rows: Array.isArray(input) ? input.slice() : undefined });
     coursePreviewCount++;
   }
   return course;

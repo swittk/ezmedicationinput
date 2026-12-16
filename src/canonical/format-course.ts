@@ -462,6 +462,10 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
       ? boundaryDescriptionText(boundary, locale)
       : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
+    const source = firstTranslationContent((coding as FhirCoding)._display);
+    if (source) { context = source; break; }
+  }
+  if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }
   }
@@ -1050,6 +1054,7 @@ export function formatDoseLimits(
     if (limit.period) {
       const period = measureUnitTranslation(limit.period, environment.locale) === undefined &&
         limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
+        (!limit.period.unit || getQuantityDurationUnit({ unit: limit.period.unit })) &&
         getQuantityDurationUnit(limit.period) ? formatCourseTimeQuantity(limit.period, words, environment.locale) : readable(limit.period);
       rendered += words.limitPeriod ? words.limitPeriod(labelled, period, style) : labelled + " / " + period;
     } else {

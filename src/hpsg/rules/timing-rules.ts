@@ -140,7 +140,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
-import { actionArgumentSpan, actionEventRelationAt, followingProcedureOwnsTemporalAdjunct, getProceduralActionProgram, getProceduralFrames, preparedUseOwnsActivity, procedureOwnsRelativeClock, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
+import { actionArgumentSpan, actionEventRelationAt, followingProcedureOwnsTemporalAdjunct, getProceduralActionProgram, getProceduralFrames, preparedUseOwnsActivity, relativeClockProcedure, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -2778,14 +2778,14 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
     const tailExpression = eventExpressionPartsAt(context, tailStart);
     const tailEvent = relatedEventTimingExpression(tailExpression.parts, relation);
     const tailTiming = tailEvent?.timing;
-    if (!tailEvent || !tailTiming) break;
     const qualifiedTail = qualifiedMealStateNominalEnd(context.tokens, tailStart, context.options, context.state.input);
-    if (qualifiedTail !== undefined && qualifiedTail > tailStart + tailEvent.length) {
+    if (qualifiedTail !== undefined && (!tailEvent || qualifiedTail > tailStart + tailEvent.length)) {
       const list = relatedEventSpanAt(context, tailStart, relation, true, 1, undefined, index =>
         qualifiedMealStateNominalEnd(context.tokens, index, context.options, context.state.input));
       return authoredEventOffset(context, context.tokens.slice(start, list?.next ?? qualifiedTail),
         "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
     }
+    if (!tailEvent || !tailTiming) break;
     const prefixes = context.tokens.slice(cursor + 1, tailStart);
     if (prefixes.some(token => context.state.consumed.has(token.index))) break;
     tokens.push(connective, ...prefixes, ...tailExpression.members.slice(0, tailEvent.length));
@@ -4151,14 +4151,25 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       const relative = leadWord && resolveActionRelationSurface(leadWord);
       // A coordinated clock may inherit its relation. Cover the connector
       // and clock together so its number cannot form a second dose.
-      if (leadWord && (relative === AdviceRelation.Before || relative === AdviceRelation.After ||
+      const procedure = leadWord && (relative === AdviceRelation.Before || relative === AdviceRelation.After ||
           isClockListSeparator(leadWord) || coordinationConnectorKind(leadWord) === "disjunction") &&
-          procedureOwnsRelativeClock(context, token.sourceStart, parsed.value)) {
+        relativeClockProcedure(context, token.sourceStart, parsed.value);
+      if (procedure) {
         if (cursor !== start || context.state.consumed.has(governor.index)) break;
+        // Keep the selected window together. Its internal clock bounds
+        // cannot independently supply a dose or a daypart.
+        const window = procedure.args.find(arg => arg.clockAlternatives?.length && arg.span?.start === governor.sourceStart);
+        let end = cursor + parsed.tokens.length;
+        if (window?.span) {
+          while (end < context.limit && context.tokens[end].sourceEnd <= window.span.end) {
+            if (context.state.consumed.has(context.tokens[end].index)) return [];
+            end++;
+          }
+        }
         return [lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.procedureRelativeClock",
-          tokens: [governor, ...parsed.tokens],
+          tokens: context.tokens.slice(cursor - 1, end),
           synsem: {
             head: { schedule: { timeOfDay: [parsed.value], attachmentClass: "procedure" } },
             valence: {}, cont: { clauseKind: "administration" }

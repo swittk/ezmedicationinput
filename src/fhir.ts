@@ -1205,7 +1205,7 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     // Keep the identity's translations when that label denotes the same
     // complete activity; a qualified independent label still owns its words.
     const identityTranslations = !activityConcept?.text && coding &&
-      instructionConceptDefinitionForWording(text, coding)
+      (!coding.display && displayCoding !== coding || instructionConceptDefinitionForWording(text, coding))
       ? getPrimitiveTranslations(coding._display) : undefined;
     const displayTranslations = activityConcept?.text === undefined
       ? getPrimitiveTranslations((displayCoding ?? coding)?._display) : undefined;

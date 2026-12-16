@@ -417,15 +417,15 @@ export function localAdministrationDurationSpan(
 }
 
 /** A selected relative clock belongs to its measured Time argument. */
-export function procedureOwnsRelativeClock(
+export function relativeClockProcedure(
   context: HpsgClauseContext, sourceStart: number, value: string
-): boolean {
+): AdviceFrame | undefined {
   const program = getProceduralActionProgram(context);
   const matches = (arg: AdviceFrame["args"][number]) =>
     arg.role === AdviceArgumentRole.Time &&
     (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
     arg.span?.start === sourceStart && arg.normalized === value;
-  return program.frames.some(frame => frame.span.start < sourceStart &&
+  return program.frames.find(frame => frame.span.start < sourceStart &&
     (frame.args.some(matches) || program.interleavedCadences?.get(frame)?.clockAlternatives?.some(matches)) &&
     localProcedureDurationSpan(frame, frameActionDefinition(frame, context.options)));
 }

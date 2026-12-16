@@ -343,7 +343,7 @@ function applySiteDefinition(
           ? bodySiteTextWithInheritedLaterality(
             text, local ? undefined : coding, translationHead, wording) ?? text
           : text;
-        if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
+        if (registered && modifiers?.length) {
           const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });
           // With no selected scalar, a coding for the same broader head
           // carries the source side into this whole-label comparison.

@@ -1,3 +1,4 @@
+import { equalStructuredValues } from "../stable-structure";
 import { formatDailyPositionConflict } from "../i18n";
 import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod } from "../instruction-action-terminology";
 import type { AdviceClockLimit } from "../types";
@@ -1228,7 +1229,8 @@ function exactTimingEventOccurrences(
   }
   // Only a date needs a clock. An explicit timestamp has its own instant.
   const unresolvedDate = unlocatedVisitDate || hasUnlocatedMeasuredActivity(dosage) ||
-    eventStatus?.requireClock && !expanded.length && !unresolvedOffset;
+    !expanded.length && !unresolvedOffset && (eventStatus?.requireClock ||
+      finiteCompletionCount(repeat) !== undefined && timing.explicitEvents.some(value => value.length > 10));
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.
   const dayOfMonth = getTimingMonthDays(repeat);
@@ -3706,7 +3708,8 @@ function firstExplicitOpening(
   // even when all remaining appointments have only year/month precision.
   if (earliestPartial && (!start || earliestPartial <= start))
     return visitFloor ? { instant: visitFloor, clinicalOpeningKnown: false } : null;
-  return start && { instant: start, clinicalOpeningKnown: !clipped };
+  return start && { instant: start, clinicalOpeningKnown: !clipped,
+    ...(earliestPartial ? { unlocatedVisitDate: true as const } : {}) };
 }
 
 function independentAppointmentOpening(
@@ -6670,7 +6673,11 @@ function selectedAlternativeCourse(
             const counted = previous && finiteCompletionCount(component.schedule?.recurrence) !== undefined;
             const clock = counted ? commonPositionClock(component) : undefined;
             const shared = clock !== undefined && previous?.some(prior =>
-              selected.has(prior) && commonPositionClock(prior) === clock);
+              selected.has(prior) && commonPositionClock(prior) === clock &&
+              prior.targetCount === component.targetCount &&
+              equalStructuredValues(prior.target, component.target) &&
+              equalStructuredValues(prior.siteReference, component.siteReference) &&
+              equalStructuredValues(prior.siteSpatialRelation, component.siteSpatialRelation));
             if (!resolvedChoice && !changedPredecessors && !shared) return component;
             const resolved: SelectedAdministration = {
               ...component,

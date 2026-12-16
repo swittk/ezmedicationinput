@@ -752,6 +752,7 @@ describe("FULL6271593562 complete selected directions and choice scope", () => {
     }] }] };
     const input = r6Views(source)[forms.indexOf(form)], before = structuredClone(input);
     expect(formatSig(input, "long", formatOptions)).toMatch(/(?:^|\s)2\s*g(?=\s|[.,]|$)/u);
+    expect(formatSig(input, "long", formatOptions)).toMatch(/0?8:00 am/iu);
     expect(importCanonicalCourse(input).stages[0].administrations[0].amounts[0].quantity)
       .toMatchObject({ value: 2, unit: "g" });
     expect(input).toStrictEqual(before);
@@ -1586,6 +1587,7 @@ describe("FULL6274849664 Review clinical owners", () => {
       const parsed = parseSig("Take 1 tablet daily only when " + text);
       for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
         const guard = importCanonicalCourse(input).stages[0].administrations[0].predicate!;
+        expect(evaluateMedicationCondition(guard, { "nausea persists": true, "cramps persist": false })).toBe(false);
         expect(evaluateMedicationCondition(guard, { "nausea persists": false, "cramps persist": true })).toBe(false);
         expect(evaluateMedicationCondition(guard, { "nausea persists": true, "cramps persist": true })).toBe(true);
         expect(evaluateMedicationCondition(guard, { nausea: true, "cramps persist": true })).toBeUndefined();
@@ -2871,6 +2873,7 @@ describe("PR16 6286757495 selected timing and amount roles", () => {
     checkRow("Call the clinic if dizzy and leave a message before breakfast.", text => {
       expect(text.match(/before breakfast/giu)).toHaveLength(2);
       expect(text).toContain("leave a message before breakfast");
+      expect(text).toMatch(/if (?:you feel )?dizzy before breakfast/iu);
     }, true);
   });
 
@@ -3923,6 +3926,11 @@ describe("independent route, site and conditional vocabulary", () => {
       expect(result.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
       for (const site of [result.fhir[0].site, result.fhirNext.step?.[0].component?.[0].site?.concept])
         expect(site?.text).toBe("เฉพาะตาซ้าย");
+      const selected = parseSig("Apply to the eye only", {
+        siteCodeResolvers: [() => ({ text: "left eye", i18n: { th: "ตาซ้าย" } })]
+      });
+      for (const input of [fresh(selected.fhir), fresh(selected.fhirNext)])
+        expect(formatSig(input, "long", { locale: "th" })).toContain("ตาซ้ายเท่านั้น");
     } finally {
       Full627159Root.registerInstructionActionLocaleAdapter(stock);
     }

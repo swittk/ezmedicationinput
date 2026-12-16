@@ -78,7 +78,8 @@ describe("FULL621954 root independent clinical ownership", () => {
           .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        expect(en).toContain("at onset of pain");
+        expect(en).toMatch(/rinse[^.;]*at onset of pain/iu);
+        expect(th).toMatch(/ล้าง[^.;]*เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
         expect(en.split(/then call/iu)[0]).toMatch(/rinse[^.;]*(?<![\d.])30 seconds/iu);
         expect(th.split("จากนั้นโทร")[0]).toMatch(/ล้าง[^.;]*(?<![\d.])30 วินาที/u);
         expect(th).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);

@@ -460,6 +460,9 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
       !!separateReference && !suppliedTranslation(locale,
         (boundary.contextReference as { _display?: FhirR6PrimitiveElement } | undefined)?._display);
   }
+  if (!boundary.contextCode?.text && !coding?.display && !suppliedTranslation(locale, coding?._display, coding?.i18n) &&
+      !suppliedTranslation(locale, undefined, boundary.contextCode?.i18n) &&
+      boundary.contextCode?.coding?.some(candidate => missingCompanionWording((candidate as FhirCoding)._display, locale))) return true;
   const display = !boundary.contextCode?.text && coding?.display?.trim();
   const context = display && !instructionConceptDefinitionForWording(display, coding) &&
       !suppliedTranslation(locale, coding?._display, coding?.i18n)
@@ -527,6 +530,8 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
       ? getQuantityDurationUnit(limit.period) : undefined;
     const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
     if (temporalWording && untranslatedPeriodQualifier(limit.period, locale)) return true;
+    if (periodUnit && limit.period?.unit && !getQuantityDurationUnit({ unit: limit.period.unit }) &&
+        !measureUnitTranslation(limit.period, locale) && untranslatedWording({ text: limit.period.unit }, locale)) return true;
     if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
           : missingCompanionWording(metadata?._text, locale)) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||
@@ -661,7 +666,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, siteLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale, true)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
-      carrierMaterial && untranslatedWording({ text: carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
+      carrierMaterial && untranslatedWording({ text: carrierMaterial }, locale, "concept", undefined,
+        graph && instructionSourceRange(graph, carrierMaterial) ? sourceLocale : undefined) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
       untranslatedPredicate(a.predicate) ||
       untranslatedPredicate(a.calendarPredicate) ||

@@ -16,7 +16,7 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { directivesStartingWith, directivesEndingWith, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, DURATION_LEAD_TOKENS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { INSTRUCTION_NOMINAL_ARTICLES, directivesStartingWith, directivesEndingWith, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, DURATION_LEAD_TOKENS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
@@ -1214,7 +1214,11 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   const completeInstruction = complete?.role === AdviceArgumentRole.Condition || complete?.conditionEvent
     ? complete : undefined;
   const completeSymptom = completeInstruction ? undefined : resolveSymptomDefinition(body, options?.symptomMap);
-  const completeFinding = completeInstruction ?? completeSymptom;
+  const space = body.indexOf(" ");
+  const articleSymptom = !completeInstruction && !completeSymptom && space > 0 &&
+    INSTRUCTION_NOMINAL_ARTICLES.has(body.slice(0, space).toLowerCase())
+    ? resolveSymptomDefinition(body.slice(space + 1).trim(), options?.symptomMap) : undefined;
+  const completeFinding = completeInstruction ?? completeSymptom ?? articleSymptom;
   // Exact identity owns wording, while the same lexical morphology still
   // distinguishes a bare nominal from an already finite configured predicate.
   const morphology = !completeFinding || Boolean(selection);
@@ -1232,7 +1236,7 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   if (definition?.role === AdviceArgumentRole.Condition || definition?.conditionEvent) {
     leaf = { ...argumentFromConceptDefinition(definition, body), role: AdviceArgumentRole.Condition };
   } else {
-    const symptom = completeSymptom ??
+    const symptom = completeSymptom ?? articleSymptom ??
       (surface !== body ? resolveSymptomDefinition(surface, options?.symptomMap) : undefined) ??
       (!persistence.persists && !worsening && normalized && normalized !== surface && normalized !== body
         ? resolveSymptomDefinition(normalized, options?.symptomMap) : undefined);
@@ -1241,7 +1245,7 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
         normalized: symptom.text ?? symptom.coding?.display ?? surface,
         ...(symptom.coding ? { coding: symptom.coding, codings: [symptom.coding] } : {}),
         // Stock presence wording cannot translate an independently retained onset.
-        ...(completeSymptom || persistence.persists || worsening ||
+        ...(completeSymptom || articleSymptom || persistence.persists || worsening ||
           medicationConditionStateWordingCovered(body, surface, lexicon)
           ? { i18n: { ...symptom.i18n, ...symptom.conditionI18n } } : {}) };
     }

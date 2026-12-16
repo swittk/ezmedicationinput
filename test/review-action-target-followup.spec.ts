@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition } from "../src/instruction-graph";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
-  calculateTotalUnits, evaluateMedicationCondition, formatSig, hasUntranslatedText, importCanonicalCourse,
+  calculateTotalUnits, evaluateMedicationCondition, formatSigBatch, formatSig, hasUntranslatedText, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages, toDosageDetails,
   getBodySiteAdministrationTargetCount, getAdviceLocaleAdapter, registerAdviceLocaleAdapter,
   getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter,
@@ -1844,13 +1844,28 @@ describe("631776 independent graph meaning and registered action components", ()
         conditionTiming: { role: A.Time, text, normalized, relation: R.Before,
           quantity: { value: 30, unit: "min" } } }] });
     const first = at("08:00"), later = at("10:00"), same = at("08:00:00");
+    const qualified = "30 minutes before 08:00 on dialysis days";
+    const typed = at("08:00", qualified), wording = at(undefined, qualified), conflict = at("10:00", qualified);
     const breakfast = at("CM"), dinner = at("CV");
     const early = at(undefined, "30 minutes before 08:00"), late = at(undefined, "30 minutes before 09:00");
     for (const [index, input] of first.entries()) {
+      expect(compareDosages(typed[index], wording[index]).status).not.toBe("different");
+      expect(compareDosages(conflict[index], wording[index]).status).not.toBe("equivalent");
       expect(compareDosages(input, later[index]).status).toBe("different");
       expect(compareDosages(early[index], late[index]).status).not.toBe("equivalent");
       expect(compareDosages(breakfast[index], dinner[index]).status).toBe("different");
       expect(compareDosages(input, same[index]).status).not.toBe("different");
+    }
+  });
+
+  it("retains a translated clock on a condition without scheduling the warning", () => {
+    const graph: Graph = { sourceText: "", sourceLocale: "en", actions: [item("", [])],
+      relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "dizziness" },
+        conditionTiming: { role: A.Time, text: "", i18n: { en: "08:00" } } }] };
+    for (const input of inputs(graph)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en" })).toContain("08:00");
     }
   });
 
@@ -2540,6 +2555,7 @@ describe("complete typed conditions across fresh projections", () => {
 
 describe("FULL621511 shared typed medication guard qualifiers", () => {
   it.each([
+    { body: "a rash or itching persists", keys: ["a rash persists", "itching persists"], aspects: ["persists", "persists"], thai: "ยังมีผื่น หรือ ยังคัน" },
     { body: "rash or itching persists", keys: ["rash persists", "itching persists"], aspects: ["persists", "persists"], thai: "ยังมีผื่น หรือ ยังคัน" },
     { body: "rash or itching worsens", keys: ["rash worsens", "itching worsens"], aspects: ["worsens", "worsens"], thai: "ผื่นมากขึ้น หรือ คันมากขึ้น" },
     { body: "rash develops or itching persists", keys: ["rash develops", "itching persists"], aspects: [undefined, "persists"], thai: "rash develops หรือ ยังคัน" },
@@ -2576,7 +2592,7 @@ describe("FULL621511 shared typed medication guard qualifiers", () => {
       else expect(english).toContain(body);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
       if (aspects[0]) {
-        expect(predicate.conditions[0]).toMatchObject({ kind: "state", text: "rash" });
+        expect(predicate.conditions[0]).toMatchObject({ kind: "state", text: body.split(" or ")[0] });
         const observations = { rash: true, [keys[0]]: false, [keys[1]]: false };
         expect(evaluateMedicationCondition(predicate, observations)).toBe(false);
         const options = { ...query,
@@ -5057,6 +5073,47 @@ describe("C41 condition and independent wording owners", () => {
 describe("Dose, schedule and wording across clinical representations", () => {
   const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
   const system = "http://snomed.info/sct";
+  it("refreshes a preview after a row replacement in the same R5 array", () => {
+    const rows = [{ ...tablet, sequence: 1 }, { ...tablet, sequence: 2 }];
+    expect(formatSigBatch(rows, "long")).toContain("1 tablet");
+    rows[0] = { sequence: 1, doseAndRate: [{ doseQuantity: { value: 5, unit: "tab" } }] };
+    expect(formatSigBatch(rows, "long")).toContain("5 tablets");
+  });
+  it("keeps a translation-only technique when the requested language is missing", () => {
+    const technique = "Swish for 30 seconds and spit out";
+    const row = { ...tablet, method: { _text: withPrimitiveTranslation(undefined, "en-GB", technique) } };
+    for (const input of [row, { step: [{ component: [row] }] }]) {
+      expect(formatSig(input, "long", { locale: "th" })).toContain(technique);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+  });
+  it("uses the local activity wording before a broader display", () => {
+    const activity = { coding: [
+      { system: "urn:local", code: "SE", _display: withPrimitiveTranslation(undefined, "en", "strenuous exercise") },
+      { system, code: "68130003", display: "Exercise" }
+    ] };
+    const row = { ...tablet, timing: { repeat: { extension: [{
+      url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+      extension: [{ url: "relation", valueCode: "before" }, { url: "activity", valueCodeableConcept: activity }]
+    }] } } };
+    for (const input of [row, { step: [{ component: [row] }] }])
+      expect(formatSig(input, "long", { locale: "en" })).toContain("strenuous exercise");
+  });
+  it("keeps a rolling period label on a UCUM denominator", () => {
+    const denominator = { value: 1, unit: "rolling 24-hour period", system: "http://unitsofmeasure.org", code: "d" };
+    const row = { ...tablet, maxDosePerPeriod: [{ numerator: { value: 2, unit: "tab" }, denominator }] };
+    expect(formatSig(row, "long")).toContain(denominator.unit);
+    expect(hasUntranslatedText(row, "th")).toBe(true);
+  });
+  it("audits a later event Coding that supplies the only wording", () => {
+    const label = "First dressing change";
+    const order = { step: [{ component: [tablet], start: { contextCode: { coding: [
+      { system: "urn:local", code: "D1" }, { system: "urn:other", code: "X", _display: withPrimitiveTranslation(undefined, "en", label) }
+    ] } } }] };
+    expect(formatSig(order, "long", { locale: "th" })).toContain(label);
+    expect(hasUntranslatedText(order, "th")).toBe(true);
+    expect(hasUntranslatedText(order, "en")).toBe(false);
+  });
   it("compares a translated treatment-start label without losing the clinical anchor", () => {
     const coding = { system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start", display: "Start of Treatment" };
     const order = (translated: boolean) => ({ step: [{ component: [tablet], start: { contextCode: { coding: [
@@ -5313,6 +5370,69 @@ describe("Dose, schedule and wording across clinical representations", () => {
     expect(getBodySiteAdministrationTargetCount({ text: "eye", coding })).toBe(2);
     expect(getBodySiteAdministrationTargetCount({ text: "left eye", coding })).not.toBe(2);
   });
+  it("keeps a registered meal in the offset list without inventing a preparation command", () => {
+    const source = "Take 1 tablet immediately before breakfast and protein shake";
+    const options: ParseOptions = {
+      instructionConceptMap: { "protein shake": {
+        code: "protein-shake", display: "protein shake", role: AdviceArgumentRole.MealState
+      } }
+    };
+    const parsed = parseSig(source, options);
+    const separate = parseSig(source + "; then shake the bottle", options);
+    expect(separate.meta.canonical.clauses[0].instructionGraph?.actions.map(action => action.sourceText))
+      .toEqual(["shake the bottle"]);
+    for (const input of conditionCourseViews(parsed.meta.canonical.course!)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "shake")).not.toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/immediately before breakfast and protein shake/iu);
+    }
+  });
+  it("keeps both excluded dose names out of the positive clock list", () => {
+    const parsed = parseSig("Take 1 tablet at 8 AM and 8 PM daily except the 8 PM dose and the bedtime dose");
+    for (const input of conditionCourseViews(parsed.meta.canonical.course!)) {
+      const repeat = importCanonicalCourse(input).stages[0].administrations[0].provisionalSchedule?.recurrence;
+      expect(repeat?.clocks).toEqual(["08:00:00", "20:00:00"]);
+      expect(repeat?.anchors ?? []).not.toContain("HS");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("except the 8 PM dose and the bedtime dose");
+    }
+  });
+  it("does not end a continuing left-eye branch at a new right-eye count", () => {
+    const member = (side: string, sourceMember: number, position: { clocks?: string[]; anchors?: EventTiming[]; count?: number },
+        branchId?: string) => ({
+      kind: "administration" as const, target: { text: side + " eye" }, sourceMember,
+      amounts: [{ quantity: { value: 1, unit: "drop" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, ...position } },
+      choice: branchId ? { groupId: "meal", branchId } : undefined
+    });
+    const phase = (first: boolean) => [
+      member(first ? "left" : "right", first ? 1 : 4, { clocks: ["08:00:00"], count: first ? undefined : 1 }),
+      member("left", 2, { anchors: [EventTiming.Dinner] }, "dinner"),
+      member("left", 3, { anchors: [EventTiming.Breakfast] }, "breakfast")
+    ];
+    const dosage: CanonicalCourse = { kind: "course", stages: [
+      { administrations: phase(true).map(row => ({ ...row, schedule: {
+        recurrence: { ...row.schedule.recurrence, courseLength: { value: 1, unit: "d" } }
+      } })) },
+      { start: { anchor: "previous-phase-next-day" }, administrations: phase(false) }
+    ] };
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      limit: 4, alternativeChoices: { meal: "dinner" }, eventClock: { CV: "18:00", CM: "08:00" } };
+    expect(nextDueDoses(dosage, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T18:00:00+00:00",
+      "2027-01-02T08:00:00+00:00", "2027-01-02T18:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(4);
+  });
+  it("retains treatment weekdays on an independent bedtime replacement", () => {
+    const parsed = parseSig("Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at bedtime " +
+      "on Mondays Wednesdays and Fridays for 7 days, then increase only the bedtime dose to 2 tablets for 7 days");
+    for (const input of conditionCourseViews(parsed.meta.canonical.course!)) {
+      const bedtime = importCanonicalCourse(input).stages[1].administrations.find(row => !row.choice)!;
+      expect(bedtime.amounts[0].quantity?.value).toBe(2);
+      expect(bedtime.schedule?.recurrence?.dayOfWeek).toEqual(["mon", "wed", "fri"]);
+    }
+  });
   it("keeps an earlier precise appointment when the later date has no clock", () => {
     const course = { kind: "course" as const, stages: [
       { administrations: [{ kind: "administration" as const, amounts: [{ quantity: { value: 1, unit: "tab" } }],
@@ -5322,6 +5442,9 @@ describe("Dose, schedule and wording across clinical representations", () => {
         schedule: { recurrence: { count: 2 }, explicitEvents: ["2027-01-04T09:00:00Z", "2027-01-05"] } }] }
     ] };
     const query = { orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 1 };
+    expect(nextDueDoses(course, { ...query, limit: 2 })).toEqual(["2027-01-04T09:00:00+00:00"]);
+    expect(() => calculateTotalUnits({ dosage: course, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
     expect(nextDueDoses(course, query)).toEqual(["2027-01-04T09:00:00+00:00"]);
     expect(calculateTotalUnits({ dosage: course, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
   });

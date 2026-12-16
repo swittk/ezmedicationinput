@@ -372,6 +372,14 @@ export function actionMatchAt(
       const definition = joined ?? lexical;
       const headLength = joined ? 2 : length;
       if (definition) {
+        // The final word of a configured meal can also be an action.
+        // Let the same complete nominal own it in every action reader.
+        if (options?.instructionConceptMap && headLength === 1 && previous) {
+          const first = Math.max(0, index + 1 - medicationInstructionConceptSpanLimit(key(current), options, "end"));
+          for (let start = first; start < index; start++) {
+            if (qualifiedMealStateNominalEnd(parts, start, options) === index + 1) return undefined;
+          }
+        }
         // A registered product nominal owns its internal action-like head,
         // matching the existing HPSG method admission for the same words.
         if (!joined && previous && productRouteHint(key(previous) + " " + key(current))) continue;
@@ -5454,11 +5462,12 @@ function referenceClocksAt(
     if (!clock) break;
     if (args?.length) {
       // An explicit coordinator after punctuation owns the link. A
-      // list separator alone joins bounds within the current window.
+      // bare separator can also separate options in an alternative list.
       const link = key(parts[next - 1]);
       const connector = coordinationConnectorKind(link);
       if (connector === "disjunction") alternative = true;
-      else if (relativeLimits && (connector === "conjunction" || LIST_SEPARATORS.has(link)))
+      else if (relativeLimits && (connector === "conjunction" ||
+          LIST_SEPARATORS.has(link) && relation === AdviceRelation.After && selectedRelation === AdviceRelation.Before))
         (conjuncts ??= new Set()).add(args.length);
     }
     if (hasLead) {

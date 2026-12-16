@@ -737,7 +737,8 @@ function suppliedTimeAnchorQualifier(
     !!suppliedCadenceQualifier(tokens, start, limit, lead);
   for (let boundary = start; !qualified && boundary + 1 < limit; boundary++) {
     const relation = resolveActionRelationSurface(normalizeTokenLower(tokens[boundary]));
-    if (!relationHasSemanticClass(relation, "locative") && !relationHasSemanticClass(relation, "accompaniment")) continue;
+    if (!CALENDAR_EXCLUSION_TOKENS.has(normalizeTokenLower(tokens[boundary])) &&
+        !relationHasSemanticClass(relation, "locative") && !relationHasSemanticClass(relation, "accompaniment")) continue;
     qualified = boundary === start || !!suppliedCadenceQualifier(tokens, start, boundary, lead);
   }
   if (!qualified) return false;

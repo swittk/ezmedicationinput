@@ -197,6 +197,7 @@ export function normalizedPrnReasonText(reason?: CanonicalPrnReasonExpr): string
 export function requestedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, locale: string): string | undefined {
   const selected = localizedValue(reason.i18n, locale);
   if (!reason.i18n) return selected;
+  locale = locale.toLowerCase();
   // A compatible regional translation precedes the stock parent.
   // A request for a sibling still falls back to the parent itself.
   if (selected && baseLanguageTag(locale) === locale && Object.keys(reason.i18n).some(

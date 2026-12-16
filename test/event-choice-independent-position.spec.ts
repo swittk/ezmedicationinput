@@ -4887,9 +4887,21 @@ describe("Clock references after a selective adjustment", () => {
     }
   });
 
+  it("keeps both Monday clocks through a dose-only change and a same-times phase", () => {
+    const source = "Take 1 tablet at 08:00 and 20:00 on Mondays for 7 days, then increase only the 20:00 dose " +
+      "to 2 tablets for 7 days, then take 3 tablets at the same times for 14 days";
+    for (const dosage of views(parseSig(source))) {
+      expect(nextDueDoses(dosage, { ...query, limit: 3 })).toEqual([
+        "2027-01-18T08:00:00+00:00", "2027-01-18T20:00:00+00:00", "2027-01-25T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 6, unit: "tab" });
+    }
+  });
+
   it.each(["1 tablet at 08:00 or 1 tablet at 20:00", "1 tablet at 08:00 and 20:00 on Mondays"])(
     "does not merge choices or different calendars in %s", initial => {
       const source = "Take " + initial + " for 7 days, then increase only the 20:00 dose to 2 tablets " +
+        (initial.includes("Mondays") ? "on Wednesdays " : "") +
         "for 7 days, then take 3 tablets at the same times for 14 days";
       for (const dosage of views(parseSig(source))) {
         const { stages } = importCanonicalCourse(dosage);

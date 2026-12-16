@@ -136,7 +136,9 @@ export function methodTextWording(
       return selected ? { text: selected } : { text: scalar, retained: true };
     }
   }
-  return text ? { text } : undefined;
+  if (text) return { text };
+  const retained = !method.text && !method.coding && firstTranslationContent(method._text);
+  return retained ? { text: retained, retained: true } : undefined;
 }
 
 /** A method can name a registered manner rather than an action head. */

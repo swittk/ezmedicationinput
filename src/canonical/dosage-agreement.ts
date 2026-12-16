@@ -331,8 +331,8 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
 
 function boundaryMeaning(boundary: CanonicalBoundary) {
   const concept = boundary.contextCode;
-  if (boundary.anchor === "treatment-start" && concept?.coding?.length === 1) {
-    const coding = concept.coding[0] as FhirCoding;
+  if (boundary.anchor === "treatment-start" && concept && (concept.coding?.length ?? 0) <= 1) {
+    const coding: FhirCoding = concept.coding?.[0] ?? { system: TREATMENT_START_SYSTEM, code: "treatment-start" };
     if (coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start") {
       // A generic event code does not identify which treatment was named.
       const qualifier = (text?: string, locale?: string) => {
@@ -857,7 +857,15 @@ function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?:
       return comparisonClock(windows[0].time);
   };
   const a = anchor(left), b = anchor(right);
-  if (a !== undefined || b !== undefined) return a === b;
+  if (a !== undefined && b !== undefined) return a === b;
+  if (a !== undefined || b !== undefined) {
+    const clock = comparisonClock(a ?? b);
+    if (!clock || !left.text || left.text !== right.text) return false;
+    // Matching complete wording can corroborate one supplied clock.
+    // A label with several clocks cannot identify which one was selected.
+    const clocks = left.text.match(/\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?\b/gu);
+    return clocks?.length === 1 && comparisonClock(clocks[0]) === clock;
+  }
   if (left.normalized || right.normalized || left.conceptId || left.clockAlternatives?.length ||
       left.text === right.text || state?.policy.unknownContent === "ignore") return true;
   return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");

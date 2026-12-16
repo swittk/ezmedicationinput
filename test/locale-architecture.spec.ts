@@ -2340,6 +2340,7 @@ describe("FULL623425 complete locale and preview owners", () => {
           const options = texts[locale].replace(locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ", "")
             .split(locale === "en" ? " or " : " หรือ ");
           expect(options).toHaveLength(2);
+          expect(options[0]).toMatch(locale === "en" ? /with breakfast and (?:with )?dinner/iu : /พร้อม.*เช้า.*เย็น/u);
           expect(options[1]).toMatch(completeBothMeals[locale]);
         }
         expect(course.stages[0].administrations.map(m => m.schedule?.recurrence?.anchors)).toEqual([["CM", "CV"], ["ACM", "ACV"]]);
@@ -6020,6 +6021,10 @@ describe("FULL625273 selected wording and residual annotations", () => {
           for (const style of ["short", "long"] as const) {
             const options = structuredClone(fixture.formatOptions), savedOptions = structuredClone(options);
             const text = release625273.formatSig(input, style, options);
+            if (viewIndex === 1) {
+              const imported = release625273.fromFhirDosage(input[0], options);
+              expect(style === "long" ? imported.longText : imported.shortText).toBe(text);
+            }
             if (expected.qualified) {
               expect(text).toContain(expected.wording);
               expect(text.split(expected.wording)).toHaveLength(2);

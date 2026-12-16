@@ -1641,6 +1641,7 @@ function expandSelectedAdjustments(
               (state.primaryClause.schedule?.when?.indexOf(replacedEvent!) ?? -1) >= 0);
           if (donors.length === 1) {
             const donor = donors[0], alternatives = donor.primaryClause.schedule?.eventAlternatives;
+            if (target.schedule) retainTreatmentDays(target.schedule, donor);
             // A replacement keeps the selected donor's authored branch. Its new
             // source segment cannot itself establish membership in that choice.
             states[adjustments[0]].regimenChoiceSource = donor.regimenChoiceSource ??

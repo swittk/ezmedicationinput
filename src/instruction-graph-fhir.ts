@@ -1392,6 +1392,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       const argument = conditionTiming ? undefined : parseArgumentExtension(field);
       if (argument?.role === AdviceArgumentRole.Activity && argument.relation ||
           argument?.role === AdviceArgumentRole.Time && (argument.text?.trim() || argument.relation || argument.clockAlternatives?.length ||
+            argument.i18n && Object.keys(argument.i18n).some(key => argument.i18n?.[key]?.trim()) ||
             argumentEventTiming(argument) ||
             argument.normalized && /^(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?$/.test(argument.normalized)))
         conditionTiming = argument;

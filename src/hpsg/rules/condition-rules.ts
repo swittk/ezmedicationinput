@@ -1234,7 +1234,13 @@ function excludedDoseNominal(
     const tail = resolveActionRelationSurface(words[count] ?? "") === AdviceRelation.On ? count + 1 : count;
     const days = tail < nominal.length && weekdayNominalAt({ tokens: nominal, options: context.options }, tail);
     if (days) return own(days.end, { allocationUnresolved: true });
-    return own(count, count === nominal.length ? { timeOfDay: [selectedClock.value] } : { allocationUnresolved: true });
+    let end = count;
+    while (end < words.length && coordinationConnectorKind(words[end]) !== "unknown") {
+      const length = medicationDoseSlotNominalEnd(words.slice(end + 1), context.options, true);
+      if (!length) break;
+      end += 1 + length;
+    }
+    return own(end, count === nominal.length ? { timeOfDay: [selectedClock.value] } : { allocationUnresolved: true });
   } else {
     const selected: MedicationDoseSlotEventSelection = {};
     const count = medicationDoseSlotNominalEnd(words, context.options, true, selected);
