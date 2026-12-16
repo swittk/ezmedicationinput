@@ -25,6 +25,7 @@ import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { normalizeTokenLower } from "./lexical-classes";
+import { weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1656,6 +1657,25 @@ export function localCalendarExclusion(calendar: HpsgSynsem["cont"]["clinicalAdj
     evidence.kind === "calendar-exclusion";
 }
 
+/** The pending Time reads the originally addressed registered nominal,
+ * not a comma-separated encoding on the public AdviceArgument. */
+function pendingRegisteredWeekday(argument: AdviceFrame["args"][number], context?: HpsgClauseContext): boolean {
+  if (argument.role !== AdviceArgumentRole.Time) return false;
+  if (argument.normalized) return FHIR_DAYS_OF_WEEK.has(argument.normalized);
+  if (!context || argument.relation !== AdviceRelation.On || !argument.span) return false;
+  const { start, end } = argument.span, tokens = context.tokens;
+  let low = 0, high = context.limit;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (tokens[middle].sourceStart < start) low = middle + 1;
+    else high = middle;
+  }
+  if (tokens[low]?.sourceStart !== start) return false;
+  const selected = weekdayNominalAt(context, low);
+  return !!selected && !selected.alternative && selected.dayOfWeek.length > 1 &&
+    tokens[selected.end - 1].sourceEnd === end;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const calendarExclusion = localCalendarExclusion(cont.clinicalAdjunct);
@@ -1739,10 +1759,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (span.start < end || span.end > action.span.end || pending &&
             (!head.dose || pending.role !== AdviceArgumentRole.Time ||
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
-        if (argument.role !== AdviceArgumentRole.Time || !argument.normalized ||
-            !(FHIR_DAYS_OF_WEEK.has(argument.normalized) ||
-              argument.normalized.indexOf(",") > 0 && argument.normalized.split(",").every(day => FHIR_DAYS_OF_WEEK.has(day))))
-          pendingWeekdays = false;
+        if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
         pending = argument;
       }
       // An Action's source extent also covers adjuncts that are not its

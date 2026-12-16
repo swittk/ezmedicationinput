@@ -800,18 +800,12 @@ function timeArgumentFromParts(
     const time: AdviceArgument = { role: AdviceArgumentRole.Time, relation: AdviceRelation.On, text };
     if (!weekday.alternative) {
       if (weekday.dayOfWeek.length === 1) time.normalized = weekday.dayOfWeek[0];
-      else if (weekday.dayOfWeek.length > 1) {
-        // A registered weekday set keeps its locale-neutral day codes in
-        // canonical form for the pending weekday proof. Authored wording
-        // still owns its own localized labels.
-        time.normalized = weekday.dayOfWeek.join(",");
-        if (!declared) {
-          // Translate the selected set only across languages. In particular
-          // retain authored recurrence and range wording in its own language.
-          const labels = weekdayListLabels(weekday.dayOfWeek);
-          labels[inferMedicationLocale(text, "en")] = text;
-          time.i18n = labels;
-        }
+      else if (!declared && weekday.dayOfWeek.length > 1) {
+        // Translate the selected set only across languages. In particular
+        // retain authored recurrence and range wording in its own language.
+        const labels = weekdayListLabels(weekday.dayOfWeek);
+        labels[inferMedicationLocale(text, "en")] = text;
+        time.i18n = labels;
       }
     }
     return time;
