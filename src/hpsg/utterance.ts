@@ -1957,6 +1957,21 @@ function closedScopedAdvice(sign: HpsgSign): boolean {
   return independent;
 }
 
+/** Standalone advice must not open a recipient/clock search. Its own
+ * closed Object, Amount, Duration and Activity stay on the actual Action;
+ * any additional selection port keeps the original recipient domain. */
+function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
+  if (!closedScopedAdvice(sign)) return false;
+  for (const action of sign.synsem.valence.instructionActions!) {
+    for (const argument of action.args) {
+      const role = argument.role;
+      if (role !== AdviceArgumentRole.Object && role !== AdviceArgumentRole.Amount &&
+          role !== AdviceArgumentRole.Duration && role !== AdviceArgumentRole.Activity) return false;
+    }
+  }
+  return true;
+}
+
 function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): {
   type: HpsgSign["type"]; rule: string; boundary?: boolean;
 } | undefined {
@@ -17958,7 +17973,7 @@ function extendCore(
           : adjunct.synsem.valence.temporal?.independentCadence && !adjacent.valence.prn && !adjunct.synsem.valence.prn))) return;
   // A closed advice scope has an authored Action and predicate of its
   // own. It does not distribute that Action across preceding dose phases.
-  const localAdvice = headSide === "left" && closedScopedAdvice(adjunct);
+  const localAdvice = headSide === "left" && locallyOwnedScopedAdvice(adjunct);
   const distribute = !localAdvice && (earlier !== undefined || preparation || markedAnatomy || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
   // The pending conjunct retains its actual Clock while the shared head and
