@@ -2166,10 +2166,10 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // Its registered medication effect stays unavailable absent its actual
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const independent = !!(sequence && !followUp &&
-    (directive?.safetyScopeTarget ||
-      frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect));
-  if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp))) ||
-      !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp || frame.polarity || frame.modality ||
+    frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect);
+  const safety = !!(sequence && !followUp && directive?.safetyScopeTarget);
+  if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp || safety))) ||
+      !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp && !safety || frame.polarity || frame.modality ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       directive.frame !== frame || !onlyProcedureFields(head, []) ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
@@ -2181,7 +2181,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   const value = withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), "ancillary");
   return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
-    independent && !!directive.safetyScopeTarget);
+    safety);
 }
 
 /** This port is a lexical Directive declaration, not an inferred effect of
@@ -2272,7 +2272,7 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   const marked = leftMarked ? first : second, plain = leftMarked ? second : first;
   const target = marked.directiveCoordination === "marked-target" ? marked : plain;
   const independent = marked.directiveCoordination === "marked-ancillary" &&
-    !!(marked.independentAdvice || plain.independentAdvice) &&
+    !!(marked.independentAdvice || plain.independentAdvice || marked.declaredSafetyScope || plain.declaredSafetyScope) &&
     (plain.directiveCoordination === "ancillary" || plain.directiveCoordination === "coordinated" && !plain.directiveScope);
   if (!independent &&
       (marked.directiveCoordination === "marked-target" ? plain.directiveCoordination !== "ancillary" : !signedConjunct(plain))) return;
@@ -2590,7 +2590,8 @@ export function composeScopePredicateConstraint(
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
-  if (advice && !predicate.executable && !target.declaredSafetyScope) return;
+  if (advice && !predicate.executable &&
+      !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
   if (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, true);
   if (!selected || selected.construction.operation !== "scope" ||
