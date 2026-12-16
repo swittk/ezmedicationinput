@@ -47,7 +47,7 @@ export function civilPhaseIntervalDaughter(synsem: HpsgSynsem): HpsgDurationComp
   const daughter = selectedRelativePhaseInterval(synsem)?.daughter;
   // Following-date indices and elapsed intervals already have their own
   // selected Time/Delay ports. This port is for an unresolved civil origin.
-  if (daughter?.phaseOrigin !== "unresolved" || daughter.owner || daughter.selectedScope === "procedure" ||
+  if (daughter?.phaseOrigin !== "unresolved" || daughter.selectedScope ||
       daughter.relation !== AdviceRelation.After && daughter.relation !== AdviceRelation.In) return;
   const open = synsem.valence.relativeInterval;
   if (open && (open.relation !== daughter.relation || open.sourceRange.start !== daughter.sourceRange.start ||
