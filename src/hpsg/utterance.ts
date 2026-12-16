@@ -47,7 +47,7 @@ import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
-import { elapsedDurationInUnit, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
+import { elapsedDurationInUnit, occurrenceWindowOwns, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
@@ -22152,6 +22152,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const dosePeriodMaxRange = selectedDoseLimitRange(sign, "maxDosePerPeriod");
   const doseAdminMaxRange = selectedDoseLimitRange(sign, "maxDosePerAdministration");
   const statedCount = selectedScalarCount(sign.synsem);
+  const elapsed = valence.relativeInterval && selectedElapsedStart(sign.synsem);
+  if (elapsed && statedCount && occurrenceWindowOwns(context, elapsed.sourceRange)) return;
   const authoredQualifier = authoredScalarQualifier(sign);
   const duration = valence.temporal?.durations;
   const followingCourseRange = duration?.length === 1 && duration[0].followsCourse &&
@@ -22230,7 +22232,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     !ranges?.length && head.schedule?.sourceRanges?.length === 1 ? head.schedule.sourceRanges[0] : undefined;
   const read = scalarModifierReceivingAt(context, { kind: "scalar-modifier", key: "", coordinationMarker, authoredQualifier,
     civilPhase: frontedPhase ? phaseRead?.sourceRange : undefined,
-    relativeStart: valence.relativeInterval && selectedElapsedStart(sign.synsem)?.sourceRange,
+    relativeStart: elapsed && elapsed.sourceRange,
     eventChoice: eventChoice ? true : undefined, productRoute, timeFrontier, qualifierOccurrence, immediateRange, cadenceRange, immediateNeutral, cadenceNeutral, route: !!head.route, dimensions, left, right,
     recurring: hasRecurringTiming(head.schedule), procedureSchedule: head.schedule?.attachmentClass === "procedure",
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
@@ -22975,6 +22977,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     ? retainsTime(right) ? left.qualifierOccurrence ?? left.immediateRange :
       retainsTime(left) ? right.qualifierOccurrence ?? right.immediateRange : undefined
     : undefined;
+  const relativeStart = left.relativeStart ?? right.relativeStart;
+  if (relativeStart && (left.statedCount || right.statedCount) && occurrenceWindowOwns(context, relativeStart)) return;
   const route = left.route || right.route, eventChoice = !!alternativeEvents || left.eventChoice || right.eventChoice;
   const productRoute = left.route ? (!right.route || right.productRoute) && left.productRoute : right.productRoute;
   const position = route || eventChoice ? undefined : nextClock ? left.position :
@@ -23007,7 +23011,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       : left.selectedCourseRange ?? right.selectedCourseRange,
     selectedCourseResult: left.selectedCourseResult ?? right.selectedCourseResult,
     civilPhase: left.civilPhase ?? right.civilPhase,
-    relativeStart: left.relativeStart ?? right.relativeStart,
+    relativeStart,
     independentPhaseOrigin: left.independentPhaseOrigin || right.independentPhaseOrigin ? true : undefined,
     followingCourseRange: left.followingCourseRange ?? right.followingCourseRange,
     occurrenceBoundRange: left.occurrenceBoundRange ?? right.occurrenceBoundRange,

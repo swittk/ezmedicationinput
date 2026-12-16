@@ -1014,6 +1014,29 @@ export function maximumOccurrenceAt(
   return selected?.kind === "occurrence" ? selected : undefined;
 }
 
+const occurrenceWindowEnds = new WeakMap<HpsgClauseContext, Map<number, number>>();
+
+/** A duration consumed by a complete registered occurrence bound is not
+ * an independent onset. Index only actual lexical matches, once per clause. */
+export function occurrenceWindowOwns(context: HpsgClauseContext, range: TextRange): boolean {
+  let windows = occurrenceWindowEnds.get(context);
+  if (!windows) {
+    windows = new Map();
+    for (let start = 0; start < context.limit; start++) {
+      const token = context.tokens[start], lower = normalizeTokenLower(token);
+      if (!token.distributivePeriod && !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)) continue;
+      const count = maximumOccurrenceAt(context, start);
+      const period = count?.period;
+      if (!count || !period || !("periodUnit" in period) || !period.tokens.length) continue;
+      const first = period.tokens[0].sourceStart, end = period.tokens[period.tokens.length - 1].sourceEnd;
+      if (end === count.tokens[count.tokens.length - 1].sourceEnd)
+        windows.set(first, Math.max(end, windows.get(first) ?? end));
+    }
+    occurrenceWindowEnds.set(context, windows);
+  }
+  return windows.get(range.start) === range.end;
+}
+
 /** Evidence from the selected final predicate, without reparsing its text.
  * An ordinary condition can still take an episode count; a measurement or
  * lexical PRN condition has already supplied its complete complement. */

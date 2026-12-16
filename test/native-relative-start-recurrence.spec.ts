@@ -49,4 +49,17 @@ describe("elapsed start and local recurrence have independent native roles", () 
       ]);
     }
   });
+  it.each(["over", "for"])("binds a separate infusion runtime with %s", relation => {
+    const result = parseSig("Infuse 500 mL in 2 hours, " + relation + " 30 minutes");
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const copy = JSON.parse(JSON.stringify(wire));
+      const rows = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 500, unit: "mL" });
+      expect(rows[0].schedule?.recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(nextDueDoses(copy, { ...settings, limit: 2 })).toEqual(["2027-01-01T02:00:00+00:00"]);
+    }
+  });
+
 });
