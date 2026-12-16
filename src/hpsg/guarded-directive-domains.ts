@@ -1,3 +1,4 @@
+import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { framesStartingAt, selectedActionValenceAt } from "./procedural-context";
@@ -3310,7 +3311,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304
 }
 
 // These flags record candidate roles only. The adjacent source must
@@ -3378,10 +3379,23 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   const adjacent = context.clinicalCache.immediateSuccessors?.has(sign.span.start);
   const span = open && action.args[0].span;
   const measured = span && context.clinicalCache.lexicalAmountEnd?.get(span.start) === span.end;
+  // An open Object is not necessarily a count. Only the exact registered
+  // bearer of one scalar may be discharged by a later cadence.
+  const numeric = span && !measured && !action.args[0].conceptId && !action.args[0].coding &&
+    exactRepeatScalar(context, span);
   return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0) |
+      (numeric || measured ? RepeatFields.ScalarNominal : 0) |
       (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : 0) |
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
+}
+
+function exactRepeatScalar(context: HpsgClauseContext, span: TextRange): boolean {
+  const start = exactSourceTokenIndex(context.tokens, "starts", span.start);
+  const end = exactSourceTokenIndex(context.tokens, "ends", span.end) + 1;
+  if (start < 0 || end <= start) return false;
+  const amount = plainClinicalNumberAt({ tokens: context.tokens, options: context.options, limit: end }, start);
+  return amount?.numericIndex === end - 1;
 }
 
 /** A local guard, recurring bound or unfinished choice owns its
@@ -3460,7 +3474,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     : (fields === RepeatFields.Count || fields === RepeatFields.Course) &&
       !(a.repeatSlots & bound) && (!!(a.repeatSlots & RepeatFields.Cadence) ? terminal : !terminal));
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
-      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.OpenAmount) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
+      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
       b.type === "schedule-sign" && b.schedule) {
@@ -3468,7 +3482,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     if (selected?.construction.operation !== "unify") return;
     // A following indication, continuation or recipient can still own the interval.
     // Only the complete clause can inherit an immediate predecessor's dose here.
-    const slots = (a.repeatSlots & ~(fields === RepeatFields.Cadence ? RepeatFields.OpenAmount : 0)) | fields;
+    const slots = (a.repeatSlots & ~(fields === RepeatFields.Cadence && a.repeatSlots & RepeatFields.ScalarNominal ? RepeatFields.OpenAmount : 0)) | fields;
     const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
     const closed = terminal && (slots === bare || slots === (bare | RepeatFields.Count) ||
       slots === (bare | RepeatFields.Course));
