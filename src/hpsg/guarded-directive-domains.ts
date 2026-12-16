@@ -1918,10 +1918,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         action.force === AdviceForce.Warning || action.force === AdviceForce.Caution ||
         !hold.requiresNegation || selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
     // A retained latent recipient proof cannot choose a per-target
-    // interpretation. That Site keeps its original collective scope.
+    // interpretation. A counted Site which closes the Action keeps its
+    // collective scope; one followed by further arguments stays unproved.
     for (const argument of action.args)
       if (argument.role === AdviceArgumentRole.Site &&
-          (argument.administrationTargetCount ?? 1) !== 1) return;
+          (argument.administrationTargetCount ?? 1) !== 1 &&
+          argument.span?.end !== action.span.end) return;
     if (!hold.targetComplete) {
       // One measured Action may select several ordered Time arguments.
       // Its latent target stays open through the last selected endpoint.
