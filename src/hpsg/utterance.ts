@@ -28057,6 +28057,20 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
     priorEnd: number; choice?: HpsgSign; otherHead?: HpsgSign; elapsed?: HpsgSign;
     bound?: HpsgSign; alternateBounds?: HpsgSign[]; localDirective?: AdviceFrame }[] = [];
+  function independentBoundary(at: number): HpsgSign | undefined {
+    const sign = soleGuardLeaf(starts, at);
+    if (!sign || sign.warnings?.length) return;
+    const link = marker(sign);
+    if (!link || link.condition || sign.synsem.valence.instructionCondition) return;
+    if (link.kind === "independent") return sign;
+    // The registered ordered linker can cover more than one token (for
+    // example a delimiter and an explicit relation marker). Each next
+    // member must still begin with its own independently selected guard.
+    const edges = sign.synsem.cont.instructionRelationMarkers;
+    if (link.kind === "sequence" && !link.implicit && edges?.length === 1 &&
+        edges[0].kind === AdviceRelation.Then && !edges[0].implicit &&
+        starts[sign.span.end]?.[0]?.sign?.type === "medication-guard-phrase") return sign;
+  }
   function measuredEvent(head: HpsgSign, amount: HpsgSign, end: number) {
     const event = scalarEventAt(starts, amount.span.end, true, true);
     return event?.span.end === end && scalarMeasuredHead(head, amount, sourceRange(event));
@@ -28189,8 +28203,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     let alternative: ReturnType<typeof measuredGuardAlternative>;
     let next = limit;
     while (end < limit) {
-      const link = soleGuardLeaf(starts, end);
-      if (link && marker(link)?.kind === "independent") {
+      const link = independentBoundary(end);
+      if (link) {
         next = link.span.end;
         break;
       }
@@ -28425,7 +28439,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   for (const arm of members) {
     localEnd.fill(arm.end, arm.start, arm.end);
     completeEnds[arm.end] = 1;
-    if (arm.start && arm.priorEnd < arm.start) localEnd[arm.start - 1] = -arm.end;
+    if (arm.start && arm.priorEnd < arm.start)
+      localEnd.fill(-arm.end, arm.priorEnd, arm.start);
     if (arm.otherHead) {
       // The signed second Amount belongs to a single Method. Its
       // Time must compose with that Method before crossing the
@@ -28543,7 +28558,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     }
     let root = chosen[0];
     for (let i = 1; i < chosen.length; i++) {
-      const link = soleGuardLeaf(starts, members[i].start - 1)!;
+      const link = independentBoundary(members[i].priorEnd) ?? soleGuardLeaf(starts, members[i].start - 1)!;
       const tail = utteranceRule.combine(context, link, chosen[i]);
       const joined = tail && utteranceRule.combine(context, root, tail);
       if (!joined) return;
@@ -28570,12 +28585,12 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const sealed = !choices && !indications && !fragmentEnd &&
     members.every(arm => {
       const head = arm.head.synsem.valence.instructionActions![0];
-      const link = arm.start ? soleGuardLeaf(starts, arm.priorEnd) : undefined;
+      const link = arm.start ? independentBoundary(arm.priorEnd) : undefined;
       return (head.span.end === tokens[arm.end - 1].sourceEnd || !!arm.bound) &&
         arm.guards.every(sign => sign.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement") &&
         (!arm.start || arm.priorEnd === arm.start ||
-          arm.priorEnd < arm.start && (!!link && link.span.end === arm.start &&
-            marker(link)?.kind === "independent" || arm.start === arm.priorEnd + 1 && guardedConjunction(starts, arm.priorEnd)));
+          arm.priorEnd < arm.start && (!!link && link.span.end === arm.start ||
+            arm.start === arm.priorEnd + 1 && guardedConjunction(starts, arm.priorEnd)));
     });
   const nativeBoundary = sealed ? (() => {
     const splits: number[][] = [], introducers = new Map<AdviceFrame, TextRange>();
