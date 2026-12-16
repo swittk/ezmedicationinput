@@ -32,6 +32,7 @@ import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomai
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage } from "./procedure-sequence-domains";
+import { referencedContinuationProduct } from "./reference-continuation";
 import { RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
@@ -12960,6 +12961,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (partial) return;
     if (measured) return measured;
     if (canPlanNativeUnification(context.deps)) {
+      const referenced = native && referencedContinuationProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
+      if (referenced) return referenced;
       const restricted = context.clinicalCache.explicitPhaseSequence && procedureRestriction(context, starts);
       if (restricted) return restricted;
       const phases = phaseRead ? knownPhases : measuredPhaseDomains(context, starts, UTTERANCE_RULE, UNIFY_ADJACENT);
