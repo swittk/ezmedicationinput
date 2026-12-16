@@ -30,7 +30,7 @@ import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
-import { directPurposeAt, prnAt } from "./rules/prn-rules";
+import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
@@ -595,14 +595,6 @@ function recipientRepeatFragment(sign: HpsgSign): AdviceFrame | undefined {
   if (!cont.scopedAdministrations?.length) return soleRepeatDirective(sign, frame);
 }
 
-/** A comma can introduce the same postposed indication as adjacency.
- * Resolve its lexical daughter before inferring a new phase from an interval. */
-function pendingRepeatIndication(context: HpsgClauseContext, end: number): boolean {
-  if (end >= context.limit) return false;
-  const token = context.tokens[end];
-  if (token.kind === LexKind.Separator && token.original === ",") end++;
-  return end < context.limit && (!!intrinsicConditionMarkerAt(context, end) || !!prnAt(context, end).length);
-}
 
 function eligibleRepeatRecipient(action: AdviceFrame, context: HpsgClauseContext): boolean {
   return !context.options?.instructionActionMap || acceptsElidedRepeatDose(frameActionDefinition(action, context.options));
@@ -20992,7 +20984,7 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
 }
 
 function scheduledRepeatSlots(slots: number | undefined): boolean {
-  return slots === RepeatFields.Scheduled || !!(slots && slots & RepeatFields.ClosedInterval);
+  return slots === RepeatFields.Scheduled || !!(slots && slots & (RepeatFields.ClosedInterval | RepeatFields.ClosedPoint));
 }
 
 function projectIndependentActions(input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
@@ -26856,7 +26848,8 @@ export function utteranceCurrentQuery(
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
         if (source.type === "site-relative-clause") return undefined;
-        if (source.pendingProcedureActivityEnd !== undefined || source.amountOwner) return undefined;
+        if (source.pendingProcedureActivityEnd !== undefined || source.amountOwner ||
+            source.elapsedDemand || source.elapsedPoint) return undefined;
         if (!query.receiving && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&
             (source.type === "head-marker-phrase" || source.type === "clause-sign")) {
           const boundary = context.tokens[end - 1].sourceEnd;

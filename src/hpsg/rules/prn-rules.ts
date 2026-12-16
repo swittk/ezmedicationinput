@@ -1870,6 +1870,15 @@ export function prnNominalOwnsOpaqueRange(
 }
 
 /** Share final PRN admission without promoting nominal boundary evidence. */
+/** A comma can introduce the same postposed indication as adjacency.
+ * Resolve its lexical daughter before inferring a new phase from an interval. */
+export function pendingRepeatIndication(context: HpsgClauseContext, end: number): boolean {
+  if (end >= context.limit) return false;
+  const token = context.tokens[end];
+  if (token.kind === LexKind.Separator && token.original === ",") end++;
+  return end < context.limit && (!!intrinsicConditionMarkerAt(context, end) || !!prnAt(context, end).length);
+}
+
 export function prnAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   const cached = context.clinicalCache.prnLookahead?.byStart.get(start);
   if (cached) return cached;

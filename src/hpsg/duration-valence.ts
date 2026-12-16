@@ -1,4 +1,4 @@
-import { AdviceRelation, EventTiming, FhirPeriodUnit } from "../types";
+import { AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceArgument, type TextRange } from "../types";
 import type { HpsgEventSelection } from "./event-constituents";
 import { licensesAdministrationDuration } from "../instruction-action-terminology";
 import { INFUSION_DURATION_LEADS } from "./lexical-classes";
@@ -10,6 +10,36 @@ import type {
   HpsgAdministrationDurationValence, HpsgDurationComplement, HpsgScheduleFeature,
   HpsgSign, HpsgSynsem, HpsgTemporalValence
 } from "./signature";
+
+/** The elapsed daughter has the original relation, measure, and endpoint.
+ * A course, civil offset, or unresolved duration cannot supply this port. */
+export interface NativeElapsedPoint {
+  readonly relation: AdviceRelation.After | AdviceRelation.In;
+  readonly measure: NonNullable<HpsgScheduleFeature["relativeAdministrationInterval"]>;
+  readonly range: TextRange;
+}
+
+export function intrinsicElapsedPoint(s: HpsgSynsem): NativeElapsedPoint | undefined {
+  const interval = s.valence.relativeInterval, schedule = s.head.schedule;
+  const measure = schedule?.relativeAdministrationInterval, source = schedule?.sourceRanges;
+  const durations = s.valence.temporal?.durations, duration = durations?.[0];
+  if (!interval || !duration || durations?.length !== 1 || !measure || !source || source.length !== 1 ||
+      (interval.relation !== AdviceRelation.After && interval.relation !== AdviceRelation.In) ||
+      duration.kind !== "relative-interval" || duration.selectedScope || duration.phaseOrigin || duration.treatmentOrigin ||
+      duration.relation !== interval.relation || duration.sourceRange.start !== interval.sourceRange.start ||
+      duration.sourceRange.end !== interval.sourceRange.end || source[0].start !== interval.sourceRange.start ||
+      source[0].end !== interval.sourceRange.end || schedule.administrationOffsetMinutes === undefined) return;
+  for (const key of Object.keys(schedule))
+    if (key !== "administrationOffsetMinutes" && key !== "relativeAdministrationInterval" && key !== "sourceRanges") return;
+  return { relation: interval.relation, measure, range: interval.sourceRange };
+}
+
+export function elapsedPointSelects(point: NativeElapsedPoint, argument: AdviceArgument): boolean {
+  const span = argument.span, quantity = argument.quantity;
+  return !!span && !!quantity && argument.relation === point.relation &&
+    span.start > point.range.start && span.end === point.range.end &&
+    !quantity.range && !quantity.comparator && quantity.value === point.measure.value && quantity.unit === point.measure.unit;
+}
 
 interface DurationHeadSelection {
   valence?: HpsgAdministrationDurationValence;
