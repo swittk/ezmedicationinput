@@ -1312,6 +1312,7 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
+  readonly localProcedureScopeTarget?: true;
   readonly calendarExclusion?: true;
   readonly courseQualifier?: true;
   readonly positionedTime?: true;
@@ -2607,7 +2608,7 @@ function independentAdviceOperand(value: ScalarUnificationConstraint | GuardedSc
 function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   return value.kind === "scalar-unification" && value.members === 1 &&
     value.pendingProcedureActivityEnd === undefined && !value.directiveScope &&
-    (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound");
+    (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget);
 }
 
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
@@ -3307,6 +3308,8 @@ function independentActionSource(
  * These states describe source obligations, not replacement semantic Signs. */
 export interface ProcedureActionConstraint extends HpsgActiveConstraint {
   readonly kind: "procedure-action";
+  readonly scopeTraits: number;
+  readonly sourceWidth: number;
   readonly members: 1;
   readonly features: 2;
   readonly owned: number;
@@ -3405,9 +3408,11 @@ export function procedureActionConstraint(sign: HpsgSign): ProcedureActionConstr
   const action = sign.synsem.valence.instructionActions![0];
   const preparation = action.predicate.semanticClass === "prepare" || action.predicate.semanticClass === "prepare_device";
   const boundary = commandRole(sign, false), duration = !!durationProcedure(sign.synsem);
-  const key = ["procedure-action", owned, Number(preparation), technique.key, boundary, Number(duration)].join("|");
+  // Keep the original closed head's scope port alongside its Event port.
+  const scopeTraits = signTraits(sign), sourceWidth = sign.tokens.length;
+  const key = ["procedure-action", owned, Number(preparation), technique.key, boundary, Number(duration), scopeTraits, sourceWidth].join("|");
   return { kind: "procedure-action", members: 1, features, owned, preparation, technique, commandRole: boundary,
-    durationProcedure: duration, key, countFreeKey: key };
+    durationProcedure: duration, scopeTraits, sourceWidth, key, countFreeKey: key };
 }
 
 /** The row and Event must be the same actual native occurrence. An equal
@@ -3461,6 +3466,8 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     const value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign);
+
+
     if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.pendingProcedureActivityEnd === undefined && value.siteBoundary) {
       return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
         sign.span.start, sign.span.end, value.owned) };
@@ -3501,7 +3508,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
       if (state.kind === "procedure-atom")
         return { left: sparse.left | (!state.nonfinite && state.sequence ? LocalProcedureActivityRole : 0), right: sparse.right };
-      if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right };
+      if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right | 64 };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
       if (state.kind === "predicate-boundary") return { left: RepeatMarker | HoldBoundary | sparse.left, right: PredicateBoundaryRole | sparse.right };
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
@@ -3605,6 +3612,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {
         return repeatJoin(a, b, context.tokens[end - 1].sourceEnd);
       }
+      if (a.kind === "scope-predicate" && a.clinical && a.marked && b.kind === "procedure-action") {
+        const target = scalarConstraint("instruction-sign", b.scopeTraits, false, false, false, false,
+          "administration", 1, b.owned, true, b.sourceWidth, false);
+        return composeScopePredicateConstraint(a, { ...target, localProcedureScopeTarget: true });
+      }
       const procedure = composeProcedureEventConstraint(a, b);
       if (procedure) return procedure;
       const method = composeProcedureMethodConstraint(a, b);
@@ -3689,6 +3701,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
+
       if (leftScalar && rightScalar) {
         // Each independent command already owns the complete recurrence
         // up to the next label. It cannot join that label as one adjunct.

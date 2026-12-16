@@ -23441,7 +23441,7 @@ function markedDirectiveBound(featureBound: number, selectedPosition?: true, sig
 function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext): TerminalDirectiveObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (closedScopedAdvice(sign))
-    return terminalDirectiveBound(2 * sign.tokens.length + 4);
+    return terminalScopedProcedure(2 * sign.tokens.length + 4);
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
   if (closedTerminalInstruction(sign) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
@@ -23479,6 +23479,11 @@ function terminalDirectiveBound(featureBound: number, leadingGuard?: Conditional
   return { stage: "terminal-directive-observation", leadingGuard, prefix, directiveAlternative, followUp, signedTarget,
     key: "utterance-terminal-directive-observation:" + featureBound + (leadingGuard ? ":" + leadingGuard.key : "") +
       (prefix ? ":" + prefix.predicate.key + ":" + (prefix.time?.key ?? "") + ":" + (prefix.amount?.key ?? "") + ":" + Number(!!prefix.productRoute) : "") + (directiveAlternative ? ":" + directiveAlternative : "") + (followUp ? ":follow-up" : "") + (signedTarget ? ":signed-target" : ""), featureBound };
+}
+
+function terminalScopedProcedure(featureBound: number): TerminalDirectiveObservation {
+  const bound = terminalDirectiveBound(featureBound);
+  return { ...bound, scopedProcedureTail: true, key: bound.key + ":closed-procedure-scope" };
 }
 
 interface DetachedAmountObservation extends HpsgActiveConstraint {
@@ -25239,6 +25244,44 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { ...bound, localProcedureActivity: true, outerPending: state.pending,
       key: bound.key + ":procedure-activity:" + state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
   }
+  if (state.members === 1 && right.stage === "scalar-source" && right.source.localProcedureScope &&
+      state.pending && localProcedureContinuation(state.pending) &&
+      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+      equalStructuredValues(left.pending, state.pending)) {
+    const bound = terminalDirectiveBound(right.source.features);
+    return { ...bound, scopedProcedureTail: true, outerPending: state.pending,
+      key: bound.key + ":scoped-boundary:" + state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
+  }
+  if (state.members === 1 && !state.pending &&
+      left.stage === "scalar-source" && left.source.localProcedureScope &&
+      right.stage === "implicit-delimiter" && end === context.limit)
+    return terminalScopedProcedure(left.source.features);
+  if (right.stage === "terminal-directive-observation" && right.scopedProcedureTail &&
+      !right.outgoingProcedureScopeLink) {
+    const measured = left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
+      left.receiving.doseRange && !left.receiving.guarded;
+    if (!state.pending && (measured || left.stage === "scalar-members" && left.hasAmountSource)) {
+      // The original C admits a whole selected scope. Its closed Action
+      // contributes advice, not an amount; preserve all original members.
+      if (state.members === 1 && measured) return terminalScopedProcedure(left.source.features + right.featureBound);
+      if (state.members > 1) return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        key: "closed-directive-pair:scoped-procedure:" + state.members };
+    }
+    if (state.pending && state.members === 1 && !right.outerPending &&
+        left.stage === "pending-scalars" && left.hasAmountSource &&
+        retainsScalarMemberMarker(active, left.marker)) {
+      const width = context.tokens[split - 1].sourceEnd - context.tokens[start].sourceStart;
+      const bound = terminalScopedProcedure(right.featureBound + 2 * (split - start + width));
+      return { ...bound, outerPending: state.pending, measuredGroup: true,
+        key: bound.key + ":pending-measured-advice:" + state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
+    }
+    if (state.pending && state.members === 1 && !right.outerPending &&
+        localProcedureContinuation(state.pending) &&
+        (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
+        equalStructuredValues(state.pending, left.pending))
+      return { ...right, outerPending: state.pending,
+        key: right.key + ":scoped-boundary:" + state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
+  }
   if (state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
       left.outerPending && equalStructuredValues(left.outerPending, state.pending) &&
       (left.localProcedureActivity || !left.selectedAdministration && !left.signedTarget && !left.leadingGuard) &&
@@ -25902,6 +25945,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return terminalDirectiveObservation(right.source, left.source);
 }
 
+/** Carry the already closed procedure across the original Scope edge. */
+function closedProcedureScopeReceipt(
+  source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint
+): source is GuardedScalarConstraint {
+  return source?.kind === "guarded-scalar" && !!source.localProcedureScope &&
+    left.stage === "scope-predicate" && !!left.source.marked && right.stage === "terminal-directive-observation";
+}
+
 /** Bind one native current relation to the original source descriptors.
  * Source transport and the subsequent receiving operation are different
  * stages of this same query; a source observation cannot certify a later
@@ -26128,6 +26180,7 @@ export function utteranceCurrentQuery(
       if (current.stage === "closed-procedural-conjunct") return current;
       if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective);
       if (current.stage === "bound-amount-owner") return { ...current, key: "bound-amount-owner:" + current.fields + ":" + current.read.key };
+
       if (current.stage === "scope-predicate")
         return { stage: "scope-predicate", source: current.source, receiving: current.receiving,
           key: "utterance-current-scope-predicate:" + current.source.key + ":" + current.receiving.key };
@@ -26174,6 +26227,8 @@ export function utteranceCurrentQuery(
     },
     compose(producer, active, leftInput, rightInput, start, split, end) {
       const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
+
+
       if (producer === utteranceProduction) {
         const anatomicalScope = anatomicalCalendarScopeObservation(active);
         if (anatomicalScope) return anatomicalScope;
@@ -26182,6 +26237,7 @@ export function utteranceCurrentQuery(
         if (left.stage === "terminal-directive-observation" && left.outgoingProcedureScopeLink &&
             right.stage === "scope-predicate" &&
             left.outgoingProcedureScopeLink.end <= context.tokens[split].sourceStart) return undefined;
+
         if (crossesOpenProcedureScope(active, left, right) ||
             rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
         const phase = repeatPhaseObservation(active, left, right);
@@ -26311,6 +26367,7 @@ export function utteranceCurrentQuery(
         return { ...left, source: predicate,
           key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
       const scalar = scalarProcedureSource(active);
+      if (closedProcedureScopeReceipt(scalar, left, right)) return scalarSourceQuery(scalar, 0);
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
           right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
         const link = left.receiving.marker.sourceRange;
@@ -26367,6 +26424,8 @@ export function utteranceCurrentQuery(
       return independentSourceQuery(source, right.source.site && right.ownerAtTail, left.memberFields | right.memberFields);
     },
     transfer(producer, active, left, right, start, split, end) {
+
+
       if (producer === utteranceProduction) {
         const anatomicalScope = anatomicalCalendarScopeObservation(active);
         if (anatomicalScope) return anatomicalScope;
@@ -26375,6 +26434,7 @@ export function utteranceCurrentQuery(
         if (left.stage === "terminal-directive-observation" && left.outgoingProcedureScopeLink &&
             right.stage === "scope-predicate" &&
             left.outgoingProcedureScopeLink.end <= context.tokens[split].sourceStart) return undefined;
+
         if (crossesOpenProcedureScope(active, left, right) ||
             rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
         const phase = repeatPhaseObservation(active, left, right);
@@ -26500,6 +26560,7 @@ export function utteranceCurrentQuery(
       if (anchor) return { stage: "scalar-source", source: anchor,
         memberRead: { fields: scalarProcedureFields(anchor, 0) } };
       const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
+      if (closedProcedureScopeReceipt(scalar, left, right)) return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
           right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
         const link = left.receiving.marker.sourceRange;
@@ -26783,6 +26844,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     }
     const left = leftInput as UtteranceConstraint, right = rightInput as UtteranceConstraint;
     const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
+
+
     // Native observations also describe a transported foreign constituent.
     // Only a state without them is an already constructed Utterance.
     const leftComposed = ac === undefined, rightComposed = bc === undefined;
