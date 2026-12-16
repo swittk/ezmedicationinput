@@ -30,7 +30,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { durationNominalAt, weekdayNominalAt } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1948,10 +1948,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         const endpoint = exactSourceTokenIndex(context.tokens, "ends", pending.span.end);
         if (endpoint >= sign.span.end) {
           const after = endpoint + 1;
-          const course = after < context.limit ? durationNominalAt(context.tokens, after, context.limit) : undefined;
-          if (!pendingRepeatIndication(context, after) &&
-              !course?.synsem.valence.temporal?.durations?.some(child => child.kind === "duration" &&
-                child.relation === AdviceRelation.For)) {
+          if (!hasOpenElapsedDependent(context, after)) {
             elapsedDemand = pending;
             continue;
           }
@@ -3338,7 +3335,9 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
       cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, action.span.end),
       RepeatFields.Head | RepeatFields.Antecedent);
     if (end < elapsedArgument.span.start) {
-      return withElapsedDemand(base, elapsedArgument);
+      const endpoint = exactSourceTokenIndex(context.tokens, "ends", elapsedArgument.span.end);
+      if (endpoint >= sign.span.end && !hasOpenElapsedDependent(context, endpoint + 1))
+        return withElapsedDemand(base, elapsedArgument);
     }
   }
   if (action.span.end !== end) {
@@ -3363,6 +3362,20 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0) |
       (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : 0) |
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
+}
+
+/** A local guard, recurring bound or unfinished choice owns its
+ * complete dependent. A point cannot close from just the first arm. */
+function hasOpenElapsedDependent(context: HpsgClauseContext, start: number): boolean {
+  if (start >= context.limit) return false;
+  if (pendingRepeatIndication(context, start)) return true;
+  let at = start;
+  if (context.tokens[at].original === "," && ++at >= context.limit) return false;
+  if (coordinationConnectorKind(normalizeTokenLower(context.tokens[at])) !== "unknown" ||
+      cadenceBoundaryNominalAt(context, at, true)) return true;
+  const course = durationNominalAt(context.tokens, at, context.limit);
+  return !!course?.synsem.valence.temporal?.durations?.some(child =>
+    child.kind === "duration" && child.relation === AdviceRelation.For);
 }
 
 function withElapsedDemand(value: ScalarUnificationConstraint, demand: AdviceFrame["args"][number]): ScalarUnificationConstraint {
@@ -3398,7 +3411,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   if (a.kind !== "scalar-unification" && a.kind !== "guarded-scalar") return;
   if (a.elapsedDemand) {
     if (!b.elapsedPoint || !elapsedPointSelects(b.elapsedPoint, a.elapsedDemand) ||
-        a.pendingEnd !== end || pendingRepeatIndication(context, rightEnd)) return;
+        a.pendingEnd !== end || hasOpenElapsedDependent(context, rightEnd)) return;
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify") return;
     const selected = scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, false, false,
