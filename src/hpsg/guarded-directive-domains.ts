@@ -1604,6 +1604,35 @@ export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseCo
   return object.span;
 }
 
+/** A dimensional Amount may already contain a Method's authored Duration.
+ * The open Method contributes its own head only at that actual typed incidence;
+ * the existing Adjacent construction still checks and binds the two meanings. */
+function pendingDimensionalDuration(sign: HpsgSign, context: HpsgClauseContext | undefined,
+  action: AdviceFrame, end: number): boolean {
+  const duration = action.args.length === 1 ? action.args[0] : undefined;
+  const range = duration?.span;
+  if (duration?.role !== AdviceArgumentRole.Duration || !duration.quantity ||
+      duration.relation && duration.relation !== AdviceRelation.For || !range ||
+      range.start < end || range.end !== action.span.end) return false;
+  const boundary = sign.span.end, candidates = context?.clinicalCache.quantityLookahead;
+  if (!candidates) return false;
+  // A rate marker may be included in a nominal published at its numeric
+  // position. Inspect only the two actual neighboring lexical postings.
+  for (let at = boundary; at <= boundary + 1; at++) {
+    const candidatesAt = candidates.get(at);
+    if (!candidatesAt) continue;
+    for (const source of candidatesAt) {
+      const quantity = source.synsem.head.dose?.clinicalQuantity;
+      const runtime = quantity?.administrationDuration;
+      if (source.span.start === boundary && source.tokens[0].sourceStart <= range.start &&
+          source.tokens[source.tokens.length - 1].sourceEnd === range.end &&
+          quantity?.status === "resolved" && runtime?.value === duration.quantity.value &&
+          runtime?.unit === duration.quantity.unit) return true;
+    }
+  }
+  return false;
+}
+
 /** A measured Action may still owe its original anatomical recipient.
  * Certify the pending Amount/Site order without filling either slot. */
 function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
@@ -1751,7 +1780,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           !!method.durationValence, !!hold.target.site)) continue;
       if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
           !!hold.target.dose, hold.target.timeOfDay)) continue;
-      if (method.durationValence && !action.args.length && !head.dose && !hold.target.dose) continue;
+      if (method.durationValence && !head.dose && !hold.target.dose &&
+          (!action.args.length || pendingDimensionalDuration(sign, context, action, end))) continue;
       let pending: AdviceFrame["args"][number] | undefined;
       let pendingWeekdays = true;
       for (const argument of action.args) {
