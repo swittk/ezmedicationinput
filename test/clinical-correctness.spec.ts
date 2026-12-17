@@ -604,6 +604,32 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  it.each([
+    ["instill 2 daily for 3 days", "eye drops", { quantity: { value: 2, unit: "drop" } }],
+    ["กิน 2 วันละครั้ง 3 วัน", "tablet", { quantity: { value: 2, unit: "tab" } }],
+    ["take 1-2 daily for 3 days", "tablet", {
+      range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } }
+    }]
+  ] as const)("keeps the owned Amount, daily cadence and finite course: %s", (text, dosageForm, amount) => {
+    const parsed = parseBatch(text, { context: { dosageForm } });
+    expect(parsed.items[0].meta.leftoverText).toBeUndefined();
+    const query = {
+      orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 5,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }
+    };
+    for (const wire of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(wire).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([amount]);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(nextDueDoses(wire, query)).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00", "2027-01-03T08:00:00+00:00"
+      ]);
+    }
+  });
+
   it("retains a configured primary method with the original unitless amount", () => {
     const options: ParseOptions = { context: { dosageForm: "transdermal patch" },
       instructionActionMap: { apply: { code: "local-apply", display: "Local apply",

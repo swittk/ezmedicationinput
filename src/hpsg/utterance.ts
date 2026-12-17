@@ -23883,7 +23883,7 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
   const value = fixedScalarDose(dose), quantity = binding.argument.quantity, interval = dose.range;
   // The actual Amount can be a finite authored interval, not just a literal.
   // Only the selected original Action can consume it; never choose an endpoint.
-  const intervalKey = value === undefined && interval && quantity?.range && dose.unit &&
+  const intervalKey = value === undefined && interval && quantity?.range &&
     dose.unit === quantity.unit && !dose.defaulted && !dose.unresolvedAmount &&
     !dose.comparator && !dose.clinicalQuantity && !dose.divisionCount && !dose.occurrenceMaximum &&
     Number.isFinite(interval.low) && Number.isFinite(interval.high) &&
