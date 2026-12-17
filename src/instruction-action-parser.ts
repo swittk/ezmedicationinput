@@ -2240,6 +2240,17 @@ function canonicalTokenRange(parts: readonly Lexeme[], start: number, end: numbe
 }
 
 
+function codedSiteEndsAt(
+  parts: Lexeme[], argumentStart: number, end: number, input: string, options?: ParseOptions
+): boolean {
+  // Read at most the longest registered anatomical phrase before the boundary.
+  for (let start = Math.max(argumentStart, end - 4); start < end; start++) {
+    const site = argumentFromParts(parts, start, end, input, undefined, options);
+    if (site?.role === AdviceArgumentRole.Site && site.coding?.code) return true;
+  }
+  return false;
+}
+
 function doseHeadCoversPrefix(
   c: Pick<ActionArgumentParseContext, "parts" | "argumentStart" | "offset" | "amount">,
   endExclusive: number, preceding?: AdviceArgument
@@ -9986,6 +9997,15 @@ export function instructionActionLexicalCandidates(
           (definitionCanRepresentPrimaryAdministration(definition) ||
             definition.procedural && definition.semanticClass !== "repeat") &&
           !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index)) {
+        end = index;
+        break;
+      }
+      // A coded Site closes the administration nominal before a separate
+      // as-needed clause, which the indication construction then owns.
+      if (definition.semanticClass === "administration" && index > argumentStart &&
+          prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality &&
+          !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index) &&
+          codedSiteEndsAt(parts, argumentStart, index, sourceText, options)) {
         end = index;
         break;
       }
