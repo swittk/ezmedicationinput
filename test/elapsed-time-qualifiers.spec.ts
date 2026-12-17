@@ -96,3 +96,18 @@ describe("elapsed adjuncts and directional clock qualifiers", () => {
     });
   });
 });
+
+it("keeps independently grounded doses and relative times across authored sentences", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 7 };
+  const parsed = parseSig("Take 1 tablet after 08:00, 2 tablets at 10:00. Take 3 tablets after 14:00, 4 tablets at 20:00.");
+  for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2, 3, 4]);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/1 tablet after 08:00:00.*2 tablets.*10:00.*3 tablets after 14:00:00.*4 tablets.*8:00 pm/isu);
+    const due = nextDueDoses(input, query);
+    expect(due.length).toBeGreaterThan(0);
+    for (const date of due) expect(date).toMatch(/T(?:10|20):00:00/u);
+  }
+});

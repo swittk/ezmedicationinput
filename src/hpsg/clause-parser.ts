@@ -12663,26 +12663,44 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
         const { head, valence, cont, nonlocal } = sign.synsem;
         if (sign.span.end > end || head.method?.doseReference || head.schedule?.timingReference ||
             valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
-            cont.regimenAdjustment || valence.instructionWithholding?.length ||
-            valence.instructionCondition?.clinicalGuard ||
+            cont.regimenAdjustment || valence.instructionCondition?.clinicalGuard ||
             valence.temporal?.continuingOnset) return;
+        if (valence.instructionWithholding?.length) {
+          // A positive lexical Method advertises its possible signed
+          // reading. Only a selected sign or an original Action extent
+          // leaving this clause can constrain another grounded clause.
+          const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
+          for (const target of valence.instructionWithholding) {
+            if (!target.requiresNegation || target.frame.polarity || target.frame.modality ||
+                target.frame.span.start < sourceStart || target.frame.span.end > sourceEnd) return;
+          }
+        }
         covered = Math.max(covered, sign.span.end);
       }
     }
     if (covered !== end) return;
   }
-  const startsScope = new Uint8Array(limit + 1), endsScope = new Uint8Array(limit + 1);
   const localEnd = new Int32Array(limit + 1);
-  startsScope[0] = endsScope[limit] = 1;
+  const suffix = new Uint8Array(limit + 1);
+  const splits: number[][] = [];
   let start = 0;
   for (const end of boundaries) {
-    startsScope[end] = startsScope[end + 1] = endsScope[end] = endsScope[end + 1] = 1;
+    suffix[start] = suffix[end] = 1;
     localEnd.fill(end + 1, start, end + 1);
+    splits[start] = [end, end + 1];
+    splits[end] = [end + 1];
     start = end + 1;
   }
   localEnd.fill(limit, start);
-  const admits = (start: number, end: number) => end <= localEnd[start] || !!startsScope[start] && !!endsScope[end];
-  return Object.assign(admits, { sealed: { admits, end: (start: number) => startsScope[start] ? limit : localEnd[start] } });
+  const terminal = starts[limit - 1]?.[0]?.sign;
+  const final = terminal && terminalDelimiter(terminal) ? limit - 1 : limit;
+  const admits = (start: number, end: number) => end <= localEnd[start] ||
+    !!suffix[start] && (end === final || end === limit);
+  return Object.assign(admits, { sealed: { admits,
+    end: (start: number) => suffix[start] ? limit : localEnd[start],
+    splits: (start: number, end: number) => end === final || end === limit
+      ? splits[start] : undefined
+  } });
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
