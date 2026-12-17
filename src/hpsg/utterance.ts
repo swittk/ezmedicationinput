@@ -25193,8 +25193,16 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
     (!(qualifier.dimensions & ScalarModifierDimension.Course) || !!qualifier.selectedCourseRange) &&
     (!(qualifier.dimensions & ScalarModifierDimension.Cadence) || !!qualifier.selectedCadenceRange) &&
     !qualifier.coordinationMarker && !qualifier.route && !qualifier.procedureSchedule;
+  const priorTime = left.receiving?.kind === "scalar-modifier" &&
+    (left.receiving.timeFrontier?.clock ?? left.receiving.timeFrontier?.event);
+  const localIndication = context && priorTime && qualifier?.kind === "scalar-modifier" &&
+    qualifier.dimensions === ScalarModifierDimension.Prn && !qualifier.coordinationMarker &&
+    !qualifier.leadingMarker && !qualifier.procedureSchedule && !qualifier.route &&
+    qualifier.initialIndicationRange?.start === context.tokens[split].sourceStart &&
+    qualifier.initialIndicationRange.end === context.tokens[end - 1].sourceEnd &&
+    priorTime.end <= qualifier.initialIndicationRange.start;
   if (!context || !pendingTimeRead(left.receiving, true) ||
-      !(pendingTimeRead(right.receiving, true) || boundsPendingTime) ||
+      !(pendingTimeRead(right.receiving, true) || boundsPendingTime || localIndication) ||
       left.receiving?.kind === "scalar-recipient" && right.receiving?.kind === "scalar-recipient" ||
       left.source.kind !== "scalar-unification" || right.source.kind !== "scalar-unification" ||
       right.source.type === "utterance-adjunct-phrase") return;
@@ -26875,7 +26883,9 @@ export function utteranceCurrentQuery(
     if (!isConstructedUtterance(active) || left.stage !== "scalar-source" || right.stage !== "pending-time") return false;
     const value = active as UtteranceConstraint, dose = left.receiving;
     const selected = right.body.receiving, link = right.marker.receiving?.marker;
-    const first = dose?.kind === "scalar-administration" && dose.bound && !dose.guarded ? dose.ownedEventRange : undefined;
+    const authored = dose?.kind === "scalar-administration" ? dose.authoredTimeRange : undefined;
+    const first = dose?.kind === "scalar-administration" && dose.bound && !dose.guarded
+      ? dose.ownedEventRange ?? authored : undefined;
     const second = selected?.kind === "scalar-modifier" ? selected.timeFrontier?.event : undefined;
     if (value.pending || value.members !== 2 || !first || !second || !dose || dose.kind !== "scalar-administration" || !dose.doseRange ||
         !link?.sourceRange || link.implicit || link.coordination !== "conjunction" ||
@@ -26884,8 +26894,13 @@ export function utteranceCurrentQuery(
         right.body.source.members || right.pendingRecipientMarker || right.rawRecipient || right.localSite ||
         !selected || selected.kind !== "scalar-modifier" || selected.route || selected.procedureSchedule ||
         selected.coordinationMarker ||
-        (selected.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) ||
-        (selected.dimensions & ScalarModifierDimension.Cadence) && !selected.eventCadence) return false;
+        (selected.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence |
+          ScalarModifierDimension.Course | ScalarModifierDimension.Prn)) ||
+        (selected.dimensions & ScalarModifierDimension.Cadence) && !selected.eventCadence ||
+        (selected.dimensions & ScalarModifierDimension.Prn) &&
+          (!authored || !dose.ownedEventRange || !selected.initialIndicationRange ||
+            selected.initialIndicationRange.start < second.end ||
+            selected.initialIndicationRange.end !== context.tokens[end - 1].sourceEnd)) return false;
     const owner = selectedActionValenceAt(context, dose.doseRange.start, dose.doseRange.end);
     const frame = owner?.frame, amount = owner?.dose?.actionBinding?.argument.span;
     if (!frame || owner?.attachmentClass !== "administration" || frame.polarity || frame.modality ||
@@ -26917,7 +26932,11 @@ export function utteranceCurrentQuery(
     if (course) {
       if (second.end > course.start || positions.course.get(course.start) !== course.end) return false;
     } else if (selected.dimensions & ScalarModifierDimension.Course ||
-        positions.courseAtEnd === undefined || positions.courseAtEnd < second.end) return false;
+        (positions.courseAtEnd === undefined || positions.courseAtEnd < second.end) &&
+        // Opening a second member would also duplicate an already selected
+        // companion. The last Time is an exact argument of this same Action,
+        // not a detached position. Unclosed outer qualifiers still decide scope.
+        !(authored && dose.ownedEventRange && authored.end <= first.start && second.end === frame.span.end)) return false;
     return hasTimeArgument(positions, first) && hasTimeArgument(positions, second);
   }
   // A nested lexical Amount cannot become an independent donor for a
