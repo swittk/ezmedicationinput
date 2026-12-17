@@ -59,3 +59,18 @@ it.each([
     ]);
   }
 });
+
+it("an alternative Site group does not consume its unmeasured Method", () => {
+  const source = "ฉีดใต้ผิวหนังที่หน้าท้องหรือต้นขา สลับตำแหน่งทุกครั้ง ห้ามฉีดบริเวณช้ำหรือแข็ง";
+  const parsed = parseSig(source);
+  const native = parsed.meta.canonical.course!;
+  const wire = projectCanonicalCourse(native);
+  for (const value of [native, wire.fhir, wire.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(value))).stages.flatMap(stage => stage.administrations);
+    expect(rows.every(row => !row.amounts?.length)).toBe(true);
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    const injection = actions.find(action => action.predicate.lemma === "inject");
+    expect(injection?.args.map(arg => arg.text).join(" ")).toMatch(/ใต้ผิวหนัง.*หน้าท้อง.*ต้นขา/u);
+  }
+  expect(parsed.meta.leftoverText).toContain("ห้าม");
+});
