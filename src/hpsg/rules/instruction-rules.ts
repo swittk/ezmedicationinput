@@ -3683,6 +3683,7 @@ function matchLicensedInstructionBody(
     const bodyTokens: Token[] = [];
     let disjunct: AdviceFrame | undefined;
     let opaqueCoordinated = false;
+    let literalHasTemporalDependency = false;
     let unresolvedNumericNominal = false;
     let opaqueDurationEnd = -1;
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
@@ -3729,6 +3730,7 @@ function matchLicensedInstructionBody(
           disjunct.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) {
         const interval = pendingClockRange(context, cursor);
         if (interval && (interval === context.limit || isPunctuation(normalizeTokenLower(context.tokens[interval])))) {
+          literalHasTemporalDependency = true;
           bodyTokens.push(...context.tokens.slice(cursor, interval));
           cursor = interval - 1;
           continue;
@@ -3736,6 +3738,7 @@ function matchLicensedInstructionBody(
       }
       const calendarEnd = opaqueNegative && bodyTokens.length > 1 && opaqueTimeEnd(context, cursor, disjunct);
       if (calendarEnd) {
+        literalHasTemporalDependency = true;
         bodyTokens.push(...context.tokens.slice(cursor, calendarEnd));
         cursor = calendarEnd - 1;
         continue;
@@ -3785,6 +3788,7 @@ function matchLicensedInstructionBody(
         if (!nominal?.activity || !directive || nominal.start !== cursor ||
             directive.head.start !== selectedHead.span.start || directive.head.end !== selectedHead.span.end ||
             context.tokens[nominal.end - 1]?.sourceEnd !== selectedHead.span.end) break;
+        literalHasTemporalDependency = true;
       }
       // A separator may precede a rate whose own chart position is later.
       // Resolve that typed owner once before admitting its tokens as advice.
@@ -4035,7 +4039,7 @@ function matchLicensedInstructionBody(
       if (evidence?.length === 1 && evidence[0].spans?.length === 1 &&
           evidence[0].spans[0].start === range.start && evidence[0].spans[0].end === range.end) {
         const literalHead = opaqueNegative ? bodyStart + opaqueNegative.parts.length : undefined;
-        if (opaqueCoordinated || literalHead !== undefined &&
+        if (opaqueCoordinated || literalHead !== undefined && !literalHasTemporalDependency &&
             (cursor === context.limit || isPunctuation(normalizeTokenLower(context.tokens[cursor]))) &&
             opaqueNominalWord(context, literalHead) && !actionMatchAt(context.tokens, literalHead, context.options) &&
             !resolveMedicationInstructionConcept(normalizeTokenLower(context.tokens[literalHead]), context.options))
