@@ -24,7 +24,7 @@ import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-gra
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, wholeWeekPeriod, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -253,8 +253,7 @@ export function singleWeeklyAllowance(schedule: CanonicalScheduleExpr): boolean 
     ? timingPreviewDescriptor(schedule.timingCode) : undefined;
   const weekly = allowance?.periodUnit === FhirPeriodUnit.Week ? allowance : undefined;
   const period = schedule.period ?? weekly?.period;
-  return period !== undefined && Number.isInteger(period) && period > 0 &&
-    (schedule.periodUnit ?? weekly?.periodUnit) === FhirPeriodUnit.Week &&
+  return wholeWeekPeriod(period, schedule.periodUnit ?? weekly?.periodUnit, !!schedule.dayOfWeek?.length) !== undefined &&
     (!weekly || period === weekly.period && (weekly.frequency ?? 1) === 1) &&
     (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
     (schedule.periodMax === undefined || schedule.periodMax === period);

@@ -3,7 +3,7 @@ import { formatDailyPositionConflict } from "../i18n";
 import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import type { AdviceClockLimit } from "../types";
 import { dailyClockConflict, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
-  isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
+  isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset, wholeWeekPeriod } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
  * calculations operate on native clinical facts, never FHIR storage markers. */
@@ -784,9 +784,8 @@ function calendarScanLimit(
 }
 /** An authored weekday owns a date inside a whole civil-week period. */
 function weekdayWholeWeekPeriod(repeat: CanonicalRecurrence, dayFiltered: boolean): number | undefined {
-  if (!dayFiltered || repeat.periodUnit !== DurationUnit.Day || !repeat.period) return undefined;
-  const weeks = repeat.period / 7;
-  return weeks > 0 && Number.isInteger(weeks) ? weeks : undefined;
+  return repeat.periodUnit === DurationUnit.Day
+    ? wholeWeekPeriod(repeat.period, repeat.periodUnit, dayFiltered) : undefined;
 }
 function resolveDayFilteredSeriesRepeat(
   repeat: CanonicalRecurrence,
@@ -12448,14 +12447,16 @@ function qualifyCourseSupply(course: CanonicalCourse, result: TotalUnitsResult):
     }
     if (hasPartialSafety) break;
   }
+  // A declared maximum cannot turn an incomplete subtotal into an upper claim.
+  const quantityKind = result.incomplete ? "scheduled" as const : "maximum" as const;
   if (!hasPartialSafety)
-    return hasSafety && result.quantityKind !== "maximum" ? { ...result, quantityKind: "maximum" } : result;
+    return hasSafety && result.quantityKind !== quantityKind ? { ...result, quantityKind } : result;
   if (result.explanation?.includes(UNEVALUATED_SAFETY_NOTE))
-    return result.quantityKind === "maximum" ? result : { ...result, quantityKind: "maximum" };
+    return result.quantityKind === quantityKind ? result : { ...result, quantityKind };
   const note = `${UNEVALUATED_SAFETY_NOTE}.`;
   return {
     ...result,
-    quantityKind: "maximum",
+    quantityKind,
     explanation: result.explanation ? `${result.explanation} ${note}` : note,
   };
 }

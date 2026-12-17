@@ -950,6 +950,22 @@ function measurementObservationDuration(
   return undefined;
 }
 
+/** The additive connector of one mixed-number duration ("1 and a half hours")
+ * belongs to its operand; it does not coordinate two observations. */
+function joinMixedDurationTerms<T extends { start: number; end: number; operator?: unknown }>(
+  tokens: Token[], terms: T[]
+): T[] {
+  for (let index = terms.length - 2; index > 0; index--) {
+    const term = terms[index];
+    if (!term.operator) continue;
+    const connector = tokens.findIndex(token => token.sourceStart >= term.start);
+    const duration = connector > 0 ? clinicalDurationAt({ tokens, limit: tokens.length }, connector - 1) : undefined;
+    if (duration && duration.end > connector + 1)
+      terms.splice(index - 1, 3, { ...terms[index - 1], end: terms[index + 1].end });
+  }
+  return terms;
+}
+
 /** Bounded predicate grammar driver. AND closes before OR; actual meanings and
  * ellipsis are contributed only by the typed phrase rules above. */
 function guardPredicateConstituent(
@@ -1054,7 +1070,8 @@ function guardPredicateConstituent(
       whole.expression.value.kind === "text" && !whole.expression.dayInvariant) return atom(start, end);
   const observation = !whole.licensesBareIf && measurementObservationDuration(context, tokens, start, end);
   if (observation) return atom(start, end, false, undefined, observation);
-  const terms = conditionSourceLexemes(context.source, start, end, context.lexicon);
+  const terms = joinMixedDurationTerms(tokens,
+    conditionSourceLexemes(context.source, start, end, context.lexicon));
   // Only a procedural list with an overt, uniform closing coordinator can
   // license unmarked members. Every member must be an exact coded predicate;
   // unknown prose and mixed Boolean groups retain their original atom.

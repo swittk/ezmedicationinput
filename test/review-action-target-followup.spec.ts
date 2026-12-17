@@ -16,6 +16,9 @@ import {
 import { buildConditionExtension, isModeledConditionExtension, buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { canonicalChoiceSelected } from "../src/canonical/course";
 import { collectiveDoseWarning } from "../src/instruction-action-locale-adapter";
+import { bodySiteTextWithInheritedLaterality } from "../src/body-site-target";
+import { canonicalFromFhir, canonicalToFhir, parserStateFromFhir } from "../src/fhir";
+import { frameWithCanonicalPrimaryContext } from "../src/instruction-graph-ownership";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
@@ -6203,5 +6206,75 @@ describe("counted slots, unresolved visits and owned wording", () => {
       registerInstructionActionLocaleAdapter({ ...stock, collectiveDose: /\baltogether\b/giu });
       expect([1, 2, 3].map(() => collectiveDoseWarning("2 drops altogether"))).toEqual([true, true, true]);
     } finally { registerInstructionActionLocaleAdapter(stock); }
+  });
+});
+
+describe("observation durations, imported wording and weekly allowances", () => {
+  it.each([["systolic BP is below 90 mmHg for 1 and a half hours", "or pulse is below 50 bpm"],
+    ["dizzy for 1 and a half hours", "and nauseous"]])("keeps one operand for %s", (first, rest) => {
+    const row = parseSig("Call your doctor if " + first + " " + rest).fhir[0];
+    const operands: string[] = [];
+    const walk = (node: { url?: string; valueString?: string; extension?: any[] }) => {
+      if (node.url === "condition") operands.push(node.extension?.find(item => item.url === "text")?.valueString);
+      node.extension?.forEach(walk);
+    };
+    row.extension!.forEach(walk);
+    expect(operands).toContain(first);
+    expect(operands).not.toContain("a half hours");
+  });
+
+  it("keeps translation-only instructions, selected route wording and review-only timing", () => {
+    const element = withPrimitiveTranslation(undefined, "th", "ห้ามเคี้ยว");
+    expect(canonicalToFhir(canonicalFromFhir({ _patientInstruction: element }))._patientInstruction).toEqual(element);
+    const coding = { system: "http://snomed.info/sct", code: "26643006", display: "Swallowed route" };
+    expect(canonicalToFhir(canonicalFromFhir({ route: { coding: [coding] } })).route?.coding?.[0].display)
+      .toBe("Swallowed route");
+    const state = parserStateFromFhir({
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing",
+        valueBoolean: true }] });
+    expect(state.primaryClause.schedule).toBeUndefined();
+    expect(state.primaryClause.provisionalSchedule?.timeOfDay).toEqual(["08:00:00"]);
+  });
+
+  it.each(["en", "th"])("offers one of two weekdays for a seven-day allowance in %s", locale => {
+    const text = formatSig({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 7, periodUnit: FhirPeriodUnit.Day, dayOfWeek: ["mon", "thu"] } } },
+    "long", { locale });
+    expect(text).toContain(locale === "en" ? "Monday or Thursday" : "วันจันทร์ หรือ วันพฤหัสบดี");
+    expect(text).toContain(locale === "en" ? "every 7 days" : "ทุก 7 วัน");
+  });
+
+  it("keeps the parent choice on a restricted nested meal replacement", () => {
+    const members = parseSig("If SBP > 160, take 2 tablets daily for 2 days; otherwise take 1 tablet " +
+      "before or after breakfast and dinner for 2 days, then increase only the before-dinner dose to 3 tablets for 2 days")
+      .meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    const increased = members.filter(member => member.amounts?.[0].quantity?.value === 3);
+    expect(increased).toHaveLength(1);
+    expect(increased[0].choice).toMatchObject({ branchId: "branch-2", nested: { groupId: expect.any(String) } });
+  });
+
+  it("keeps the side of a registered eye alias under a generic selection", () => {
+    expect(bodySiteTextWithInheritedLaterality("eye", { system: "http://snomed.info/sct", code: "81745001" },
+      "left eye structure")).toBe("left eye");
+  });
+
+  it("leaves an independent clock ungoverned when the schedule owns the meal lead", () => {
+    const frame = frameWithCanonicalPrimaryContext({ predicate: { lemma: "call" }, relation: AdviceRelation.After, sourceText: "", args: [
+      { role: AdviceArgumentRole.Time, text: "breakfast", normalized: "breakfast", conceptId: "breakfast",
+        relation: AdviceRelation.After, quantity: { value: 15, unit: "min" } },
+      { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00" }] } as unknown as AdviceFrame,
+    { schedule: { when: [EventTiming["After Breakfast"]], offset: 15 }, sourceHasStructuredEvents: true } as any);
+    expect(frame.relation).toBeUndefined();
+    expect(frame.args.map(arg => arg.text)).toEqual(["08:00"]);
+  });
+
+  it("separates an added boundary qualifier under exact comparison", () => {
+    const step = (translated: boolean) => ({ step: [{ start: { contextCode: { coding: [{
+      system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start", display: "Start of infusion",
+      ...(translated ? { _display: withPrimitiveTranslation(undefined, "en-GB", "Start of the second infusion") } : {}) }] } },
+      component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] }] });
+    expect(compareDosages(step(false), step(true), { policy: { unknownContent: "exact" } }).status).not.toBe("equivalent");
+    expect(compareDosages(step(true), step(true), { policy: { unknownContent: "exact" } }).status).toBe("equivalent");
   });
 });

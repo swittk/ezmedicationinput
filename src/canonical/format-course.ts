@@ -488,8 +488,10 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
   // A note can independently qualify the appointment. A whole occurrence
   // already naming it (or translating that wording) needs no second label.
   const reference = !context ? boundary.contextReference : undefined;
-  const referenceLabel = getPrimitiveTranslation((reference as { _display?: FhirR6PrimitiveElement } | undefined)?._display, locale);
+  const primitive = (reference as { _display?: FhirR6PrimitiveElement } | undefined)?._display;
   const display = reference?.display?.trim();
+  // Any supplied wording identifies the event better than a resource id.
+  const referenceLabel = getPrimitiveTranslation(primitive, locale) ?? (display ? undefined : firstTranslationContent(primitive));
   const label = referenceLabel ?? display;
   // Source wording accounts for the source display, not for an independently
   // selected translation of the reference.

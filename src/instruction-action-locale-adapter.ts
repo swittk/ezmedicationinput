@@ -1386,10 +1386,9 @@ export function collectiveDoseWarning(source: string): boolean {
   for (const adapter of ADAPTERS.values()) {
     const pattern = adapter.collectiveDose;
     if (!pattern) continue;
-    // A registered global or sticky pattern must not remember a prior read.
-    const single = pattern.global || pattern.sticky
-      ? new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "")) : pattern;
-    if (single.test(source)) return true;
+    // Every read starts afresh; a sticky pattern keeps its authored scope.
+    pattern.lastIndex = 0;
+    if (pattern.test(source)) return true;
   }
   return false;
 }

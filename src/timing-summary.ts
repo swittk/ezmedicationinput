@@ -555,3 +555,13 @@ export function inferDailyOccurrenceCount(
   }
   return occurrences;
 }
+
+/** Whole civil weeks in one period. A day-counted period qualifies only when
+ * authored weekdays select the dates inside it. */
+export function wholeWeekPeriod(
+  period: number | undefined, periodUnit: string | undefined, dayFiltered: boolean
+): number | undefined {
+  const weeks = period === undefined ? undefined : periodUnit === "wk" ? period
+    : periodUnit === "d" && dayFiltered ? period / 7 : undefined;
+  return weeks !== undefined && weeks > 0 && Number.isInteger(weeks) ? weeks : undefined;
+}

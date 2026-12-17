@@ -678,6 +678,8 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           (arg.quantity ? scheduleCoversTimeLead(arg, schedule) && timeArgumentCoveredBySchedule(frame, arg, clause, event) :
             hasOffset || (schedule?.when?.length ?? 0) > 1 || !timeArgumentCoveredBySchedule(frame, arg, clause, event))) {
         changed = true;
+        if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
+        if (arg === frameRelationOwner) removedFrameRelationOwner = true;
         if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
         continue;
       }

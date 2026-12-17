@@ -403,7 +403,10 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
             (b.contextCode?.coding?.length ?? 0) > 1) && !sameConcept(a.contextCode, b.contextCode)) return false;
         const first = boundaryMeaning(a), second = boundaryMeaning(b);
         if (first instanceof Set || second instanceof Set) {
+          // An exact policy retains every supplied qualifier; otherwise a copy
+          // carrying fewer translations still agrees.
           if (first instanceof Set && second instanceof Set &&
+              (state?.policy.unknownContent !== "exact" || first.size === second.size) &&
               ([...first].every(label => second.has(label)) || [...second].every(label => first.has(label)))) return true;
           return state?.policy.unknownContent === "indeterminate" && uncertain(state, path, a, b, "unresolved-context");
         }

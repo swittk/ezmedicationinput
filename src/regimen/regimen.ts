@@ -1596,6 +1596,9 @@ function expandSelectedAdjustments(
                   for (const field of ["offset", "offsetMin", "offsetMax"] as const)
                     if (target.schedule[field] !== undefined) schedule[field] = target.schedule[field];
                 }
+                // The nested event choice stays inside the donor's own branch.
+                replacement.regimenChoiceSource = selected.state.regimenChoiceSource ??
+                  outputSegments[prior.members[previous.indexOf(selected.state)]].start;
                 projectedReplacements.push(replacement);
               }
             }

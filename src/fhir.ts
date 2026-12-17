@@ -1701,7 +1701,7 @@ export function serializeCanonicalContext(
           {
             system: SNOMED_SYSTEM,
             code: coding.code,
-            display: coding.display
+            display: clause.route?.codingDisplay ?? coding.display
           }
         ]
       };
@@ -1914,7 +1914,7 @@ export function serializeCanonicalContext(
     }
   }
 
-  if (clause.patientInstruction) dosage.patientInstruction = clause.patientInstruction;
+  writePatientInstruction(dosage, clause);
   return dosage;
 }
 
@@ -2336,9 +2336,7 @@ export function canonicalToFhir(
   if (longText) {
     dosage.text = longText;
   }
-  if (clause.patientInstruction) {
-    dosage.patientInstruction = clause.patientInstruction;
-  }
+  writePatientInstruction(dosage, clause);
   const repeat = dosage.timing?.repeat;
   if (repeat?.when?.length && repeat.timeOfDay?.length)
     dosage.timing!.repeat = projectTimingClocks(repeat);
@@ -2755,12 +2753,20 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   return clause;
 }
 
+/** Supplied translations stand on the primitive with or without a scalar. */
+function writePatientInstruction(dosage: FhirDosage, clause: CanonicalSigClause): void {
+  if (clause.patientInstruction) dosage.patientInstruction = clause.patientInstruction;
+  const translated = buildTranslationPrimitiveElement(clause.patientInstructionI18n);
+  if (translated) dosage._patientInstruction = translated;
+}
+
 export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions): ParserState {
   // Review-only timing is read back into its own owner, never the executable one.
   const readable = readProvisionalTiming(dosage);
   const state = readParserState(readable, options);
   const clause = state.primaryClause;
-  if (readable !== dosage && clause.schedule) {
+  if (clause.schedule && readable.modifierExtension?.some(marker =>
+      marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueBoolean === true)) {
     clause.provisionalSchedule = clause.schedule;
     delete clause.schedule;
   }

@@ -478,12 +478,14 @@ function sourceSiteSide(head: string): {
 } | undefined {
   const key = normalizeBodySiteKey(head);
   const spelled = splitBodySiteLaterality(key);
-  const coding = !spelled ? DEFAULT_BODY_SITE_SNOMED[key]?.coding : undefined;
+  const spelledBase = spelled ? DEFAULT_BODY_SITE_SNOMED[spelled.baseText]?.coding?.code : undefined;
+  // A registered alias can name sided anatomy whose unsided remainder is unregistered.
+  const coding = spelledBase ? undefined : DEFAULT_BODY_SITE_SNOMED[key]?.coding;
   const identity = coding && bodySiteSelectionIdentity({ coding });
   const lateralityCode = spelled?.lateralityCode ?? identity?.lateralityCode;
   const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
   return side && { prefix: side.textPrefix, lateralityCode: side.code, localeSuffixes: side.localeSuffixes,
-    baseCode: spelled ? DEFAULT_BODY_SITE_SNOMED[spelled.baseText]?.coding?.code : identity?.siteCode };
+    baseCode: spelledBase ?? identity?.siteCode };
 }
 
 /** A broader selected anatomy may omit a side already owned by its source head.
