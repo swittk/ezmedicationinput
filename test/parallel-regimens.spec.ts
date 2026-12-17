@@ -7306,3 +7306,27 @@ it("does not swallow a timed dose or its next measured phase into the condition"
       .toEqual(["2027-01-06T22:00:00+00:00", "2027-01-07T22:00:00+00:00", "2027-01-08T22:00:00+00:00"]);
   }
 });
+
+it("retains each separately authored time choice before the next measured phase", () => {
+  const source = "Take 1 tablet at 08:00 or noon for two days then 2 tablets at 22:00 for three days. " +
+    "Take 3 tablets at 09:00 or afternoon for two days then 4 tablets at 20:00 for three days.";
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeFalsy();
+  const course = result.meta.canonical.course!, wires = projectCanonicalCourse(course);
+  for (const view of [course, wires.fhir, wires.fhirNext]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(stage => stage.administrations);
+    const first = members.filter(member => member.amounts[0].quantity?.value === 1);
+    const second = members.filter(member => member.amounts[0].quantity?.value === 3);
+    expect(first).toHaveLength(2);
+    expect(second).toHaveLength(2);
+    expect(first.every(member => member.choice?.groupId === first[0].choice?.groupId)).toBe(true);
+    expect(second.every(member => member.choice?.groupId === second[0].choice?.groupId)).toBe(true);
+    expect(first[0].choice?.groupId).toBeDefined();
+    expect(second[0].choice?.groupId).not.toBe(first[0].choice?.groupId);
+    expect(first[0].choice?.branchId).not.toBe(first[1].choice?.branchId);
+    expect(second[0].choice?.branchId).not.toBe(second[1].choice?.branchId);
+    const later = members.filter(member => !member.choice);
+    expect(later.map(member => member.amounts[0].quantity?.value)).toEqual([2, 4]);
+    expect(later.map(member => member.schedule?.recurrence?.clocks)).toEqual([["22:00:00"], ["20:00:00"]]);
+  }
+});

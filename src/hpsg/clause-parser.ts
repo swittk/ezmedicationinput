@@ -12630,7 +12630,7 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
 /** A hard authored boundary separates scopes only when the actual
  * source has no reference, guard, or selected governor crossing it. */
 function groundedSentenceBoundaries(
-  context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean
+  context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean, requireIndependentSupport = false
 ): number[] | undefined {
   const { limit, tokens } = context;
   const boundaries: number[] = [];
@@ -12645,7 +12645,8 @@ function groundedSentenceBoundaries(
   if (!boundaries.length) return;
   for (let k = 0; k <= boundaries.length; k++) {
     const start = k ? boundaries[k - 1] + 1 : 0, end = boundaries[k] ?? limit;
-    let anchored = false, covered = start;
+    const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
+    let anchored = false, covered = start, witnessed = start;
     for (const { sign } of starts[start] ?? []) {
       if (!sign) continue;
       const { dose, method } = sign.synsem.head;
@@ -12684,28 +12685,63 @@ function groundedSentenceBoundaries(
     }
     if (!anchored) return;
     for (let i = start; i < end; i++) {
-      if (i > covered) return;
+      if (i > covered || requireIndependentSupport && i > witnessed) return;
       for (const { sign } of starts[i] ?? []) {
         if (!sign) continue;
         const { head, valence, cont, nonlocal } = sign.synsem;
         if (sign.span.end > end || head.method?.doseReference || head.schedule?.timingReference ||
             valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
-            cont.regimenAdjustment || valence.instructionCondition?.clinicalGuard ||
+            cont.regimenAdjustment || !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
             valence.temporal?.continuingOnset) return;
+        if (requireIndependentSupport) {
+          const condition = valence.instructionCondition;
+          if (condition && (condition.alternative || condition.symptomOnset || condition.antecedent ||
+              condition.sourceStart < sourceStart || condition.sourceEnd > sourceEnd)) return;
+          for (const frame of valence.instructionActions ?? []) {
+            if (frame.span.start < sourceStart || frame.span.end > sourceEnd) return;
+            for (const arg of frame.args)
+              if (arg.span && (arg.span.start < sourceStart || arg.span.end > sourceEnd)) return;
+          }
+        }
         if (valence.instructionWithholding?.length) {
           // A positive lexical Method advertises its possible signed
           // reading. Only a selected sign or an original Action extent
           // leaving this clause can constrain another grounded clause.
-          const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
           for (const target of valence.instructionWithholding) {
             if (!target.requiresNegation || target.frame.polarity || target.frame.modality ||
                 target.frame.span.start < sourceStart || target.frame.span.end > sourceEnd) return;
           }
         }
         covered = Math.max(covered, sign.span.end);
+        if (!requireIndependentSupport) continue;
+        // A registered daughter can attest to its actual original text.
+        // Opaque evidence alone cannot rule out a reference or discourse
+        // connector not yet attached to a different sentence.
+        const syntax = cont.eventSyntax;
+        // An alternative introduces an open choice owner, even when its
+        // clock/event word spans both lexical branches. This lexical
+        // certificate observes no bound choice, so leave the full
+        // native obligation visible until its scoped product is proved.
+        if (cont.coordinationMarker?.coordination === "disjunction" ||
+            head.schedule?.eventAlternatives?.length ||
+            syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return;
+        let ownedEvent = !syntax;
+        if (syntax?.kind === "phrase" && syntax.selection.representation === "schedule") {
+          ownedEvent = true;
+          for (const daughter of syntax.selection.daughters)
+            if (daughter.nominal.kind === "opaque") { ownedEvent = false; break; }
+        }
+        let connective = !!cont.instructionRelationMarkers?.length;
+        for (const marker of cont.instructionRelationMarkers ?? [])
+          if (marker.kind !== AdviceRelation.Then) { connective = false; break; }
+        if (!valence.patientInstruction && !valence.opaqueInstruction &&
+            (head.method || head.dose || head.schedule && ownedEvent ||
+             valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
+             connective || cont.coordinationMarker?.implicit || terminalDelimiter(sign)))
+          witnessed = Math.max(witnessed, sign.span.end);
       }
     }
-    if (covered !== end) return;
+    if (covered !== end || requireIndependentSupport && witnessed !== end) return;
   }
   return boundaries;
 }
@@ -12736,7 +12772,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
 /** The original chart still composes complete native operands. Exclude
  * only interior ports of the already lexically grounded sentence scopes. */
 function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const boundaries = groundedSentenceBoundaries(context, starts, false);
+  const boundaries = groundedSentenceBoundaries(context, starts, false) ??
+    groundedSentenceBoundaries(context, starts, true, true);
   if (!boundaries) return;
   const { limit } = context;
   const localEnd = new Int32Array(limit + 1);
