@@ -2056,6 +2056,21 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       if (sign.span.start === first) widest = Math.max(widest, sign.span.end);
       end = Math.max(end, sign.span.end);
     }
+    // A coded nominal can compete with a clockable Event at exactly
+    // these source positions. Resolve that role in the ordinary chart;
+    // calendar coverage alone is not an ownership proof.
+    for (let at = part.amount!.span.end; at < part.end; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        const syntax = sign?.synsem.cont.eventSyntax;
+        if (syntax?.kind !== "phrase" || sign!.span.end > part.end ||
+            syntax.selection.representation === "schedule") continue;
+        for (const { nominal } of syntax.selection.daughters) {
+          const argument = nominal.argument;
+          if (nominal.temporalActivity || argument?.conceptId || argument?.coding?.code ||
+              argument?.codings?.length) return false;
+        }
+      }
+    }
     if (widest === end) return true;
     // Adjacent positional words alone do not prove separate operands:
     // a registered Event may govern all of them. Require its complete
