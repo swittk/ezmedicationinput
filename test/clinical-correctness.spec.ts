@@ -648,8 +648,9 @@ describe("clinical SIG correctness and boundary promotion", () => {
 
   it.each([
     ["Take 2 tablets at noon; take 1 tablet with snacks.", "snacks"],
-    ["Take 2 tablets at noon. Take 1 tablet with yogurt.", "yogurt"]
-  ] as const)("keeps a trailing non-scheduled companion on its own dose: %s", (text, companion) => {
+    ["Take 2 tablets at noon. Take 1 tablet with yogurt.", "yogurt"],
+    ["Take 2 tablets with every meal; take 1 tablet with each snack.", "each snack", "C"]
+  ] as const)("keeps a trailing non-scheduled companion on its own dose: %s", (text, companion, anchor = "NOON") => {
     const parsed = parseBatch(text);
     expect(parsed.items.every(item => !item.meta.leftoverText)).toBe(true);
     for (const wire of [parsed.meta.canonical.course!,
@@ -660,7 +661,7 @@ describe("clinical SIG correctness and boundary promotion", () => {
       for (const stage of course.stages) for (const member of stage.administrations) members.push(member);
       expect(members).toHaveLength(2);
       expect(members[0].amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
-      expect(members[0].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+      expect(members[0].schedule?.recurrence?.anchors).toEqual([anchor]);
       expect(members[0].additionalInstructions?.some(value => value.text?.includes(companion)) ?? false).toBe(false);
       expect(members[1].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
       expect(members[1].schedule?.recurrence).toBeUndefined();

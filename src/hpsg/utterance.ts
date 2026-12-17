@@ -24933,6 +24933,16 @@ function scalarMemberTransport(state: UtteranceConstraint,
       right.stage === "pending-time" && right.marker.stage === "conjunction-marker" &&
       !right.pendingRecipientMarker && !right.rawRecipient && !right.localSite &&
       scheduledModifierContinuesMember(right.body.receiving)) return "join";
+  if (right.stage === "instruction-text" && right.authoredInstruction &&
+      (closed && left.stage === "scalar-members" && left.hasAmountSource && !left.trailingAlternative &&
+        left.tailBoundary && left.tailBoundary.end <= right.authoredInstruction.start ||
+       state.members === 1 && left.stage === "pending-scalars" && left.hasAmountSource &&
+        retainsScalarMemberMarker(state, left.marker) && state.pending &&
+        independentScalarBoundary(state.pending) &&
+        state.pending.sourceRange.end <= right.authoredInstruction.start))
+    // An opaque, separately authored observation occupies no recipient
+    // or scheduling port. Keep the original group's exact support.
+    return "retain";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource && right.stage === "scalar-source") {
     const adjunct = right.receiving;
     if (scheduledModifierContinuesMember(adjunct)) return "join";
