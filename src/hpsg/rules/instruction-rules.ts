@@ -4027,11 +4027,20 @@ function matchLicensedInstructionBody(
       !consumed.length && selectedFrame && firstTime?.role === AdviceArgumentRole.Time && firstTime.span &&
       firstTime.span.start < range.end && range.end < firstTime.span.end
       ? selectedInstructionTimes(context, selectedFrame, bodyStart, selectedInstruction) : undefined;
-    if (opaqueCoordinated && !hasStructuredInstruction && instructions.length === 1) {
+    // A registered negative directive may own complete literal advice even
+    // when none of its complement's actions were recognized. It is not
+    // interchangeable with general residual text or an open scope.
+    if (!hasStructuredInstruction && instructions.length === 1) {
       const original = instructions[0], evidence = original.evidence;
       if (evidence?.length === 1 && evidence[0].spans?.length === 1 &&
-          evidence[0].spans[0].start === range.start && evidence[0].spans[0].end === range.end)
-        instructions[0] = { ...original, evidence: [{ ...evidence[0], rule: AUTHORED_PROHIBITION_RULE }] };
+          evidence[0].spans[0].start === range.start && evidence[0].spans[0].end === range.end) {
+        const literalHead = opaqueNegative ? bodyStart + opaqueNegative.parts.length : undefined;
+        if (opaqueCoordinated || literalHead !== undefined &&
+            (cursor === context.limit || isPunctuation(normalizeTokenLower(context.tokens[cursor]))) &&
+            opaqueNominalWord(context, literalHead) && !actionMatchAt(context.tokens, literalHead, context.options) &&
+            !resolveMedicationInstructionConcept(normalizeTokenLower(context.tokens[literalHead]), context.options))
+          instructions[0] = { ...original, evidence: [{ ...evidence[0], rule: AUTHORED_PROHIBITION_RULE }] };
+      }
     }
     const head = lexicalSign({
       type: "instruction-sign",
