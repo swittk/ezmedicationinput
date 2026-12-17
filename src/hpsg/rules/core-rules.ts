@@ -1787,6 +1787,13 @@ export function selectedDoseArgumentBinding(
     // extent: the chart retains the independent quantity and must still
     // establish the boundaries of that complement.
     if (!complement || !binding || binding.argument !== complement.argument || binding.preparation) return dose;
+    // A numeric leaf closes a directly selected Amount, not an intervening
+    // Route, Site or other constituent. Keep separate daughters available
+    // until the chart has consumed those features on the original head.
+    const prior = sourceTokenStart === undefined ? undefined : context.tokens[sourceTokenStart - 1];
+    const head = intrinsicActionDirective(action.frame)?.head;
+    if (!prior || !head || prior.sourceEnd !== head.end) return dose;
+
     for (const argument of action.frame.args) {
       if ((argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
           !hasAdviceArgumentFacts({ ...argument, relation: undefined })) return dose;

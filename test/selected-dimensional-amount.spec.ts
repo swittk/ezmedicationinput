@@ -60,3 +60,20 @@ it("keeps independent limits and sibling measured administrations in authored sc
     expect(doses[1].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
   }
 });
+
+it("keeps a registered intervening Route separate from the dimensional Amount", () => {
+  const parsed = parseSig("Infuse IV 1-2mg/kg over 8 hours");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext].map(plain)) {
+    const { administrations } = importCanonicalCourse(wire).stages[0];
+    expect(administrations).toHaveLength(1);
+    const [dose] = administrations;
+    expect(dose.route?.coding?.[0].code).toBe("47625008");
+    expect(dose.amounts?.[0].range).toMatchObject({
+      low: { value: 1, unit: "mg/kg" }, high: { value: 2, unit: "mg/kg" },
+    });
+    expect(dose.schedule?.recurrence).toMatchObject({
+      count: 1, occurrenceDuration: 8, occurrenceDurationUnit: "h",
+    });
+  }
+});
