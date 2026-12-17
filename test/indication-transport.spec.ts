@@ -39,3 +39,26 @@ it("retains a timed first phase and an independently indicated successor", () =>
       .toMatch(/once daily for 7 days.*then take 1 tablet.*as needed for dizziness/isu);
   }
 });
+
+it.each([
+  ["Apply 1 mL to scalp nightly for 7 days, then 1 mL to scalp as needed.", "mL", "Scalp", "NIGHT"],
+  ["Apply 1 g to the left arm at bedtime for seven days, then 1 g to the left arm as needed.", "g", "Left upper limb", "HS"]
+])("keeps the measured site and local course before a later indication in %s", (source, unit, site, anchor) => {
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const wire of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(wire));
+    const stages = importCanonicalCourse(input).stages;
+    expect(stages).toHaveLength(2);
+    const initial = stages[0].administrations[0], later = stages[1].administrations[0];
+    for (const member of [initial, later]) {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit });
+      expect(member.target?.coding?.[0].display).toBe(site);
+    }
+    expect(initial.schedule?.recurrence?.anchors).toEqual([anchor]);
+    expect(initial.schedule?.recurrence?.courseLength?.value).toBe(7);
+    expect(initial.asNeeded).not.toBe(true);
+    expect(later.asNeeded).toBe(true);
+    expect(later.schedule?.recurrence?.anchors).toBeUndefined();
+  }
+});
