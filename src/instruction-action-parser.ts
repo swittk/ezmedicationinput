@@ -2247,6 +2247,11 @@ function codedSiteEndsAt(
   for (let start = Math.max(argumentStart, end - 4); start < end; start++) {
     const site = argumentFromParts(parts, start, end, input, undefined, options);
     if (site?.role === AdviceArgumentRole.Site && site.coding?.code) return true;
+    // A registered drink, vehicle or meal closes its nominal the same way.
+    if (site?.conceptId && (site.role === AdviceArgumentRole.Substance ||
+        site.role === AdviceArgumentRole.Material || site.role === AdviceArgumentRole.MealState)) return true;
+    const event = eventTimingExpressionAt(parts, start);
+    if (event && start + event.length === end) return true;
   }
   return false;
 }
