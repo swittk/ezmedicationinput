@@ -1039,10 +1039,14 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   // A final bare reference has no competing local Time or Course.
   // Resolve it only against a closed measured predecessor. Keep the
   // ordinary scope competition for later modifiers and replacements.
-  const bareReference = !parallel && !multi && !opening && tail.reference &&
-    tail.timings.length === 1 && tail.amount && !tail.method && !tail.amount.synsem.head.dose?.actionBinding &&
-    tail.amount.span.start === tail.start && tail.amount.span.end === tail.reference.span.start &&
-    tail.reference.span.end === tail.end && !tail.exception && !tail.indicated &&
+  const tailReferenceEnd = tail.reference?.span.end;
+  const tailReferenceComplete = tailReferenceEnd === tail.end || tailReferenceEnd !== undefined &&
+    starts[tailReferenceEnd]?.some(({ sign }) => sign?.span.end === tail.end && terminalDelimiter(sign));
+  const boundTailReference = !parallel && !multi && !opening && tail.reference &&
+    tail.timings.length === 1 && tail.amount &&
+    (tail.method ? tail.method.span.start === tail.start && tail.method.span.end === tail.amount.span.start
+      : !tail.amount.synsem.head.dose?.actionBinding && tail.amount.span.start === tail.start) &&
+    tail.amount.span.end === tail.reference.span.start && tailReferenceComplete && !tail.exception && !tail.indicated &&
     parts.every(part => part === tail || !part.alternatives && part.bounds.length && closedPointPhase(part));
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   // A caller requesting a source-local proved product cannot reuse this
@@ -1820,7 +1824,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   }
 
   function signedPointProduct(admit: HpsgMotherAcceptance): HpsgSign | undefined {
-    if (!utterance || !adjacent || !pointOnly && !multi && !bareReference) return;
+    if (!utterance || !adjacent || !pointOnly && !multi && !boundTailReference) return;
     const operands: HpsgSign[] = [];
     let finalDelimiter: HpsgSign | undefined;
     for (let i = 0; i < parts.length; i++) {
@@ -1845,7 +1849,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       }
       if (!part.reference && !closedPointPhase(part, pointOnly && i !== 0)) return;
       const head = part.method, amount = part.amount!;
-      if (head ? head.span.end !== amount.span.start : !pointOnly && (!bareReference || part !== tail)) return;
+      if (head ? head.span.end !== amount.span.start : !pointOnly && (!boundTailReference || part !== tail)) return;
       let measured = head ? registeredNativeDaughter(adjacent, context, head, amount) : amount;
       if (!measured) return;
       if (part.allowance) {
@@ -1875,9 +1879,12 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       }
       if (part.reference) {
         const time = part.reference;
-        if (measured.span.end !== time.span.start || time.span.end !== part.end) return;
+        if (measured.span.end !== time.span.start) return;
         const referring = registeredNativeDaughter(adjacent, context, measured, time);
         if (!referring || !phaseReading(part, referring.synsem)) return;
+        finalDelimiter = referring.span.end === part.end ? undefined : starts[referring.span.end]?.find(({ sign }) =>
+          sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
+        if (referring.span.end !== part.end && !finalDelimiter) return;
         operands.push(referring);
         continue;
       }
