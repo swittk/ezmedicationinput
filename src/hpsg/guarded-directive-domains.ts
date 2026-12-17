@@ -2452,6 +2452,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const repeatModifier = (schedule.period || schedule.frequency ? RepeatFields.Cadence : 0) |
       (schedule.timeOfDay?.length || schedule.when?.length ? RepeatFields.Event : 0) |
       (schedule.dayOfWeek?.length ? RepeatFields.Day : 0) |
+      (valence.temporal?.independentPhaseOrigin &&
+        schedule.phaseStartReference === "treatment-day-start" && schedule.treatmentStartOffsetDays !== undefined ||
+        schedule.calendarEvents?.length || schedule.boundsStart || schedule.boundsEnd ? RepeatFields.Origin : 0) |
       (schedule.duration ? RepeatFields.Course : 0) |
       (schedule.count || schedule.countMax ? RepeatFields.Count : 0) |
       (schedule.occurrenceCap ? RepeatFields.PeriodLimit : 0);
@@ -3724,7 +3727,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304, OpenNominal = 8388608, Origin = 16777216
 }
 
 /** Independent occurrence limits and courses refine an actual cadence.
@@ -3807,6 +3810,8 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0) |
       (numeric || measured ? RepeatFields.ScalarNominal : 0) |
+      (span && open && !numeric && !measured && action.args[0].role === AdviceArgumentRole.Object
+        ? RepeatFields.OpenNominal : 0) |
       (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : 0) |
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
 }
@@ -3894,11 +3899,16 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     ? !(a.repeatSlots & bound) || terminal
     : (fields === RepeatFields.Count || fields === RepeatFields.Course) &&
       !(a.repeatSlots & bound) && (!!(a.repeatSlots & RepeatFields.Cadence) ? terminal : !terminal));
+  // A selected Object may observe a local cadence without becoming an
+  // Amount. Keep the pending ownership until its actual later receiver.
+  const nominalModifier = !!a.repeatSlots && !!(a.repeatSlots & RepeatFields.OpenNominal) &&
+    !!fields && !(fields & ~(RepeatFields.Cadence | RepeatFields.Course | RepeatFields.Day | RepeatFields.Origin));
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
-      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
+      (nominalModifier || a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
-      b.type === "schedule-sign" && b.schedule) {
+      b.schedule && (b.type === "schedule-sign" || nominalModifier && b.type === "clause-sign" &&
+        !!b.repeatModifier && !b.members && !b.prn && !b.directiveScope)) {
     const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify") return;
     // A following indication, continuation or recipient can still own the interval.
