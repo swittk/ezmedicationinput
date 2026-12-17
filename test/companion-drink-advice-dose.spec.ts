@@ -11,7 +11,10 @@ describe("a registered drink taken with the dose stays as advice", () => {
     ["Take 1 tablet with milk as needed", "Take with milk"],
     ["Take 1 tablet with water or milk", "Take with water or milk"],
     ["Take 1 tablet with water or milk daily", "Take with water or milk"],
-    ["Take 1 tablet with water and food", "Take with water and food"]
+    ["Take 1 tablet with water and food", "Take with water and food"],
+    ["Take 1 tablet with a glass of water", "Take with a glass of water"],
+    ["Take 1 tablet with a full glass of water daily", "Take with a full glass of water"],
+    ["Take 1 tablet with water, milk, or juice", "Take with water, milk, or juice"]
   ]) {
     it(input, () => {
       const result = parseSig(input);

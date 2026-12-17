@@ -1559,6 +1559,9 @@ function isPositiveMealState(argument: AdviceFrame["args"][number]): boolean {
   if (argument.role === AdviceArgumentRole.MealState) return !!argument.conceptId &&
     (argument.relation === AdviceRelation.With || argument.relation === AdviceRelation.Before ||
       argument.relation === AdviceRelation.After);
+  // An unregistered companion phrase stays verbatim advice; it never owns the dose.
+  if (argument.role === AdviceArgumentRole.Object)
+    return argument.relation === AdviceRelation.With && !argument.quantity;
   // A registered drink or vehicle taken with the dose is the same advice.
   return (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
     argument.relation === AdviceRelation.With && (!!argument.conceptId || isRegisteredList(argument));
@@ -1592,6 +1595,9 @@ function scalarMealStateAdvice(synsem: HpsgSynsem,
       event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
       event.arguments?.length !== 1 || !arg || !isPositiveMealState(arg) ||
       arg.role !== AdviceArgumentRole.MealState && !followsDoseAmount(context, event.source.start) ||
+      // An unregistered phrase may be a preparation's own destination.
+      arg.role === AdviceArgumentRole.Object && !(context && framesStartingAt(context, 0)
+        .every(frame => frame.predicate.semanticClass === "administration")) ||
       instruction?.attachment !== "administration" ||
       instruction.frames?.length !== 1 || instruction.frames[0].args.length !== 1) return;
   return event;
