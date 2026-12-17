@@ -21998,7 +21998,9 @@ function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
   if (schedule.repeatCycle && schedule.sourceRanges?.length === 1) return schedule.sourceRanges[0];
   if (durations?.length !== 1) return;
   const duration = durations[0];
-  if (duration.kind === "duration" && !duration.followsCourse) return duration.sourceRange;
+  // The authored duration closes this member, including a qualified extent.
+  // Its separate followsCourse bit still tells sequencing how it relates to a prior member.
+  if (duration.kind === "duration") return duration.sourceRange;
 }
 
 /** The Method itself can carry temporal arguments without an authored Amount.
