@@ -1581,7 +1581,7 @@ export function scalarAuthoredEventTime(synsem: HpsgSynsem): HpsgEventSelection 
 function isPositiveMealState(argument: AdviceFrame["args"][number]): boolean {
   if (argument.role === AdviceArgumentRole.MealState) return !!argument.conceptId &&
     (argument.relation === AdviceRelation.With || argument.relation === AdviceRelation.Before ||
-      argument.relation === AdviceRelation.After);
+      argument.relation === AdviceRelation.After || argument.relation === AdviceRelation.On);
   // An unregistered companion phrase stays verbatim advice; it never owns the dose.
   if (argument.role === AdviceArgumentRole.Object)
     return argument.relation === AdviceRelation.With && !argument.quantity;
@@ -1625,6 +1625,8 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
       event.condition || event.initialActivity || event.daughters.length !== 1 ||
       event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
       event.arguments?.length !== 1 || !arg || !isPositiveMealState(arg) ||
+      // An "on" state needs its own governor; a bare nominal is a partial reading.
+      arg.relation === AdviceRelation.On && !(arg.span && event.source.start < arg.span.start) ||
       arg.role !== AdviceArgumentRole.MealState && !followsDoseAmount(context, event.source.start) ||
       // An unregistered phrase may be a preparation's own destination.
       arg.role === AdviceArgumentRole.Object && !(context && framesStartingAt(context, 0)
@@ -2176,7 +2178,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (!span || span.end <= end) continue;
         // A qualified meal state is advice on this measured administration.
         // Its adjunct daughter covers it without occupying a target slot.
-        if (isPositiveMealState(argument) && head.dose?.actionBinding &&
+        if (argument.relation !== AdviceRelation.On && isPositiveMealState(argument) && head.dose?.actionBinding &&
             hold.target.dose && span.start >= end) continue;
         if (span.start < end || span.end > action.span.end || pending &&
             // The measured target may still owe its Site before its Time.
