@@ -6,7 +6,7 @@ import { closedAdviceAmount, implicitCoordinationDelimiter } from "./action-scop
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
-import { ACTION_SEQUENCE_MARKERS } from "../relation-terminology";
+import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature } from "../relation-terminology";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
 import { bareConditionOperand, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
@@ -1887,7 +1887,8 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
   // A new local Event can open only on the original affirmative owner.
   let positive: boolean | undefined;
   const affirmative = () => positive ??= !!methodRange && retainsPositiveSiteOwner(context, action, methodRange);
-  let amount: TextRange | undefined, site: TextRange | undefined, events: Set<string> | undefined, clocks: Set<string> | undefined;
+  let amount: TextRange | undefined, site: TextRange | undefined, rawSite = false;
+  let events: Set<string> | undefined, clocks: Set<string> | undefined;
   let timeStart = Infinity, timeEnd = -1;
   for (const argument of action.args) {
     const span = argument.span;
@@ -1898,11 +1899,13 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
       amount = span;
     } else if (argument.role === AdviceArgumentRole.Site && !site) {
       site = span;
+      rawSite = !argument.coding?.code;
     } else if (isFixedElapsedStartArgument(argument) && span.start >= timeEnd) {
       timeStart = Math.min(timeStart, span.start);
       timeEnd = span.end;
     } else if (argument.role === AdviceArgumentRole.Time && argument.normalized &&
-        (!argument.relation || argument.relation === AdviceRelation.On) && span.start >= timeEnd &&
+        (!argument.relation || relationHasGrammarFeature(argument.relation, "directTimeRealization")) &&
+        span.start >= timeEnd &&
         (timeOfDay?.length && (clocks ??= new Set(timeOfDay)).has(argument.normalized) ||
           when?.length && (events ??= new Set(when)).has(argument.normalized) && affirmative())) {
       // This Time is already selected by the same Action. Keep the
@@ -1911,7 +1914,13 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
       timeEnd = span.end;
     } else return false;
   }
-  if (!site || timeEnd >= 0 && site.end > timeStart && timeEnd > site.start ||
+  // A raw Site observation can cover the same trailing tokens as the
+  // separately registered Time selected by this Action. Keep the entire
+  // extent pending. The original relative Site and Time rules still have
+  // to establish their actual boundaries; neither reading is discarded.
+  const overlappingTail = rawSite && site && site.start < timeStart && site.end === timeEnd &&
+    timeEnd === action.span.end;
+  if (!site || timeEnd >= 0 && site.end > timeStart && timeEnd > site.start && !overlappingTail ||
       !bound && (!amount || amount.end > timeStart || amount.end > site.start && site.end > amount.start)) return false;
   const argumentEnd = Math.max(site.end, timeEnd, amount?.end ?? -1);
   if (argumentEnd === action.span.end) return true;
@@ -2148,7 +2157,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           expectsPendingTime,
           !!(head.schedule?.duration || head.schedule?.administrationDuration || head.schedule?.administrationDurationRange),
           !!method.durationValence, !!hold.target.site)) continue;
-      if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
+      let groupedRecipient = !!hold.target.members?.length;
+      for (const member of hold.target.members ?? []) {
+        if (!member.site) { groupedRecipient = false; break; }
+      }
+      if ((hold.target.site || groupedRecipient) && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
           !!hold.target.dose, hold.target, context, method.sourceRange)) continue;
       if (method.durationValence && !head.dose && !hold.target.dose &&
           (!action.args.length || pendingDimensionalDuration(sign, context, action, end))) continue;
@@ -2307,8 +2320,16 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     } else if (value.dose !== head.dose) return;
   }
   if (!scalarScheduleEvents(sign.synsem, action, context)) return;
-  const site = valence.site;
-  if (site && (site.attachmentClass === "procedure" || site.coordination || site.preparationHeads?.length ||
+  const site = valence.site, group = site?.coordination;
+  const firstSource = sign.tokens[0].sourceStart, lastSource = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (group) {
+    const range = group.range;
+    if (group.coordination !== "conjunction" || !range || range.start < firstSource || range.end > lastSource ||
+        !group.targets.length) return;
+    for (const target of group.targets)
+      if (!target.coding?.code || !target.range || target.range.start < range.start || target.range.end > range.end) return;
+  }
+  if (site && (site.attachmentClass === "procedure" || site.preparationHeads?.length ||
       site.destination || site.restrictions?.length || site.lateralComplementRequired ||
       site.actionOwner && (!action || selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action)))) return;
   // Clock/meal refinement can retain an authored row without adding an
@@ -3109,7 +3130,7 @@ function composeScalarConstraintFields(
     return { ...value, key, countFreeKey: key, localProcedureActivity: "marked" };
   }
   if (right.localProcedureActivity === "open" || left.localProcedureActivity === "open" ||
-      operation !== "unify" || selected.motherType === "site-coordination-phrase") return;
+      operation !== "unify") return;
   let traits = (left.traits | right.traits) & ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked);
   if (selected.motherType !== "site-sign" && selected.motherType !== "restricted-site-phrase")
     traits &= ~(SIGN_TRAIT_BITS["site-head"] | SIGN_TRAIT_BITS["site-location"]);

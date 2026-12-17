@@ -22810,7 +22810,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // actual complete selected restriction's source extent.
     return scalarRecipientReceiving({ ...left,
       siteSource: { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd } });
-  if (source.type === "clause-sign") {
+  if (source.type === "clause-sign" || source.type === "site-coordination-phrase") {
     // A trailing schedule can qualify a coordinated Site constituent.
     // The recipient range spans the two registered Sites. Only the
     // original Site construction decides their individual allocation.
@@ -25203,7 +25203,9 @@ function pendingTimeRead(read: ScalarReceivingRead | undefined, conjunction = fa
   // Both native daughters retain their own Time; the Site observation
   // cannot select an alternative recipient without a separate head.
   return read?.kind === "scalar-modifier" && !!(read.position || read.eventChoice || read.timeFrontier?.activity) ||
-    conjunction && read?.kind === "scalar-recipient" && !!read.eventRange && !read.coordinationMarker;
+    conjunction && read?.kind === "scalar-recipient" && !read.coordinationMarker &&
+      !!(read.eventRange || read.siteRange && read.selectedCadenceRange &&
+        read.siteRange.end <= read.selectedCadenceRange.start);
 }
 
 function retainsPendingTimeMarker(active: HpsgActiveConstraint | undefined,
@@ -26955,6 +26957,39 @@ export function utteranceCurrentQuery(
     return !!position && owner.doseRange.end <= position.start && position.end <= marker.sourceRange.start &&
       (marker.implicit || !owner.clockRange && !!owner.boundCadence);
   }
+  /** A lexical Action can already select a grouped recipient spanning this
+   * marker. Its ordered sites are a single valence, not a second Action. */
+  function ownedSitesCannotOpenMember(active: HpsgActiveConstraint | undefined,
+    left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+    start: number, split: number): boolean {
+    if (!isConstructedUtterance(active) || left.stage !== "scalar-source" || right.stage !== "pending-time" ||
+        right.marker.stage !== "conjunction-marker" || right.pendingRecipientMarker || right.rawRecipient ||
+        right.localSite) return false;
+    const state = active as UtteranceConstraint, dose = left.receiving, receiving = right.body.receiving;
+    const marker = right.marker.receiving?.marker, cut = marker?.sourceRange;
+    if (state.pending || state.members !== 2 || dose?.kind !== "scalar-administration" || !dose.bound ||
+        !dose.doseRange || dose.guarded || dose.incoming || dose.outgoing || receiving?.kind !== "scalar-recipient" ||
+        !receiving.siteRange || !cut || marker.implicit || cut.end > receiving.siteRange.start ||
+        receiving.coordinationMarker || receiving.dimensions & ~ScalarModifierDimension.Cadence) return false;
+    if (context.tokens[split].sourceStart !== cut.start) return false;
+    let supported = false;
+    for (const owner of coveringActionValences(context, dose.doseRange.start, dose.doseRange.end)) {
+      const frame = owner.frame, amount = owner.dose?.actionBinding?.argument.span;
+      if (frame.span.start !== context.tokens[start].sourceStart) continue;
+      if (frame.polarity || frame.modality || amount?.start !== dose.doseRange.start || amount.end !== dose.doseRange.end)
+        return false;
+      let covers = false;
+      for (const argument of frame.args) {
+        const span = argument.span;
+        if (argument.role === AdviceArgumentRole.Site && span && dose.doseRange.end <= span.start &&
+            span.start < cut.start && receiving.siteRange.end === span.end) { covers = true; break; }
+      }
+      if (!covers) return false;
+      supported = true;
+    }
+    return supported;
+  }
+
   function ownedTimeCannotOpenMember(active: HpsgActiveConstraint | undefined,
     left: UtteranceCurrent | UtteranceCurrentConstraint,
     right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): boolean {
@@ -27319,7 +27354,8 @@ export function utteranceCurrentQuery(
           const body = refineOpenMeasuredPhase(active, left, right.receiving, right.stage === "scope-predicate");
           if (body) return openMeasuredPhaseQuery(body);
         }
-        if (activityNeedsLocalRecipient(active, left, right) || ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
+        if (activityNeedsLocalRecipient(active, left, right) || ownedTimeCannotOpenMember(active, left, right, start, end) ||
+            ownedSitesCannotOpenMember(active, left, right, start, split)) return undefined;
         if (left.stage === "scalar-source" && right.stage === "pending-time" && isConstructedUtterance(active)) {
           if (amountInteriorCannotOwnChoice(left, right, start)) return undefined;
           const selection = boundTimeJoin(left.receiving, right.body.receiving, right.marker.receiving?.marker);
@@ -27555,7 +27591,8 @@ export function utteranceCurrentQuery(
           const body = refineOpenMeasuredPhase(active, left, right.receiving, right.stage === "scope-predicate");
           if (body) return body;
         }
-        if (activityNeedsLocalRecipient(active, left, right) || ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
+        if (activityNeedsLocalRecipient(active, left, right) || ownedTimeCannotOpenMember(active, left, right, start, end) ||
+            ownedSitesCannotOpenMember(active, left, right, start, split)) return undefined;
         if (left.stage === "scalar-source" && right.stage === "pending-time" && isConstructedUtterance(active)) {
           if (amountInteriorCannotOwnChoice(left, right, start)) return undefined;
           const selection = boundTimeJoin(left.receiving, right.body.receiving, right.marker.receiving?.marker);
