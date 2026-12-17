@@ -7917,24 +7917,31 @@ export function unifySynsem(
     if (!selectedSite) return undefined;
     site = selectedSite.site;
     route = selectedSite.route;
-    // A selected distributive recipient scopes its own administration
-    // Amount, never a procedure amount or a neighbouring action.
-    if (site?.distributive && (site.administrationTargetCount ?? 0) > 1 &&
-        site.attachmentClass !== "procedure" && dose?.unit && dose.allocation === undefined &&
-        dose.attachmentClass !== "procedure" && !dose.actionBinding?.preparation &&
-        (!site.actionOwner || site.actionOwner === dose.actionBinding?.frame ||
+    // Only this Amount's selected recipient may determine distribution.
+    // Use the registered Method default only when neither the Amount nor
+    // the Site authored an explicit distribution.
+    const distributive = site?.distributive && (site.administrationTargetCount ?? 0) > 1;
+    if ((distributive || site?.coordination?.targets.length) && site?.attachmentClass !== "procedure" &&
+        dose?.unit && dose.allocation === undefined && dose.attachmentClass !== "procedure" &&
+        !dose.actionBinding?.preparation && (!site?.actionOwner || site.actionOwner === dose.actionBinding?.frame ||
           site.actionOwner === dose.actionBinding?.administration)) {
-      const unscoped = dose;
-      dose = { ...unscoped, allocation: "per-target" };
-      // The head and its selected Amount are reentrant. Preserve that
-      // identity regardless of whether the Site or the Time joins first.
-      if (instructionAmounts) {
-        for (let i = 0; i < instructionAmounts.length; i++) {
-          if (instructionAmounts[i].dose !== unscoped) continue;
-          const amounts = instructionAmounts.slice();
-          amounts[i] = { ...amounts[i], dose };
-          instructionAmounts = amounts;
-          break;
+      const owner = dose.actionBinding?.administration ?? dose.actionBinding?.frame;
+      const definition = owner ? frameActionDefinition(owner, context.options)
+        : method?.text ? resolveMedicationInstructionAction(method.text, context.options) : undefined;
+      const allocation = distributive ? "per-target" : definition?.defaultGroupedDoseAllocation;
+      if (allocation) {
+        const unscoped = dose;
+        dose = { ...unscoped, allocation };
+        // The head and its selected Amount are reentrant. Preserve that
+        // identity regardless of whether the Site or the Time joins first.
+        if (instructionAmounts) {
+          for (let i = 0; i < instructionAmounts.length; i++) {
+            if (instructionAmounts[i].dose !== unscoped) continue;
+            const amounts = instructionAmounts.slice();
+            amounts[i] = { ...amounts[i], dose };
+            instructionAmounts = amounts;
+            break;
+          }
         }
       }
     }

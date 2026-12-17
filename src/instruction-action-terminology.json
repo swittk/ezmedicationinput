@@ -1693,6 +1693,7 @@
     {
       "code": "inject",
       "semanticClass": "administration",
+      "defaultGroupedDoseAllocation": "total",
       "display": "Inject",
       "i18n": {
         "th": "ฉีด"
@@ -1774,6 +1775,7 @@
     {
       "code": "infuse",
       "semanticClass": "administration",
+      "defaultGroupedDoseAllocation": "total",
       "display": "Infuse",
       "i18n": {
         "th": "ให้ยา"
