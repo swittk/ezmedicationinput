@@ -141,6 +141,7 @@ interface ActionValenceState {
   };
   registered: boolean;
   byHeadEnd?: Map<number, ActionValenceSelection[]>;
+  bySourceEnd?: Map<number, ActionValenceSelection[]>;
   byArgumentStart?: Map<number, AdviceFrame["args"]>;
 }
 const ACTION_VALENCE_CACHE = new WeakMap<object, ActionValenceState>();
@@ -263,6 +264,23 @@ export function prepareInstructionCandidates(context: HpsgClauseContext): Action
   }
   state.registered = true;
   return state.selection;
+}
+
+/** Original complete Action sources can end after their lexical heads
+ * because the source still owns an argument. Observe only this boundary. */
+export function actionValencesEndingAtSource(context: HpsgClauseContext, end: number): readonly ActionValenceSelection[] {
+  const state = actionValenceCandidates(context);
+  let index = state.bySourceEnd;
+  if (!index) {
+    index = state.bySourceEnd = new Map();
+    for (const action of state.selection.actions) {
+      const end = action.frame.span.end;
+      const row = index.get(end);
+      if (row) row.push(action);
+      else index.set(end, [action]);
+    }
+  }
+  return index.get(end) ?? [];
 }
 
 /** A shorter lexical reading can share a head end with a compound.
