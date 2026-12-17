@@ -326,11 +326,9 @@ it("observedReceiverPair and querySupportWake retain one provenance-checked oper
   expect(wakeVisits).toBe(15);
 });
 
-it("querySourceDelta preserves row/support identity and does not replay old source pairs", () => {
+it("querySourceDelta preserves supported original rows and does not replay old source pairs", () => {
   const leftRows = ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"].map(id => ({ id, dose: 1 }));
   const rightRows = ["R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7"].map(id => ({ id, dose: 1 }));
-  const leftSupport = leftRows.map(row => ({ support: "s-" + row.id }));
-  const rightSupport = rightRows.map(row => ({ support: "s-" + row.id }));
   const cuts = [[1, 1], [2, 2], [4, 4], [8, 8]] as const;
   let oldLeft = 0, oldRight = 0, totalRetained = 0;
   const union = new Set<string>();
@@ -338,16 +336,13 @@ it("querySourceDelta preserves row/support identity and does not replay old sour
     const seen = new Set<string>();
     let attempted = 0, retained = 0;
     nativeCombinationStrategies.querySourceDelta.run(
-      { rows: leftRows, support: leftSupport },
-      { rows: rightRows, support: rightSupport },
+      leftRows, rightRows,
       { oldLeft, oldRight, newLeft, newRight },
-      (proof, leftRow, rightRow, leftProof, rightProof) => {
+      (proof, leftRow, rightRow) => {
         requireNativePairProof(proof, "query");
         attempted++;
         expect(leftRow).toBe(leftRows[Number(leftRow.id.slice(1))]);
         expect(rightRow).toBe(rightRows[Number(rightRow.id.slice(1))]);
-        expect(leftProof).toBe(leftSupport[Number(leftRow.id.slice(1))]);
-        expect(rightProof).toBe(rightSupport[Number(rightRow.id.slice(1))]);
         const key = leftRow.id + ":" + rightRow.id;
         unionSize(seen, key);
         union.add(key);
@@ -363,8 +358,7 @@ it("querySourceDelta preserves row/support identity and does not replay old sour
   expect(union.size).toBe(64);
   let repeated = 0;
   nativeCombinationStrategies.querySourceDelta.run(
-    { rows: leftRows, support: leftSupport },
-    { rows: rightRows, support: rightSupport },
+    leftRows, rightRows,
     { oldLeft: 8, oldRight: 8, newLeft: 8, newRight: 8 },
     () => { repeated++; });
   expect(repeated).toBe(0);

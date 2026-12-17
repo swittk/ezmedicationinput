@@ -42,13 +42,6 @@ function eachDelta(cut: AppendCut, visit: PairVisitor): void {
     for (let right = oldRight; right < newRight; right++) visit(left, right);
 }
 
-/** The bound query must authorize each operand before exposing it in the
- * port view. The primitive does not decide equivalence or consume a proof. */
-interface OrderedPort<Row, Support> {
-  readonly rows: readonly Row[];
-  readonly support?: readonly Support[];
-}
-
 /** The first newly appended axis separates disjoint tuple rectangles.
  * A recursive live source cannot enlarge the captured ordinal cuts. */
 function eachArmDelta(before: readonly number[], through: readonly number[],
@@ -158,19 +151,19 @@ export const nativeCombinationStrategies = {
     growth: "One composition."
   }, (visit: (proof: NativePairProof<"receiver">) => void): void => visit(receiverProof)),
   querySupportWake: declareStrategy({
-    partners: "One earlier pair that registered an exact source support wake.",
-    distinction: "The original pair and its live unary support facts.",
-    sharing: "The same pending receipt, never a fresh product.",
-    growth: "One original support attempt per delivered wake."
+    partners: "One original-side row waiting for its exact unary source witness.",
+    distinction: "The original row, obligation and source identity.",
+    sharing: "Support is published once on the original side, before it meets any partner.",
+    growth: "At most one readiness delivery per original-side row."
   }, (visit: (proof: NativePairProof<"query">) => void): void => visit(queryProof)),
   querySourceDelta: declareStrategy({
     partners: "Original edge restricted individually by its exact upstream source ports.",
     distinction: "Each distinct compatible query row and correlated support fact.",
     sharing: "Unary source obligations are reused; deferred exact pairs retain their original facts.",
-    growth: "One unary observation per source row; one visit per compatible new pair, excluding live source retries."
-  }, function <Row, Support>(left: OrderedPort<Row, Support>, right: OrderedPort<Row, Support>, cut: AppendCut,
-    visit: (proof: NativePairProof<"query">, left: Row, right: Row, before?: Support, after?: Support) => void): void {
-    eachDelta(cut, (i, j) => visit(queryProof, left.rows[i], right.rows[j], left.support?.[i], right.support?.[j]));
+    growth: "One unary observation per source row; one visit per newly supported compatible pair."
+  }, function <Row>(left: readonly Row[], right: readonly Row[], cut: AppendCut,
+    visit: (proof: NativePairProof<"query">, left: Row, right: Row) => void): void {
+    eachDelta(cut, (i, j) => visit(queryProof, left[i], right[j]));
   })
 } as const;
 

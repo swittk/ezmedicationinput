@@ -492,20 +492,10 @@ interface QueryEdgeState {
   leftThrough: number;
   rightThrough: number;
   pending: boolean;
-  retry: Set<QueryPairState>;
 }
 interface QueryEdgeAxis {
   through: number;
   readonly rows: ConstraintQueryRow[];
-  readonly support: QueryJointFact[];
-}
-interface QueryPairState {
-  readonly state: QueryEdgeState;
-  readonly left: ConstraintQueryRow;
-  readonly right: ConstraintQueryRow;
-  readonly before?: QueryJointFact;
-  readonly after?: QueryJointFact;
-  delivered: boolean;
 }
 interface QueryJointPair {
   readonly left: QueryJointFact;
@@ -523,13 +513,13 @@ interface QueryJointFact {
   readonly groups: readonly QuerySourceGroup[];
   readonly rows: readonly ConstraintQueryRow[];
   readonly compatible: boolean;
-  readonly waiters: Set<QueryPairState>;
   readonly pending: Set<ConstraintEdge>;
   readonly nativePending: Set<number>;
   readonly edges: Map<ConstraintEdge, QueryJointEdge>;
   readonly readers: Set<() => void>;
   readonly snapshots: Set<() => void>;
   readonly readiness: Set<() => void>;
+  readySources?: Set<() => void>;
   queued: boolean;
   invalidate(edge?: ConstraintEdge, nativeIndex?: number): void;
   valid: boolean;
@@ -588,15 +578,13 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       for (const group of fact.groups) if (!group.edges.has(edge)) return;
       fact.pending.add(edge);
     }
-    if (fact.readiness.size && !fact.queued) { fact.queued = true; pending.push(fact); }
+    if ((fact.readiness.size || fact.readySources?.size) && !fact.queued) {
+      fact.queued = true; pending.push(fact);
+    }
     if (!fact.valid) return;
     fact.valid = false;
     for (const notify of fact.snapshots) notify();
     for (const notify of fact.readers) notify();
-    for (const pair of fact.waiters) {
-      if (pair.delivered) continue;
-      pair.state.retry.add(pair); schedule(pair.state);
-    }
   }
   function supportChanged(value: ConstraintQueryRow, kind: "interface" | "support",
     edge?: ConstraintEdge, nativeIndex?: number) {
@@ -645,9 +633,9 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   function addEdge(owner: QueryPartition, edge: ConstraintEdge) {
     const left = ensure(edge.left), right = ensure(edge.right);
     const state: QueryEdgeState = { owner, edge, left, right,
-      before: edge.leftQuery || edge.leftSource ? { through: 0, rows: [], support: [] } : undefined,
-      after: edge.rightQuery || edge.rightSource ? { through: 0, rows: [], support: [] } : undefined,
-      leftThrough: 0, rightThrough: 0, pending: false, retry: new Set() };
+      before: edge.leftQuery || edge.leftSource ? { through: 0, rows: [] } : undefined,
+      after: edge.rightQuery || edge.rightSource ? { through: 0, rows: [] } : undefined,
+      leftThrough: 0, rightThrough: 0, pending: false };
     left.dependents.push(state); right.dependents.push(state);
     schedule(state); stats.sourceEdges++;
   }
@@ -840,7 +828,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         for (let j = 0; j < i; j++)
           if (values[i].query === values[j].query) compatible = false;
       }
-      fact = { node, modes, groups, rows: values, compatible, waiters: new Set(), pending: new Set(),
+      fact = { node, modes, groups, rows: values, compatible, pending: new Set(),
         nativePending: new Set(), edges: new Map(),
         readers: new Set(), snapshots: new Set(), readiness: new Set(), queued: false,
         invalidate: (edge, index) => invalidate(fact!, edge, index), valid: false, value: false };
@@ -961,6 +949,11 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       fact.pending.clear();
       fact.nativePending.clear();
       if (fact.readiness.size) notifications.set(fact, "ready");
+      if (fact.readySources) {
+        const ready = fact.readySources;
+        fact.readySources = undefined;
+        for (const publish of ready) publish();
+      }
     }
     return fact;
   }
@@ -1158,7 +1151,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     stats.domainSnapshots++;
     return slot.current;
   }
-  function extendEdgeAxis(axis: QueryEdgeAxis, partition: QueryPartition,
+  function extendEdgeAxis(state: QueryEdgeState, axis: QueryEdgeAxis, partition: QueryPartition,
     required?: ConstraintQueryRow, original?: ConstraintSourceHandle): void {
     const through = partition.rows.length;
     while (axis.through < through) {
@@ -1166,27 +1159,21 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       stats.unaryPortVisits++;
       const support = joint(required ? [row, required] : [row], partition.node, undefined,
         { sources: original ? [original] : undefined });
-      // An incompatible conjunction has no possible support revision.
-      // A compatible but currently empty source still registers its
-      // original wake, so no once-unknown clinical interpretation is lost.
       if (!support.compatible) { stats.impossiblePorts++; continue; }
-      axis.rows.push(row); axis.support.push(support);
+      // An original-side witness does not depend on the opposite axis.
+      // Block once here, not once per possible partner. Existential
+      // support is monotone; publishing admits the same original row.
+      if (support.value) axis.rows.push(row);
+      else (support.readySources ??= new Set()).add(() => nativeCombinationStrategies.querySupportWake.run(proof => {
+        requireNativePairProof(proof, "query");
+        axis.rows.push(row); schedule(state);
+      }));
     }
   }
-  function pair(proof: NativePairProof<"query">, state: QueryEdgeState, left: ConstraintQueryRow, right: ConstraintQueryRow,
-    before?: QueryJointFact, after?: QueryJointFact, candidate?: QueryPairState) {
+  function pair(proof: NativePairProof<"query">, state: QueryEdgeState, left: ConstraintQueryRow, right: ConstraintQueryRow) {
     requireNativePairProof(proof, "query");
     stats.sourcePairVisits++;
-    if (before) readFact(before);
-    if (after) readFact(after);
-    if (before && !before.value || after && !after.value) {
-      candidate ??= { state, left, right, before, after, delivered: false };
-      if (before && !before.value) before.waiters.add(candidate);
-      if (after && !after.value) after.waiters.add(candidate);
-      return;
-    }
     const value = left.term && right.term ? compose(state.edge, left.term, right.term) : null;
-    if (candidate) candidate.delivered = true;
     if (value === false) return;
     const target = row(state.owner, value);
     let arms = target.arms.get(state.edge);
@@ -1199,27 +1186,21 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     draining = true;
     for (; through < pending.length; through++) {
       const state = pending[through];
-      if (!("retry" in state)) {
+      if (!("edge" in state)) {
         state.queued = false; stats.readinessChecks++;
         readFact(state);
         continue;
       }
       state.pending = false;
-      const retries = Array.from(state.retry);
-      state.retry.clear();
-      for (const candidate of retries) if (!candidate.delivered)
-        nativeCombinationStrategies.querySupportWake.run(proof =>
-          pair(proof, state, candidate.left, candidate.right, candidate.before, candidate.after, candidate));
       const before = state.before, after = state.after;
-      if (before) extendEdgeAxis(before, state.left, state.edge.leftQuery, state.edge.leftSource);
-      if (after) extendEdgeAxis(after, state.right, state.edge.rightQuery, state.edge.rightSource);
+      if (before) extendEdgeAxis(state, before, state.left, state.edge.leftQuery, state.edge.leftSource);
+      if (after) extendEdgeAxis(state, after, state.right, state.edge.rightQuery, state.edge.rightSource);
       const left = before?.rows ?? state.left.rows, right = after?.rows ?? state.right.rows;
       const oldLeft = state.leftThrough, oldRight = state.rightThrough;
       const newLeft = state.leftThrough = left.length, newRight = state.rightThrough = right.length;
       if (newLeft === oldLeft && newRight === oldRight) continue;
-      nativeCombinationStrategies.querySourceDelta.run({ rows: left, support: before?.support },
-        { rows: right, support: after?.support }, { oldLeft, oldRight, newLeft, newRight },
-        (proof, leftRow, rightRow, leftProof, rightProof) => pair(proof, state, leftRow, rightRow, leftProof, rightProof));
+      nativeCombinationStrategies.querySourceDelta.run(left, right,
+        { oldLeft, oldRight, newLeft, newRight }, (proof, leftRow, rightRow) => pair(proof, state, leftRow, rightRow));
     }
     pending.length = 0; through = 0; draining = false;
     const publish = Array.from(notifications);
