@@ -328,9 +328,15 @@ export function selectedActionDose(context: HpsgClauseContext, frame: AdviceFram
 export function selectedActionValenceAt(
   context: HpsgClauseContext, sourceStart: number, sourceEnd = sourceStart + 1
 ): ActionValenceSelection | undefined {
+  return mostSpecificAction(coveringActionValences(context, sourceStart, sourceEnd));
+}
+
+/** All actual covering lexical valences, including genuinely competing
+ * provider definitions. An exclusion proof must not pick only the shortest. */
+export function coveringActionValences(context: HpsgClauseContext,
+  sourceStart: number, sourceEnd: number): readonly ActionValenceSelection[] {
   const selection = actionValenceCandidates(context).selection;
-  return mostSpecificAction(positions(getInstructionActionCandidates(context))
-    .covering(selection.actions, sourceStart, sourceEnd));
+  return positions(getInstructionActionCandidates(context)).covering(selection.actions, sourceStart, sourceEnd);
 }
 
 /** Method and Result must project the same two lexical origins.

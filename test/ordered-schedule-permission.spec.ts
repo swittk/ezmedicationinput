@@ -49,3 +49,26 @@ it("keeps a cadence that actually qualifies the PRN instruction", () => {
   expect(row.asNeeded).toBe(true);
   expect(row.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
 });
+
+it.each([
+  ["Take half a tablet as needed or after breakfast.", 0, 0.5, undefined],
+  ["Take half a tablet after breakfast or as needed.", 1, 0.5, undefined],
+  ["Instill 2 drops into the right eye as needed or daily.", 0, 2, "1290032005"],
+  ["ทาน 1 เม็ด เมื่อจำเป็น หรือ ทุกวัน.", 0, 1, undefined],
+  ["หยอด 1 หยด ตาขวา เมื่อจำเป็น หรือ ทุกวัน.", 0, 1, "1290032005"]
+] as const)("retains the original quantified recipient in %s", (source, prn, amount, site) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const raw of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(raw));
+    const rows = importCanonicalCourse(wire).stages[0].administrations;
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([amount, amount]);
+    expect(rows.map(row => row.target?.coding?.[0]?.code)).toEqual([site, site]);
+    expect(rows[prn].asNeeded).toBe(true);
+    expect(rows[prn].syntax?.prn?.reason).toBeUndefined();
+    expect(rows[1 - prn].asNeeded).not.toBe(true);
+    expect(rows[prn].choice?.groupId).toBeTruthy();
+    expect(rows[prn].choice?.groupId).toBe(rows[1 - prn].choice?.groupId);
+    expect(rows[prn].choice?.branchId).not.toBe(rows[1 - prn].choice?.branchId);
+  }
+});

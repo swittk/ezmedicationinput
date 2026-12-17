@@ -54,7 +54,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
-import { actionValencesEndingAtSource, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
+import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -21592,6 +21592,7 @@ interface ScalarAdministrationReceivingRead {
   readonly boundCadence?: TextRange;
   readonly boundPrn?: TextRange;
   readonly localPrnOnly?: true;
+  readonly boundStandaloneNeed?: true;
   readonly boundCourse?: TextRange;
   readonly selectedCourseOrigin?: TextRange;
   readonly boundCourseResult?: TextRange;
@@ -21636,6 +21637,7 @@ interface ScalarScopeReceivingRead {
   readonly kind: "scope-predicate";
   readonly key: string;
   readonly indicationRange?: TextRange;
+  readonly standaloneNeed?: true;
 }
 interface ScalarCoordinationReceivingRead {
   readonly kind: "coordination-marker";
@@ -21657,6 +21659,7 @@ interface ScalarRecipientReceivingRead {
   readonly siteSource?: TextRange;
   readonly clockRange?: TextRange;
   readonly selectedCadenceRange?: TextRange;
+  readonly selectedPrnRange?: TextRange;
   readonly selectedCourseRange?: TextRange;
   readonly dosePeriodMaxRange?: TextRange;
   readonly doseAdminMaxRange?: TextRange;
@@ -21677,8 +21680,11 @@ function scalarScopeReceivingRead(sign: HpsgSign): ScalarScopeReceivingRead {
   const source = condition.prnReading?.sourceRange;
   const indicationRange = condition.prnReading?.conditional && source &&
     condition.sourceStart === source.start && condition.sourceEnd === source.end ? source : undefined;
-  return { kind: "scope-predicate", indicationRange,
-    key: "scope-indication:" + indicationRange?.start + ":" + indicationRange?.end };
+  const standaloneNeed = indicationRange && !condition.clinicalGuard &&
+    !condition.alternative && !condition.prnReading?.reasonText && needPredicate(condition) ? true : undefined;
+  return { kind: "scope-predicate", indicationRange, standaloneNeed,
+    key: "scope-indication:" + indicationRange?.start + ":" + indicationRange?.end +
+      (standaloneNeed ? ":need" : "") };
 }
 
 function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarAdministrationReceivingRead,
@@ -21706,6 +21712,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
     (read.clinicalQuantity ? "|clinical-quantity" : "") +
     (read.localPrnOnly ? "|local-prn" : "") +
+    (read.boundStandaloneNeed ? "|standalone-need" : "") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.unmeasuredSite ? "|site:" + read.unmeasuredSite.start + ":" + read.unmeasuredSite.end : "") +
@@ -21955,6 +21962,7 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
     dimensions: scalarModifierDimensions(sign), eventRange, coordinationMarker: marker,
     siteSource: valence.site.lookupRequest?.isProbe ? sourceRange(sign) : undefined, siteRange: valence.site.range,
     clockRange, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
+    selectedPrnRange: valence.prn?.enabled && !valence.prn.conditional ? valence.prn.sourceRange : undefined,
     selectedCourseRange: course, dosePeriodMaxRange, doseAdminMaxRange,
     recurring, route: !!head.route, position, left, right, constraints });
 }
@@ -21970,6 +21978,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
       (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
       (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" +
+      (read.selectedPrnRange ? "prn:" + read.selectedPrnRange.start + ":" + read.selectedPrnRange.end + ":" : "") +
       (read.selectedCourseRange?.start ?? "") + ":" + (read.selectedCourseRange?.end ?? "") + ":" +
       (read.dosePeriodMaxRange?.start ?? "") + ":" + (read.dosePeriodMaxRange?.end ?? "") + ":" +
       (read.doseAdminMaxRange?.start ?? "") + ":" + (read.doseAdminMaxRange?.end ?? "") + ":" + Number(!!read.hasClock) +
@@ -22506,6 +22515,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       localPrnOnly: context.clinicalCache.explicitPhaseSequence && source.prn && !administration.guarded
         ? true : administration.localPrnOnly,
       boundPrn: predicate.indicationRange ?? administration.boundPrn,
+      boundStandaloneNeed: !administration.guarded && predicate.standaloneNeed && amount && predicate.indicationRange &&
+        amount.end <= predicate.indicationRange.start ? true : undefined,
       dimensions: administration.dimensions | ScalarModifierDimension.Prn, indicationRange }, start, end);
   }
   if (source.type === "head-marker-phrase" && source.members === 1 && source.scopeOwner &&
@@ -22694,6 +22705,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           hasClock: administration.hasClock || !!recipient.hasClock,
           clockRange: clock ?? administration.clockRange,
           boundCadence: joinsCadence ? undefined : recipient.selectedCadenceRange ?? administration.boundCadence,
+          boundPrn: recipient.selectedPrnRange ?? administration.boundPrn,
           boundCourse: course ?? administration.boundCourse,
           boundDosePeriodMaxRange: unionTextRanges(administration.boundDosePeriodMaxRange, recipient.dosePeriodMaxRange),
           boundDoseAdminMaxRange: unionTextRanges(administration.boundDoseAdminMaxRange, recipient.doseAdminMaxRange),
@@ -22798,6 +22810,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         eventRange, coordinationMarker: linked ? undefined : marker,
         clockRange: modifier.timeFrontier?.clock ?? recipient.clockRange,
         selectedCadenceRange: secondCadence ? undefined : modifier.selectedCadenceRange ?? recipient.selectedCadenceRange,
+        selectedPrnRange: modifier.initialIndicationRange ?? recipient.selectedPrnRange,
         selectedCourseRange: modifier.selectedCourseRange ?? recipient.selectedCourseRange,
         dosePeriodMaxRange: unionTextRanges(recipient.dosePeriodMaxRange, modifier.dosePeriodMaxRange),
         doseAdminMaxRange: unionTextRanges(recipient.doseAdminMaxRange, modifier.doseAdminMaxRange),
@@ -23376,7 +23389,8 @@ function boundTimeChoiceQuery(value: UtteranceBoundTimeChoice): UtteranceBoundTi
 function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: ScalarReceivingRead | undefined,
   connector: ScalarCoordinationReceivingRead["marker"] | undefined): UtteranceBoundTimeChoice | null | undefined {
   if (connector?.coordination === "disjunction" && antecedent?.kind === "scalar-administration" &&
-      antecedent.bound && !antecedent.guarded && antecedent.doseRange && !antecedent.eventChoiceRange &&
+      antecedent.bound && (!antecedent.guarded || antecedent.boundStandaloneNeed) &&
+      antecedent.doseRange && !antecedent.eventChoiceRange &&
       successor?.kind === "scalar-modifier" && !successor.coordinationMarker && !successor.route &&
       !successor.procedureSchedule) {
     const first = antecedent.clockRange ?? antecedent.ownedEventRange ?? antecedent.boundCadence ?? antecedent.boundPrn;
@@ -23996,6 +24010,43 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
             source.kind === "scalar-unification" && source.members === 1 &&
             (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
+}
+
+/** A predicate that contributes only the selected postposed Need may
+ * keep a measured head's established recipient, including a selected Site.
+ * It cannot decorate an open recipient, signed directive, or true guard. */
+function cannotCollapseLocalNeedChoice(left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  if (left.stage !== "scalar-source" || right.stage !== "scalar-source") return false;
+  const prior = left.receiving, next = right.receiving;
+  if (next?.kind !== "scalar-modifier") return false;
+  if (prior?.kind === "marked-bound-modifier" && prior.body.boundStandaloneNeed)
+    return !!boundTimeJoin(prior.body, next, prior.marker);
+  if (prior?.kind !== "scalar-administration" || !prior.boundStandaloneNeed || !next.coordinationMarker) return false;
+  const mark = next.coordinationMarker;
+  return !!boundTimeJoin(prior, { ...next, coordinationMarker: undefined }, mark);
+}
+
+function guardedStandaloneNeedSource(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint): GuardedScalarConstraint | undefined {
+  const source = active as GuardedScalarConstraint | undefined;
+  if (source?.kind !== "guarded-scalar" || source.members !== 1 || !source.prn ||
+      !source.scopeOwner || source.preparationBinding || source.measuredClinicalScope ||
+      source.directiveScope || source.signedNegative || left.stage !== "scalar-source") return;
+  const body = left.receiving;
+  if (body?.kind !== "scalar-administration" || !body.bound || !body.directiveClosed ||
+      body.requiredSite || body.requiredTime || body.openDirectiveEnd || !body.doseRange) return;
+  if (source.type === "conditional-instruction-phrase" && right.stage === "scope-predicate" &&
+      right.receiving.standaloneNeed && right.receiving.indicationRange && !body.guarded &&
+      body.doseRange.end <= right.receiving.indicationRange.start) return source;
+  if (!body.boundStandaloneNeed || !body.boundPrn) return;
+  if (source.type === "head-marker-phrase" && right.stage === "alternative-marker" &&
+      right.receiving?.marker.sourceRange && body.boundPrn.end <= right.receiving.marker.sourceRange.start)
+    return source;
+  if (source.type === "head-adjunct-phrase" && source.schedule && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-modifier" && !right.receiving.procedureSchedule && !right.receiving.route)
+    return source;
 }
 
 function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
@@ -26792,6 +26843,28 @@ export function utteranceCurrentQuery(
         positions.courseAtEnd === undefined || positions.courseAtEnd < second.end) return false;
     return hasTimeArgument(positions, first) && hasTimeArgument(positions, second);
   }
+  // A nested lexical Amount cannot become an independent donor for a
+  // Time choice if the original selected Action binds a larger, distinct
+  // Amount ending at the same boundary. No keyword or rank is involved.
+  function amountInteriorCannotOwnChoice(left: UtteranceCurrent | UtteranceCurrentConstraint,
+    right: UtterancePendingTimeCurrent | UtterancePendingTimeQuery, start: number): boolean {
+    if (left.stage !== "scalar-source" || left.source.members || right.marker.stage !== "alternative-marker") return false;
+    const amount = left.receiving, boundary = right.marker.receiving?.marker.sourceRange;
+    if (amount?.kind !== "scalar-administration" || amount.bound || amount.literalAmount === undefined ||
+        !(amount.dimensions & ScalarModifierDimension.Prn) &&
+          !(amount.timed && permissionChoiceRange(right.body.receiving)) || !amount.doseRange || !boundary ||
+        amount.doseRange.start !== context.tokens[start].sourceStart || amount.doseRange.end > boundary.start) return false;
+    const extent = amount.doseRange;
+    const owners = coveringActionValences(context, extent.start, extent.end);
+    if (!owners.length) return false;
+    for (const owner of owners) {
+      const selected = owner.dose?.actionBinding?.argument.span;
+      if (!selected || owner.attachmentClass !== "administration" || owner.frame.polarity || owner.frame.modality ||
+          selected.start >= extent.start || selected.end !== extent.end || owner.dose?.value === undefined ||
+          owner.dose.value === amount.literalAmount) return false;
+    }
+    return true;
+  }
   return {
     operation: procedureMemberInputs,
     native(sign) {
@@ -27072,6 +27145,7 @@ export function utteranceCurrentQuery(
         }
         if (ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
         if (left.stage === "scalar-source" && right.stage === "pending-time" && isConstructedUtterance(active)) {
+          if (amountInteriorCannotOwnChoice(left, right, start)) return undefined;
           const selection = boundTimeJoin(left.receiving, right.body.receiving, right.marker.receiving?.marker);
           if (selection === undefined) return undefined;
           if (selection) return boundTimeChoiceQuery(selection);
@@ -27169,7 +27243,8 @@ export function utteranceCurrentQuery(
           left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
         return { ...left, source: predicate,
           key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
-      const scalar = scalarProcedureSource(active);
+      if (cannotCollapseLocalNeedChoice(left, right)) return undefined;
+      const scalar = scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return scalarSourceQuery(scopedProcedure, 0);
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
@@ -27289,6 +27364,7 @@ export function utteranceCurrentQuery(
         }
         if (ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
         if (left.stage === "scalar-source" && right.stage === "pending-time" && isConstructedUtterance(active)) {
+          if (amountInteriorCannotOwnChoice(left, right, start)) return undefined;
           const selection = boundTimeJoin(left.receiving, right.body.receiving, right.marker.receiving?.marker);
           if (selection === undefined) return undefined;
           if (selection) return selection;
@@ -27383,7 +27459,9 @@ export function utteranceCurrentQuery(
       const anchor = producer === independentActions ? materialActivityAnchor(active) : undefined;
       if (anchor) return { stage: "scalar-source", source: anchor,
         memberRead: { fields: scalarProcedureFields(anchor, 0) } };
-      const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
+      if (producer === independentActions && cannotCollapseLocalNeedChoice(left, right)) return undefined;
+      const scalar = producer === independentActions
+        ? scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right) : undefined;
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return { stage: "scalar-source", source: scopedProcedure, memberRead: { fields: 0 } };
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
