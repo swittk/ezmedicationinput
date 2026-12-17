@@ -1,6 +1,7 @@
+import { getQuantityDurationUnit } from "./unit-lexicon";
 import type { CanonicalAdministration } from "./canonical/course";
 import { normalizeClock, parseClockParts } from "./execution/calendar";
-import type { CanonicalScheduleExpr, FormatOptions } from "./types";
+import type { CanonicalScheduleExpr, FhirR6Quantity, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS } from "./maps";
 import { selectAdditionalInstructionCoding } from "./advice";
@@ -174,6 +175,21 @@ export const TIMING_CODE_HOURLY_PERIODS: Readonly<Record<string, number>> = {
 };
 
 export { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
+
+/** Signed seconds from a clock to the position a measured limit selects.
+ * Parsing and execution order windows by the same position. A range is one
+ * position only at its near edge; NaN means the measure selects none. */
+export function measuredClockShiftSeconds(
+  quantity: FhirR6Quantity & { comparator?: string; range?: { low?: number } } | undefined,
+  before: boolean, nearEdge = false
+): number {
+  if (!quantity) return 0;
+  const unit = getQuantityDurationUnit(quantity);
+  const seconds = unit && FIXED_TIMING_PERIOD_SECONDS[unit];
+  const value = !quantity.range ? quantity.value : nearEdge ? quantity.range.low : undefined;
+  if (!seconds || quantity.comparator || value === undefined || !Number.isFinite(value) || value < 0) return NaN;
+  return (before ? -1 : 1) * value * seconds;
+}
 
 /** Exact grouping on treatment days within a whole civil-day interval.
  * Preview and execution retain their own behavior outside this shared scope. */

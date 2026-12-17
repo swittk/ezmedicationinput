@@ -6003,3 +6003,103 @@ describe("owned anatomy, clock bounds and known supply", () => {
     expect(compareDosages(anchored("08:00:00", "8 น. ตามนัด"), anchored(undefined, "8 น. ตามนัด")).status).not.toBe("different");
   });
 });
+
+describe("borrowed sides, measured windows and translated triggers", () => {
+  const call: AdviceFrame = { force: AdviceForce.Instruction,
+    predicate: { lemma: "contact", display: "Contact", semanticClass: "communicate" },
+    args: [], span: { start: 0, end: 15 }, sourceText: "Call the clinic" };
+  const translated = (lang: string, content: string) => ({ extension: [{
+    url: "http://hl7.org/fhir/StructureDefinition/translation",
+    extension: [{ url: "lang", valueCode: lang }, { url: "content", valueString: content }] }] });
+
+  it.each([".", ";", ","])("borrows the other eye across %s", separator => {
+    const sites = parseSig("Instill 1 drop in the left eye each morning" + separator + " Right 2 drops at bedtime.")
+      .meta.canonical.clauses.map(clause => clause.site?.text);
+    expect(sites).toEqual(["left eye", "right eye"]);
+  });
+
+  it("binds a counted bilateral nose dose to both nostrils only", () => {
+    const site = (source: string) => parseSig(source).meta.canonical.clauses[0].site;
+    expect(site("พ่นจมูก 1 สเปรย์ ทั้งสองข้าง วันละครั้ง")).toMatchObject({ administrationTargetCount: 2 });
+    expect(site("ทาจมูก 1 กรัม ทั้งสองข้าง วันละครั้ง")?.administrationTargetCount).toBeUndefined();
+  });
+
+  it("keeps a side named only in Thai or by a same-code placement", () => {
+    const system = "http://snomed.info/sct";
+    expect(formatSig({ site: { text: "เข่าซ้าย", _text: translated("en", "knee"),
+      coding: [{ system, code: "82169009" }] } }, "long", { locale: "en" })).toContain("left knee");
+    expect(formatSig({ site: { coding: [{ system, code: "58602004", display: "Left flank" }] } }, "long",
+      { locale: "en" })).toContain("left flank");
+  });
+
+  it("adds no default meal dose beside an authored meal choice", () => {
+    expect(parseSig("Take 1 tablet daily with or after meals", { smartMealExpansion: "cadence" })
+      .meta.canonical.clauses.map(clause => clause.schedule?.when)).toEqual([["C"], ["PC"]]);
+  });
+
+  it("groups comma limits by the positions their measures select", () => {
+    const windows = (delay: string) => parseSig(
+      "Rinse 10 mL twice daily before 8 am, " + delay + " after 7 am, or after 8 pm")
+      .meta.canonical.clauses[0].instructionGraph!.actions[0].args
+      .find(arg => arg.clockAlternatives)!.clockAlternatives;
+    expect(windows("2 hours")).toHaveLength(3);
+    expect(windows("15 minutes")).toHaveLength(2);
+  });
+
+  it("matches ranged round limits and shifts a delayed daypart cutoff", () => {
+    const rounds = parseSig("Rinse 10 mL twice daily 30 to 60 minutes before 6 pm and 30 to 60 minutes before 8 am");
+    expect(nextDueDoses(rounds.fhir, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 2, frequencyDefaults: { byCode: { BID: ["07:15", "17:15"] } } })).toHaveLength(2);
+    expect(calculateTotalUnits({ dosage: { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      delayMinutes: 120, amounts: [{ quantity: { value: 1, unit: "tab" } }], excludedDates: ["2027-01-03"],
+      schedule: { recurrence: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["12:00:00"],
+        anchors: [EventTiming.Evening] } } }] }] }, from: "2027-01-02T12:30:00Z", orderedAt: "2027-01-02T00:00:00Z",
+      durationValue: 6.5 / 24, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC", eventClock: {} }).totalUnits).toBe(1);
+  });
+
+  it("marks a known appointment amount as incomplete", () => {
+    const amount = (value: number) => [{ quantity: { value, unit: "tab" } }];
+    const total = calculateTotalUnits({ dosage: { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: amount(1), schedule: { recurrence: {
+        frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["08:00:00"],
+        courseLength: { value: 1, unit: "d", comparator: "~" } } } }] },
+      { administrations: [
+        { kind: "administration", amounts: amount(2),
+          schedule: { explicitEvents: ["2027-02", "2027-02-15T09:00:00Z"] } },
+        { kind: "administration", amounts: amount(1), schedule: { recurrence: { count: 1 } } }] }
+    ] }, from: "2027-02-15T00:00:00Z", orderedAt: "2027-01-02T00:00:00Z", durationValue: 1,
+      durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" });
+    expect(total).toMatchObject({ totalUnits: 2, incomplete: true });
+  });
+
+  it("shows condition windows and a When trigger the translation omits", () => {
+    const source = "Do not drive if dizzy in the morning";
+    const window = formatSig({ extension: [buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
+      actions: [{ ...call, polarity: AdvicePolarity.Negate, sourceText: "Do not drive",
+        predicate: { lemma: "drive", display: "Drive", semanticClass: "activity" } }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if dizzy in the morning",
+        span: { start: 13, end: source.length }, condition: { role: AdviceArgumentRole.Condition, text: "dizzy" },
+        conditionTiming: { role: AdviceArgumentRole.Time, text: "in the morning",
+          span: { start: 22, end: source.length }, clockAlternatives: [{ relation: AdviceRelation.After,
+            time: "06:00:00", and: [{ relation: AdviceRelation.Before, time: "09:00:00" }] }] } }]
+    })!] }, "long", { locale: "en" });
+    expect(window).toMatch(/after 06:00 and before 09:00/);
+    const when = "Call the clinic when dizzy";
+    expect(formatSig({ additionalInstruction: [{ text: when, _text: translated("th", "โทรหาคลินิก") }],
+      extension: [buildInstructionGraphExtension({ sourceText: when, sourceLocale: "en", actions: [call],
+        relations: [{ kind: AdviceRelation.When, toActionIndex: 0, span: { start: 16, end: when.length },
+          condition: { role: AdviceArgumentRole.Condition, text: "dizzy" } }] })!] }, "long", { locale: "th" }))
+      .toContain("dizzy");
+  });
+
+  it("keeps a method qualifier, translation-only advice and distinct named starts", () => {
+    const method = { method: { text: "Instill slowly", coding: [{ system: "http://snomed.info/sct", code: "421538008",
+      display: "Instill slowly", _display: translated("th", "หยอด") }] } };
+    expect(formatSig(method, "long", { locale: "th" })).toContain("slowly");
+    expect(formatSig({ _patientInstruction: translated("en", "Rinse your mouth after use."),
+      extension: [buildInstructionGraphExtension({ sourceText: "Inhale", sourceLocale: "en", actions: [
+        { ...call, sourceText: "Inhale", span: { start: 0, end: 6 },
+          predicate: { lemma: "inhale", display: "Inhale", semanticClass: "administration" } }] })!] },
+      "long", { locale: "en" })).toContain("Rinse your mouth");
+  });
+});

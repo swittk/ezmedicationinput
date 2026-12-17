@@ -17,7 +17,7 @@ import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../ty
 import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteTokenNominal, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { codingSystemWithSnomedDefault } from "../../snomed";
 import { combineSigns } from "../unification";
-import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition, registeredTargetCount } from "../../body-site-target";
+import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition, registeredTargetCount, doseUnitUsesTargetScope } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
@@ -1069,7 +1069,11 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   const site = head.synsem.valence.site;
   if (!site?.coding?.code || !site.range || !site.lookupRequest ||
       site.spatialRelation || site.administrationTargetCount) return;
-  const pair = registeredBilateralBodySiteDefinition({ system: site.coding.system, code: site.coding.code });
+  // An unpaired organ can declare the paired openings a counted dose enters.
+  const organ = resolveBodySiteLexeme(site.text ?? "", context.options?.siteCodeMap)?.definition;
+  const openingCode = organ?.coding?.code === site.coding.code ? organ.pairedOpeningCode : undefined;
+  const pair = registeredBilateralBodySiteDefinition({ system: site.coding.system,
+    code: openingCode ?? site.coding.code });
   if (!pair?.coding || pair.administrationTargetCount !== 2) return;
   const start = head.span.end;
   if (start >= context.limit) return;
@@ -1082,7 +1086,7 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   const tokens = tokensAvailable(context, end, next - end);
   if (!tokens) return;
   const nominal = context.state.input.slice(site.range.start, site.range.end) + marker.nominalSuffix;
-  const target = resolveBodySiteLexeme(nominal, context.options?.siteCodeMap);
+  const target = resolveBodySiteLexeme(openingCode ? pair.text ?? "" : nominal, context.options?.siteCodeMap);
   if (!target?.coding || target.coding.code !== pair.coding.code ||
       registeredTargetCount(target.definition, target.coding) !== pair.administrationTargetCount ||
       codingSystemWithSnomedDefault(target.coding) !== codingSystemWithSnomedDefault(pair.coding)) return;
@@ -1090,6 +1094,8 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   let amounts = context.clinicalCache.quantityLookahead?.get(start)?.filter(exact);
   if (!amounts?.length) amounts = doseLexicalRule().match(context, start).filter(exact);
   if (amounts.length !== 1) return;
+  // A measured total on the organ does not enter two openings.
+  if (openingCode && !doseUnitUsesTargetScope(amounts[0].synsem.head.dose?.unit)) return;
   const selected = lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.bare",
     tokens: head.tokens, siteTokenIndices: head.siteTokenIndices, score: head.score,
     synsem: { ...head.synsem, valence: { site: {

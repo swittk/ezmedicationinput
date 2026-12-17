@@ -1113,6 +1113,8 @@ export interface BodySiteDefinition {
    * external skin administration retains the product/administration route. */
   internalRouteHint?: RouteCode;
   administrationTargetCount?: number;
+  /** Paired openings a bilateral discrete dose on this organ names. */
+  pairedOpeningCode?: string;
   /** Optional surface used when the dose applies independently to each target. */
   perTargetText?: string;
   /** Locale-specific per-target surface, e.g. Thai `รูจมูกข้างละ`. */
@@ -2706,6 +2708,8 @@ export interface TotalUnitsResult {
   unit?: string;
   /** PRN and unresolved clinical observations yield the maximum planned supply, not actual consumption. */
   quantityKind?: "scheduled" | "maximum";
+  /** totalUnits is a known subtotal; some prescribed administrations could not be counted. */
+  incomplete?: true;
   /** Human-readable basis/assumptions suitable for displaying alongside a calculated quantity. */
   explanation?: string;
   totalContainers?: number;

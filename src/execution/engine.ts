@@ -97,6 +97,7 @@ import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
 import { getDoseQuantityUnit } from "../maps";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
+  measuredClockShiftSeconds,
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
@@ -1246,6 +1247,7 @@ function reportSupplyShortfall(result: TotalUnitsResult, shortfall: SupplyShortf
   if (!(result.totalUnits > 0)) throw error;
   // A partial total is never reported as the maximum for the interval.
   result.quantityKind = "scheduled";
+  result.incomplete = true;
   const notes = [shortfall.visit && VISIT_SUBTOTAL_NOTE, shortfall.rounds && ROUNDS_SUBTOTAL_NOTE]
     .filter((note): note is string => !!note && !result.explanation?.includes(note));
   if (notes.length) result.explanation = [...notes, result.explanation].filter(Boolean).join(" ");
@@ -1609,23 +1611,18 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
   };
   // A measured limit selects one exact same-day position. Use the same
   // displacement when ordering the limits and checking the chosen round.
-  const displacement = (limit: AdviceClockLimit): number => {
-    const quantity = limit.quantity;
-    if (!quantity) return 0;
-    const unit = getQuantityDurationUnit(quantity);
-    const seconds = unit && INFUSION_TIME_SECONDS[unit];
-    if (!seconds || quantity.comparator || quantity.range || quantity.value === undefined ||
-        !Number.isFinite(quantity.value) || quantity.value < 0) return NaN;
-    return (limit.relation === "before" ? -1 : 1) * quantity.value * seconds * 1000;
-  };
-  const chronological = (a: AdviceClockLimit, b: AdviceClockLimit) => {
+  const displacement = (limit: AdviceClockLimit, ordering = false): number =>
+    measuredClockShiftSeconds(limit.quantity, limit.relation === "before", ordering) * 1000;
+  const chronological = (a: AdviceClockLimit, b: AdviceClockLimit, ordering = false) => {
     const left = normalizeClock(a.time), right = normalizeClock(b.time);
-    return a.quantity || b.quantity ? difference(left, right) + displacement(a) - displacement(b)
+    return a.quantity || b.quantity
+      ? difference(left, right) + displacement(a, ordering) - displacement(b, ordering)
       : left.localeCompare(right);
   };
+  const byPosition = (a: AdviceClockLimit, b: AdviceClockLimit) => chronological(a, b, true);
   // The extractor owns these arrays, including for detached input.
-  const before = limits.before?.sort(chronological);
-  const after = limits.after?.sort(chronological);
+  const before = limits.before?.sort(byPosition);
+  const after = limits.after?.sort(byPosition);
   // Disjoint limits belong to separate rounds. Two exact positions can
   // also occur in reverse order. A shared window still applies throughout.
   const meets = (time: string) => (limit: AdviceClockLimit): boolean => {
@@ -3792,7 +3789,7 @@ function firstExplicitOpening(
   // An uncounted independent visit can reach the precision-aware reader
   // even when all remaining appointments have only year/month precision.
   if (earliestPartial && (!start || earliestPartial <= start))
-    return visitFloor ? { instant: visitFloor, clinicalOpeningKnown: false } : null;
+    return visitFloor ? { instant: visitFloor, clinicalOpeningKnown: false, unlocatedVisitDate: true } : null;
   return start && { instant: start, clinicalOpeningKnown: !clipped,
     ...(earliestPartial ? { unlocatedVisitDate: true as const } : {}) };
 }
@@ -8333,6 +8330,8 @@ function nextDueDosesSingle(
       calendarEligibility: calendarEligibility
         ? date => calendarEligibility(new Date(date.getTime() + delta)) : undefined,
       from: shifted(options.from, -delta),
+      supplyWindowEnd: (options as PhaseCountOptions).supplyWindowEnd &&
+        new Date((options as PhaseCountOptions).supplyWindowEnd!.getTime() - delta),
       eligibleFrom: (options as PhaseCountOptions).eligibleFrom &&
         new Date((options as PhaseCountOptions).eligibleFrom!.getTime() - delta),
       eligibleUntil: (options as PhaseCountOptions).eligibleUntil &&
@@ -10714,6 +10713,7 @@ function sumCourseUnits(
     mixedIngredient = false;
   let containerComparable = true;
   let maximum = false;
+  let incomplete = false;
   const details: string[] = [];
   const strength = measuredStrengthRatio(options.context);
   for (const { total, unit } of entries) {
@@ -10738,6 +10738,7 @@ function sumCourseUnits(
     }
     totalUnits = roundCalculatedUnits(totalUnits + quantity);
     if (total.quantityKind === "maximum") maximum = true;
+    if (total.incomplete) incomplete = true;
     if (total.explanation) details.push(total.explanation);
     if (quantity === 0) continue;
     // Aggregation cannot infer a container dimension from an opaque display
@@ -10810,7 +10811,8 @@ function sumCourseUnits(
   const result: TotalUnitsResult = {
     totalUnits,
     ...(commonUnit ? { unit: commonUnit } : {}),
-    quantityKind: maximum ? "maximum" : "scheduled",
+    quantityKind: maximum && !incomplete ? "maximum" : "scheduled",
+    ...(incomplete ? { incomplete: true as const } : {}),
     ...(maximum || details.length
       ? {
           explanation:
@@ -11414,6 +11416,7 @@ function calculateTotalUnitsSingle(
     ...(doseUnitForLimits ? { unit: doseUnitForLimits } : {}),
     ...(incompleteRounds ? {
       quantityKind: "scheduled" as const,
+      incomplete: true as const,
       explanation: ROUNDS_SUBTOTAL_NOTE +
         (maximumExplanations.length ? " Assumptions: " + maximumExplanations.join("; ") + "." : "")
     } : useMaximalPlan || capacityOnly

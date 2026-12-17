@@ -505,7 +505,8 @@ function applySmartMealExpansion(state: ParserState, options: ParseOptions | und
         ...expanded
       ];
     }
-  } else if (!when.length && dailyCadence && mealExpansion !== "explicit") {
+  } else if (!when.length && dailyCadence && mealExpansion !== "explicit" &&
+      !state.primaryClause.schedule?.eventAlternatives?.length) {
     const expanded = expandRelationByFrequency(relationForContext(options), state.frequency, options);
     if (expanded) {
       when = expanded;

@@ -18,7 +18,7 @@ import { appendClinicalConditionText, resolveSigWordingLocale, type SigLongConte
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
-import { getPrimitiveTranslation } from "../../fhir-translations";
+import { getPrimitiveTranslations, getPrimitiveTranslation } from "../../fhir-translations";
 import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
@@ -929,7 +929,11 @@ function formatSite(
   }
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   const spatial = clause.site?.spatialRelation;
-  const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, locale);
+  // An exact base-language target label owns the preview. With only regional
+  // variants, the requested region selects among them.
+  const baseLabelled = spatial && [spatial.targetTextSource?._valueString, spatial.targetConcept?._text]
+    .some(element => getPrimitiveTranslations(element)?.[locale]);
+  const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, baseLabelled ? locale : wordingLocale);
   const targetText = renderedSpatialSite?.targetText;
   const spatialSite = renderedSpatialSite?.text;
   const visibleSite = (resolvedSite?.englishObjectText ?? resolvedSite?.displayText ?? text)?.toLowerCase();

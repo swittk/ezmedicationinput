@@ -1470,7 +1470,54 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     const proposals: Proposal[] = [];
     let inheritedActivityProbe: ProbeSummary | undefined;
     let inheritedSiteProbe: { probe: ProbeSummary; site: CanonicalSiteExpr } | undefined;
-    let admitElidedSide: (() => void) | undefined;
+    const selectedLeftActivity = selectedActivityContext && selectedActivityContext.end <= site.start
+      ? true : undefined;
+    const selectedLeftSite = selectedSiteContext && selectedSiteContext.probe.start >= start &&
+      !input.slice(start, selectedSiteContext.probe.start).trim() ? selectedSiteContext.site : undefined;
+    // A branch with cached daughters replaces this default reading.
+    let readSideProbes = () => {
+      const end = probeBoundary(site.rightIndex)?.start ?? input.length;
+      const rightStart = tokens[site.rightIndex]?.sourceStart ?? input.length;
+      return { end, rightStart,
+        left: () => evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite),
+        right: () => evidence.probe(rightStart, end) };
+    };
+    // One elliptical-side reading serves every connector: the daughter
+    // names only "right"/"left" and borrows the selected left anatomy.
+    let checkedSide = false;
+    const sidedDaughter = (): ProbeSummary | undefined => {
+      if (checkedSide) return inheritedSiteProbe?.probe;
+      checkedSide = true;
+      const { end, rightStart, left: probeLeft, right: probeRight } = readSideProbes();
+      let sideIndex = -1;
+      for (let cursor = site.rightIndex; cursor < tokens.length && tokens[cursor].sourceStart < end; cursor++) {
+        if (!LATERAL_MODIFIER_WORDS.has(lexeme(tokens[cursor])) ||
+            ellipticalSideAt({ tokens, options, dateSpans: [] }, cursor) !== 'side') continue;
+        sideIndex = cursor;
+        break;
+      }
+      if (sideIndex < 0) return undefined;
+      const right = probeRight();
+      const selectedSite = right.clause.site;
+      if (selectedSite?.coding || selectedSite?.i18n || right.method || !(right.hasDose || right.hasSchedule)) return undefined;
+      const left = probeLeft();
+      const anatomy = left.clause.site;
+      if (!left.complete || !(left.hasDose || left.hasSchedule) || !anatomy) return undefined;
+      const uncodedHead = !anatomy.coding ? uncodedLateralSiteHead(anatomy, options?.siteCodeMap) : undefined;
+      if (!anatomy.coding?.code && !uncodedHead) return undefined;
+      const contextual = evidence.probe(rightStart, end, undefined, anatomy);
+      const target = contextual.clause.site;
+      // A configured daughter can supply a local name or coding. Compare it
+      // with the actual expansion of this side, not a second stock lookup.
+      const side = BODY_SITE_LATERALITIES.find(entry => entry.textPrefix === lexeme(tokens[sideIndex]));
+      const expanded = side && lateralBodySiteDefinition(anatomy, side.code, options?.siteCodeMap);
+      if (!contextual.complete || !(contextual.hasDose || contextual.hasSchedule) || !target ||
+          !(expanded && target.text === expanded.text && target.text !== anatomy.text &&
+            target.coding?.code === expanded.coding?.code && target.coding?.system === expanded.coding?.system) &&
+          !(!uncodedHead && target.coding?.code && target.coding.code !== anatomy.coding?.code)) return undefined;
+      inheritedSiteProbe = { probe: contextual, site: anatomy };
+      return contextual;
+    };
     const rejected: RejectedConstruction[] | undefined = experiment.trace ? [] : undefined;
     const ordinalWeekStage = site.kind === 'sequence'
       ? ordinalWeekStageByToken.get(site.rightIndex)
@@ -1545,6 +1592,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             RELATIVE_INTERVAL_TRAILING_RELATIONS.has(lexeme(token)) ||
             resolveActionRelationSurface(lexeme(token)) !== undefined)
         );
+        // A daughter naming only a side has no head of its own, yet its dose
+        // is a separate administration of the borrowed anatomy.
+        readSideProbes = () => ({ end: rightEnd, rightStart,
+          left: () => evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite),
+          right: () => evidence.probe(rightStart, rightEnd) });
+        if (sidedDaughter()?.hasDose)
+          proposals.push({ action: 'split', rule: 'regimen.punctuated-side', priority: 250, relation: 'independent',
+            evidence: [{ feature: 'right.ellipticalSide', value: true }] });
         const adjustment = phaseAdjustmentAt(tokens, site.rightIndex);
         const conditionalAdministration = frontedGuards?.find(guard =>
           guard.start >= rightStart && guard.end <= rightEnd);
@@ -1748,12 +1803,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         };
         // Lazy typed evidence lets each construction reject on cheap facts before running HPSG.
         // No negative vocabulary guess can suppress a licensed grammatical construction.
-        const selectedLeftActivity = selectedActivityContext && selectedActivityContext.end <= site.start
-          ? true : undefined;
-        const selectedLeftSite = selectedSiteContext && selectedSiteContext.probe.start >= start &&
-          !input.slice(start, selectedSiteContext.probe.start).trim() ? selectedSiteContext.site : undefined;
         let leftValue: ProbeSummary | undefined = selectedLeftActivity || selectedLeftSite ? undefined : adjacentHead?.left;
         let rightValue: ProbeSummary | undefined = adjacentHead?.right;
+        readSideProbes = () => ({ end, rightStart,
+          left: () => leftValue ??= evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite),
+          right: () => rightValue ??= evidence.probe(rightStart, end) });
         let actionValue: AdviceFrame[] | undefined;
         const rightActions = () => actionValue ?? (actionValue = evidence.actions(rightStart, end));
         // Following a single immediate administration, a Repeat or a
@@ -1828,42 +1882,6 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             }
           }
         }
-        // One elliptical-side reading serves every connector: the daughter
-        // names only "right"/"left" and borrows the selected left anatomy.
-        let checkedSide = false;
-        const sidedDaughter = (): ProbeSummary | undefined => {
-          if (checkedSide) return inheritedSiteProbe?.probe;
-          checkedSide = true;
-          let sideIndex = -1;
-          for (let cursor = site.rightIndex; cursor < tokens.length && tokens[cursor].sourceStart < end; cursor++) {
-            if (!LATERAL_MODIFIER_WORDS.has(lexeme(tokens[cursor])) ||
-                ellipticalSideAt({ tokens, options, dateSpans: [] }, cursor) !== 'side') continue;
-            sideIndex = cursor;
-            break;
-          }
-          if (sideIndex < 0) return undefined;
-          const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
-          const selectedSite = right.clause.site;
-          if (selectedSite?.coding || selectedSite?.i18n || right.method || !(right.hasDose || right.hasSchedule)) return undefined;
-          const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
-          const anatomy = left.clause.site;
-          if (!left.complete || !(left.hasDose || left.hasSchedule) || !anatomy) return undefined;
-          const uncodedHead = !anatomy.coding ? uncodedLateralSiteHead(anatomy, options?.siteCodeMap) : undefined;
-          if (!anatomy.coding?.code && !uncodedHead) return undefined;
-          const contextual = evidence.probe(rightStart, end, undefined, anatomy);
-          const target = contextual.clause.site;
-          // A configured daughter can supply a local name or coding. Compare it
-          // with the actual expansion of this side, not a second stock lookup.
-          const side = BODY_SITE_LATERALITIES.find(entry => entry.textPrefix === lexeme(tokens[sideIndex]));
-          const expanded = side && lateralBodySiteDefinition(anatomy, side.code, options?.siteCodeMap);
-          if (!contextual.complete || !(contextual.hasDose || contextual.hasSchedule) || !target ||
-              !(expanded && target.text === expanded.text && target.text !== anatomy.text &&
-                target.coding?.code === expanded.coding?.code && target.coding?.system === expanded.coding?.system) &&
-              !(!uncodedHead && target.coding?.code && target.coding.code !== anatomy.coding?.code)) return undefined;
-          inheritedSiteProbe = { probe: contextual, site: anatomy };
-          return contextual;
-        };
-        admitElidedSide = () => { sidedDaughter(); };
         proposals.push(...grammaticalProposals({
           site,
           connectorKind: semanticConnectorKind(site),
@@ -2087,7 +2105,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       selectedActivityContext = undefined;
       if (hasPredecessor) {
         // Comma, period and sequence members borrow anatomy the same way.
-        if (!inheritedSiteProbe && semanticConnectorKind(site) !== 'disjunction') admitElidedSide?.();
+        if (!inheritedSiteProbe && semanticConnectorKind(site) !== 'disjunction') sidedDaughter();
         if (inheritedSiteProbe) selectedSiteContext = inheritedSiteProbe;
         if (inheritedActivityProbe && decision.selected.semanticLicense === 'event-timing-ellipsis') {
           selectedActivityContext = inheritedActivityProbe;

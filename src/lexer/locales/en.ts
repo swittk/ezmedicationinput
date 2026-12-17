@@ -1,5 +1,5 @@
 import { eventOffsetOperatorNames, getRelationLocalePhrases } from "../../relation-terminology";
-import { OPEN_ENDED_COURSE_END_LEADS, EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, NEXT_DAY_START_LEADS, TEMPORAL_RELATION_LEAD_WORDS } from "../../hpsg/lexical-classes";
+import { DOSE_NUMBER_WORDS, OPEN_ENDED_COURSE_END_LEADS, EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, NEXT_DAY_START_LEADS, TEMPORAL_RELATION_LEAD_WORDS } from "../../hpsg/lexical-classes";
 import { getQuantityDurationUnit } from "../../unit-lexicon";
 import lexicalSource from "../../hpsg/lexical-classes.json";
 import { mergeLexicalSourceSpan } from "../surface";
@@ -23,7 +23,7 @@ export function englishRelativeEventDescription(
       (parts.length === 1 || parts.length === 2 && EVENT_PREPOSITIONS.has(parts[1]))) return {};
   const range = measured && parts[1] === "to" && Number.isFinite(Number(parts[0])) && Number.isFinite(Number(parts[2]));
   if (range) parts.splice(0, 2);
-  if (measured && parts.length >= 3 && (Number.isFinite(Number(parts[0])) || /^\d+\/[1-9]\d*$/u.test(parts[0])) &&
+  if (measured && parts.length >= 3 && (Number.isFinite(Number(parts[0])) || /^\d+\/[1-9]\d*$/u.test(parts[0]) || DOSE_NUMBER_WORDS.has(parts[0])) &&
       getQuantityDurationUnit({ unit: parts[1] }) && TEMPORAL_RELATION_LEAD_WORDS.has(parts[2])) {
     // The registered relation may occupy more than its leading word.
     const phrase = RELATION_PHRASES.get(parts[2])?.find(candidate =>

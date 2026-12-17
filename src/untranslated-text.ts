@@ -384,6 +384,10 @@ function untranslatedCondition(
         return true;
       const unit = condition.unit?.trim();
       if (!unit || isRegisteredMeasurementUnitSymbol(unit)) return false;
+      // A provider's own script proves the unit is already written in that
+      // language. Latin wording stays under the registered-symbol check.
+      const written = inferMedicationLocale(unit);
+      if (written && !compatibleLocale(written, "en") && compatibleLocale(written, locale)) return false;
       // The measurement realizer retains this exact unit; dose-label translations
       // and aliases do not replace it. Only an unchanged registered symbol is neutral.
       const coding = getStandardDoseUnitCoding(unit);
@@ -768,6 +772,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index)) return true;
     }
     for (const relation of graph.relations ?? []) {
+      // A separately supplied Time is not proved by the patient wording.
+      if (relation.conditionTiming && untranslatedArgument(relation.conditionTiming, locale, sourceLocale,
+          relation.conditionTiming.relation, true)) return true;
       if (relation.text && patientCovers(relation.text)) continue;
       const translatedGroup = selectedCompoundConditionWording(relation) &&
         compoundWordingTranslation(relation.condition, locale);
@@ -784,8 +791,6 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       }
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;
-      if (relation.conditionTiming && untranslatedArgument(relation.conditionTiming, locale, sourceLocale,
-          relation.conditionTiming.relation, true)) return true;
     }
   }
 

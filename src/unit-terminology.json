@@ -19,7 +19,7 @@
     { "unit": "U", "kind": "biologic_unit", "aliases": ["unit", "units", "ยูนิต"] },
     { "unit": "IU", "kind": "biologic_unit", "aliases": ["iu", "ius"] },
     { "unit": "puff", "kind": "device_actuation", "aliases": ["puffs", "inhalation", "inhalations", "พัฟ"] },
-    { "unit": "spray", "kind": "device_actuation", "aliases": ["sprays"] },
+    { "unit": "spray", "kind": "device_actuation", "aliases": ["sprays", "สเปรย์"] },
     { "unit": "pump", "kind": "device_actuation", "aliases": ["pumps"] },
     { "unit": "actuation", "kind": "device_actuation", "aliases": ["actuations"] },
     {

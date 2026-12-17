@@ -3918,15 +3918,22 @@ function localizeConditionRelationText(
   // predicate supplies the wording, only that wording can cover the Time.
   // A span inside the edge can locate only a measured Time's anchor, so its
   // measure still needs the wording check.
-  const authoredEdge = !compound && timing?.span && relation.span && !timing.quantity &&
+  // Typed clock windows can bound wording that only names a part of the day.
+  const windows = timing?.clockAlternatives?.length ? timing.clockAlternatives : undefined;
+  const windowWording = windows && timing!.text?.trim();
+  const inWording = Boolean(windowWording && text.includes(windowWording));
+  const windowsStated = inWording && coversClockWindows(windowWording!, windows!, sourceLocale);
+  const authoredEdge = !compound && !windows && timing?.span && relation.span && !timing.quantity &&
     timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
-  const covered = selectedInlineBody === undefined && timing && text &&
+  const covered = selectedInlineBody === undefined && !windows && timing && text &&
     (!timing.span || !relation.span || compound || timing.quantity)
     ? selectedConditionTimeWording(text, timing, translated ? targetLocale : sourceLocale, true, suffix) : undefined;
   if (covered !== undefined) text = covered;
   const sourceOwnsTiming = selectedInlineBody !== undefined ? selectedInlineBodyCoversTiming :
-    authoredEdge || covered !== undefined;
-  const separate = timing && !sourceOwnsTiming ? timing : undefined;
+    authoredEdge || covered !== undefined || windowsStated;
+  // Wording already present keeps its place; only the unstated bounds follow.
+  const separate = timing && !sourceOwnsTiming
+    ? inWording ? { ...timing, text: "", i18n: undefined } : timing : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
@@ -5127,7 +5134,8 @@ export function realizeClauseInstructions(
     context.unrenderedBinding = whole;
   }
   realizeInstructionGraphInternal(clause.instructionGraph, locale, options, context);
-  if (context.result.patient && context.result.patient === clause.patientInstruction)
+  // A translation-only direction has no scalar for the walk to select.
+  if (context.result.patient === clause.patientInstruction)
     context.result.patient = localizedValue(clause.patientInstructionI18n, locale) ?? context.result.patient;
   return context.result;
 }
@@ -5284,6 +5292,7 @@ function wholeInstructionBinding(
   if (preview.bindings.length !== 1 || graph.primaryAdministrationSpan || !graph.primaryOwnership ||
       graph.primaryOwnership.administrationActionIndex !== undefined || preview.amountOwner ||
       graph.relations?.length || graph.opaqueSpans?.length || preview.clause.patientInstruction ||
+      preview.clause.patientInstructionI18n ||
       graph.primaryOwnership.dose || preview.clause.clinicalAdjuncts?.condition ||
       preview.clause.clinicalAdjuncts?.excludedWeekdays?.length ||
       options.omitRenderedAction || options.omitSourceTexts?.length || options.onlyWarnings ||
@@ -5749,7 +5758,9 @@ function realizeInstructionGraphInternal(
     if (directBinding) {
       const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
       const condition = relation.condition;
-      const conditional = relationHasSemanticClass(relation.kind, "conditional");
+      // A temporal lead such as When still states a trigger.
+      const conditional = relationHasSemanticClass(relation.kind, "conditional") ||
+        Boolean(condition) && relationHasGrammarFeature(relation.kind, "conditionScope");
       const coded = conditional && !measured && !relation.conditionTiming &&
         (!condition || !instructionConditionHasAspect(condition));
       // Every conditional edge has its own trigger, including text-only If.

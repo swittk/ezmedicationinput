@@ -16,6 +16,7 @@ import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { LexKind } from "./lexer/token-types";
 import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
+import { measuredClockShiftSeconds } from "./timing-summary";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, actionRouteEnd } from "./hpsg/rules/core-rules";
 import { type QuantityLexicalContext, quantityTokenAvailable, hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
@@ -5449,6 +5450,12 @@ function clockWindowsFromLimits(args: AdviceArgument[], conjuncts?: ReadonlySet<
   return windows;
 }
 
+/** The second of day a measured or plain clock limit actually bounds. */
+function boundSeconds(clock: string, quantity: AdviceArgument["quantity"], before: boolean): number {
+  const [hour, minute, second = 0] = clock.split(":").map(Number);
+  return hour * 3600 + minute * 60 + second + (measuredClockShiftSeconds(quantity, before, true) || 0);
+}
+
 function referenceClocksAt(
   parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions, relativeLimits = false,
   governedTimeEnd?: number, initialMeasure?: AdviceArgument["quantity"]
@@ -5496,7 +5503,8 @@ function referenceClocksAt(
           LIST_SEPARATORS.has(link) && (relation === AdviceRelation.After && selectedRelation === AdviceRelation.Before ||
           // The reverse order closes the same window when its bounds overlap.
           relation === AdviceRelation.Before && selectedRelation === AdviceRelation.After &&
-            clock.value < args[args.length - 1].normalized!)))
+            boundSeconds(clock.value, measured?.duration.quantity, false) <
+              boundSeconds(args[args.length - 1].normalized!, args[args.length - 1].quantity, true))))
         (conjuncts ??= new Set()).add(args.length);
     }
     if (hasLead) {

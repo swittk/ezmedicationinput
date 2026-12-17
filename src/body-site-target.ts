@@ -470,6 +470,22 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
   return text;
 }
 
+/** The side a source head names, by its sided wording or, for a local-language
+ * name, by the registered identity of its anatomy. */
+function sourceSiteSide(head: string): {
+  prefix: "left" | "right" | "both"; baseCode: string | undefined; lateralityCode: string;
+  localeSuffixes: Readonly<Record<string, readonly string[]>>;
+} | undefined {
+  const key = normalizeBodySiteKey(head);
+  const spelled = splitBodySiteLaterality(key);
+  const coding = !spelled ? DEFAULT_BODY_SITE_SNOMED[key]?.coding : undefined;
+  const identity = coding && bodySiteSelectionIdentity({ coding });
+  const lateralityCode = spelled?.lateralityCode ?? identity?.lateralityCode;
+  const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
+  return side && { prefix: side.textPrefix, lateralityCode: side.code, localeSuffixes: side.localeSuffixes,
+    baseCode: spelled ? DEFAULT_BODY_SITE_SNOMED[spelled.baseText]?.coding?.code : identity?.siteCode };
+}
+
 /** A broader selected anatomy may omit a side already owned by its source head.
  * Explicit selected laterality and unrelated anatomy retain their own authority. */
 export function siteLabelKeepingSource(
@@ -483,10 +499,10 @@ export function siteLabelKeepingSource(
   if (at >= 0 && (!at || full[at - 1] === " ") &&
       (at + short.length === full.length || full[at + short.length] === " ")) return source;
   // A translated nominal without the source's side keeps the source beside it.
-  const side = splitBodySiteLaterality(full);
+  const side = sourceSiteSide(full);
   if (!side) return label;
   const language = locale.toLowerCase().split("-")[0];
-  const prefix = full.slice(0, full.indexOf(" ")) as "left" | "right" | "both";
+  const prefix = side.prefix;
   const words = language === "en" ? [prefix] : side.localeSuffixes[language];
   if (words?.length) {
     if (words.some(word => short.indexOf(word) >= 0)) return label;
@@ -503,7 +519,7 @@ export function bodySiteTextWithInheritedLaterality(
   sourceHead: string | undefined,
   wording?: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteNominalModifiers">
 ): string | undefined {
-  const inherited = sourceHead && splitBodySiteLaterality(sourceHead);
+  const inherited = sourceHead && sourceSiteSide(sourceHead);
   if (!text || !inherited || normalizeBodySiteKey(text) === sourceHead) return text;
   const resolved = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
   const selectedHead = resolved?.resolutionCanonical ?? normalizeBodySiteKey(text);
@@ -525,10 +541,10 @@ export function bodySiteTextWithInheritedLaterality(
       !refinesBodySite(resolved.coding.code, coding.code) && !refinesBodySite(coding.code, resolved.coding.code)) return text;
   const codedText = !selectedIdentity && getBodySiteText(coding);
   if (codedText && splitBodySiteLaterality(codedText)) return text;
-  const sourceBase = DEFAULT_BODY_SITE_SNOMED[inherited.baseText]?.coding;
+  const sourceBase = inherited.baseCode;
   const selectedBase = selectedIdentity?.siteCode ?? coding.code;
-  if (!sourceBase?.code || !(sourceBase.code === selectedBase ||
-      refinesBodySite(sourceBase.code, selectedBase) || refinesBodySite(selectedBase, sourceBase.code))) return text;
+  if (!sourceBase || !(sourceBase === selectedBase ||
+      refinesBodySite(sourceBase, selectedBase) || refinesBodySite(selectedBase, sourceBase))) return text;
   const laterality = selectedIdentity?.lateralityCode ?? inherited.lateralityCode;
   const lateralized = bodySiteTextWithLaterality(
     resolved?.nominalModifiers?.length ? resolved.resolutionCanonical : text,
@@ -668,7 +684,9 @@ export function qualifiedBodySiteDisplay(
   if (named?.coding?.code === coding.code) {
     // A single code can cover either sole or both. Retain a registered
     // pair when the preferred anatomical name alone lacks that count.
-    return named.administrationTargetCount && !definition.administrationTargetCount ? display : undefined;
+    // A registered placement on the same code is a distinct site too.
+    return named.administrationTargetCount && !definition.administrationTargetCount ||
+      named.spatialRelation && !definition.spatialRelation ? display : undefined;
   }
   const stock = normalizeBodySiteKey(definition.coding?.display ?? "");
   if (stock === wording || wording.endsWith(" " + key) && stock.startsWith(wording + " ")) return undefined;

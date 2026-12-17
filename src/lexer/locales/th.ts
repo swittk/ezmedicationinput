@@ -174,7 +174,8 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "เม็ด": "tab",
   "แคปซูล": "cap",
   "หยด": "drop",
-  "พัฟ": "puff"
+  "พัฟ": "puff",
+  "สเปรย์": "spray"
 };
 
 const THAI_LEXEME_ALIASES: Record<string, string> = { ...NON_RELATION_THAI_LEXEME_ALIASES };

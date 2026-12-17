@@ -705,6 +705,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       names: ["nose", "จมูก"],
       definition: {
         coding: { code: "181195007", display: "Entire nose" },
+        pairedOpeningCode: "1797002",
         i18n: { th: "จมูก" },
         routeHint: RouteCode["Nasal route"]
       }

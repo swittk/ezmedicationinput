@@ -373,8 +373,11 @@ function boundaryMeaning(boundary: CanonicalBoundary) {
       if (label) labels.push(label);
     }
     for (const locale of new Set([...Object.keys(concept.i18n ?? {}), ...Object.keys(translated ?? {})])) {
-      const text = qualifier(localizedValue(concept.i18n, locale) ?? translated?.[locale], locale);
-      if (text) labels.push(text);
+      // A generic concept label cannot hide the Coding's named treatment.
+      for (const source of [localizedValue(concept.i18n, locale), translated?.[locale]]) {
+        const text = qualifier(source, locale);
+        if (text) labels.push(text);
+      }
     }
     return labels.length ? new Set(labels) : undefined;
   }

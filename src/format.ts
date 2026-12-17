@@ -63,12 +63,17 @@ export function methodDisplayWording(
   if (!coding) return undefined;
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
   if (selected) {
-    // A bare verb cannot replace a local Coding whose display also restricts
-    // the technique or placement. Registered method codes keep their labels.
+    // A bare verb cannot replace a Coding display that also restricts the
+    // technique or placement. A registered code keeps its translated label
+    // unless its display is that verb with a qualification.
     const display = coding.display?.trim();
-    return display && display !== selected && resolveMedicationInstructionAction(selected) &&
-      !resolveMedicationInstructionAction(display) && !resolveMedicationInstructionActionByMethod(coding)
-      ? { text: display, keptSource: true } : { text: selected };
+    if (!display || display === selected || !resolveMedicationInstructionAction(selected) ||
+        resolveMedicationInstructionAction(display)) return { text: selected };
+    const registered = resolveMedicationInstructionActionByMethod(coding);
+    const lower = display.toLowerCase();
+    const qualified = !registered || [registered.display, ...registered.aliases ?? []].some(verb =>
+      lower.startsWith(verb.toLowerCase() + " ") && !lower.startsWith(verb.toLowerCase() + " - "));
+    return qualified ? { text: display, keptSource: true } : { text: selected };
   }
   const source = firstTranslationContent(coding._display);
   return source ? { text: source, retained: true } : undefined;

@@ -372,7 +372,8 @@ function completeThaiOrEnglishPrn(
     const completed = completeEnglishPrn(english, vocabulary, limit);
     if (completed?.length) return completed;
   }
-  return markerIndex < 0 ? undefined :
+  // An English "for" slot takes a noun; a second condition lead cannot fill it.
+  return markerIndex < 0 || english && /\bfor$/i.test(english[1]) ? undefined :
     completeThaiPrn(input, markerIndex, thaiVocabulary, limit);
 }
 
