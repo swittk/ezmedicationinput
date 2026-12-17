@@ -3265,6 +3265,20 @@ function coordinatedRelationChoice(
         daughter.relation === argument.relation)));
 }
 
+/** Keep the actual Amount and Method extents on their original measured nominal. */
+export function selectedMeasuredAmountNominal(sign: HpsgSign):
+  { extent: TextRange; headEnd: number } | undefined {
+  const binding = sign.synsem.head.dose?.actionBinding, nominal = binding?.nominal;
+  const extent = nominal?.span, amount = binding?.argument, span = amount?.span;
+  if (sign.type !== "head-complement-phrase" || !binding || binding.preparation || binding.administration ||
+      amount?.role !== AdviceArgumentRole.Amount || !extent || !span || !nominal?.quantity || !amount.quantity ||
+      extent.start !== sign.tokens[0]?.sourceStart || extent.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      extent.start > span.start || span.end > extent.end || binding.frame.args.indexOf(nominal) < 0 ||
+      !equalStructuredValues(nominal.quantity, amount.quantity)) return;
+  const head = intrinsicActionDirective(binding.frame)?.head;
+  if (head && head.end <= extent.start) return { extent, headEnd: head.end };
+}
+
 /** The Object repeats the selected Amount without a separate typed noun.
  * Its opaque residue stays in the frame until actual daughters own every token. */
 export function provisionalAmountObject(

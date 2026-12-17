@@ -13,7 +13,7 @@ import { RepeatFields, directCourseResultRange, closedLiteralActionObject, close
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, type SelectedSiteOwnerView } from "./action-binding";
+import { applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -23928,16 +23928,23 @@ interface DetachedAmountObservation extends HpsgActiveConstraint {
   readonly literalAmount?: number;
   readonly interval?: { low: number; high: number };
   readonly ownerRange?: TextRange;
+  readonly measuredNominal?: TextRange;
+  readonly methodHeadEnd?: number;
 }
 
 function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const dose = head.dose, binding = dose?.actionBinding, range = binding?.argument.span;
-  if (sign.type !== "dose-sign" || !dose || !binding || !range ||
-      binding.preparation || binding.argument.role !== AdviceArgumentRole.Amount ||
-      range.start !== sign.tokens[0]?.sourceStart ||
-      range.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
-      (binding.administration ?? binding.frame).span.start >= range.start ||
+  if (!dose || !binding || !range || binding.preparation ||
+      binding.argument.role !== AdviceArgumentRole.Amount) return;
+  const measured = binding.nominal ? selectedMeasuredAmountNominal(sign) : undefined;
+  const measuredNominal = measured?.extent, observed = measuredNominal ?? range;
+  const methodHeadEnd = measured?.headEnd;
+  if (sign.type !== "dose-sign" && (!measuredNominal || methodHeadEnd === undefined) ||
+      observed.start !== sign.tokens[0]?.sourceStart ||
+      observed.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      range.start < observed.start || range.end > observed.end ||
+      (binding.administration ?? binding.frame).span.start >= observed.start ||
       !onlyDefinedFields(head, ["dose"]) || !onlyDefinedFields(valence, ["temporal"]) ||
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, [])) return;
   const value = fixedScalarDose(dose), quantity = binding.argument.quantity, interval = dose.range;
@@ -23953,9 +23960,10 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
   const ownerRange = (binding.administration ?? binding.frame).span;
   return { stage: "detached-amount", doseRange: range, literalAmount: value,
     interval: intervalKey && interval?.low !== undefined && interval.high !== undefined
-      ? { low: interval.low, high: interval.high } : undefined, ownerRange,
+      ? { low: interval.low, high: interval.high } : undefined, ownerRange, measuredNominal, methodHeadEnd,
     key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? value) +
-      ":" + ownerRange.start + ":" + ownerRange.end };
+      ":" + ownerRange.start + ":" + ownerRange.end + (measuredNominal ?
+        ":nominal:" + observed.start + ":" + observed.end + ":" + methodHeadEnd : "") };
 }
 
 /** The observed scope retains the original selected recipient forest.
@@ -24167,14 +24175,17 @@ function openMethodWithoutReceivingEndpoint(source: ScalarUnificationConstraint 
 function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: ScalarUnificationConstraint | GuardedScalarConstraint, amount: DetachedAmountObservation,
   start: number, split: number, end: number): ScalarAdministrationReceivingRead | undefined {
-  const owner = amount.ownerRange, range = amount.doseRange;
+  const owner = amount.ownerRange, range = amount.doseRange, extent = amount.measuredNominal ?? range;
   if (!owner || source.kind !== "scalar-unification" || source.type !== "head-complement-phrase" ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || left.traits & SIGN_TRAIT_BITS.dose ||
       source.members !== 1 || !(source.traits & SIGN_TRAIT_BITS.dose) ||
       source.prn || source.schedule || source.preparationBinding ||
       context.tokens[start].sourceStart !== owner.start ||
-      context.tokens[split].sourceStart !== range.start || context.tokens[end - 1].sourceEnd !== range.end) return;
-  if (left.traits & SIGN_TRAIT_BITS.site) {
+      context.tokens[split].sourceStart !== extent.start || context.tokens[end - 1].sourceEnd !== extent.end) return;
+  if (amount.measuredNominal) {
+    if (left.type !== "method-sign" || context.tokens[split - 1]?.sourceEnd !== amount.methodHeadEnd ||
+        left.pendingEnd !== undefined && left.pendingEnd !== owner.end) return;
+  } else if (left.traits & SIGN_TRAIT_BITS.site) {
     if (left.type !== "head-complement-phrase" || left.pendingEnd !== owner.end) return;
   } else if (left.type !== "method-sign" || left.pendingEnd !== undefined ||
       context.tokens[split - 1]?.sourceEnd !== owner.end) return;
