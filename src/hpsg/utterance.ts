@@ -23517,16 +23517,23 @@ function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body:
   }
   if (adjunct.kind !== "scalar-modifier" || adjunct.coordinationMarker || adjunct.procedureSchedule ||
       adjunct.route || !adjunct.dimensions) return;
-  const conflict = body.occupied & adjunct.dimensions &
+  // A single-day onset resolves a phase origin. Its daypart may
+  // identify the origin without supplying another administration clock.
+  const onset = adjunct.dayOnset && (adjunct.dimensions & ScalarModifierDimension.PhaseOrigin) &&
+    !(body.occupied & ScalarModifierDimension.PhaseOrigin) &&
+    (!body.dose || body.dose.end <= adjunct.dayOnset.start) &&
+    !(adjunct.dimensions & ~(ScalarModifierDimension.PhaseOrigin | ScalarModifierDimension.Time));
+  const selected = onset ? ScalarModifierDimension.PhaseOrigin : adjunct.dimensions;
+  const conflict = body.occupied & selected &
     ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
   // An initial calendar origin and a following duration are two
   // complementary ports of the same Course, also after Then.
   const completesCourse = conflict === ScalarModifierDimension.Course &&
     complementaryCoursePorts(body.courseRange, !!body.courseOrigin, adjunct.selectedCourseRange, adjunct.courseStartOnly);
   if (conflict && !completesCourse) return;
-  const licensed = pendingScalarTimingFields(adjunct) |
+  const licensed = onset ? selected : pendingScalarTimingFields(adjunct) |
     (adjunct.initialIndicationRange ? ScalarModifierDimension.Prn : 0);
-  if (licensed !== adjunct.dimensions) return;
+  if (licensed !== selected) return;
   return { ...body, occupied: body.occupied | licensed,
     courseOrigin: licensed & ScalarModifierDimension.Course
       ? !completesCourse && adjunct.courseStartOnly ? adjunct.selectedCourseRange : undefined : body.courseOrigin,
