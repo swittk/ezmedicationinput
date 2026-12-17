@@ -510,7 +510,7 @@ function indicatedLimit(sign: HpsgSign): boolean {
 }
 
 function independentInstructionOperand(sign: HpsgSign): boolean {
-  if (indicatedLimit(sign) || closedIndependentProcedure(sign) || closedLiteralInstructionOperand(sign)) return true;
+  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign) || closedLiteralInstructionOperand(sign)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
   const action = valence.instructionActions?.[0], range = method?.sourceRange;
@@ -16989,11 +16989,7 @@ function independentWarningAdvice(sign: HpsgSign): boolean {
       valence.prn || valence.instructionWithholding?.length || cont.condition || cont.guard ||
       cont.clinicalAdjunct || cont.utterance) return false;
   const owner = actions[0];
-  if (owner.force !== AdviceForce.Warning || owner.polarity === AdvicePolarity.Negate ||
-      !(owner.predicate.semanticClass === "avoidance" ||
-        !!owner.modality && owner.predicate.semanticClass === "effect") ||
-      owner.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
-        arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Site) ||
+  if (owner.polarity === AdvicePolarity.Negate || !independentSafetyAdvice(owner) ||
       owner.span.start !== sign.tokens[0].sourceStart || owner.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   for (const event of cont.eventSelections ?? [])
@@ -23826,7 +23822,7 @@ function independentSafetyAdvice(action: AdviceFrame): boolean {
     action.predicate.semanticClass !== "withhold-administration" &&
     (action.polarity === AdvicePolarity.Negate && !action.modality ||
       !action.polarity && (action.predicate.semanticClass === "avoidance" ||
-        !!action.modality && action.predicate.semanticClass === "effect")) &&
+        !!action.modality && (action.predicate.semanticClass === "effect" || action.predicate.semanticClass === "course"))) &&
     !action.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
       arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Site);
 }
