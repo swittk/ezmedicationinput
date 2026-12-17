@@ -3543,7 +3543,7 @@ const SignedAlternativeMarkerRole = 1 << 25, SignedAlternativePeerRole = 1 << 26
 const LocalProcedureActivityRole = 1 << 23;
 const SignedTimeScopeRole = 8192;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
-const LocalMeasureDelimiter = 1 << 28;
+const LocalMeasureDelimiter = 1 << 28, RepeatPredicateRole = 1 << 29;
 const DirectiveConjunctLeft = 65536, DirectiveConjunctRight = 131072;
 
 type IndependentActionInput = PredicateBoundaryConstraint | IndependentActionConstraint | MarkedIndependentActionConstraint | ImplicitThenConstraint |
@@ -3844,15 +3844,26 @@ function withElapsedDemand(value: ScalarUnificationConstraint, demand: AdviceFra
   return { ...value, elapsedDemand: demand, key, countFreeKey: key };
 }
 
+function repeatPredicateReceiver(slots: number | undefined, fronted: boolean): slots is number {
+  return slots !== undefined && !!(slots & RepeatFields.Antecedent) &&
+    !(slots & (RepeatFields.Need | RepeatFields.Marked)) &&
+    (!fronted || !!(slots & (RepeatFields.Elapsed | RepeatFields.Cadence)));
+}
+
 function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const end = context.tokens[rightEnd - 1].sourceEnd, terminal = rightEnd === context.limit;
-  if (a.kind === "scalar-unification" && a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
-      !(a.repeatSlots & (RepeatFields.Need | RepeatFields.Marked)) && b.kind === "scope-predicate") {
-    const selected = selectSchema(a.traits, b.traits, undefined, undefined, true);
-    if (selected?.construction.operation !== "scope" || selected.construction.headSide !== "left") return;
-    return guardedScalarDescriptor(repeatState(scalarConstraint(selected.motherType, a.traits | SIGN_TRAIT_BITS.adjunct,
-      false, false, false, false, a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
-      (a.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need));
+  const fronted = a.kind === "scope-predicate";
+  const predicate = fronted ? a : b;
+  const receiver = fronted ? b : a;
+  if (predicate.kind === "scope-predicate" && receiver.kind === "scalar-unification" &&
+      repeatPredicateReceiver(receiver.repeatSlots, fronted) && !receiver.elapsedDemand) {
+    const selected = selectSchema(fronted ? predicate.traits : receiver.traits,
+      fronted ? receiver.traits : predicate.traits, undefined, undefined, true);
+    if (selected?.construction.operation !== "scope" ||
+        selected.construction.headSide !== (fronted ? "right" : "left")) return;
+    return guardedScalarDescriptor(repeatState(scalarConstraint(selected.motherType, receiver.traits | SIGN_TRAIT_BITS.adjunct,
+      false, false, false, false, receiver.clause, 1, receiver.owned + predicate.owned, false, receiver.sourceWidth + predicate.sourceWidth, false),
+      (receiver.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need));
   }
   if (b.kind !== "scalar-unification" && b.kind !== "guarded-scalar") return;
   // A bare Repeat may take cadence before its indication. Keep that
@@ -4352,7 +4363,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
       if (state.kind === "scope-predicate")
-        return { left: scalar | (!state.marked ? PredicateBoundaryRole : 0),
+        return { left: scalar | RepeatPredicateRole | (!state.marked ? PredicateBoundaryRole : 0),
           right: state.leadingDelimiter ? scalar | RepeatModifier : state.marked ? 0 : scalar | RepeatModifier | (!state.clinical ? PredicateBoundaryRole : 0) };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole, right: 0 };
@@ -4364,7 +4375,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           left: state.repeatSlots === RepeatFields.SelectAmount || state.repeatSlots === RepeatFields.Measured || state.repeatSlots & RepeatFields.Head && !(state.repeatSlots & RepeatFields.Marked)
             ? RepeatModifier | DirectiveConjunctLeft : 0,
           right: !(state.repeatSlots & RepeatFields.Head) ? 0 : state.repeatSlots & RepeatFields.Marked
-            ? RepeatAnchor : RepeatMarker | (dependentRepeat(state.repeatSlots) ? RepeatAnchor : 0)
+            ? RepeatAnchor : RepeatMarker | (dependentRepeat(state.repeatSlots) ? RepeatAnchor : 0) |
+              (state.kind === "scalar-unification" && repeatPredicateReceiver(state.repeatSlots, true) ? RepeatPredicateRole : 0)
         };
         if (state.scopedProcedureLink) return { left: state.outgoingScopedProcedureLink ? 0 : DirectiveMarkerFromRight,
           right: DirectiveConjunctLeft };

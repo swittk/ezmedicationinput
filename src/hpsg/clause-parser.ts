@@ -13578,7 +13578,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // exclude a competing opaque object. A consequent starts outside
     // that interior and retains its own original lexical action.
     let protectedEnd: Int32Array | undefined, through = 0;
-    let immediateEnds: Set<number> | undefined, successors: Set<number> | undefined;
+    let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
     let finalAmountStart: number | undefined;
     for (let start = 0; start < context.limit; start++) {
@@ -13588,13 +13588,21 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         if (entry.agendaIndex >= limit) break;
         const sign = entry.sign, condition = sign?.synsem.valence.instructionCondition;
         if (sign?.synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate)) {
-          (immediateEnds ??= new Set()).add(sign.span.end);
           (successors ??= new Set()).add(sign.span.end);
         }
-        if (sign?.type === "connector-sign" && immediateEnds?.has(start) &&
+        if (sign?.type === "connector-sign" && (successors?.has(start) || scopedSuccessors?.has(start)) &&
             (sign.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
-             sign.synsem.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then)))
-          successors!.add(sign.span.end);
+             sign.synsem.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then))) {
+          if (successors?.has(start)) successors.add(sign.span.end);
+          if (scopedSuccessors?.has(start)) scopedSuccessors.add(sign.span.end);
+        }
+        // An overt predicate on a following Action may delay its head.
+        // This index only proposes a native receiving edge; the selected
+        // predicate/mother still has to close on that actual Action.
+        if (sign && successors?.has(start) && condition?.predicate &&
+            (condition.clinicalCondition || condition.prnReading?.enabled) &&
+            sign.span.end < context.limit)
+          (scopedSuccessors ??= new Set()).add(sign.span.end);
         const amount = sign?.synsem.head.dose;
         if (sign && !sign.synsem.head.method && amount &&
             (amount.clinicalQuantity || amount.range || amount.unit && amount.value !== undefined)) {
@@ -13618,6 +13626,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.lexicalPredicateEnd = protectedEnd;
     context.clinicalCache.lexicalAmountEnd = amounts;
     context.clinicalCache.lastLexicalAmountStart = finalAmountStart;
+    // A Repeat still has one local predicate port. A proposed scoped head
+    // does not in turn introduce another independently scoped successor.
+    if (successors && scopedSuccessors)
+      for (const end of scopedSuccessors) successors.add(end);
     context.clinicalCache.immediateSuccessors = successors;
     const workflows = context.clinicalCache.temporalWorkflows;
     if (!workflows || !canPlanNativeUnification(context.deps)) return;
