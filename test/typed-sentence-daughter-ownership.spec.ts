@@ -49,3 +49,18 @@ it("renders equal authored programs once in each source member, not as duplicate
     expect(item.longText.match(/spit/gu)).toHaveLength(1);
   }
 });
+
+it("keeps registered time nominals inside their authored measured instructions", () => {
+  const parsed = parseSig(
+    "Take 1 tablet in the morning then 2 tablets at night. " +
+    "Take 3 tablets in the morning then 4 tablets at night."
+  );
+  const native = parsed.meta.canonical.course!;
+  const wire = projectCanonicalCourse(native);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const value of [native, wire.fhir, wire.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(value))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 3, 4]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["NIGHT"], ["MORN"], ["NIGHT"]]);
+  }
+});
