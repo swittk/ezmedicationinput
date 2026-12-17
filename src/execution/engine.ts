@@ -8261,9 +8261,20 @@ function measuredClockRestriction(target: MeasuredWindowTarget): boolean {
  * cannot be assigned by choosing one of the scheduled occurrences. */
 function requiresDueAllocation(one: CanonicalAdministration): boolean {
   const target = one.conditionTarget;
-  // A quantified Hold whose target only overlaps the selected dose cannot
-  // authorize the entire standing dose while that Hold is active.
-  if (target?.dose && target.condition) return true;
+  // A commensurable dose interval overlapping the target cannot
+  // authorize the entire standing dose while the hold is active.
+  // Incomparable nominals still need review to calculate supply.
+  if (target?.dose?.unit && target.condition) {
+    const dose = target.dose;
+    const low = dose.range?.low ?? dose.value, high = dose.range?.high ?? dose.value;
+    if (low !== undefined && high !== undefined) for (const amount of one.amounts ?? []) {
+      const lower = amount.range?.low ?? amount.quantity, upper = amount.range?.high ?? amount.quantity;
+      if ((!dose.range && !amount.range) || lower?.value === undefined || upper?.value === undefined) continue;
+      const min = convertQuantityValue(lower.value, lower, dose);
+      const max = convertQuantityValue(upper.value, upper, dose);
+      if (min !== null && max !== null && min <= high && max >= low) return true;
+    }
+  }
   // An unresolved prohibition against an explicit standing clock cannot
   // be treated as an unconditional administration or a permanent skip.
   if (target?.timeOfDay?.length && !target.condition &&

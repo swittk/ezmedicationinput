@@ -1,3 +1,4 @@
+import { convertQuantityValue } from "../utils/units";
 import { selectedClockChoiceRange } from "./rules/timing-rules";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
@@ -18229,6 +18230,38 @@ function extendCore(
     if (synsem !== adjunct.synsem) adjunct = { ...adjunct, synsem,
       fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
   }
+  const open = unresolvedTargets?.length === 1 ? unresolvedTargets[0] : undefined;
+  if (!choice && allocationOwner === undefined && measuredOwner === undefined && open?.dose &&
+      domainEnd > domainStart && singleAction && !open.site && !open.quantifier && !open.when?.length &&
+      !open.timeOfDay?.length && !open.clockRanges?.length && !open.clockWindow && !open.clockLimit &&
+      !open.incompleteClockWindow && !open.excludedWeekdays?.length && !open.excludedDates?.length &&
+      !open.durationBounded && !open.hasUnconsumedSource && open.offset === undefined &&
+      open.offsetMin === undefined && open.offsetMax === undefined && !open.dose.comparator) {
+    const amount = open.dose;
+    const low = amount.range?.low ?? amount.value, high = amount.range?.high ?? amount.value;
+    let recipient: number | undefined;
+    if (amount.unit && low !== undefined && high !== undefined) {
+      for (let i = domainStart; i <= domainEnd; i++) {
+        const member = value.members[i], dose = member.synsem.head.dose;
+        if (member.phase !== phase || member.choice || member.allowance || !dose?.unit || dose.defaulted ||
+            dose.attachmentClass === "procedure" || dose.divisionCount !== undefined || dose.clinicalQuantity ||
+            dose.comparator || !doseSource(memberSigns.get(member)!)) { recipient = undefined; break; }
+        const first = dose.range?.low ?? dose.value, last = dose.range?.high ?? dose.value;
+        const lo = first === undefined ? null : convertQuantityValue(first, dose, amount);
+        const hi = last === undefined ? null : convertQuantityValue(last, dose, amount);
+        if (lo === null || hi === null) { recipient = undefined; break; }
+        if (lo > high || hi < low) continue;
+        if (recipient !== undefined || !amount.range && !dose.range) { recipient = undefined; break; }
+        recipient = i;
+      }
+    }
+    // Identify the unique affected administration but do not choose
+    // an amount inside the overlap or convert it to an executable guard.
+    if (recipient !== undefined) {
+      allocationOwner = warningOwner = recipient;
+      deferredPosition = true;
+    }
+  }
   let incompatible = false;
   if (unresolvedTargets?.length) {
     incompatible = true;
@@ -23554,6 +23587,7 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   // A complete selected nominal can defer its owner across an earlier
   // different dose. It supplies a withholding target, not a local Time.
   const measured = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
+    action.predicate.semanticClass === "withhold-administration" && !action.polarity &&
     quantity?.unit && !quantity.comparator && (quantity.range
       ? Number.isFinite(quantity.range.low) && Number.isFinite(quantity.range.high)
       : Number.isFinite(quantity.value)) ? true : undefined;
