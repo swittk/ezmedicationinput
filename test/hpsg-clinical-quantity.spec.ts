@@ -3371,6 +3371,28 @@ describe("round46 supported quantity and boundary ownership", () => {
       }
     });
 
+  it("keeps a typed relative ending on its actual dose, not its independent sibling", () => {
+    const ending = "until 08:00 the next morning";
+    const parsed = parsePublicSig("Instill 1 drop in the left eye every 6 hours " + ending +
+      ". Take 2 tablets at noon for 1 day.");
+    const course = parsed.meta.canonical.course!;
+    for (const wire of [course, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const input = JSON.parse(JSON.stringify(wire));
+      const [first, second] = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+      expect(first.amounts[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(first.target?.coding?.[0].code).toBe("1290031003");
+      expect(first.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+      expect(first.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(first.phaseEnd).toMatchObject({ anchor: "unresolved", description: ending });
+      expect(second.amounts[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(second.schedule?.recurrence).toMatchObject({ anchors: ["NOON"], courseLength: { value: 1 } });
+      expect(["d", "day"]).toContain(second.schedule?.recurrence?.courseLength?.unit);
+      expect(second.phaseEnd).toBeUndefined();
+      expect(() => nextDueDoses(input, { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", eventClock: { NOON: "12:00" }, limit: 10 })).toThrow(/treatment-start offset/u);
+    }
+  });
+
   it.each(["until the next morning", "until 8 AM the next morning", "until 08:00 the next morning",
     "until 08:00 น. the next morning",
     "until 8am next morning", "until 8:30am the next day", "until 8:30 am the next day",

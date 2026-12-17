@@ -2401,21 +2401,32 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
 /** A registered Until Result is a dependent of its original Action, not
  * another Action head or Amount. The native semantic rule still verifies
  * the shared owner, Course and disjunction against the exact daughters. */
+export function directCourseResultRange(sign: HpsgSign): TextRange | undefined {
+  if (sign.type !== "instruction-sign") return;
+  const { head, valence, cont, nonlocal } = sign.synsem, bound = cont.clinicalAdjunct;
+  if (!onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructions"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      valence.instructions && (valence.instructions.length !== 1 || valence.instructions[0].frames?.length)) return;
+  const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (bound?.courseEnd && onlyProcedureFields(cont, ["clauseKind", "clinicalAdjunct"]) &&
+      onlyProcedureFields(bound, ["courseEnd", "unresolved", "localRanges", "evidence"]) &&
+      bound.localRanges?.length === 1 && bound.localRanges[0].start === start && bound.localRanges[0].end === end)
+    return bound.localRanges[0];
+  if (evidenceAt(sign, 0)?.rule === "hpsg.lex.instruction.openEndedCourseCondition" &&
+      valence.instructions?.length === 1 && onlyProcedureFields(cont, ["clauseKind"])) return { start, end };
+}
+
 function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
   if (sign.type !== "instruction-sign") return;
-  const rule = evidenceAt(sign, 0)?.rule;
-  const { head, valence, cont, nonlocal } = sign.synsem;
-  if (rule === "hpsg.lex.instruction.openEndedCourseCondition" && valence.instructions?.length === 1 &&
-      !valence.instructions[0].frames?.length && onlyProcedureFields(head, []) &&
-      onlyProcedureFields(valence, ["instructions"]) && onlyProcedureFields(cont, ["clauseKind"]) &&
-      (!nonlocal || onlyProcedureFields(nonlocal, []))) {
+  const range = directCourseResultRange(sign);
+  const { valence, cont } = sign.synsem;
+  if (range) {
     const owned = scalarSourceOwned(sign);
     if (owned === undefined) return;
-    const range = { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
     return retainCourseResult(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false), range, true);
   }
-  if (rule !== "hpsg.lex.action.resultComplement") return;
+  if (evidenceAt(sign, 0)?.rule !== "hpsg.lex.action.resultComplement") return;
   const owned = scalarSourceOwned(sign), actions = valence.instructionActions;
   if (owned === undefined || actions?.length !== 1 || !sign.tokens[1]) return;
   const action = actions[0], start = sign.tokens[1].sourceStart;
