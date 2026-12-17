@@ -968,12 +968,14 @@ function isSingleAdministrationRepeat(
 ): boolean {
   return finiteCompletionCount(repeat) === 1 && isSingleAdministrationAllowance(repeat, explicitEvents);
 }
-/** Measured external placement needs an instant unless a separate clock
- * or known time anchor already locates the administration. */
-function hasUnlocatedMeasuredActivity(repeat: CanonicalRecurrence | undefined): boolean {
-  return !repeat?.clocks?.length && !repeat?.anchors?.length &&
-    (parseActivityTimingExtensions(repeat)?.some(activity =>
-      activity.offset !== undefined || activity.offsetMin !== undefined || activity.offsetMax !== undefined) ?? false);
+/** Relative placement needs an observed instant even without a numeric
+ * offset. A schedule's frequency cannot locate the reference activity. */
+function hasUnlocatedActivity(repeat: CanonicalRecurrence | undefined): boolean {
+  if (!repeat || repeat.clocks?.length || repeat.anchors?.length) return false;
+  for (const activity of parseActivityTimingExtensions(repeat) ?? [])
+    if (activity.relation === "before" || activity.relation === "after" ||
+        activity.offset !== undefined || activity.offsetMin !== undefined || activity.offsetMax !== undefined) return true;
+  return false;
 }
 
 /** A clinic clock cannot locate a measured activity. An authored elapsed
@@ -981,7 +983,7 @@ function hasUnlocatedMeasuredActivity(repeat: CanonicalRecurrence | undefined): 
 function requiresActivityClock(repeat: CanonicalRecurrence | undefined): boolean {
   const unit = repeat?.periodUnit;
   const elapsed = repeat?.period && (unit === DurationUnit.Hour || unit === DurationUnit.Minute || unit === DurationUnit.Second);
-  return !elapsed && hasUnlocatedMeasuredActivity(repeat);
+  return !elapsed && hasUnlocatedActivity(repeat);
 }
 
 /** A finite unused allowance can bound supply without defining a dose instant. */
@@ -1277,7 +1279,7 @@ function exactTimingEventOccurrences(
   const timing = dosage.schedule;
   if (!timing?.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
-  const unresolvedActivity = hasUnlocatedMeasuredActivity(timing.recurrence);
+  const unresolvedActivity = hasUnlocatedActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
   // A date selects a calendar day. A separately authored exact

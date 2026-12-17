@@ -25329,13 +25329,20 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
  * operation, rather than exposing only that the group contains an Amount. */
 function pendingMeasuredBody(value: UtteranceCurrent | UtteranceCurrentConstraint,
   context: HpsgClauseContext): (UtteranceScalarSourceCurrent & { source: ScalarUnificationConstraint }) | undefined {
-  const read = scalarAmountRead(value);
-  if (!read?.doseRange || read.guarded || read.incoming || read.outgoing) return;
+  const normal = scalarAmountRead(value);
+  // A positive measured head can await a local typed Activity. Retain
+  // its exact Amount and outstanding extent; this is not a closed member.
+  const local = value.stage === "scalar-source" && value.source.kind === "scalar-unification" &&
+    value.source.pendingEnd !== undefined && value.receiving?.kind === "scalar-administration" &&
+    (value.receiving.openDirectiveEnd === undefined ||
+      value.receiving.openDirectiveEnd === value.source.pendingEnd) ? value.receiving : undefined;
+  const read = normal ?? local;
+  if (!read?.doseRange || read.guarded || read.incoming || read.outgoing || read.withholdingTarget) return;
   const source = value.stage === "scalar-source" ? value.source :
     value.stage === "scalar-amount" ? scalarScopeConstraint(value.sign, context.options, context) :
       value.stage === "scalar-members" && "amountProducer" in value ? value.amountProducer : undefined;
   if (source?.kind !== "scalar-unification" || source.directiveScope || source.signedNegative ||
-      source.preparationBinding || source.pendingEnd !== undefined) return;
+      source.preparationBinding || source.pendingEnd !== undefined && !local) return;
   return { stage: "scalar-source", source, receiving: read, memberRead: { fields: scalarProcedureFields(source, 0) } };
 }
 
@@ -25360,18 +25367,28 @@ function refinePendingMeasuredBody(context: HpsgClauseContext,
   if (pending.innerAlternative || pending.outgoingCourse || !pending.measured ||
       !isConstructedUtterance(active) || (active as UtteranceConstraint).members !== 1 ||
       !retainsScalarMemberMarker(active as UtteranceConstraint, pending.marker) ||
-      modifier.source.kind !== "scalar-unification" || modifier.source.members || modifier.source.directiveScope ||
-      modifier.receiving?.kind !== "scalar-modifier" || modifier.receiving.initialIndicationRange ||
+      modifier.source.kind !== "scalar-unification" || modifier.source.members || modifier.source.directiveScope) return;
+  const { start, body } = pending.measured;
+  const before = body.receiving;
+  if (before?.kind !== "scalar-administration" || !before.doseRange ||
+      before.doseRange.end > context.tokens[split].sourceStart) return;
+  if (modifier.source.localProcedureActivity === "open") {
+    // Only the exact local receiving operand can close a provisional
+    // source. It must reach the original directive's selected extent.
+    if (body.source.pendingEnd !== undefined && context.tokens[end - 1].sourceEnd !== body.source.pendingEnd) return;
+    const source = scalarProcedureSource(producer.compose(context, body.source, modifier.source, start, split, end));
+    if (source?.kind !== "scalar-unification" || !source.measuredRelativeActivity) return;
+    const receiving = scalarAdministrationReceiving(context, { ...before,
+      openDirectiveEnd: source.pendingEnd, directiveClosed: source.pendingEnd === undefined }, start, end);
+    return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source, 0) } };
+  }
+  if (body.source.pendingEnd !== undefined || modifier.receiving?.kind !== "scalar-modifier" || modifier.receiving.initialIndicationRange ||
       modifier.receiving.leadingMarker) return;
   const position = modifier.receiving, fields = position.dimensions & ~ScalarModifierDimension.Division;
   if (!observesPendingScalarTiming(position) &&
       (!(position.dimensions & ScalarModifierDimension.Division) || position.coordinationMarker ||
         position.route || position.procedureSchedule ||
         fields && !observesPendingScalarTiming({ ...position, dimensions: fields }))) return;
-  const { start, body } = pending.measured;
-  const before = body.receiving;
-  if (before?.kind !== "scalar-administration" || !before.doseRange ||
-      before.doseRange.end > context.tokens[split].sourceStart) return;
   const source = scalarProcedureSource(producer.compose(context, body.source, modifier.source, start, split, end));
   if (source?.kind !== "scalar-unification") return;
   const receiving = transferScalarReceiving(context, source, before, modifier.receiving, start, split, end);

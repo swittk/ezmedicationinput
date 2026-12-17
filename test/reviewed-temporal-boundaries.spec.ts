@@ -343,10 +343,9 @@ describe("FULL621116 surviving Activity offset", () => {
         }
         expect(en).toContain("for 7 days");
         expect(th).toContain("เป็นเวลา 7 วัน");
-        expect(nextDueDoses(input, checks)).toEqual([
-          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00",
-          "2027-01-03T08:00:00+00:00", "2027-01-04T08:00:00+00:00"
-        ]);
+        // The frequency round does not supply an observed cleaning time.
+        // The written local dependency is preserved but sets no due instant.
+        expect(nextDueDoses(input, checks)).toEqual([]);
         expect(calculateTotalUnits({ dosage: input, ...checks, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 2, unit: "g" });
         expect(JSON.stringify(input)).toBe(before);

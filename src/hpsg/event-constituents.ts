@@ -943,13 +943,30 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
  * of which actual action will select it as an adjunct. */
 function selectedActivityTiming(selection: HpsgEventSelection): CanonicalActivityTimingExpr | undefined {
   if (selection.daughters.length !== 1) return undefined;
-  const daughter = selection.daughters[0], activity = daughter.nominal.temporalActivity;
-  const relation = daughter.relation;
-  const quantity = daughter.quantity;
-  if (!activity || daughter.unresolved || quantity && (quantity.minutes === undefined || daughter.nominal.eventPhase === "verbal") ||
-      daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length ||
-      daughter.nominal.actionSynsem?.valence.instructionActions?.some(action => action.args.length) ||
-      relation !== "before" && relation !== "after") return undefined;
+  const daughter = selection.daughters[0], noun = daughter.nominal;
+  let activity = noun.temporalActivity;
+  const relation = daughter.relation, quantity = daughter.quantity;
+  if (daughter.unresolved || quantity && quantity.minutes === undefined ||
+      noun.adjuncts?.length || noun.locations?.length || relation !== "before" && relation !== "after") return undefined;
+  const nested = noun.actionSynsem, actions = nested?.valence.instructionActions;
+  // An elapsed offset can select a verbal Activity only once that same
+  // nonfinite daughter has closed its native Object/Theme valence.
+  if (quantity && noun.eventPhase === "verbal" || actions?.some(action => action.args.length)) {
+    const action = actions?.[0], directive = nested?.valence.instructionDirectives?.[0];
+    const argument = noun.argument, span = argument?.span;
+    if (actions?.length !== 1 || !action || nested?.valence.instructionDirectives?.length !== 1 ||
+        argument?.role !== AdviceArgumentRole.Activity || !span || noun.kind !== "activity" ||
+        !directive || directive.activityForm !== "nonfinite" ||
+        selectedActionOrigin(directive.frame) !== selectedActionOrigin(action) || action.polarity || action.modality ||
+        nested.head.dose || nested.head.schedule || nested.cont.condition || nested.cont.guard ||
+        action.span.start !== span.start || action.span.end !== span.end) return undefined;
+    for (const object of action.args)
+      if ((object.role !== AdviceArgumentRole.Object && object.role !== AdviceArgumentRole.Theme) ||
+          object.quantity || object.relation || !object.span || object.span.start < directive.head.end ||
+          object.span.end > span.end) return undefined;
+    if (!activity) activity = { text: argument.text };
+  }
+  if (!activity) return undefined;
   return { relation, activity, ...(quantity ? quantity.bound === "minimum"
     ? { offsetMin: quantity.minutes } : quantity.bound === "maximum"
       ? { offsetMax: quantity.minutes } : { offset: quantity.minutes } : {}) };

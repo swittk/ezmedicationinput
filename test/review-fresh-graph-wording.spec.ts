@@ -330,7 +330,7 @@ describe("fresh graph wording ownership", () => {
       if (id.startsWith("activity-")) {
         expect(nextDueDoses(value, query)).toEqual([]);
         expect(() => calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" }))
-          .toThrow(/no executable frequency or dosing time/iu);
+          .toThrowError(expect.objectContaining({ code: "timing-required" }));
       } else {
         expect(administration.schedule?.recurrence).toMatchObject({
           frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"]

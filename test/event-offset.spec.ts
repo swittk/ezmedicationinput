@@ -1339,7 +1339,16 @@ describe("quantified Activity ownership against dose and course fallbacks", () =
       const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
-      expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
+      const writtenActivity = course.stages[0].administrations[0].schedule?.recurrence?.activityTiming;
+      if (activity === "dialysis") {
+        expect(writtenActivity).toMatchObject([{ relation: "before", activity: { text: "dialysis" } }]);
+        // The written duration and BID do not date dialysis. Neither a
+        // course relative to it nor a local instruction can authorize
+        // generating the clinic's generic BID times without its anchor.
+        expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([]);
+      } else {
+        expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
+      }
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 4, unit: "tab" });
       expect(course.instruction).toBe(source);

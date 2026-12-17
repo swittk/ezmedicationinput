@@ -1394,6 +1394,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly signedAlternative?: "governor" | "connector" | "marked";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
+  readonly measuredRelativeActivity?: true;
   readonly localProcedureScopeTarget?: true;
   readonly localMeasuredAdviceTarget?: true;
   readonly calendarExclusion?: true;
@@ -3024,6 +3025,19 @@ function composeScalarConstraintFields(
       (left.localProcedureAnchor ? "|bound-material" : "");
     return { ...result, key, countFreeKey: key, localProcedureActivity: "bound",
       localProcedureAnchor: left.localProcedureAnchor };
+  }
+  if (right.localProcedureActivity === "open" && left.members === 1 && left.scopeOwner &&
+      !left.directiveScope && !left.preparationBinding && !left.signedNegative &&
+      !!(left.traits & SIGN_TRAIT_BITS.dose) && !!(left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+      (left.pendingEnd === undefined || left.pendingEnd >= sourceEnd)) {
+    const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
+        selected.construction.headSide !== "left") return;
+    const result = scalarConstraint(selected.motherType, left.traits, left.route, left.schedule, left.prn,
+      left.cycle, left.clause, 1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
+      left.pendingStart, left.pendingEnd !== undefined && left.pendingEnd > sourceEnd ? left.pendingEnd : undefined);
+    const key = result.key + "|bound-measured-relative-activity";
+    return { ...result, key, countFreeKey: key, measuredRelativeActivity: true };
   }
   if (left.localProcedureAnchor && !left.localProcedureActivity ||
       right.localProcedureAnchor && !right.localProcedureActivity) return;
