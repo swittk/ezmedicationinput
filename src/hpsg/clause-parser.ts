@@ -141,7 +141,8 @@ import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, Advi
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance
+  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
+  postposedAuthoredText,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -12630,16 +12631,29 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
 /** Discover authored separators from registered terminal signs. A hard
  * separator is not itself proof that a selected dependent cannot cross. */
 function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
-  includeTerminal = false): HpsgSign[] | undefined {
+  includeTerminal = false, keepClosedDependents = false): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
   for (let i = 1; i < stop; i++) {
     const token = tokens[i];
     if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1 ||
         !isSentenceBoundaryChar(context.state.input, token.sourceStart)) continue;
-    const row = starts[i], link = row?.length === 1 ? row[0].sign : undefined;
-    if (!link || link.span.end !== i + 1 || !terminalDelimiter(link)) return;
-    marks.push(link);
+    const row = starts[i];
+    let link: HpsgSign | undefined, dependentEnd: number | undefined;
+    for (const { sign } of row ?? []) {
+      if (!sign) return;
+      if (sign.span.end === i + 1 && terminalDelimiter(sign)) {
+        if (link) return;
+        link = sign;
+      } else if (keepClosedDependents && postposedAuthoredText(sign) &&
+          (dependentEnd === undefined || dependentEnd === sign.span.end)) {
+        dependentEnd = sign.span.end;
+      } else return;
+    }
+    if (!link) return;
+    if (dependentEnd === undefined) marks.push(link);
+    else if (dependentEnd < limit && !isSentenceBoundaryChar(context.state.input, tokens[dependentEnd].sourceStart))
+      return;
   }
   return marks.length ? marks : undefined;
 }
@@ -12650,7 +12664,7 @@ function groundedSentenceBoundaries(
   context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean, requireIndependentSupport = false
 ): number[] | undefined {
   const { limit, tokens } = context;
-  const marks = authoredSentenceDelimiters(context, starts);
+  const marks = authoredSentenceDelimiters(context, starts, false, requireIndependentSupport);
   if (!marks) return;
   const boundaries: number[] = [];
   for (const mark of marks) boundaries.push(mark.span.start);
@@ -12748,7 +12762,7 @@ function groundedSentenceBoundaries(
         if (!valence.patientInstruction && !valence.opaqueInstruction &&
             (head.method || head.dose || head.schedule && ownedEvent ||
              valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
-             connective || cont.coordinationMarker?.implicit || terminalDelimiter(sign)))
+             connective || cont.coordinationMarker?.implicit || terminalDelimiter(sign) || postposedAuthoredText(sign)))
           witnessed = Math.max(witnessed, sign.span.end);
       }
     }

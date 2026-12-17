@@ -19344,7 +19344,7 @@ function separatedInstructionText(sign: HpsgSign): TextRange | undefined {
   return span && isPunctuation(normalizeTokenLower(first)) && span.start === sign.tokens[1].sourceStart &&
     span.end === sign.tokens[sign.tokens.length - 1].sourceEnd ? span : undefined;
 }
-function postposedAuthoredText(sign: HpsgSign): boolean {
+export function postposedAuthoredText(sign: HpsgSign): boolean {
   if (sign.type !== "instruction-sign" || !separatedInstructionText(sign)) return false;
   // A comma or sequence connector may still select a guard or a new
   // measured member. Only an already lexed sentence boundary closes here.
