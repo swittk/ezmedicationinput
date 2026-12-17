@@ -1561,7 +1561,13 @@ function isPositiveMealState(argument: AdviceFrame["args"][number]): boolean {
       argument.relation === AdviceRelation.After);
   // A registered drink or vehicle taken with the dose is the same advice.
   return (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
-    !!argument.conceptId && argument.relation === AdviceRelation.With;
+    argument.relation === AdviceRelation.With && (!!argument.conceptId || isRegisteredList(argument));
+}
+
+/** A listed companion qualifies when every listed head is registered. */
+function isRegisteredList(argument: AdviceFrame["args"][number]): boolean {
+  const heads = argument.components?.filter(part => part.role === "head");
+  return !!heads && heads.length > 1 && heads.every(part => part.coding);
 }
 
 /** A drink or vehicle is separate dose advice only directly after an authored
