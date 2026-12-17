@@ -1960,8 +1960,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       const target = hold.targetSource, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
       if (!method || !target?.length || target[0].start !== action.span.start ||
           target[target.length - 1].end !== action.span.end || action.span.end <= end) return;
+      const expectsPendingTime = !!(hold.target.when?.length || hold.target.timeOfDay?.length ||
+        hold.target.clockRanges?.length) || !!hold.target.dose && action.args.some(argument =>
+        argument.span && argument.span.end > end && pendingRegisteredWeekday(argument, context));
       if (pendingMeasuredCourse(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
-          !!(hold.target.when?.length || hold.target.timeOfDay?.length || hold.target.clockRanges?.length),
+          expectsPendingTime,
           !!(head.schedule?.duration || head.schedule?.administrationDuration || head.schedule?.administrationDurationRange),
           !!method.durationValence, !!hold.target.site)) continue;
       if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,

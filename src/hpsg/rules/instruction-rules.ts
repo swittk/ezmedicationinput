@@ -15,6 +15,7 @@ import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-
 import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
 import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem } from "../unification";
+import { completeWithholdingSign } from "../withholding-source";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
@@ -795,8 +796,10 @@ export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = 
     const fs = combineSignFeatureStructures(left.fs, right.fs, "head-complement-phrase", "left", synsem);
     if (!fs) return undefined;
     const consumedTokenIndices = left.consumedTokenIndices.concat(right.consumedTokenIndices);
-    return { ...left, type: "head-complement-phrase", fs, synsem,
-      span: { start: left.span.start, end: right.span.end }, tokens: left.tokens.concat(right.tokens),
+    const tokens = left.tokens.concat(right.tokens);
+    const completed = completeWithholdingSign({ synsem, tokens });
+    return { ...left, type: "head-complement-phrase", fs, synsem: completed.synsem,
+      span: { start: left.span.start, end: right.span.end }, tokens,
       consumedTokenIndices, score: left.score + right.score,
       evidence: [...left.evidence, ...right.evidence, { rule: this.id, tokenIndices: consumedTokenIndices }],
       construction: { kind: "head-complement", operation: "unify", headSide: "left",
@@ -825,8 +828,10 @@ function closeReferenceBound(
     const fs = combineSignFeatureStructures(phrase.fs, bound.fs, "head-complement-phrase", "left", phrase.synsem);
     if (!fs) continue;
     const consumedTokenIndices = phrase.consumedTokenIndices.concat(bound.consumedTokenIndices);
-    results.push({ ...phrase, type: "head-complement-phrase", fs,
-      span: { start: phrase.span.start, end }, tokens: phrase.tokens.concat(bound.tokens),
+    const tokens = phrase.tokens.concat(bound.tokens);
+    const completed = completeWithholdingSign({ synsem: phrase.synsem, tokens });
+    results.push({ ...phrase, type: "head-complement-phrase", fs, synsem: completed.synsem,
+      span: { start: phrase.span.start, end }, tokens,
       consumedTokenIndices, score: phrase.score + bound.score,
       evidence: [...phrase.evidence, ...bound.evidence, { rule: "hpsg.cx.action.reference-bound", tokenIndices: consumedTokenIndices }],
       construction: { kind: "head-complement", operation: "scope", headSide: "left",

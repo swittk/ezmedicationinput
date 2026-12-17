@@ -1,9 +1,9 @@
 import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
-import { SourceCursor } from "./source-history";
+import { SourceCursor, type SourceToken, type SourceVector } from "./source-history";
 import { isCadenceArgument } from "../timing-coding";
-import type { HpsgClinicalAdjunctFeature, HpsgInstructionWithholdingDaughter, HpsgSelectedScheduleDaughter } from "./signature";
+import type { HpsgClinicalAdjunctFeature, HpsgInstructionWithholdingDaughter, HpsgSelectedScheduleDaughter, HpsgSign } from "./signature";
 
 /** Both constructions ask whether some eligible Time ends with a selected
  * slot and starts inside it. At each exact end only the earliest qualifying
@@ -178,4 +178,39 @@ export class WithholdingSources {
     }
     return common === true || !!amount && common.has(amount);
   }
+}
+
+/** Completion uses the exact intrinsic target tokens and this sign's own
+ * selected tokens. A latent target becomes complete once every authored
+ * target range is one of those tokens; the check contributes no clinical
+ * operation or administration by itself. */
+export function completeWithholdingSign<T extends Pick<HpsgSign, "synsem"> & {
+  readonly tokens: SourceVector<SourceToken>;
+}>(sign: T): T {
+  const members = sign.synsem.valence.instructionWithholding;
+  if (!members?.length) return sign;
+  let needsCheck = false;
+  for (let i = 0; i < members.length; i++) {
+    if (members[i].requiresNegation && !members[i].targetComplete) { needsCheck = true; break; }
+  }
+  if (!needsCheck) return sign;
+  const owned = new Map<number, Set<number>>();
+  const source = new SourceCursor(sign.tokens);
+  for (let token = source.next(); token !== undefined; token = source.next()) {
+    let ends = owned.get(token.sourceStart);
+    if (!ends) owned.set(token.sourceStart, ends = new Set());
+    ends.add(token.sourceEnd);
+  }
+  const ownsRange = (range: TextRange) => owned.get(range.start)?.has(range.end) === true;
+  let changed = false;
+  const selected = members.map(member => {
+    if (member.targetComplete || !member.targetSource?.length || !member.targetSource.every(ownsRange)) return member;
+    changed = true;
+    return Object.assign({}, member, { targetComplete: true as const });
+  });
+  return changed ? Object.assign({}, sign, {
+    synsem: Object.assign({}, sign.synsem, {
+      valence: Object.assign({}, sign.synsem.valence, { instructionWithholding: selected })
+    })
+  }) : sign;
 }

@@ -15,7 +15,7 @@ import { conditionInputToken, conditionInputCoverage, type HpsgConditionInput } 
 import { weekdayListLabels } from "../instruction-action-locale-adapter";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
-import { selectsWithholdingTime } from "./withholding-source";
+import { completeWithholdingSign, selectsWithholdingTime } from "./withholding-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { parseQuantityArgument, recurringWeekdayLabels } from "../instruction-action-parser";
@@ -4102,32 +4102,8 @@ function selectWithholdingTarget(
 /** Completion uses the exact intrinsic target tokens and actual daughter tokens.
  * It contributes no clinical operation or administration by itself. */
 function completeWithholdingTargets<T extends HpsgConditionInput>(sign: T, other: HpsgConditionInput): T {
-  const members = sign.synsem.valence.instructionWithholding;
-  if (!members?.length) return sign;
-  let needsCheck = false;
-  for (let i = 0; i < members.length; i++) {
-    if (members[i].requiresNegation && !members[i].targetComplete) { needsCheck = true; break; }
-  }
-  if (!needsCheck) return sign;
-  const tokens = new JoinedVector(sign.tokens, other.tokens);
-  const ownsRange = (range: TextRange) => {
-    const source = new SourceCursor(tokens);
-    for (let token = source.next(); token !== undefined; token = source.next()) {
-      if (token.sourceStart === range.start && token.sourceEnd === range.end) return true;
-    }
-    return false;
-  };
-  let changed = false;
-  const selected = members.map(member => {
-    if (member.targetComplete || !member.targetSource?.length || !member.targetSource.every(ownsRange)) return member;
-    changed = true;
-    return Object.assign({}, member, { targetComplete: true as const });
-  });
-  return changed ? Object.assign({}, sign, {
-    synsem: Object.assign({}, sign.synsem, {
-      valence: Object.assign({}, sign.synsem.valence, { instructionWithholding: selected })
-    })
-  }) : sign;
+  const completed = completeWithholdingSign({ synsem: sign.synsem, tokens: new JoinedVector(sign.tokens, other.tokens) });
+  return completed.synsem === sign.synsem ? sign : Object.assign({}, sign, { synsem: completed.synsem });
 }
 
 /** Closed calendar selectors with strictly distinct ordered Action sources
