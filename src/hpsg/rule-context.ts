@@ -288,6 +288,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     immediateSuccessors?: Set<number>;
     /** Smallest exact native Amount extent at each original source start. */
     lexicalAmountEnd?: Map<number, number>;
+    /** Largest original source start in the native lexical Amount index. */
+    lastLexicalAmountStart?: number;
     /** Nearest preceding temporal governor at each visited token boundary. */
     conditionGovernors?: ({ index: number; relation: AdviceRelation } | undefined)[];
     /** Lexical extent facts share this operation's stable vocabulary and source. */

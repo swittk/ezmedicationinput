@@ -13561,6 +13561,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let protectedEnd: Int32Array | undefined, through = 0;
     let immediateEnds: Set<number> | undefined, successors: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
+    let finalAmountStart: number | undefined;
     for (let start = 0; start < context.limit; start++) {
       if (protectedEnd && through > start) protectedEnd[start] = through;
       let shared = Infinity;
@@ -13584,6 +13585,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           // A short, independently typed Amount suffices to refute the
           // claim that the entire same-start nominal is opaque.
           if (prior === undefined || end < prior) indexed.set(sourceStart, end);
+          if (finalAmountStart === undefined || sourceStart > finalAmountStart) finalAmountStart = sourceStart;
         }
 
         if (!sign || !condition?.clinicalGuard && !sign.synsem.cont.clinicalAdjunct?.calendarDayCondition) continue;
@@ -13596,6 +13598,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     context.clinicalCache.lexicalPredicateEnd = protectedEnd;
     context.clinicalCache.lexicalAmountEnd = amounts;
+    context.clinicalCache.lastLexicalAmountStart = finalAmountStart;
     context.clinicalCache.immediateSuccessors = successors;
     const workflows = context.clinicalCache.temporalWorkflows;
     if (!workflows || !canPlanNativeUnification(context.deps)) return;
@@ -18231,13 +18234,22 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       const marker = left.type === "connector-sign" && left.tokens.length === 1 && right.type === "dose-sign"
         ? left.tokens[0] : left.type === "method-sign" && right.type === "head-marker-phrase" ? right.tokens[0] : undefined;
       const marked = !!marker && !!right.synsem.head.dose && isPerDoseMarker(normalizeTokenLower(marker));
-      // A later dose Amount starts another order; its boundary stays open.
-      const end = right.tokens[right.tokens.length - 1].sourceEnd;
-      // A following minute offset still belongs to these times.
-      const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) && (right.type === "event-coordination-phrase" ||
-        right.type === "schedule-sign" && (right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
-        right.type === "event-complement-phrase" && !!left.synsem.head.schedule) &&
-        !Array.from(context.clinicalCache.lexicalAmountEnd?.keys() ?? []).some(start => start >= end);
+      // Only these selected adjacent operands are unified. A later
+      // Amount has its own source; it cannot veto the completed Time
+      // of this Amount. An adjacent displacement is not yet complete.
+      const selected = right.synsem.cont.eventSelections?.[0];
+      let localGroup = right.type === "event-coordination-phrase" &&
+        right.synsem.cont.eventSelections?.length === 1 &&
+        selected?.coordination === "conjunction" && selected.representation === "schedule" &&
+        selected.start === right.span.start && selected.end === right.span.end;
+      if (localGroup && selected) for (const daughter of selected.daughters) {
+        if (!daughter.nominal.event || !daughter.relation || daughter.unresolved) { localGroup = false; break; }
+      }
+      const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) &&
+        (right.type === "event-coordination-phrase" ||
+         right.type === "schedule-sign" && (right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
+         right.type === "event-complement-phrase" && !!left.synsem.head.schedule) &&
+        (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
       if (!marked && !timed) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },
