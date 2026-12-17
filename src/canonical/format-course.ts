@@ -2261,7 +2261,8 @@ function courseChoiceLabels(
         const shared: string[] = [];
         for (const [path, available] of paths) {
           if (!path) continue;
-          if (![...available].every(option => direct.has(option))) break;
+          // A subset would hide which root selections omit this plan.
+          if (available.size !== direct.size || ![...available].every(option => direct.has(option))) break;
           shared.push(path);
         }
         if (shared.length === paths.size - 1) {

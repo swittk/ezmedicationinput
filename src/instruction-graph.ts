@@ -2193,6 +2193,13 @@ function argumentTextFallback(arg: AdviceArgument): string {
   return arg.normalized || arg.text || arg.coding?.display || "";
 }
 
+function unspecifiedClockBound(url: string, locale: string, words?: CourseLanguage): string | undefined {
+  const relation = url === "beforeClockOption" ? AdviceRelation.Before
+    : url === "afterClockOption" ? AdviceRelation.After : undefined;
+  return relation && realizeTimeArgument({
+    locale, time: (words ?? resolveCourseLanguage(locale)).unspecified, timeRelation: relation });
+}
+
 /** A selected frequency and its clock limits can share one Time.
  * A window label proves only its bounds. A complete label may put
  * the stock cadence on either side of the same measured limits. */
@@ -2280,6 +2287,11 @@ export function translatedArgument(
         const rendered = realizeTimeArgument({ locale, selectedTime, time, timeRelation: limit.relation });
         if (rendered) bounds.push(rendered);
       }
+      // A bound without a clock keeps its direction inside the same window.
+      if (option.windowExtensions) for (const field of option.windowExtensions) {
+        const bound = unspecifiedClockBound(field.url, locale, words);
+        if (bound) bounds.push(bound);
+      }
       const window = bounds.length <= 1 ? bounds[0] : words
         ? bounds.join(words.allSeparator) : adapter.joinConditionOperands!("all", bounds);
       if (!completeClockWindow(option)) choices.push((words ?? resolveCourseLanguage(locale)).reviewTiming(window));
@@ -2287,10 +2299,7 @@ export function translatedArgument(
     }
     if (missing) for (const option of missing) {
       const language = words ?? resolveCourseLanguage(locale);
-      const relation = option.url === "beforeClockOption" ? AdviceRelation.Before
-        : option.url === "afterClockOption" ? AdviceRelation.After : undefined;
-      const bound = relation && realizeTimeArgument({ locale, time: language.unspecified, timeRelation: relation });
-      choices.push(language.reviewTiming(bound ?? language.unspecified));
+      choices.push(language.reviewTiming(unspecifiedClockBound(option.url, locale, words) ?? language.unspecified));
     }
     if (choices.length) {
       const limits = choices.length === 1 ? choices[0] : words
@@ -3907,9 +3916,12 @@ function localizeConditionRelationText(
     !("operator" in relation.condition) && relation.condition.aspect ? {} : undefined;
   // A span on the original edge can describe its own text. Once the
   // predicate supplies the wording, only that wording can cover the Time.
-  const authoredEdge = !compound && timing?.span && relation.span &&
+  // A span inside the edge can locate only a measured Time's anchor, so its
+  // measure still needs the wording check.
+  const authoredEdge = !compound && timing?.span && relation.span && !timing.quantity &&
     timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
-  const covered = selectedInlineBody === undefined && timing && text && (!timing.span || !relation.span || compound)
+  const covered = selectedInlineBody === undefined && timing && text &&
+    (!timing.span || !relation.span || compound || timing.quantity)
     ? selectedConditionTimeWording(text, timing, translated ? targetLocale : sourceLocale, true, suffix) : undefined;
   if (covered !== undefined) text = covered;
   const sourceOwnsTiming = selectedInlineBody !== undefined ? selectedInlineBodyCoversTiming :

@@ -962,10 +962,12 @@ export function doseRangeNumberAt(
   if (!token || start >= limit) return undefined;
   let low: number, high: number, numericIndex: number;
   let lowerHasMultiplier = false;
+  let composedUpper = false;
   if (token.kind === LexKind.NumberRange && token.low !== undefined && token.high !== undefined) {
     low = token.low;
     const upperNumber = additiveDoseContinuationAt(tokens, start + 1, limit, token.high, false);
     high = upperNumber?.value ?? token.high;
+    composedUpper = upperNumber !== undefined;
     numericIndex = upperNumber?.numericIndex ?? start;
   } else {
     const pairedConnector = token.kind === LexKind.Number
@@ -999,6 +1001,7 @@ export function doseRangeNumberAt(
     lowerHasMultiplier = Boolean(allowMillion && lowerEnd &&
       MILLION_DOSE_MULTIPLIER_TOKENS.has(lowerEnd.canonical ?? lowerEnd.lower));
     high = upperNumber?.value ?? highValue;
+    composedUpper = upperNumber !== undefined;
     numericIndex = upperNumber?.numericIndex ?? highIndex;
   }
   const multiplier = allowMillion ? millionDoseNumberAt(tokens, numericIndex, limit, high) : undefined;
@@ -1010,7 +1013,7 @@ export function doseRangeNumberAt(
     numericIndex = multiplier.numericIndex;
   }
   if (high < low) return undefined;
-  return { range: { low, high }, numericIndex };
+  return { range: { low, high }, numericIndex, composedUpper };
 }
 
 /** Authored comparative dose NPs. Only complete number+medication-unit
@@ -1426,8 +1429,8 @@ export function clinicalDurationAt(
     context.limit ?? context.tokens.length, false, clinicalDurationNumber);
   if (ranged) {
     let unitIndex = ranged.numericIndex + 1;
-    // The upper fractional endpoint selects the same unit complement as a scalar.
-    if (fractionalDurationUnitComplement(ranged.range.high, context.tokens[ranged.numericIndex])) {
+    // A composed or fractional upper endpoint selects the same unit complement as a scalar.
+    if (ranged.composedUpper || fractionalDurationUnitComplement(ranged.range.high, context.tokens[ranged.numericIndex])) {
       unitIndex = clinicalDurationUnitComplementBoundary(context, unitIndex, 1);
     }
     for (let index = start + 1; index <= unitIndex; index++) {

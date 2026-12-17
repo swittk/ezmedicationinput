@@ -1206,6 +1206,13 @@ const VISIT_SUBTOTAL_NOTE = "Subtotal only. An appointment without a resolved ti
 const ROUNDS_SUBTOTAL_NOTE =
   "Scheduled subtotal only. The upper frequency needs rounds compatible with the time limits.";
 
+/** A partial date without a parent event status: an untimed appointment
+ * leaves a subtotal; any other partial precision keeps the diagnostic. */
+function recordPartialSupply(unlocatedVisitDate: boolean | undefined, shortfall: SupplyShortfall | undefined): void {
+  if (!shortfall || !unlocatedVisitDate) unresolvedExplicitEventSupply();
+  shortfall.visit = unlocatedVisit();
+}
+
 function unlocatedVisit(): MedicationQuantityCalculationError {
   return new MedicationQuantityCalculationError("timing-required",
     "An independent appointment needs an administration time.");
@@ -1505,8 +1512,7 @@ function exactTimingEventOccurrences(
   if (eventStatus) eventStatus.possible = eventStatus.possible || unresolvedEvent;
   else if (unresolvedEvent && remaining > unique.length && (quantityEstimation || !unique.length)) {
     if (unresolvedOffsetEvent) unresolvedEventOffset();
-    if (quantityEstimation && unlocatedVisitDate && shortfall) shortfall.visit = unlocatedVisit();
-    else if (quantityEstimation) unresolvedExplicitEventSupply();
+    if (quantityEstimation) recordPartialSupply(unlocatedVisitDate, shortfall);
   }
   return unique.slice(0, remaining).map(candidate =>
     withOccurrenceOrigin(formatZonedIso(candidate, timeZone), origins?.get(candidate)));
@@ -3378,6 +3384,8 @@ interface ResolvedAdministrationWindow {
   endExclusive: Date | null;
   /** A qualified clipping horizon does not prove completion. */
   completionEnd?: Date;
+  /** An authored dated dose proves the occupied end without a phase opening. */
+  datedCompletion?: true;
   completionPoint?: Date;
   /** False only when the planner's recurrence origin is an undated query fallback. */
   clinicalOpeningKnown?: false;
@@ -3571,6 +3579,7 @@ function resolveAdministrationWindow(
   let completionPoint: Date | undefined;
   let ownedCompletion: AcceptedStageCompletion | undefined;
   let explicitThrough: Date | undefined;
+  let datedCompletion = false;
   const hasCountCompletion = finiteCompletionCount(recurrence) !== undefined;
   const retained = retainedCompletion && (hasCountCompletion || administration.schedule?.explicitEvents?.length)
     ? retainedCompletion(cadence.origin, countEligibilityStart) : undefined;
@@ -3604,6 +3613,7 @@ function resolveAdministrationWindow(
       endExclusive = earlierDate(endExclusive, fence);
       if (!completionEnd || fence <= completionEnd) {
         completionEnd = fence;
+        datedCompletion = true;
         if (completion.point) completionPoint = completion.end;
       }
     }
@@ -3682,6 +3692,7 @@ function resolveAdministrationWindow(
     completionPoint,
   };
   if (!clinicalOpeningKnown) window.clinicalOpeningKnown = false;
+  if (datedCompletion) window.datedCompletion = true;
   if (ownedCompletion) window.ownedCompletion = ownedCompletion;
   if (finiteCandidates !== undefined) window.finiteCandidates = finiteCandidates;
   window.countEligibilityStart = countEligibilityStart;
@@ -3694,7 +3705,8 @@ function resolveAdministrationWindow(
 }
 
 function memberCompletion(window: ResolvedAdministrationWindow, end: Date): AcceptedStageCompletion {
-  return { end, point: window.completionPoint, clinicalEndKnown: window.completionPoint ? undefined : window.clinicalOpeningKnown };
+  return { end, point: window.completionPoint,
+    clinicalEndKnown: window.completionPoint || window.datedCompletion ? undefined : window.clinicalOpeningKnown };
 }
 
 /** Publish actual/known completion and wake only its explicit same-track
@@ -4217,7 +4229,7 @@ function treatmentStepWindow(
     end = latest.end;
     completionPoint = latest.point;
     clinicalEndKnown = !!latest.point || administrations.every(member =>
-      member.clinicalOpeningKnown !== false || !!member.completionPoint);
+      member.clinicalOpeningKnown !== false || !!member.completionPoint || !!member.datedCompletion);
   }
   const nextStage = course.stages[nextStageIndex];
   if (!nextStage?.start && nextStage?.administrations.length) {
@@ -6452,9 +6464,8 @@ function chronologicalRepeatedEvents(
       if (quota.explicitEventStatus?.possible &&
           (cycleCountAllowance(quota).remaining === undefined || cycleCountAllowance(quota).remaining! + difference > 0)) {
         // Supply measures the located events first, then judges the untimed visit.
-        const shortfall = (options as PhaseCountOptions).shortfall;
-        if (!shortfall || !quota.explicitEventStatus.unlocatedVisitDate) unresolvedExplicitEventSupply();
-        shortfall.visit = unlocatedVisit();
+        recordPartialSupply(quota.explicitEventStatus.unlocatedVisitDate,
+          (options as PhaseCountOptions).shortfall);
       }
   }
   return selected;
@@ -6967,6 +6978,8 @@ type PhaseCountOptions = NextDueDoseOptions & {
   /** Actual doses already owned by history, excluded before nominal replay admission. */
   countedActualTimes?: ReadonlySet<number>;
   /** Numeric supply has an explanation field for retained unevaluated caps. */
+  /** Exclusive end of the requested supply window. */
+  supplyWindowEnd?: Date;
   quantityEstimation?: true;
   /** A finite supply query needs completion only while it can affect that query.
    * This search fence never becomes an authored end or a completion point. */
@@ -7899,8 +7912,11 @@ function scheduleDue(
           (maximumEligible !== undefined && capped.length >= maximumEligible) ||
           candidates.length < candidateLimit || candidateLimit === 10000) {
         if (filteredEventStatus?.possible) {
-          if (eventStatus) eventStatus.possible = true;
-          else if (maximumEligible === undefined || capped.length < maximumEligible) unresolvedExplicitEventSupply();
+          if (eventStatus) {
+            eventStatus.possible = true;
+            if (filteredEventStatus.unlocatedVisitDate) eventStatus.unlocatedVisitDate = true;
+          } else if (maximumEligible === undefined || capped.length < maximumEligible)
+            recordPartialSupply(filteredEventStatus.unlocatedVisitDate, (options as PhaseCountOptions).shortfall);
         }
         return relevant;
       }
@@ -8500,7 +8516,11 @@ function nextDueDosesSingle(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, requiresCompleteSupplyTiming(options), !!detail,
+    // Supply needs no clock for a daypart that cannot fall in its window.
+    const supplyEnd = (options as PhaseCountOptions).supplyWindowEnd;
+    const needAllPositions = requiresCompleteSupplyTiming(options) &&
+      !(supplyEnd && historyExcludesDaypart(repeat, config, from, supplyEnd, timeZone));
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, needAllPositions, !!detail,
       clockOrigins?.derived);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
     if (includesImmediate) {
@@ -11150,6 +11170,7 @@ function calculateTotalUnitsSingle(
     const scheduled = scheduleDue(bounded, {
       ...options,
       quantityEstimation: true,
+      supplyWindowEnd: endDay,
       from: countFrom,
       limit: maximumCandidates,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,

@@ -138,7 +138,7 @@ function buildConceptArgument(
   options?: ParseOptions
 ): AdviceArgument | undefined {
   if (!proposal.concept) return undefined;
-  const definition = resolveMedicationInstructionConcept(proposal.concept, options);
+  const definition = resolveMedicationInstructionConcept(proposal.concept, options, proposal.role);
   if (!definition) return undefined;
   const codings = medicationInstructionConceptCodings(definition);
   const preferred = codings[0];

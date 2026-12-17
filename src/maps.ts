@@ -88,8 +88,14 @@ function routeCodingTranslation(coding: FhirCoding | FhirR6Coding | undefined, l
 
 /** Select the same supplied Coding label for realization and translation audit. */
 export function routeCodingForDisplay(
-  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, locale?: string
+  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, locale?: string, route?: RouteCode
 ): FhirCoding | FhirR6Coding | undefined {
+  // A Coding naming another route, even a broader one, cannot label this one.
+  if (route && codings && codings.length > 1) codings = codings.filter(coding => {
+    const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+      ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
+    return !coded || coded === route;
+  });
   if (locale !== undefined) for (const coding of codings ?? []) {
     if (routeCodingTranslation(coding, locale) !== undefined) return coding;
   }
@@ -252,7 +258,7 @@ export function routeDisplayForFormat(
 ): string | { codingDisplay: string } | undefined {
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
-  const coding = routeCodingForDisplay(route.coding, locale);
+  const coding = routeCodingForDisplay(route.coding, locale, code);
   const selectedWording = translated ?? routeCodingTranslation(coding, locale);
   // An uncoded route can still name a registered technique. Classify its
   // wording before a generic translation; this never adds Coding to the order.

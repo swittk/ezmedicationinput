@@ -4075,7 +4075,8 @@ function clockWindowSign(
   // Keep zero-padded 24-hour spellings. A bare hour or a shorter range
   // spelling may share the final meridiem across noon or midnight.
   let opening = left?.value ?? (first.value! < 10 ? "0" : "") + first.value + ":00:00";
-  if (right.explicitMeridiem && !left?.explicitMeridiem && openingLength === 1 &&
+  // A clock with authored seconds is complete; it is not meridiem shorthand.
+  if (right.explicitMeridiem && !left?.explicitMeridiem && !left?.secondsSpecified && openingLength === 1 &&
       !/^@?0[0-9][:.]/.test(normalizeTokenLower(first))) {
     const hour = Number(opening.slice(0, 2));
     if (hour >= 1 && hour <= 12) {

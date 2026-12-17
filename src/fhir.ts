@@ -2707,7 +2707,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
         resolveSigWordingLocale(options?.locale, options?.i18n));
       clause.dose = {
         range: extracted.range,
-        unit: translatedUnit?.trim() ? translatedUnit : extracted.unit
+        unit: translatedUnit?.trim() ? translatedUnit : extracted.unit ?? firstTranslationContent(endpoint?._unit)
       };
       if (translatedUnit?.trim()) clause.dose.unitIdentity = getDoseQuantityUnit(endpoint) || extracted.unit;
       clause.warnings = appendWarning(clause.warnings, extracted.warning);
@@ -2721,7 +2721,8 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       ? getDoseQuantityUnit(doseAndRate.doseQuantity) || undefined : undefined;
     clause.dose = {
       value: doseAndRate.doseQuantity.value,
-      unit: translatedUnit?.trim() ? translatedUnit : doseAndRate.doseQuantity.unit ?? unitIdentity,
+      unit: translatedUnit?.trim() ? translatedUnit : doseAndRate.doseQuantity.unit ?? unitIdentity ??
+        firstTranslationContent(doseAndRate.doseQuantity._unit),
       unitIdentity
     };
     if (comparator) clause.dose.comparator = comparator;

@@ -17,7 +17,7 @@ import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../ty
 import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteTokenNominal, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { codingSystemWithSnomedDefault } from "../../snomed";
 import { combineSigns } from "../unification";
-import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition } from "../../body-site-target";
+import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition, registeredTargetCount } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
@@ -1084,7 +1084,7 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   const nominal = context.state.input.slice(site.range.start, site.range.end) + marker.nominalSuffix;
   const target = resolveBodySiteLexeme(nominal, context.options?.siteCodeMap);
   if (!target?.coding || target.coding.code !== pair.coding.code ||
-      target.definition?.administrationTargetCount !== pair.administrationTargetCount ||
+      registeredTargetCount(target.definition, target.coding) !== pair.administrationTargetCount ||
       codingSystemWithSnomedDefault(target.coding) !== codingSystemWithSnomedDefault(pair.coding)) return;
   const exact = (sign: HpsgSign) => sign.span.end === end && sign.synsem.head.dose?.unit;
   let amounts = context.clinicalCache.quantityLookahead?.get(start)?.filter(exact);

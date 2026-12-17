@@ -222,6 +222,8 @@ export interface HpsgInstructionPredicateSelection {
   closingAspectSuffix?: string;
   /** An overt conjunction can close a nominal group before the next clause. */
   overtCoordinator?: true;
+  /** A repeated condition lead opens its own antecedent. */
+  ownLead?: true;
 }
 
 /** A predicate daughter can require a measurement head from an adjacent

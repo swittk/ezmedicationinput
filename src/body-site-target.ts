@@ -1,5 +1,6 @@
 import { getDoseUnitKind } from "./unit-lexicon";
-import { coordinationConnectorKind, BODY_SITE_ATTRIBUTIVE_LATERALITY, BODY_SITE_PARTITIVE_CONNECTORS, BODY_SITE_SINGULAR_SELECTORS, DOSE_NUMBER_WORDS } from "./hpsg/lexical-classes";
+import { coordinationConnectorKind, BODY_SITE_ATTRIBUTIVE_LATERALITY, BODY_SITE_PARTITIVE_CONNECTORS, BODY_SITE_SINGULAR_SELECTORS, DOSE_NUMBER_WORDS, directivesStartingWith } from "./hpsg/lexical-classes";
+import { AdvicePolarity } from "./types";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { hasCustomLocaleDetector } from "./locale-detection";
 import { hasCustomSiteCoordination } from "./advice-locale-adapter";
@@ -132,6 +133,12 @@ export function bodySiteCodingTargetCount(coding: Pick<FhirCoding, "system" | "c
     ? 2 : undefined;
 }
 
+/** A bilateral identity states its count even without a declared one. */
+export function registeredTargetCount(definition: BodySiteDefinition | undefined,
+  coding: Pick<FhirCoding, "system" | "code"> | undefined = definition?.coding): number | undefined {
+  return definition?.administrationTargetCount ?? bodySiteCodingTargetCount(coding);
+}
+
 /** Discrete doses distribute across paired targets; metric amounts are totals. */
 export function doseUnitUsesTargetScope(
   unit: string | undefined, allocation?: CanonicalDoseExpr["allocation"]
@@ -227,7 +234,8 @@ for (const key of Object.keys(DEFAULT_BODY_SITE_SNOMED)) {
   const headCode = identity?.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE
     ? identity.siteCode : definition.administrationTargetCount === 2 ? coding.code : undefined;
   if (headCode) REGISTERED_BILATERAL_DEFINITIONS.set(
-    (coding.system ?? SNOMED_SYSTEM) + "\0" + headCode, definition);
+    (coding.system ?? SNOMED_SYSTEM) + "\0" + headCode, {
+      ...definition, administrationTargetCount: registeredTargetCount(definition) });
 }
 
 /** Select paired anatomy from registered identity; provider wording is not a lookup key. */
@@ -573,7 +581,7 @@ const COUNTED_BODY_SITE_WORDING = (() => {
   };
   for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
     const definition = source.definition, coding = definition.coding;
-    const count = definition.administrationTargetCount ?? bodySiteCodingTargetCount(coding);
+    const count = registeredTargetCount(definition);
     if (!count || !coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) continue;
     const aliases: string[] = [];
     for (const name of source.names) {
@@ -595,6 +603,12 @@ const COUNTED_BODY_SITE_WORDING = (() => {
   return counts;
 })();
 
+function containsNegation(wording: string): boolean {
+  const words = wording.trim().split(" ");
+  return words.some((word, index) => directivesStartingWith(word, true).some(prefix =>
+    prefix.polarity === AdvicePolarity.Negate && prefix.parts.every((part, offset) => words[index + offset] === part)));
+}
+
 /** A complete label or independently realized registered anatomy can retain
  * its coded target once. wordingCoding describes recognized rendered words,
  * never the separately supplied site coding. Broader wording retains laterality. */
@@ -610,7 +624,11 @@ export function bodySiteWordingIncludesTarget(
     const aliases = targetIdentity
       ? index?.laterality.get(targetIdentity.lateralityCode)?.get(targetIdentity.siteCode)
       : index?.code.get(coding.code);
-    if (aliases) for (const alias of aliases) if (wording.includes(alias)) return true;
+    // A negated mention ("left heel only, not both heels") selects no pair.
+    if (aliases) for (const alias of aliases) {
+      const at = wording.indexOf(alias);
+      if (at >= 0 && !containsNegation(wording.slice(0, at))) return true;
+    }
     return false;
   }
   const codedText = !targetCount && getBodySiteText(coding);

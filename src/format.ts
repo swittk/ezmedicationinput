@@ -59,7 +59,7 @@ export function calendarExclusionOwnsWeekdayDisplay(clause: CanonicalSigClause):
 export function methodDisplayWording(
   coding: { _display?: FhirR6PrimitiveElement; i18n?: Record<string, string>;
     code?: string; system?: string; display?: string } | undefined, locale: string
-): { text: string; retained?: boolean } | undefined {
+): { text: string; retained?: boolean; keptSource?: boolean } | undefined {
   if (!coding) return undefined;
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
   if (selected) {
@@ -68,7 +68,7 @@ export function methodDisplayWording(
     const display = coding.display?.trim();
     return display && display !== selected && resolveMedicationInstructionAction(selected) &&
       !resolveMedicationInstructionAction(display) && !resolveMedicationInstructionActionByMethod(coding)
-      ? { text: display } : { text: selected };
+      ? { text: display, keptSource: true } : { text: selected };
   }
   const source = firstTranslationContent(coding._display);
   return source ? { text: source, retained: true } : undefined;

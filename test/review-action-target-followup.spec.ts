@@ -5902,3 +5902,104 @@ describe("Authored qualifiers and quantified administrations", () => {
     expect(formatSig(parsed.fhir, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/1 to 2 tablets.*500 mg/);
   });
 });
+
+describe("owned anatomy, clock bounds and known supply", () => {
+  const call: AdviceFrame = { force: AdviceForce.Instruction,
+    predicate: { lemma: "contact", display: "Contact", semanticClass: "communicate" },
+    args: [], span: { start: 0, end: 0 }, sourceText: "" };
+  const preview = (graph: NonNullable<Parameters<typeof buildInstructionGraphExtension>[0]>) =>
+    formatSig({ extension: [buildInstructionGraphExtension(graph)!] }, "long",
+      { locale: "en", realizationMode: "normalized" });
+  const th = (content: string) => ({ extension: [{ url: "http://hl7.org/fhir/StructureDefinition/translation",
+    extension: [{ url: "lang", valueCode: "th" }, { url: "content", valueString: content }] }] });
+
+  it("counts a pair only when the pair is the selected anatomy", () => {
+    const coding = [{ system: "http://snomed.info/sct", code: "362804005" }];
+    for (const text of ["left heel only (not both heels)", "heel, not both heels", "not on both heels"])
+      expect(getBodySiteAdministrationTargetCount({ text, coding })).toBeUndefined();
+    expect(getBodySiteAdministrationTargetCount({ text: "both heels after washing", coding })).toBe(2);
+  });
+
+  it("reads a fraction joined to a range as one clock duration", () => {
+    const duration = (source: string) => parseSig(source).fhir.timing?.repeat;
+    expect(duration("Infuse 100 mL over 1–2 and 1/2 of an hour"))
+      .toEqual(duration("Infuse 100 mL over 1–2 and a half of an hour"));
+  });
+
+  it("shows measured leads and unresolved bounds beside supplied clock wording", () => {
+    for (const label of ["08:00 Monday through Friday", "08:00 Monday and Friday"])
+      expect(preview({ sourceText: "", sourceLocale: "en", actions: [{ ...call, args: [{
+        role: AdviceArgumentRole.Time, text: "", relation: AdviceRelation.Before, normalized: "08:00",
+        quantity: { value: 15, unit: "min" }, i18n: { en: label }
+      }] }] })).toContain("15 minutes before " + label);
+    expect(preview({ sourceText: "", sourceLocale: "en", actions: [call], relations: [{
+      kind: AdviceRelation.If, toActionIndex: 0, condition: { role: AdviceArgumentRole.Condition, text: "08:00" },
+      conditionTiming: { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00",
+        relation: AdviceRelation.Before, quantity: { value: 30, unit: "min" } }
+    }] })).toContain("30 minutes before");
+    expect(preview({ sourceText: "", sourceLocale: "en", actions: [{ ...call, args: [{
+      role: AdviceArgumentRole.Time, text: "", clockAlternatives: [{ relation: AdviceRelation.After, time: "07:00:00",
+        windowExtensions: [{ url: "beforeClockOption", _valueTime: { extension: [
+          { url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] } }] }]
+    }] }] })).toMatch(/after 07:00 and before unspecified/);
+  });
+
+  it("keeps the appointment subtotal and the proved end of a dated infusion", () => {
+    const appointments = { administrations: [{ kind: "administration" as const,
+      amounts: [{ quantity: { value: 2, unit: "tab" } }], excludedDates: ["2027-01-06"],
+      schedule: { explicitEvents: ["2027-01-04T09:00:00Z", "2027-01-05"], recurrence: {} } }] };
+    const induction = { administrations: [{ kind: "administration" as const,
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: { frequency: 1, period: 1,
+        periodUnit: FhirPeriodUnit.Day, clocks: ["08:00:00"],
+        courseLength: { value: 1, unit: "d" as const, comparator: "~" as const } } } }] };
+    expect(calculateTotalUnits({ dosage: { kind: "course", stages: [induction, appointments] },
+      from: "2027-01-04T09:00:00Z", orderedAt: "2027-01-02T00:00:00Z", durationValue: 2,
+      durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" }).totalUnits).toBe(2);
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 100, unit: "mL" } }],
+        schedule: { explicitEvents: ["2027-01-02T08:00:00Z"],
+          recurrence: { occurrenceDuration: 24, occurrenceDurationUnit: FhirPeriodUnit.Hour } } }] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [{ kind: "administration", delayMinutes: 30,
+        amounts: [{ quantity: { value: 2, unit: "tab" } }], schedule: { recurrence: { count: 3 } } }] }
+    ] };
+    expect(nextDueDoses(course, { from: "2027-01-02T00:00:00Z", timeZone: "UTC", limit: 5 })).toHaveLength(2);
+  });
+
+  it("keeps authored seconds and a second condition's own persistence", () => {
+    expect(parseSig("Take 1 tablet twice daily between 10:00:30 and 11 pm").longText).toContain("10:00:30");
+    const relations = parseSig("Call your doctor if fever or if rash persists")
+      .meta.canonical.clauses[0].instructionGraph?.relations ?? [];
+    expect(JSON.stringify(relations.filter(relation => /fever/.test(JSON.stringify(relation)) &&
+      !/rash/.test(JSON.stringify(relation))))).not.toContain("persist");
+  });
+
+  it("audits the method and advice wording the preview actually keeps", () => {
+    const method = { method: { coding: [{ system: "urn:clinic", code: "x",
+      display: "Apply a thin layer under the dressing", _display: th("ทา") }] } };
+    expect(hasUntranslatedText(method, "th")).toBe(true);
+    const advice = { additionalInstruction: [{ coding: [{ system: "http://snomed.info/sct", code: "419303009",
+      display: "With plenty of water" }], _text: { extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [{ url: "lang", valueCode: "en" },
+          { url: "content", valueString: "Take with plenty of water after breakfast" }] }] } }] };
+    expect(hasUntranslatedText(advice, "th")).toBe(true);
+  });
+
+  it("keeps a supplied unit label and the selected route's own wording", () => {
+    const unit = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/translation",
+      extension: [{ url: "lang", valueCode: "en" }, { url: "content", valueString: "sachet" }] }] };
+    expect(formatSig({ doseAndRate: [{ doseQuantity: { value: 1, _unit: unit } }] }, "short", { locale: "th" }))
+      .not.toBe(formatSig({ doseAndRate: [{ doseQuantity: { value: 1 } }] }, "short", { locale: "th" }));
+    const route = { coding: [{ system: "http://snomed.info/sct", code: "418114005" },
+      { system: "http://snomed.info/sct", code: "47625008", display: "Intravenous route",
+        _display: th("ฉีดเข้าหลอดเลือดดำทั่วไป") }] };
+    expect(formatSig({ route }, "long", { locale: "th" })).not.toContain("ทั่วไป");
+  });
+
+  it("compares shared-administration flags and equivalent measured anchors", () => {
+    const anchored = (normalized: string | undefined, text: string) => ({ extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [{ ...call, args: [{ role: AdviceArgumentRole.Time, text,
+        normalized, relation: AdviceRelation.Before, quantity: { value: 30, unit: "min" } }] }] })!] });
+    expect(compareDosages(anchored("CM", "breakfast"), anchored(undefined, "breakfast")).status).not.toBe("different");
+    expect(compareDosages(anchored("08:00:00", "8 น. ตามนัด"), anchored(undefined, "8 น. ตามนัด")).status).not.toBe("different");
+  });
+});

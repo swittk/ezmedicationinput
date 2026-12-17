@@ -2194,6 +2194,7 @@
         "ringing in ears",
         "noise in ears"
       ],
+      "conditionAliases": ["มีเสียงในหู"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -2202,8 +2203,7 @@
         },
         "text": "Tinnitus",
         "aliases": [
-          "หูอื้อ",
-          "มีเสียงในหู"
+          "หูอื้อ"
         ],
         "i18n": {
           "th": "หูอื้อ"
@@ -2406,6 +2406,7 @@
         "vaginal bleeding",
         "bleeding from vagina"
       ],
+      "conditionAliases": ["มีเลือดออกทางช่องคลอด"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -2414,8 +2415,7 @@
         },
         "text": "Bleeding from vagina",
         "aliases": [
-          "เลือดออกทางช่องคลอด",
-          "มีเลือดออกทางช่องคลอด"
+          "เลือดออกทางช่องคลอด"
         ],
         "i18n": {
           "th": "เลือดออกทางช่องคลอด"
@@ -2473,6 +2473,7 @@
       "names": [
         "abnormal vaginal bleeding"
       ],
+      "conditionAliases": ["มีเลือดออกผิดปกติทางช่องคลอด"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -2481,8 +2482,7 @@
         },
         "text": "Abnormal vaginal bleeding",
         "aliases": [
-          "เลือดออกผิดปกติทางช่องคลอด",
-          "มีเลือดออกผิดปกติทางช่องคลอด"
+          "เลือดออกผิดปกติทางช่องคลอด"
         ],
         "i18n": {
           "th": "เลือดออกผิดปกติทางช่องคลอด"

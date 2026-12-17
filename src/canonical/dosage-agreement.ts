@@ -1,5 +1,7 @@
 import { normalizeClock } from "../execution/calendar";
 import { suppliedClockWindows } from "../instruction-action-parser";
+import { lexInput } from "../lexer/lex";
+import { parseClockAt } from "../hpsg/lexical-classes";
 import {
   DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic, conditionLogicCoversWording,
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
@@ -735,7 +737,8 @@ function recurrenceDifference(left: CanonicalRecurrence, right: CanonicalRecurre
     frequency: unknownFrequency ? false : (a, b) => a === b || (a ?? 1) === (b ?? 1) &&
       left.period !== undefined && right.period !== undefined,
     frequencyWithinDay: (a, b) => Boolean(a) === Boolean(b),
-    sharedCount: (a, b) => equivalent(a, b, (x, y) => x.count === y.count && x.countMax === y.countMax),
+    sharedCount: (a, b) => equivalent(a, b, (x, y) => x.count === y.count && x.countMax === y.countMax &&
+      x.sameAdministration === y.sameAdministration),
     courseLength: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "courseLength")),
     courseLengthRange: (a, b) => sameDurationRange(a, b, state, comparisonPath(state, path, "courseLengthRange")),
     occurrenceDurationRange: (a, b) => sameDurationRange(a, b, state, comparisonPath(state, path, "occurrenceDurationRange")),
@@ -901,13 +904,24 @@ function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?:
   const a = anchor(left), b = anchor(right);
   if (a !== undefined && b !== undefined) return a === b;
   if (a !== undefined || b !== undefined) {
+    // A text-only event anchor names the same event as its normalized form.
+    const other = a === undefined ? left : right;
+    if (!other.normalized && other.text &&
+        argumentEventTiming({ ...other, normalized: other.text }) === (a ?? b)) return true;
     const clock = comparisonClock(a ?? b);
     if (!clock || !left.text || left.text !== right.text) return false;
     // Matching complete wording can corroborate one supplied clock.
     // A label with several clocks cannot identify which one was selected.
     if ((suppliedClockWindows(left.text)?.length ?? 1) > 1) return false;
-    const clocks = left.text.match(/\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?\b/gu);
-    return clocks?.length === 1 && comparisonClock(clocks[0]) === clock;
+    const tokens = lexInput(left.text);
+    const clocks: string[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const found = parseClockAt(tokens, i);
+      if (!found) continue;
+      clocks.push(found.value);
+      i += found.tokens.length - 1;
+    }
+    return clocks.length === 1 && comparisonClock(clocks[0]) === clock;
   }
   if (left.normalized || right.normalized || left.conceptId || left.clockAlternatives?.length ||
       left.text === right.text || state?.policy.unknownContent === "ignore") return true;

@@ -5,7 +5,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
   ALTERNATE_INTERVAL_QUANTITIES, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
-  directivesStartingWith, CALENDAR_EXCLUSION_TOKENS, compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  directivesStartingWith, CALENDAR_EXCLUSION_TOKENS, compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit, DAY_RANGE_CONNECTORS } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
@@ -736,6 +736,8 @@ function suppliedWeekdayList(tokens: readonly LexToken[], start: number, limit: 
     const day = tokens[cursor++];
     if (!hasDayOfWeekMeaning(day) && !WEEKDAY_ARGUMENTS.has(normalizeTokenLower(day))) return undefined;
     if (cursor === limit) return true;
+    // "Monday through Friday" is one daughter of the same list.
+    if (cursor + 1 < limit && DAY_RANGE_CONNECTORS.has(normalizeTokenLower(tokens[cursor]))) { cursor++; continue; }
     const comma = tokens[cursor].original === ",";
     if (comma) cursor++;
     if (cursor < limit && ACTION_COORDINATION_CONNECTORS.has(normalizeTokenLower(tokens[cursor]))) cursor++;

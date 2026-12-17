@@ -977,7 +977,12 @@ function guardPredicateConstituent(
           // exception heads are scoped separately by the clause driver below.
           const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
             synsem: { head: {}, valence: {}, cont: { guard: { marker: lead.marker } } }, score: 1 });
-          return guardMother(marker, predicate, "head-marker-phrase", predicate.synsem,
+          const expression = predicate.synsem.cont.guard?.expression;
+          const synsem = expression?.kind === "predicate" && expression.instruction ? {
+            ...predicate.synsem, cont: { ...predicate.synsem.cont, guard: { ...predicate.synsem.cont.guard!,
+              expression: { ...expression, instruction: { ...expression.instruction, ownLead: true as const } } } }
+          } : predicate.synsem;
+          return guardMother(marker, predicate, "head-marker-phrase", synsem,
             "hpsg.cx.guard.coordinated-marker", "right");
         }
       }
@@ -1299,6 +1304,8 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: Medic
   let trailingNominalStart = 0;
   for (let index = 0; index < parts.length; index++) {
     const member = parts[index];
+    // Aspect is never shared backwards into another antecedent.
+    if (member.kind === "predicate" && member.instruction?.ownLead) trailingNominalStart = index;
     const selection = member.kind === "predicate" &&
       !(member.value.kind === "state" && !member.value.expected) ? member.instruction : undefined;
     // An internal comma-list item can qualify itself without governing

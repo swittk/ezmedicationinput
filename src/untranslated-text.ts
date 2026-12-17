@@ -5,7 +5,7 @@ import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical
 import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, courseTimeUnitWording, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
-import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
+import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { bodySitePlacement, qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText, resolveBodySiteTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -34,7 +34,8 @@ import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import { conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
-  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence
+  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence,
+  CanonicalAdditionalInstructionExpr
 } from "./types";
 
 type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
@@ -92,14 +93,20 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   }
   const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value)
     : kind === "method" ? selectMedicationInstructionMethodCoding(value.coding)
-    : kind === "route" ? routeCodingForDisplay(value.coding, locale) : undefined) ?? value.coding?.[0]) as FhirCoding | undefined;
+    : kind === "route" ? routeCodingForDisplay(value.coding, locale, routeCodeFromCodings(value.coding)) : undefined) ?? value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
   let definition: { i18n?: Record<string, string> } | undefined;
   let complete = false;
   let prnWhole: Readonly<SymptomDefinition> | null | undefined;
   if (kind === "advice") {
     complete = adviceUsesStockWording(!text && coding?.display ? { ...value, text: coding.display } : value);
-    definition = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
+    const stock = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
+    definition = stock;
+    // The preview keeps a qualified concept translation over stock wording.
+    const labels = !text && stock ? getPrimitiveTranslations(value._text, i18n ?? value.i18n) : undefined;
+    const kept = labels && selectedInstructionTranslation({ i18n: labels, coding } as CanonicalAdditionalInstructionExpr, locale, stock);
+    if (kept) for (const language in labels) if (labels[language]?.trim() === kept)
+      return !compatibleLocale(language, locale);
   } else if (kind === "prn") {
     prnWhole = resolveWholePrnSymptom(text || coding?.display?.trim(), readDefaultSymptomDefinition) ?? null;
     const wording = resolveCompletePrnWording({ text, coding }, prnWhole);
@@ -111,9 +118,12 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const method = resolveMedicationInstructionActionForMethod({ text, coding });
     const manner = method ? undefined : registeredMethodManner({ text, coding });
     definition = method ?? manner;
-    if (!text && !coding?.display) {
+    if (!text || text === coding?.display) {
       const display = methodDisplayWording(coding, locale);
-      if (display) return Boolean(display.retained);
+      if (!coding?.display) { if (display) return Boolean(display.retained); }
+      // A translated verb that the preview rejects leaves the technique in its source language.
+      else if (display?.keptSource)
+        return !compatibleLocale(getPrimitiveLanguage(coding._display) ?? sourceLocale, locale);
     }
     complete = Boolean(method || manner && isStockAdditionalInstructionWording(text ?? coding?.display, manner));
   } else if (kind === "route") {
