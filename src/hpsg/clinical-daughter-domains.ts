@@ -13,7 +13,7 @@ import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, EVENT
 import { anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
 import { uniqueIndependentMaximum, type HpsgChartProvisional } from "./chart";
-import { selectedActionOrigin, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
+import { selectedActionOrigin, selectedMeasuredAmountNominal, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { AdviceForce, AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalClinicalAdjuncts } from "../types";
@@ -1222,6 +1222,89 @@ function siteMeasureEntrance(starts: Daughters, start: number): HpsgSign | undef
   return site;
 }
 
+/** A bare Amount inside its same governed measured nominal is not a
+ * second reading. The complete constituent must retain the very same
+ * Amount of the original positive Action, at its original source span. */
+function sameMeasuredNominalAmount(amount: HpsgSign, nominal: HpsgSign, owner: AdviceFrame): boolean {
+  const proof = selectedMeasuredAmountNominal(nominal);
+  const direct = amount.synsem.head.dose?.actionBinding, selected = nominal.synsem.head.dose?.actionBinding;
+  const range = direct?.argument.span;
+  return !!proof && amount.type === "dose-sign" && amount.span.start === nominal.span.start &&
+    amount.span.end < nominal.span.end && !!direct && !direct.preparation && !direct.administration &&
+    direct.argument === selected?.argument && selectedActionOrigin(direct.frame) === owner &&
+    selectedActionOrigin(selected.frame) === owner &&
+    !!range && range.start === amount.tokens[0]?.sourceStart &&
+    range.end === amount.tokens[amount.tokens.length - 1]?.sourceEnd &&
+    !amount.warnings?.length && !nominal.warnings?.length && !amount.synsem.nonlocal?.scopeRequirements?.length &&
+    !nominal.synsem.nonlocal?.scopeRequirements?.length && !nominal.synsem.cont.guard &&
+    !nominal.synsem.cont.condition && !nominal.synsem.head.schedule && !nominal.synsem.valence.site;
+}
+
+/** A lexical instruction view may cover the same positive Action and
+ * measured Object as its original Method/Amount daughters. Only their
+ * shared native governor and whole selected Object certify equivalence. */
+/** Find an exact typed relative Event using the original local
+ * registered relation. Distinct coextensive results remain competing. */
+function localActivityDaughter(starts: Daughters, start: number,
+  combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): HpsgSign | undefined | null {
+  let selected: HpsgSign | undefined;
+  for (const { sign: head } of starts[start] ?? []) {
+    if (!head || head.synsem.cont.eventSyntax?.kind !== "head") continue;
+    for (const { sign: nominal } of starts[head.span.end] ?? []) {
+      if (nominal?.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+      const candidate = combine(head, nominal), events = candidate?.synsem.cont.eventSelections;
+      if (!candidate || candidate.consumedTokenIndices.length !== candidate.span.end - start ||
+          candidate.synsem.head.schedule?.activityTiming?.length !== 1 ||
+          events?.length !== 1 || events[0].owner || events[0].daughters.length !== 1 ||
+          events[0].daughters[0].unresolved || !events[0].daughters[0].nominal.temporalActivity) continue;
+      if (selected && (!equalStructuredValues(selected.synsem.head.schedule, candidate.synsem.head.schedule) ||
+          selected.span.end !== candidate.span.end)) return null;
+      selected ??= candidate;
+    }
+  }
+  return selected;
+}
+
+function sameMeasuredInstructionBody(instruction: HpsgSign, method: HpsgSign,
+  starts: Daughters, owner: AdviceFrame,
+  combine: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): boolean {
+  const { head, valence, cont, nonlocal } = instruction.synsem, actions = valence.instructionActions;
+  if (instruction === method || instruction.type !== "instruction-sign" || method.type !== "method-sign" ||
+      instruction.span.start !== method.span.start || instruction.span.end <= method.span.end ||
+      instruction.warnings?.length || instruction.selectedScheduleDaughters?.length ||
+      nonlocal && Object.keys(nonlocal).length || Object.keys(head).length ||
+      actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner ||
+      actions[0].polarity || actions[0].modality ||
+      Object.keys(valence).some(k => k !== "instructionActions" && k !== "instructionDirectives" && k !== "instructions") ||
+      Object.keys(cont).some(k => k !== "clauseKind")) return false;
+  const rendering = valence.instructions;
+  if (rendering?.length) {
+    const frame = actions[0], view = rendering[0], ranges = view.evidence?.[0]?.spans;
+    if (rendering.length !== 1 || view.attachment !== "independent" ||
+        view.frames?.length !== 1 || selectedActionOrigin(view.frames[0]) !== owner ||
+        view.evidence?.length !== 1 || ranges?.length !== 1 ||
+        ranges[0].start !== frame.span.start || ranges[0].end !== frame.span.end) return false;
+  }
+  for (const { sign: nominal } of starts[method.span.end] ?? []) {
+    if (!nominal || nominal.span.end > instruction.span.end || !selectedMeasuredAmountNominal(nominal)) continue;
+    const binding = nominal.synsem.head.dose?.actionBinding;
+    if (!binding || selectedActionOrigin(binding.frame) !== owner ||
+        actions[0].args.indexOf(binding.argument) < 0 || !binding.nominal ||
+        actions[0].args.indexOf(binding.nominal) < 0) continue;
+    if (nominal.span.end === instruction.span.end) return true;
+    // The instruction view can also span the same local relative Event.
+    // Its verb nominal is an actual Argument of this same positive Action.
+    const timing = localActivityDaughter(starts, nominal.span.end, combine);
+    const event = timing?.synsem.cont.eventSelections?.[0]?.daughters[0];
+    if (!timing || timing.span.end !== instruction.span.end || !event?.nominal.argument?.span) continue;
+    const target = event.nominal.argument.span;
+    if (actions[0].args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+        argument.relation === event.relation && argument.span?.start === target.start &&
+        argument.span.end === target.end)) return true;
+  }
+  return false;
+}
+
 function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number,
   unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[]) {
   const { limit } = context;
@@ -1311,8 +1394,20 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         if (actual && time && dose && member.owner && head.schedule?.duration && actual.synsem.head.dose &&
             starts[sign.span.end]?.some(r => r.sign?.synsem.valence.instructionCondition?.prnReading) &&
             selectedCourseDuration(context, starts, time, member.owner) === sign) actual = undefined;
+        if (actual && member.owner && !dose) {
+          if (sameMeasuredNominalAmount(actual, sign, member.owner)) { actual = sign; continue; }
+          if (sameMeasuredNominalAmount(sign, actual, member.owner)) continue;
+        }
         if (actual) return;
         actual = sign;
+      }
+      // A typed local Activity is often an Event head and a nominal on
+      // separate native rows. Observe their original registered mother,
+      // not a new temporal reading or an unbounded constituent search.
+      if (!actual && unify && dose && member.owner) {
+        const local = localActivityDaughter(starts, at, eventMother);
+        if (local === null) return;
+        actual = local;
       }
       // A measured Action can select a governed nominal itself.
       // Require the actual argument and a single instruction reading.
@@ -1489,10 +1584,20 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         } else if (sched.dayOfWeek) {
           if (days) return;
           days = true;
+        } else if (activity && time && !cadence && member.owner && dose &&
+            time.span.end === actual.span.start && time.synsem.valence.temporal?.independentCadence &&
+            !time.synsem.head.schedule?.when?.length && !time.synsem.head.schedule?.timeOfDay?.length) {
+          // A closed relative Activity is the position, not a second
+          // cadence. Keep both exact source ports for the same Amount.
+          cadence = time;
+          time = actual;
         } else if ((inputs || unify && time) && !activity && !sched.when && !sched.timeOfDay &&
             (sched.period || sched.frequency)) {
           if (time && !member.accompaniment) member.accompaniment = accompanyingArgument(starts, time);
-          if (!inputs && !member.accompaniment) return;
+          const localActivity = time?.synsem.head.schedule?.activityTiming?.length === 1 &&
+            time.synsem.cont.eventSelections?.length === 1 && !!member.owner && !!dose &&
+            time.span.end === actual.span.start && valence.temporal?.independentCadence;
+          if (!inputs && !member.accompaniment && !localActivity) return;
           // A signed recurrence and a separate time can co-occur on the
           // same measured head. Require both in the selected schedule.
           if (cadence) return;
@@ -1636,6 +1741,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         // Amount are not further independently measured administrations.
         // A distributive Amount can contain the very same selected
         // quantity. Require both the argument and its governing Action.
+        if (sign !== actual && member.owner && head.dose && s.head.dose &&
+            sameMeasuredNominalAmount(sign, actual, member.owner)) continue;
         const inner = s.head.dose?.actionBinding;
         const shared = !!(inner && unify && !inputs && i > at && sign.span.end === end &&
           actual.type === "head-marker-phrase" && head.dose?.allocation === "per-target" &&
@@ -1646,6 +1753,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
             dose && member.owner && frequencyCount(sign, actual) ||
             head.dose?.unit && (!inner || shared) && s.head.dose.unit === head.dose.unit &&
             sign.span.end === end && i > at)) return;
+        if (i === at && member.owner && sameMeasuredInstructionBody(sign, actual, starts, member.owner, eventMother)) continue;
         if (sign.span.end > end || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
             s.nonlocal?.scopeRequirements?.length || s.cont.coordinationMarker || s.cont.eventSyntax?.kind === "connector" ||
             s.cont.guard || s.cont.condition || s.valence.prn && !valence.prn || s.valence.instructionCondition ||

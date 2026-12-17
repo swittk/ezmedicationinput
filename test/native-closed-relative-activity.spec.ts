@@ -57,3 +57,55 @@ it.each([
     ]);
   }
 });
+
+it.each([
+  [4, "Inject 3 mL daily after exercise"],
+  [8, "Inject 3 mL after exercise daily"],
+  [12, "Inject 3 mL daily after exercise"],
+  [16, "Inject 3 mL after exercise daily"]
+] as const)("retains every independently measured phase in a %i-member prefix", (width, terminal) => {
+  const clauses = ["Take 1 tablet at 08:00", "Inject 2 mL at 09:30", "Apply 1 g at 12:00", "Take 2 tablets at 19:00"];
+  const expected = [1, 2, 1, 2];
+  const prefix: string[] = [], quantities: number[] = [];
+  for (let i = 0; i < width; i++) {
+    prefix.push(clauses[i % clauses.length]);
+    quantities.push(expected[i % expected.length]);
+  }
+  const parsed = parseSig(prefix.concat(terminal).join("; "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(projection)));
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual(quantities.concat(3));
+    expect(members.slice(0, width).every(member => !member.schedule?.recurrence?.activityTiming?.length)).toBe(true);
+    expect(members[width].schedule?.recurrence?.activityTiming).toEqual([
+      expect.objectContaining({ relation: "after", activity: expect.objectContaining({ text: "exercise" }) })
+    ]);
+  }
+});
+
+it.each([
+  ["Drink 150 mL water daily after exercise", 150, true],
+  ["Drink 200 mL water after exercise daily", 200, true],
+  ["Drink 150 mL water at 21:00", 150, false]
+] as const)("keeps a measured Object and its Time after independent phases: %s", (last, quantity, activity) => {
+  const standalone = ["Take 1 tablet at 08:00", "Inject 2 mL at 09:30", "Apply 1 g at 12:00", "Take 2 tablets at 19:00"];
+  const values = [1, 2, 1, 2];
+  const commands: string[] = [], expected: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    commands.push(standalone[i % standalone.length]);
+    expected.push(values[i % values.length]);
+  }
+  const parsed = parseSig(commands.concat(last).join("; "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(projection)));
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual(expected.concat(quantity));
+    const local = members[12].schedule?.recurrence;
+    if (activity) expect(local?.activityTiming).toEqual([
+      expect.objectContaining({ relation: "after", activity: expect.objectContaining({ text: "exercise" }) })
+    ]);
+    else expect(local?.clocks).toEqual(["21:00:00"]);
+  }
+});
