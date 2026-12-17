@@ -7054,21 +7054,48 @@ function indicatedBareAmountEligible(s: HpsgSynsem): boolean {
     !dose.occurrenceMaximum && !dose.unresolvedAmount && !dose.comparator && dose.attachmentClass !== "procedure";
 }
 
-function indicatedBareAmountSource(sign: HpsgSign): TextRange | undefined {
-  const { valence } = sign.synsem, guard = valence.instructionConditionAntecedents;
-  if (!indicatedBareAmountEligible(sign.synsem) || !valence.prn?.enabled || guard?.length !== 1) return;
-  const condition = guard[0], source = valence.prn.sourceRange, amount = doseSource(sign);
-  if (source && amount && condition.prnReading?.conditional &&
-      condition.sourceStart === source.start && condition.sourceEnd === source.end &&
-      condition.targetStart === amount.start && condition.targetEnd === amount.end) return source;
+function ownsIndicatedMeasure(source: TextRange | undefined, amount: TextRange | undefined,
+  targetStart: number, targetEnd: number): boolean {
+  return !!(source && amount && source.end <= targetStart && targetStart <= amount.start && amount.end <= targetEnd);
 }
 
-function indicatedBareAmountRange(source: TextRange | undefined, amount: TextRange | undefined, range: TextRange): boolean {
-  return !!(source && amount && source.start === range.start && source.end <= amount.start && amount.end === range.end);
+function indicatedBareAmountSource(sign: HpsgSign): TextRange | undefined {
+  const { head, valence, cont } = sign.synsem, guard = valence.instructionConditionAntecedents;
+  if (!indicatedBareAmountEligible(sign.synsem) || !valence.prn?.enabled || guard?.length !== 1 ||
+      !cont.scopeClosed || cont.utterance || cont.coordinationMarker ||
+      valence.instructionActions?.length || valence.instructionWithholding?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
+  const condition = guard[0], source = valence.prn.sourceRange, amount = doseSource(sign);
+  const range = sourceRange(sign);
+  if (!source || !amount || !condition.prnReading?.conditional || condition.sourceStart !== source.start ||
+      condition.sourceEnd !== source.end || condition.targetEnd > range.end ||
+      !ownsIndicatedMeasure(source, amount, condition.targetStart, condition.targetEnd)) return;
+  if (range.end === amount.end) return source;
+  // Only the same measured consequent's selected local recurrence and
+  // restrictions can finish this argument. A fronted or borrowed time
+  // does not close the Amount's indication.
+  const schedule = head.schedule;
+  const ranges = schedule?.sourceRanges;
+  if (!schedule || !ranges?.length || !valence.temporal?.independentCadence ||
+      schedule.timingReference || schedule.timeOfDay?.length || schedule.when?.length ||
+      schedule.dayOfWeek?.length || valence.relativeInterval || schedule.duration !== undefined) return;
+  let last = amount.end;
+  for (const item of ranges) {
+    if (item.start < amount.end || item.end > range.end) return;
+    if (item.end > last) last = item.end;
+  }
+  if (last === range.end) return source;
+}
+
+function indicatedBareAmountRange(source: TextRange | undefined, amount: TextRange | undefined, range: TextRange,
+  localCadence = false): boolean {
+  return !!(source && amount && source.start === range.start && source.end <= amount.start &&
+    (amount.end === range.end || localCadence && amount.end < range.end));
 }
 
 function indicatedBareAmount(sign: HpsgSign): boolean {
-  return indicatedBareAmountRange(indicatedBareAmountSource(sign), doseSource(sign), sourceRange(sign));
+  const selected = indicatedBareAmountSource(sign);
+  return indicatedBareAmountRange(selected, doseSource(sign), sourceRange(sign), !!selected);
 }
 
 /** The same lexical licenses admit a possible juxtaposition in
@@ -19489,12 +19516,16 @@ function scalarRecipient(item: HpsgUtteranceMember): boolean {
  * member-dependent and referenced selections for the actual join.
  * Independent pending members expose Pending to administrations and
  * BeforeIndependent to licensed modifiers, never an open modifier slot. */
+function unboundUtteranceOperand(sign: HpsgSign): boolean {
+  return sign.type === "procedure-duration-sign" || !!sign.synsem.valence.maximumBound;
+}
+
 function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
   const marked = context.clinicalCache.explicitPhaseSequence && canPlanNativeUnification(context.deps);
   return {
     keys: overlapKeys,
     left(sign) {
-      if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound) return 0;
+      if (unboundUtteranceOperand(sign)) return 0;
       // Link, position and preparation readings are independent slots.
       // A connector bearing another feature retains both readings.
       const link = utteranceLink(sign);
@@ -19543,7 +19574,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       return roles | ports;
     },
     right(sign) {
-      if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound) return 0;
+      if (unboundUtteranceOperand(sign)) return 0;
       const consumer = markedConsumer(sign) ? UtteranceRole.PreparationUse : 0;
       if (sign.synsem.cont.eventSyntax?.kind === "positions")
         return consumer | UtteranceRole.Following | UtteranceRole.Terminal;
@@ -21629,7 +21660,11 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
   const juxtaposition = !!dose && (read.timed ||
     !!read.bound && (!!cadence && dose.end <= cadence.start && cadence.end <= range.end ||
       !!prn && dose.end <= prn.start && prn.end <= range.end)) ||
-    indicatedBareAmountRange(read.indicationRange, read.doseRange, range) ||
+    indicatedBareAmountRange(read.indicationRange, dose, range,
+      !!cadence && !!dose && dose.end <= cadence.start && cadence.end <= range.end &&
+      !(read.dimensions & ~(ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence |
+        ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.OpenOccurrence |
+        ScalarModifierDimension.StatedCount))) ||
     !!(read.unmeasured && read.constraints.juxtaposition);
   const right = (read.right & ~(UtteranceRole.ClockRecipient | UtteranceRole.TreatmentIndex)) |
     (read.hasClock ? 0 : UtteranceRole.ClockRecipient) |
@@ -22048,10 +22083,11 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   const clockRange = timing?.clocks?.length === 1 && sign.synsem.head.schedule?.timeOfDay?.length &&
     (bound || !timing.clocks[0].owner && !timing.clocks[0].relation && timing.clocks[0].selectedScope !== "procedure")
     ? timing.clocks[0].sourceRange : undefined;
-  const cadence = bound && timing?.independentCadence && hasRecurringTiming(sign.synsem.head.schedule, false, false)
+  const indication = guarded ? indicatedBareAmountSource(sign) : undefined;
+  const cadence = (bound || indication) && timing?.independentCadence && hasRecurringTiming(sign.synsem.head.schedule, false, false)
     && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined;
-  const prn = bound && measuredAdministrationOwner(sign.synsem) && sign.synsem.valence.prn?.enabled &&
-    !sign.synsem.valence.prn.conditional ? sign.synsem.valence.prn.sourceRange : undefined;
+  const prn = indication ?? (bound && measuredAdministrationOwner(sign.synsem) && sign.synsem.valence.prn?.enabled &&
+    !sign.synsem.valence.prn.conditional ? sign.synsem.valence.prn.sourceRange : undefined);
   const events = sign.synsem.cont.eventSelections;
   const event = bound && events?.length === 1 && events[0];
   const eventChoiceRange = event && event.coordination === "disjunction" && event.representation === "schedule" &&
@@ -22105,7 +22141,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     dimensions: scalarModifierDimensions(sign), timed: independentlyTimed(sign),
     hasClock: !!sign.synsem.head.schedule?.timeOfDay?.length, doseRange: doseSource(sign),
     indicationEligible: indicatedBareAmountEligible(sign.synsem), guarded,
-    indicationRange: guarded ? indicatedBareAmountSource(sign) : undefined,
+    indicationRange: indication,
     left: bound ? left | UtteranceRole.TreatmentIndex : left, right, constraints }, sign.span.start, sign.span.end);
   if (left !== (UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following) ||
       right !== (8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning |
@@ -22418,10 +22454,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     const amount = administration.doseRange;
     const targetStart = context.tokens[left?.kind === "scalar-administration" ? start : split].sourceStart;
     const targetEnd = context.tokens[(right?.kind === "scalar-administration" ? end : split) - 1].sourceEnd;
-    // The original scope owns the target. Only a sole Amount target can
-    // create indicatedBareAmount; later scalar refinements retain its range.
-    const indicationRange = !administration.guarded && administration.indicationEligible && amount &&
-      targetStart === amount.start && targetEnd === amount.end ? predicate.indicationRange : undefined;
+    // This original scoped edge owns the Amount, including an overt
+    // local Amount determiner and any later selected cadence refinement.
+    const indicationRange = !administration.guarded && administration.indicationEligible &&
+      ownsIndicatedMeasure(predicate.indicationRange, amount, targetStart, targetEnd) ? predicate.indicationRange : undefined;
     return scalarAdministrationReceiving(context, { ...administration, guarded: true,
       localPrnOnly: context.clinicalCache.explicitPhaseSequence && source.prn && !administration.guarded
         ? true : administration.localPrnOnly,
@@ -25167,10 +25203,12 @@ function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstrain
     return value.source.features;
 }
 
-function localTerminalReceipt(source: UtteranceCurrent | UtteranceCurrentConstraint): source is TerminalDirectiveObservation {
+function localTerminalReceipt(source: UtteranceCurrent | UtteranceCurrentConstraint,
+  includeLocalDirective = false): source is TerminalDirectiveObservation {
   return source.stage === "terminal-directive-observation" &&
     !source.selectedAdministration && !source.outerPending && !source.leadingGuard && !source.prefix &&
-    !source.directiveAlternative && !source.followUp && !source.signedTarget &&
+    (!source.directiveAlternative || includeLocalDirective && source.directiveAlternative === "local") &&
+    !source.followUp && !source.signedTarget &&
     !source.precedingAmount && !source.precedingTiming && !source.precedingTime &&
     !source.signedMemberMarker && !source.trailingAlternative;
 }
@@ -25208,6 +25246,18 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
+      !left.outerPending && !left.leadingGuard && !left.trailingAlternative &&
+      left.selectedAdministration?.directiveClosed && left.selectedAdministration.doseRange &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" &&
+      right.receiving.indicationRange?.start === context.tokens[split].sourceStart &&
+      right.receiving.constraints.juxtaposition && right.receiving.doseRange &&
+      left.selectedAdministration.doseRange.end <= right.receiving.indicationRange.start) {
+    // Both native recipients are already selected. The first carries
+    // its local directive and the second its distinct authored guard.
+    return { stage: "closed-directive-pair", hasAmountSource: true,
+      key: "closed-directive-pair:local-indication:" + right.receiving.indicationRange.start };
+  }
   if (!state.pending && state.members === 1 &&
       left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier" &&
       right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration") {
@@ -26290,7 +26340,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
       left.receiving.directiveClosed && !left.receiving.requiredSite) {
     const bound = terminalDirectiveBound(left.source.features + right.featureBound + 4);
-    if (localTerminalReceipt(right) && left.receiving.doseRange)
+    if (localTerminalReceipt(right, true) && left.receiving.doseRange)
       return { ...bound, selectedAdministration: left.receiving,
         key: bound.key + ":administration:" + left.receiving.key };
     return bound;

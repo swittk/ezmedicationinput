@@ -2208,11 +2208,12 @@ export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       return [authoredMaximumConstraint(context, matched, false, ranged.bound)];
     }
-    // A complete medication occurrence limit has its own signed count.
-    // The unresolved quantity head is for a still-open complement.
+    // Any selected terminal occurrence closes the count complement,
+    // whether its noun says doses or merely times. The open quantity
+    // governor cannot also receive that completed occurrence.
     const bound = maximumConstituentAt(context, start, maximum);
-    if (bound?.kind === "occurrence" && bound.occurrenceScope === "medication" &&
-        !bound.period && start + bound.tokens.length === context.limit) return [];
+    if (bound?.kind === "occurrence" && !bound.period &&
+        start + bound.tokens.length === context.limit) return [];
     const tokens = context.tokens.slice(start, maximumCountValueIndex(context, maximum));
     return [lexicalSign({
       type: "instruction-sign", rule: "hpsg.lex.maximum-bound-head", tokens,
