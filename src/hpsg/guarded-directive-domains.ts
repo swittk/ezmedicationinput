@@ -1953,6 +1953,23 @@ export function measuredFollowUpAction(sign: HpsgSign): AdviceFrame | undefined 
   return action;
 }
 
+const lastInteriorClauseBoundaries = new WeakMap<HpsgClauseContext["tokens"], number>();
+
+function hasFollowingAuthoredClause(context: HpsgClauseContext | undefined, end: number): boolean {
+  if (!context) return false;
+  const { tokens } = context;
+  let boundary = lastInteriorClauseBoundaries.get(tokens);
+  if (boundary === undefined) {
+    boundary = -1;
+    for (let i = tokens.length - 2; i >= 0; i--) {
+      const mark = tokens[i].original;
+      if (mark === ";" || mark === "." || mark === ",") { boundary = i; break; }
+    }
+    lastInteriorClauseBoundaries.set(tokens, boundary);
+  }
+  return end <= boundary;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const markedAdjunctType = markedRepeatIndication(sign);
@@ -1987,10 +2004,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // that Action. A measured dose keeps the existing manner ownership.
   // A following authored clause still needs the manner-bearing recipient to
   // join it. Until that join exists, keep such input on the unchanged path.
-  const followingClause = !!context && context.tokens.some((token, index) =>
-    index >= sign.span.end && index < context.tokens.length - 1 &&
-    (token.original === ";" || token.original === "." || token.original === ","));
-  const unmeasuredManner = !followingClause && !head.dose && !head.schedule && !!valence.instructionManners?.length &&
+  const unmeasuredManner = !head.dose && !head.schedule && !!valence.instructionManners?.length &&
+    !hasFollowingAuthoredClause(context, sign.span.end) &&
     valence.instructionManners.every(manner => manner.frame.predicate.semanticClass === "administration" &&
       manner.frame.args.every(argument => argument.role === AdviceArgumentRole.Manner ||
         argument.role === AdviceArgumentRole.Site));
@@ -2103,7 +2118,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (span.start < end || span.end > action.span.end || pending &&
             // The measured target may still owe its Site before its Time.
             (!head.dose || pending.role !== AdviceArgumentRole.Time &&
-               !(pending.role === AdviceArgumentRole.Site && hold.target.dose && !followingClause &&
+               !(pending.role === AdviceArgumentRole.Site && hold.target.dose && !hasFollowingAuthoredClause(context, sign.span.end) &&
                  !action.polarity) ||
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
         if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
