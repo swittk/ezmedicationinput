@@ -25158,9 +25158,13 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
   right: Pick<UtteranceScalarSourceCurrent, "source" | "receiving">,
   start: number, split: number, end: number): UtteranceScalarSourceCurrent | undefined {
   const qualifier = right.receiving;
-  const boundsPendingTime = qualifier?.kind === "scalar-modifier" &&
-    (qualifier.dimensions === ScalarModifierDimension.Course && !!qualifier.selectedCourseRange ||
-      qualifier.dimensions === ScalarModifierDimension.Cadence && !!qualifier.selectedCadenceRange) &&
+  // A registered cadence and its course bounds can arrive already
+  // combined. Check each original port, rather than accepting only a
+  // single occupied dimension at this pending Time dependency.
+  const boundsPendingTime = qualifier?.kind === "scalar-modifier" && !!qualifier.dimensions &&
+    !(qualifier.dimensions & ~(ScalarModifierDimension.Course | ScalarModifierDimension.Cadence)) &&
+    (!(qualifier.dimensions & ScalarModifierDimension.Course) || !!qualifier.selectedCourseRange) &&
+    (!(qualifier.dimensions & ScalarModifierDimension.Cadence) || !!qualifier.selectedCadenceRange) &&
     !qualifier.coordinationMarker && !qualifier.route && !qualifier.procedureSchedule;
   if (!context || !pendingTimeRead(left.receiving, true) ||
       !(pendingTimeRead(right.receiving, true) || boundsPendingTime) ||
