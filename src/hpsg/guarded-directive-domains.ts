@@ -1639,7 +1639,10 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
       arg.role === AdviceArgumentRole.Object && !(context && framesStartingAt(context, 0)
         .every(frame => frame.predicate.semanticClass === "administration")) ||
       instruction?.attachment !== "administration" ||
-      instruction.frames?.length !== 1 || instruction.frames[0].args.length !== 1) return;
+      instruction.frames?.length !== 1 ||
+      // A verb's frame also names the Amount it has already measured.
+      instruction.frames[0].args.filter(value => !(arg.relation === AdviceRelation.On && value.role === AdviceArgumentRole.Amount &&
+        value.span && value.span.end <= event.source.start)).length !== 1) return;
   return event;
 }
 

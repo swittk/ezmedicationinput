@@ -23,3 +23,16 @@ it("keeps the dose beside 'without food'", () => {
   expect(result.fhir[0].additionalInstruction?.map(value => value.text)).toContain("Take without food");
   expect(result.items[0].meta.leftoverText).toBeUndefined();
 });
+
+it.each([
+  ["Take 1 tablet on an empty stomach", 1],
+  ["Apply 1 patch on an empty stomach", 1],
+  ["Take 2 tablets on an empty stomach daily", 2],
+  ["Take 1 tablet on an empty stomach every 8 hours", 1]
+])("keeps the dose of '%s'", (source, value) => {
+  const result = parseSig(source);
+  expect(result.fhir).toHaveLength(1);
+  expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(value);
+  expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take on an empty stomach");
+  expect(result.meta.leftoverText).toBeUndefined();
+});

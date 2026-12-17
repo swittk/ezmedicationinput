@@ -6,7 +6,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeConditionScope, materializeNativeScalarSource,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
-import { procedureEventInputConstraint, type IndependentActionConstraint,
+import { scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
   type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
@@ -18248,7 +18248,10 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) &&
         (right.type === "event-coordination-phrase" ||
          right.type === "schedule-sign" && (right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
-         right.type === "event-complement-phrase" && !!left.synsem.head.schedule) &&
+         right.type === "event-complement-phrase" &&
+           (!!left.synsem.head.schedule ||
+           // A verb and Amount also take a following "on ..." meal state.
+           scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation === AdviceRelation.On)) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
       if (!marked && !timed) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
