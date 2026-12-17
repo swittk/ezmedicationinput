@@ -23303,6 +23303,19 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
     courseOrigin: dose.selectedCourseOrigin, courseRange: dose.boundCourse };
 }
 
+/** Preserve the original measured phase when the native mother
+ * selects an independently authored safety instruction inside it. */
+function retainsPhaseWithLocalAdvice(active: HpsgActiveConstraint | undefined, body: OpenMeasuredPhase,
+  adjunct: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  const state = active as UtteranceConstraint | undefined;
+  return state?.kind === "utterance" && state.members === 1 && state.pending?.kind === "sequence" &&
+    !state.pending.condition && body.link.start === state.pending.sourceRange.start &&
+    body.link.end === state.pending.sourceRange.end &&
+    (adjunct.stage === "marked-directive-observation" && !adjunct.selectedPosition && !adjunct.signedTarget ||
+      adjunct.stage === "terminal-directive-observation" && adjunct.followUp === true &&
+        !adjunct.outerPending && !adjunct.precedingAmount && !adjunct.selectedAdministration);
+}
+
 function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body: OpenMeasuredPhase,
   adjunct: ScalarReceivingRead | undefined, localPrnScope = false): OpenMeasuredPhase | undefined {
   const state = active as UtteranceConstraint | undefined;
@@ -26730,6 +26743,8 @@ export function utteranceCurrentQuery(
               right.stage === "terminal-directive-observation" ? right.selectedAdministration : right.receiving);
           if (body) return openMeasuredPhaseQuery(body);
         }
+        if (left.stage === "open-measured-phase" && retainsPhaseWithLocalAdvice(active, left, right))
+          return left;
         if (left.stage === "open-measured-phase" && left.dose && right.stage === "scope-predicate" &&
             right.source.clinical && !right.source.executable && isConstructedUtterance(active))
           // The original measured scope has no port for an advice-only
@@ -26941,6 +26956,8 @@ export function utteranceCurrentQuery(
               right.stage === "terminal-directive-observation" ? right.selectedAdministration : right.receiving);
           if (body) return body;
         }
+        if (left.stage === "open-measured-phase" && retainsPhaseWithLocalAdvice(active, left, right))
+          return left;
         if (left.stage === "open-measured-phase" && left.dose && right.stage === "scope-predicate" &&
             right.source.clinical && !right.source.executable && isConstructedUtterance(active))
           // The original measured scope has no port for an advice-only
