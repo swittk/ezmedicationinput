@@ -27408,6 +27408,14 @@ export function utteranceCurrentQuery(
         // dependencies. This current relation does not certify them.
         return null;
       }
+      if ((active as UtteranceConstraint | { kind: string } | undefined)?.kind === "prepared-transfer" &&
+          left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
+          right.stage === "scalar-source" && right.source.type === "method-sign" &&
+          right.receiving?.kind === "scalar-administration" && !right.receiving.doseRange &&
+          !right.receiving.dimensions)
+        // A bare consumption predicate after the marked preparation is not a
+        // second transfer. The prepared consumer's own production owns it.
+        return undefined;
       if (producer !== independentActions) return null;
       const anchor = materialActivityAnchor(active);
       if (anchor) return scalarSourceQuery(anchor, scalarProcedureFields(anchor, 0));

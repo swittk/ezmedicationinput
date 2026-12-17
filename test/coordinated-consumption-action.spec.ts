@@ -4,7 +4,8 @@ import { parseSig } from "../src";
 describe("a coordinated consumption predicate without its own Amount", () => {
   it.each([
     "Dissolve 1 sachet in water and drink twice daily",
-    "Dissolve 1 sachet in water, then drink twice daily"
+    "Dissolve 1 sachet in water, then drink twice daily",
+    "Dissolve 1 sachet in water and drink BID"
   ])("keeps one prepared dose and its cadence: %s", source => {
     const result = parseSig(source);
     expect(result.items).toHaveLength(1);
