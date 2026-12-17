@@ -1266,7 +1266,8 @@ export function unexpandedAdministrationTargets(
 ): readonly CanonicalSiteExpr[] | undefined {
   const clause = clauses.find((candidate) => candidate.administrationTargetGroup);
   const group = clause?.administrationTargetGroup;
-  if (!group || group.coordination !== "conjunction" || group.targets.length < 2) {
+  if (!group || group.coordination !== "conjunction" || group.targets.length < 2 ||
+      clause?.dose?.allocation === "total") {
     return undefined;
   }
   // A scoped daughter retains the complete authored group, but already owns

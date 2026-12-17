@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
+import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src";
 
 it.each([
   ["Apply 1 g to scalp and forehead BID, then 2 g BID",
@@ -33,4 +33,29 @@ it("never uses an earlier unrelated group instead of the explicitly named admini
     expect(measured.map(a => a.target?.text?.toLowerCase())).toEqual(["cheek"]);
   }
   expect(parsed.meta.leftoverText ?? parsed.longText).toMatch(/avoid eyes and lips/i);
+});
+
+it.each([
+  ["Inject 5 U subcutaneously into abdomen and thigh daily", 5, "U"],
+  ["Inject 1 mL subcutaneously into abdomen and thigh daily", 1, "mL"],
+  ["ฉีด 5 ยูนิต ที่หน้าท้องและต้นขา วันละครั้ง", 5, "U"]
+] as const)("does not multiply a single written amount across coordinated sites: %s", (source, amount, unit) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const native = parsed.meta.canonical.course!;
+  const wire = projectCanonicalCourse(native);
+  const orderedAt = "2027-01-04T00:00:00Z";
+  const query = { orderedAt, from: orderedAt, timeZone: "UTC", limit: 3,
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+  for (const value of [native, wire.fhir, wire.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(value));
+    const course = importCanonicalCourse(input);
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: amount, unit });
+    expect(rows[0].target?.text).toMatch(/abdomen.*thigh|หน้าท้อง.*ต้นขา/iu);
+    expect(nextDueDoses(input, query)).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00", "2027-01-06T08:00:00+00:00"
+    ]);
+  }
 });

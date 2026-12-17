@@ -1695,6 +1695,9 @@ export interface MedicationInstructionActionDefinition {
   suppressMethodRouteHint?: boolean;
   /** Marks surfaces that establish topical/application context for site grammar. */
   applicationVerb?: boolean;
+  /** A measured amount stays whole across a recipient group unless its
+   * authored dose or distributive site supplies an explicit allocation. */
+  defaultGroupedDoseAllocation?: "total";
   /** Extra exact codings licensed by a typed semantic argument. */
   contextualCodings?: MedicationInstructionActionContextualCodingRule[];
   /** Add accurate standard-coded constituents only in the matched argument context. */
