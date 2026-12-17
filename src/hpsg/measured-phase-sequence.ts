@@ -1521,7 +1521,11 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         const bound = buildLocalEventProductAt(measured.span.end, end);
         // Competing sources still go through the same native admission
         // and semantic agreement check for the entire measured member.
-        return bound && !lexical.includes(bound) ? [...lexical, bound] : lexical;
+        if (bound) {
+          for (const candidate of lexical) if (candidate === bound) return lexical;
+          lexical.push(bound);
+        }
+        return lexical;
       };
       for (const [end, { row }] of ends) for (const time of positions(end)) {
         const choices: HpsgSign[] = [];

@@ -39,3 +39,17 @@ it.each([
     expect(due[due.length - 1].time).toBe("2027-01-" + lastDay + "T" + positions[positions.length - 1] + ":00+00:00");
   }
 });
+
+it("keeps the inherited times and separate Thai course duration", () => {
+  const parsed = parseSig("กิน 1 เม็ด เวลา 08:00 และ 20:00 3 วัน แล้วรับประทาน 2 เม็ด เวลาเดิม นาน 2 วัน", { locale: "th" });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const course of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const due = nextDueDosesDetailed(course, {
+      orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 12
+    });
+    expect(due.map(dose => [dose.time, dose.administration.amounts?.[0]?.quantity?.value])).toEqual(
+      ["01", "02", "03", "04", "05"].flatMap(day =>
+        ["08:00", "20:00"].map(time => ["2027-01-" + day + "T" + time + ":00+00:00", day < "04" ? 1 : 2]))
+    );
+  }
+});
