@@ -18034,6 +18034,15 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   restricted: {
     ...independentActionProduction(),
     nativePayload: independentActionBoundPayload,
+    // A per-dose marker introduces only its immediately adjacent Amount, and
+    // that marked Amount completes only the verb immediately before it.
+    seed(context, left, right, acceptMother) {
+      if (left.span.end !== right.span.start || !right.synsem.head.dose) return;
+      const marker = left.type === "connector-sign" && left.tokens.length === 1 && right.type === "dose-sign"
+        ? left.tokens[0] : left.type === "method-sign" && right.type === "head-marker-phrase" ? right.tokens[0] : undefined;
+      if (!marker || !isPerDoseMarker(normalizeTokenLower(marker))) return;
+      return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+    },
     project(_context, producer, active) {
       if (producer === UNIFY_ADJACENT.restricted) return active;
       // The receiver's actual factored output is an Utterance. Its separate
