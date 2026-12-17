@@ -422,6 +422,22 @@ function frameTokens(context: HpsgClauseContext, frame: AdviceFrame): Token[] {
   return result;
 }
 
+/** A withholding instruction that opens its sentence and closes the authored
+ * input has no following constituent to receive a detached Time daughter.
+ * Its local clock, weekday or interval stays on the selected instruction. */
+function terminalSentenceWithholding(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+  const members = frameTokens(context, frame);
+  const first = members[0], last = members[members.length - 1];
+  if (!first || !last) return false;
+  const preceding = first.index > 0 ? context.tokens[first.index - 1] : undefined;
+  if (preceding && !/^[.!?;]$/u.test(preceding.original)) return false;
+  for (let index = last.index + 1; index < context.limit; index++) {
+    const token = context.tokens[index];
+    if (!isPunctuation(normalizeTokenLower(token)) && !context.state.consumed.has(token.index)) return false;
+  }
+  return true;
+}
+
 type SelectedScheduleDaughterBuilder = Omit<HpsgSelectedScheduleDaughter, "tokenIndices"> & {
   tokenIndices: number[];
 };
@@ -1763,10 +1779,13 @@ function matchProceduralActionAt(
       // An unresolved withholding target remains complete authored advice.
       // Its Time cannot become an independently executable daughter merely
       // because the head has a medication-withholding sense.
+      const retainWithholdingTime = withholdingDaughters.length > 0 &&
+        terminalSentenceWithholding(context, frame);
       if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
           withholdingDaughters.some(daughter => !daughter.target.hasUnconsumedSource)) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
-        if (withholdingDaughters.length && (argument === terminalClock || argument === pendingHour)) continue;
+        if (retainWithholdingTime ||
+            withholdingDaughters.length && (argument === terminalClock || argument === pendingHour)) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
         if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation) {
