@@ -1195,10 +1195,55 @@ type ExplicitEventStatus = {
   /** Range coordinates may precede the actual local-date domain after a delay. */
   eligibleDateOffsetMs?: number;
 };
-/** A course owner that can report a subtotal receives the untimed appointment
- * instead of losing the timed administrations beside it. */
-type VisitShortfall = { error?: UnlocatedVisit };
+/** What one requested supply total could not include. Member, stage, cycle
+ * and clock-plan owners only record here. calculateTotalUnits alone decides
+ * between a labelled subtotal and the original diagnostic. */
+type SupplyShortfall = {
+  visit?: MedicationQuantityCalculationError;
+  rounds?: MedicationQuantityCalculationError;
+};
 const VISIT_SUBTOTAL_NOTE = "Subtotal only. An appointment without a resolved time was not counted.";
+const ROUNDS_SUBTOTAL_NOTE =
+  "Scheduled subtotal only. The upper frequency needs rounds compatible with the time limits.";
+
+function unlocatedVisit(): MedicationQuantityCalculationError {
+  return new MedicationQuantityCalculationError("timing-required",
+    "An independent appointment needs an administration time.");
+}
+
+/** An upper-frequency plan only raises a concrete plan. Rounds that cannot run
+ * leave the concrete quantity as the known part. */
+function optionalUpperPlan<T>(run: () => T, shortfall: SupplyShortfall | undefined): T | undefined {
+  try {
+    return run();
+  } catch (error) {
+    if (!(error instanceof IncompatibleRounds) || !shortfall) throw error;
+    shortfall.rounds = error;
+    return undefined;
+  }
+}
+
+/** The concrete plan keeps the authored lower frequency. Without clocks or a
+ * code, best-effort timing would otherwise promote it to the upper one. */
+function concreteSupplyCadence(dosage: CanonicalAdministration): CanonicalAdministration {
+  const repeat = dosage.schedule?.recurrence;
+  if (!repeat || repeat.frequencyMax === undefined || !positiveInteger(repeat.frequency) ||
+      dosage.schedule!.code || repeat.clocks?.length || repeat.anchors?.length) return dosage;
+  return { ...dosage, schedule: { ...dosage.schedule!, recurrence: { ...repeat, frequencyMax: undefined } } };
+}
+
+/** The single reading of everything a requested total left out. */
+function reportSupplyShortfall(result: TotalUnitsResult, shortfall: SupplyShortfall): TotalUnitsResult {
+  const error = shortfall.visit ?? shortfall.rounds;
+  if (!error) return result;
+  if (!(result.totalUnits > 0)) throw error;
+  // A partial total is never reported as the maximum for the interval.
+  result.quantityKind = "scheduled";
+  const notes = [shortfall.visit && VISIT_SUBTOTAL_NOTE, shortfall.rounds && ROUNDS_SUBTOTAL_NOTE]
+    .filter((note): note is string => !!note && !result.explanation?.includes(note));
+  if (notes.length) result.explanation = [...notes, result.explanation].filter(Boolean).join(" ");
+  return result;
+}
 function unresolvedExplicitEventSupply(): never {
   throw new MedicationQuantityCalculationError("timing-required",
     "The remaining explicit events have only year or month precision or an unresolved event offset; supply calculation requires a resolved administration date.");
@@ -1220,7 +1265,7 @@ function exactTimingEventOccurrences(
   dateEligibility?: Pick<ExplicitEventStatus, "eligibleDate" | "eligibleDateOffsetMs">,
   capture = false,
   unlocatedVisitDate = false,
-  visitShortfall?: VisitShortfall
+  shortfall?: SupplyShortfall
 ): Occurrence[] | undefined {
   if (!timing.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
@@ -1460,11 +1505,8 @@ function exactTimingEventOccurrences(
   if (eventStatus) eventStatus.possible = eventStatus.possible || unresolvedEvent;
   else if (unresolvedEvent && remaining > unique.length && (quantityEstimation || !unique.length)) {
     if (unresolvedOffsetEvent) unresolvedEventOffset();
-    if (quantityEstimation && unlocatedVisitDate && (!unique.length || visitShortfall)) {
-      const error = new UnlocatedVisit("timing-required", "An independent appointment needs an administration time.");
-      if (!unique.length) throw error;
-      visitShortfall!.error = error;
-    } else if (quantityEstimation) unresolvedExplicitEventSupply();
+    if (quantityEstimation && unlocatedVisitDate && shortfall) shortfall.visit = unlocatedVisit();
+    else if (quantityEstimation) unresolvedExplicitEventSupply();
   }
   return unique.slice(0, remaining).map(candidate =>
     withOccurrenceOrigin(formatZonedIso(candidate, timeZone), origins?.get(candidate)));
@@ -6410,9 +6452,9 @@ function chronologicalRepeatedEvents(
       if (quota.explicitEventStatus?.possible &&
           (cycleCountAllowance(quota).remaining === undefined || cycleCountAllowance(quota).remaining! + difference > 0)) {
         // Supply measures the located events first, then judges the untimed visit.
-        const shortfall = (options as PhaseCountOptions).visitShortfall;
+        const shortfall = (options as PhaseCountOptions).shortfall;
         if (!shortfall || !quota.explicitEventStatus.unlocatedVisitDate) unresolvedExplicitEventSupply();
-        shortfall.error = new UnlocatedVisit("timing-required", "An independent appointment needs an administration time.");
+        shortfall.visit = unlocatedVisit();
       }
   }
   return selected;
@@ -6899,11 +6941,7 @@ type PhaseCountOptions = NextDueDoseOptions & {
   /** A query-fallback phase cannot locate a new delayed count's first point. */
   clinicalOpeningKnown?: false;
   unlocatedVisitDate?: true;
-  visitShortfall?: VisitShortfall;
-  /** A repeated cycle leaves the missing-visit decision to the whole query. */
-  cycleVisits?: VisitShortfall;
-  /** The upper frequency plan already failed; only authored rounds remain. */
-  incompleteRounds?: true;
+  shortfall?: SupplyShortfall;
   /** Dated rolling sources whose key belongs to just one course member. */
   independentDatedSources?: ReadonlySet<CanonicalAdministration>;
   /** An independent view retains its original first stage's predecessor. */
@@ -8264,7 +8302,7 @@ function nextDueDosesSingle(
     const nominalCalendarAllowances = calendarAllowances
       ? { ...calendarAllowances, events: new Map<number, CalendarPeriodAllowance>() } : undefined;
     const nominalStatus: ExplicitEventStatus | undefined = eventStatus ? {
-      possible: eventStatus.possible,
+      ...eventStatus,
       from: eventStatus.from && new Date(eventStatus.from.getTime() - delta),
       end: eventStatus.end && new Date(eventStatus.end.getTime() - delta),
       eligibleDate: eventStatus.eligibleDate
@@ -8303,7 +8341,10 @@ function nextDueDosesSingle(
       for (const [at, allowance] of nominalCalendarAllowances.events)
         calendarAllowances.events.set(at + delta, allowance);
     }
-    if (eventStatus && nominalStatus) eventStatus.possible ||= nominalStatus.possible;
+    if (eventStatus && nominalStatus) {
+      eventStatus.possible ||= nominalStatus.possible;
+      if (nominalStatus.unlocatedVisitDate) eventStatus.unlocatedVisitDate = true;
+    }
     return result;
   }
   const config = resolveExecutionConfig(options, timeZone);
@@ -8348,7 +8389,7 @@ function nextDueDosesSingle(
       (options as PhaseCountOptions).explicitEventStatus,
       (options as PhaseCountOptions).explicitEventDateEligibility,
       !!detail, (options as PhaseCountOptions).unlocatedVisitDate,
-      (options as PhaseCountOptions).visitShortfall
+      (options as PhaseCountOptions).shortfall
     );
     if (exactEvents !== undefined) {
       return exactEvents;
@@ -9969,7 +10010,6 @@ export class MedicationQuantityCalculationError extends Error {
 // Distinguish an incompatible alternative from an unresolved primary plan.
 // Other timing failures must still reach the caller.
 class IncompatibleRounds extends MedicationQuantityCalculationError {}
-class UnlocatedVisit extends MedicationQuantityCalculationError {}
 
 /** Require an unambiguous phase context for numerical utilities.
  * @param course Editable course whose context may be missing or contradictory.
@@ -10388,14 +10428,7 @@ function maximumChronologicalSupplyCourse(
           },
         };
       } else if (preserveClocks && maximal.frequencyMaximum) {
-        const repeat = generated.schedule!.recurrence!;
-        if (positiveInteger(repeat.frequency) && !generated.schedule!.code &&
-            !repeat.clocks?.length && !repeat.anchors?.length) {
-          // Each concrete frequency has its own clinic-clock plan. Pin this
-          // lower plan so best-effort timing cannot promote it to the upper one.
-          generated = { ...generated, schedule: { ...generated.schedule!,
-            recurrence: { ...repeat, frequencyMax: undefined } } };
-        }
+        generated = concreteSupplyCadence(generated);
       }
       if (generated === source) continue;
       if (!members) members = stage.administrations.slice();
@@ -11079,15 +11112,17 @@ function calculateTotalUnitsSingle(
     count = 0;
   } else if (rangePlan && !countOnlyRange) {
     const historyOrigin = admissionStart ?? countFrom;
-    const concrete = measureRangedSchedule(dosage, options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum);
+    const concrete = measureRangedSchedule(maximalTiming.frequencyMaximum ? concreteSupplyCadence(dosage) : dosage,
+      options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum);
     let selected = concrete;
     if (maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
       const maximum: CanonicalAdministration = { ...dosage, schedule: {
         ...dosage.schedule, code: undefined,
         recurrence: maximumSupplyOpportunities(maximalTiming.maximumRecurrence!, maximalTiming.frequencyMaximum),
       } };
-      const upper = measureRangedSchedule(maximum, options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum);
-      if (upper.quantity > concrete.quantity) selected = upper;
+      const upper = optionalUpperPlan(() => measureRangedSchedule(maximum, options, countFrom, endDay, baseTime,
+        historyOrigin, timeZone, lifetimeMaximum), (options as PhaseCountOptions).shortfall);
+      if (upper && upper.quantity > concrete.quantity) selected = upper;
     }
     count = selected.count;
     measuredRangeQuantity = selected.quantity;
@@ -11104,9 +11139,11 @@ function calculateTotalUnitsSingle(
         end: endInclusive,
       },
     };
+    const concrete = maximalTiming.frequencyMaximum ? concreteSupplyCadence(dosage) : dosage;
     const bounded: CanonicalAdministration = {
-      ...dosage,
-      schedule: { ...(dosage.schedule ?? {}), recurrence: boundedRepeat },
+      ...concrete,
+      schedule: { ...(concrete.schedule ?? {}), recurrence: {
+        ...boundedRepeat, frequencyMax: concrete.schedule?.recurrence?.frequencyMax } },
     };
     const maximumCandidates = 10000;
     const review = reviewDailyPositions(repeat) && !dosage.schedule?.explicitEvents?.length;
@@ -11155,7 +11192,7 @@ function calculateTotalUnitsSingle(
           suppliedPriorCount,
           derivePriorCount,
           true, undefined, undefined, false, (options as PhaseCountOptions).unlocatedVisitDate,
-          (options as PhaseCountOptions).visitShortfall
+          (options as PhaseCountOptions).shortfall
         )
       : undefined;
     // An unresolved one-time activity has no generated event history.
@@ -11195,7 +11232,6 @@ function calculateTotalUnitsSingle(
       selectedTimes = selected.times;
     }
   }
-  let incompleteRounds = false;
   if (acceptedEventCount === undefined && countFrom < endDay && !rangePlan && !unresolvedActivity &&
       !dosage.schedule?.explicitEvents?.length && maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
     // Scheduling keeps every stated clock/code as the concrete partial plan.
@@ -11216,21 +11252,14 @@ function calculateTotalUnitsSingle(
       patientInstruction: undefined,
       schedule: { ...dosage.schedule, explicitEvents: undefined, code: undefined, recurrence: maximumRepeat },
     };
-    let upperBoundTimes: string[];
-    try {
-      upperBoundTimes = dueTimes(maximumDosage, {
-        ...options,
-        quantityEstimation: true,
-        from: countFrom,
-        orderedAt: effectiveOrderedAt ?? options.orderedAt,
-        evaluateCondition: options.evaluateCondition ?? (() => true),
-        limit: 10000,
-      } as PhaseCountOptions);
-    } catch (error) {
-      if (!(error instanceof IncompatibleRounds) || !maximalTiming.frequencyMaximum || !count) throw error;
-      incompleteRounds = true;
-      upperBoundTimes = [];
-    }
+    const upperBoundTimes = optionalUpperPlan(() => dueTimes(maximumDosage, {
+      ...options,
+      quantityEstimation: true,
+      from: countFrom,
+      orderedAt: effectiveOrderedAt ?? options.orderedAt,
+      evaluateCondition: options.evaluateCondition ?? (() => true),
+      limit: 10000,
+    } as PhaseCountOptions), (options as PhaseCountOptions).shortfall) ?? [];
     const upperCount = upperBoundTimes.filter((date) => Date.parse(date) < endDay.getTime()).length;
     if (upperCount > count) {
       count = upperCount;
@@ -11323,7 +11352,7 @@ function calculateTotalUnitsSingle(
   if (dosage.asNeeded)
     maximumExplanations.push("PRN doses may be used less frequently than the available opportunities");
   if (maximalTiming.countMaximum) maximumExplanations.push("the upper count bound was used");
-  if (maximalTiming.frequencyMaximum && (options as PhaseCountOptions).incompleteRounds) incompleteRounds = true;
+  const incompleteRounds = maximalTiming.frequencyMaximum && !!(options as PhaseCountOptions).shortfall?.rounds;
   if (maximalTiming.frequencyMaximum && !incompleteRounds)
     maximumExplanations.push("the prescribed frequency range was evaluated for maximum supply");
   if (maximalTiming.periodMinimum) maximumExplanations.push("the shortest executable period bound was used");
@@ -11364,7 +11393,7 @@ function calculateTotalUnitsSingle(
     ...(doseUnitForLimits ? { unit: doseUnitForLimits } : {}),
     ...(incompleteRounds ? {
       quantityKind: "scheduled" as const,
-      explanation: "Scheduled subtotal only. The upper frequency needs rounds compatible with the time limits." +
+      explanation: ROUNDS_SUBTOTAL_NOTE +
         (maximumExplanations.length ? " Assumptions: " + maximumExplanations.join("; ") + "." : "")
     } : useMaximalPlan || capacityOnly
       ? {
@@ -11473,10 +11502,9 @@ function calculateChronologicalCourseUnits(
       const clippedSupply = queryStart < queryEnd ? clippedSupplyTracker(course) : undefined;
       const review = course.stages.some(stage => stage.administrations.some(member =>
         reviewDailyPositions(member.schedule?.recurrence)));
-      const visits: VisitShortfall = {};
       const events=chronologicalRepeatedEvents(course,{
-        ...options,from:queryStart,orderedAt:anchor,limit:10000,visitShortfall:visits
-      } as CanonicalSupplyOptions & PhaseCountOptions,zone,queryEnd,Number.POSITIVE_INFINITY,options.context,lifetimeUsage,review ? { owners: new Map() } : undefined,clippedSupply);
+        ...options,from:queryStart,orderedAt:anchor,limit:10000
+      },zone,queryEnd,Number.POSITIVE_INFINITY,options.context,lifetimeUsage,review ? { owners: new Map() } : undefined,clippedSupply);
       // Each accepted cycle event is one clinical administration, even when
       // two cycles overlap at the exact same clock time. Keep its count,
       // not a deduplicated list of dates or a second scheduling projection.
@@ -11532,11 +11560,6 @@ function calculateChronologicalCourseUnits(
       // the same course's untimed allowance can still contribute.
       const measured: SupplyUnitResult = {};
       const total = sumCourseUnits(entries, options, undefined, measured);
-      if (visits.error) {
-        if (!entries.some(entry => entry.total.totalUnits > 0)) throw visits.error;
-        total.quantityKind = "scheduled";
-        total.explanation = [VISIT_SUBTOTAL_NOTE, total.explanation].filter(Boolean).join(" ");
-      }
       return { total, unit: measured.unit, clipped: clippedSupply };
 }
 /** A single component shares its rolling quantity ceiling across active
@@ -11618,20 +11641,10 @@ function maximumChronologicalTimedCourseUnits(
   const roundingLimits = (options as PhaseCountOptions).roundingLimits;
   const upperLimits = roundingLimits ? new Map(roundingLimits) : undefined;
   const upperOptions = upperLimits ? { ...options, roundingLimits: upperLimits } : options;
-  let upperEntry: SupplyEntry;
-  try {
-    upperEntry = calculateChronologicalCourseUnits(maximum.course, maximum.originalOf,
-      upperOptions, zone, queryStart, queryEnd, anchor, upperUsage, upperMembers);
-  } catch (error) {
-    if (!(error instanceof IncompatibleRounds)) throw error;
-    // As for a single dosage, the authored rounds remain a known subtotal.
-    const fallback = maximumChronologicalSupplyCourse(course, options, true);
-    const entry = calculateChronologicalCourseUnits(fallback.course, fallback.originalOf,
-      { ...options, incompleteRounds: true } as CanonicalSupplyOptions & PhaseCountOptions,
-      zone, queryStart, queryEnd, anchor, lifetimeUsage);
-    return entry;
-  }
-  if (attainedChronologicalSupplyBound(maximum.course, upperEntry.total, options, queryStart, queryEnd)) {
+  const upperEntry = optionalUpperPlan(() => calculateChronologicalCourseUnits(maximum.course, maximum.originalOf,
+    upperOptions, zone, queryStart, queryEnd, anchor, upperUsage, upperMembers),
+    (options as PhaseCountOptions).shortfall);
+  if (upperEntry && attainedChronologicalSupplyBound(maximum.course, upperEntry.total, options, queryStart, queryEnd)) {
     if (lifetimeUsage && upperUsage) {
       lifetimeUsage.clear();
       for (const [key, value] of upperUsage) lifetimeUsage.set(key, value);
@@ -11647,9 +11660,9 @@ function maximumChronologicalTimedCourseUnits(
   const authoredOptions = authoredLimits ? { ...options, roundingLimits: authoredLimits } : options;
   const concreteEntry = calculateChronologicalCourseUnits(authored.course, authored.originalOf,
     authoredOptions, zone, queryStart, queryEnd, anchor, authoredUsage, authoredMembers);
-  const selected = largerSupplyPlan(upperEntry, concreteEntry, options.context);
+  const selected = upperEntry ? largerSupplyPlan(upperEntry, concreteEntry, options.context) : concreteEntry;
   const selectedLimits = selected === concreteEntry ? authoredLimits : upperLimits;
-  if (upperMembers && authoredMembers) {
+  if (upperEntry && upperMembers && authoredMembers) {
     const independentLimits = roundingLimits ? new Map(roundingLimits) : undefined;
     const entries: SupplyEntry[] = [];
     for (const [key, upperTotal] of upperMembers) {
@@ -12069,7 +12082,6 @@ function calculateCourseTotalUnits(
     const singleCycle = { ...course, cycleInterval: undefined };
     const priorCycleUsage = hasRollingCycleLimit(singleCycle)
       ? new Map<string, string[]>() : undefined;
-    const cycleVisits: VisitShortfall = {};
     // Lifetime consumption before this requested supply plan belongs to
     // supplied ACTUAL administrations, exactly as in the single-cycle API.
     // Do not invent historic consumption from scheduled opportunities. This
@@ -12115,7 +12127,7 @@ function calculateCourseTotalUnits(
           durationValue: (priorEnd.getTime() - cycleStart.getTime()) / 1000,
           durationUnit: DurationUnit.Second, priorCount: undefined,
           // History owns rolling admission capacity, not the queried window's rounding ceiling.
-          roundToMultiple: undefined, roundingLimits: undefined, cycleVisits: {},
+          roundToMultiple: undefined, roundingLimits: undefined, shortfall: {},
         } as CanonicalSupplyOptions & PhaseCountOptions, executionEnd, guard, originalClock, priorCycleUsage, undefined, rangeUsage, capacityOnly, capacityWindows);
       }
       if (windowEnd > windowStart) {
@@ -12130,8 +12142,7 @@ function calculateCourseTotalUnits(
             durationUnit: DurationUnit.Second,
             priorCount: cyclePriorCount,
             roundToMultiple: undefined,
-            cycleVisits,
-          } as CanonicalSupplyOptions & PhaseCountOptions,
+          },
           executionEnd,
           guard,
           originalClock,
@@ -12151,7 +12162,6 @@ function calculateCourseTotalUnits(
       options = nextOptions;
       guard += 1;
     }
-    if (cycleVisits.error && !entries.some(entry => entry.total.totalUnits > 0)) throw cycleVisits.error;
     if (!cycleTransitions && transitions?.unresolved) requireKnownClippedSupply(entries);
     return qualifyCourseSupply(course, sumCourseUnits(entries, options, undefined, unitResult));
   }
@@ -12165,7 +12175,6 @@ function calculateCourseTotalUnits(
   let dependentInQuery = false;
   let waitingMemberInQuery = false;
   let countedIndependentAppointment = false;
-  let missingVisit: UnlocatedVisit | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   let plannedWindows = treatmentStepWindows(
     course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd);
@@ -12312,8 +12321,6 @@ function calculateCourseTotalUnits(
       };
       memberOptions.dosage = bounded;
       memberOptions.unlocatedVisitDate = member.unlocatedVisitDate;
-      const shortfall: VisitShortfall | undefined = window.independentVisit ? {} : undefined;
-      memberOptions.visitShortfall = shortfall;
       memberOptions.from = begin > queryStart ? begin : queryStart;
       memberOptions.orderedAt = member.recurrenceOrigin;
       memberOptions.clockOrigin = member.clockOrigin;
@@ -12323,19 +12330,12 @@ function calculateCourseTotalUnits(
       if (rollingUsage && !weighted)
         memberOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
       if (member.countEligibilityStart) memberOptions.countEligibilityStart = member.countEligibilityStart;
-      let total: TotalUnitsResult;
-      try {
-        total = calculateTotalUnitsSingle(memberOptions,
+      const total = calculateTotalUnitsSingle(memberOptions,
           undefined, lifetimeUsage || acceptedTimes || rangeAccepted || (options as PhaseCountOptions).roundingLimits ? {
             usedQuantity: lifetimeUsage?.get(key) ?? 0,
             actualPriorCount: options.priorDoseTimes?.length ?? 0,
             acceptedTimes, rangePrior, rangeAccepted, roundingKey: key,
           } : undefined, measuredUnit);
-      } catch (error) {
-        if (!(error instanceof UnlocatedVisit) || !window.independentVisit) throw error;
-        missingVisit = error;
-        continue;
-      }
       if (rangeAccepted?.length && rangeUsage) {
         if (rangePrior) (rangePrior as SupplyAllocation[]).push(...rangeAccepted);
         else rangeUsage.set(key, rangeAccepted);
@@ -12348,7 +12348,6 @@ function calculateCourseTotalUnits(
       if (lifetimeUsage && hasLifetimeLimit(dosage))
         lifetimeUsage.set(key, (lifetimeUsage.get(key) ?? 0) + total.totalUnits);
       entries.push({ total, unit: measuredUnit.unit });
-      if (shortfall?.error) missingVisit = shortfall.error;
       if (unresolvedClippedTransition && total.totalUnits > 0) countedIndependentAppointment = true;
     }
     const successor = proveSuccessor?.();
@@ -12366,25 +12365,12 @@ function calculateCourseTotalUnits(
       course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd,
       course.stages.length, { index: index + 2, previousEnd: successor.resumeAfter });
   }
-  // A known appointment or a later cycle can still contribute. Only the
-  // owner of the complete requested interval can rule out a subtotal.
-  if (missingVisit && !countedIndependentAppointment &&
-      !entries.some(entry => entry.total.totalUnits > 0)) {
-    const cycleVisits = (options as PhaseCountOptions).cycleVisits;
-    if (!cycleVisits) throw missingVisit;
-    cycleVisits.error = missingVisit;
-  }
   if (dependentInQuery || waitingMemberInQuery) {
     if (cycleTransitions) cycleTransitions.unresolved++;
     else requireKnownClippedSupply(entries);
   }
   const result = sumCourseUnits(entries, options, undefined, unitResult);
   const assumptions: string[] = [];
-  if (missingVisit) {
-    // A partial total is never reported as the maximum for the interval.
-    result.quantityKind = "scheduled";
-    assumptions.push(VISIT_SUBTOTAL_NOTE);
-  }
   if (assumedTreatmentStart)
     assumptions.push(
       "Treatment start was assumed to be the requested from time because orderedAt was not supplied."
@@ -12443,8 +12429,10 @@ function requireCourseSupplyTimeZone(options: Pick<CanonicalSupplyOptions, "time
 }
 export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnitsResult {
   const clockReview: NonNullable<PhaseCountOptions["clockReview"]> = {};
-  const result = calculateSupply({ ...options,
-    dosage: options?.dosage && prnExecutionInput(options.dosage, options.priorDoseTimes, undefined, true), clockReview } as CanonicalSupplyOptions);
+  const shortfall: SupplyShortfall = {};
+  const result = reportSupplyShortfall(calculateSupply({ ...options,
+    dosage: options?.dosage && prnExecutionInput(options.dosage, options.priorDoseTimes, undefined, true),
+    clockReview, shortfall } as CanonicalSupplyOptions), shortfall);
   if (clockReview.coincident) {
     result.quantityKind ??= "scheduled";
     result.explanation = (result.explanation ? result.explanation + " " : "") +

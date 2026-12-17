@@ -110,9 +110,16 @@ export function wordingIncludesLabel(phrase: string, label: string): boolean {
 }
 
 export const TREATMENT_START_SYSTEM = "http://hl7.org/fhir/evidence-variable-event";
+/** A treatment-start label names a particular start only when it says more
+ * than the anchor itself, in interchange or the selected stock wording. */
+export function genericTreatmentStartLabel(label: string, stock?: string): boolean {
+  const key = label.trim().toLowerCase();
+  return key === "start of treatment" || key === stock?.toLowerCase();
+}
+
 export function genericTreatmentStartDisplay(coding: FhirCoding | FhirR6Coding): boolean {
   return coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start" &&
-    coding.display?.trim().toLowerCase() === "start of treatment";
+    !!coding.display && genericTreatmentStartLabel(coding.display);
 }
 
 export function stockRouteLabel(route: RouteCode, text: string): boolean {

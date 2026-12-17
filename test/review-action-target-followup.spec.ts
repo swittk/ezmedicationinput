@@ -1994,6 +1994,15 @@ describe("631776 independent graph meaning and registered action components", ()
     }
   });
 
+  it("keeps a posture the normalized cutoff does not state", () => {
+    const text = "SBP < 90 mmHg standing";
+    const graph: Graph = { sourceText: "", sourceLocale: "en", actions: [item("", [])], relations: [{
+      kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text, normalized: "SBP < 90 mmHg",
+        measurement: { kind: "measurement", name: "SBP", operation: "lt", value: 90, unit: "mmHg", text } }
+    }] };
+    for (const input of inputs(graph))
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("standing");
+  });
   it("keeps medication administration route-neutral in a timed condition", () => {
     const text = "Administration of medication";
     const graph: Graph = { sourceText: "", sourceLocale: "en", actions: [item("", [])],
@@ -5241,6 +5250,23 @@ describe("Dose, schedule and wording across clinical representations", () => {
     expect(compareDosages(named("Start of Treatment"), order(false)).status).toBe("equivalent");
     expect(compareDosages(named("Start of chemotherapy"), named("Start of radiotherapy")).status).not.toBe("equivalent");
   });
+  it("keeps a treatment start that only a Coding or a selected reference qualifies", () => {
+    const start = { system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start", display: "Start of Treatment" };
+    const shared = (display: string) => ({ step: [{ component: [tablet], start: { contextCode: {
+      text: "Start of chemotherapy", coding: [{ ...start, display }] } } }] });
+    expect(compareDosages(shared("Induction start"), shared("Consolidation start")).status).not.toBe("equivalent");
+    expect(compareDosages(shared("Induction start"), shared("Induction start")).status).toBe("equivalent");
+    const supervised = { step: [{ component: [tablet], start: { contextCode: { coding: [
+      { ...start, _display: withPrimitiveTranslation(undefined, "en-GB", "start of treatment") },
+      { system: "urn:clinic", code: "S", display: "Start of supervised induction" }] },
+      offsetDuration: { value: 2, unit: "d" } } }] };
+    expect(formatSig(supervised, "long", { locale: "en-GB" })).toContain("supervised induction");
+    const ended = { step: [{ component: [tablet], end: { text: "The second dialysis session",
+      _text: withPrimitiveTranslation(undefined, "en-GB", "Dialysis session number two"),
+      contextReference: { reference: "Appointment/a", display: "Dialysis session",
+        _display: withPrimitiveTranslation(undefined, "en-GB", "Supervised dialysis session") } } }] };
+    expect(formatSig(ended, "long", { locale: "en-GB" })).toContain("Supervised dialysis session");
+  });
   it.each(["Before exercising, 1 500 mg tablet", "Before exercising, take 1 500 mg tablet",
     "Before exercising, take 1 tablet", "1 500 mg tablet before exercising", "Take 1 500 mg tablet before exercising"])(
     "keeps the registered activity and its dose together in %s", dose => {
@@ -5571,6 +5597,53 @@ describe("Dose, schedule and wording across clinical representations", () => {
     }] }] });
     expect(compareDosages(order("left knee"), order("left knee")).status).toBe("equivalent");
     expect(compareDosages(order("left knee"), order("right knee")).status).toBe("indeterminate");
+  });
+  it("verifies saved source text against the submitted provisional row", () => {
+    const parsed = parseSig("Take 1 tablet every day 30 minutes before breakfast with milk", {
+      instructionConceptMap: { "breakfast with milk": {
+        code: "qualified-meal", display: "breakfast with milk", role: AdviceArgumentRole.MealState } } });
+    const row = toFhirR5Dosages(parsed.fhir, parsed.course)[0];
+    expect(importCanonicalCourse(row).stages[0].administrations[0].provenance?.sourceTextVerified).not.toBe(false);
+  });
+  it("keeps configured sides, qualified day units and partial limit units visible", () => {
+    const sited = parseSig("Apply 1 g to the left calf and 2 g to the right",
+      { siteCodeMap: { "right calf": { coding: { system: "urn:clinic", code: "RC" } } } });
+    expect(sited.items[1].meta.canonical.clauses[0].site).toMatchObject({ text: "right calf", coding: { code: "RC" } });
+    const arms = { site: { coding: [{ system: "http://snomed.info/sct", code: "40983000",
+      display: "Both upper arms (outer surface)" }] }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+    expect(formatSig(arms, "long")).toContain("2 sites");
+    const day = { system: "urn:ezmedicationinput:CodeSystem:course-phase-event", code: "treatment-day-start" };
+    const unit = "calendar days (clinic local time)";
+    const course = { step: [{ component: [tablet], start: { contextCode: { coding: [day] },
+      offsetDuration: { value: 1, unit: "d" } }, end: { contextCode: { coding: [day] }, offsetDuration: {
+        value: 3, unit, code: "d", _unit: withPrimitiveTranslation(undefined, "en", unit) } } }] };
+    expect(formatSig(course, "long", { locale: "en" })).toContain(unit);
+    const limited = { step: [{ component: [tablet], safety: { doseLimit: [{ scope: "period" as const,
+      valueQuantity: { unit: "milliliters" }, period: { value: 1, unit: "d" } }] } }] };
+    expect(hasUntranslatedText(limited, "th")).toBe(true);
+  });
+  it("keeps separate clock limits beside a total warning across both eyes", () => {
+    const source = "Do not instill more than 2 drops total across both eyes";
+    const graph = fresh(parseSig("Do not instill 2 drops in each eye before 08:00 or after 17:00.")
+      .meta.canonical.clauses[0].instructionGraph!);
+    const frame = graph.actions[0];
+    graph.sourceText = frame.sourceText = source;
+    frame.span.end = source.length;
+    for (const argument of frame.args) {
+      delete argument.span;
+      if (argument.role === AdviceArgumentRole.Site) argument.text = "both eyes";
+    }
+    const row = { extension: [buildInstructionGraphExtension(graph)!] };
+    const text = formatSig([row], "long", { locale: "en", realizationMode: "normalized" });
+    expect(text).toContain("total across both eyes");
+    for (const clock of [/0?8:00/u, /(17|5):00/u]) expect(text).toMatch(clock);
+  });
+  it("keeps a missed-dose Coding label beside a head-only concept text", () => {
+    const label = "If you miss a dose, resume at the usual time the next day";
+    const row = { timing: { repeat: { frequency: 1, period: 1, periodUnit: "d" as const } },
+      additionalInstruction: [{ text: "at the usual time", coding: [{
+        system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", code: "usual-regimen-time", display: label }] }] };
+    expect(formatSig(row, "long", { locale: "en" })).toContain("If you miss a dose");
   });
   it("keeps a total warning across both eyes out of per-eye wording", () => {
     const source = "Do not instill more than 2 drops total across both eyes";

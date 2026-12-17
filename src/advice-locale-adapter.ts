@@ -1,4 +1,4 @@
-import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
+import { thaiNegatedModalityPrefix } from "./locale-realization";
 import meaningVocabulary from "./lexer/meaning-terminology.json";
 import lexicalSource from "./hpsg/lexical-classes.json";
 import type { MedicationConditionLexicalFeatures } from "./medication-condition";

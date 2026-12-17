@@ -316,7 +316,10 @@ function applySiteDefinition(
   } else if (selectedText) {
     internal.siteText = selectedText;
   } else if (internal.siteLookupRequest?.text) {
-    internal.siteText = internal.siteLookupRequest.text;
+    // A coding-only definition keeps the grammar's expansion of an elided side.
+    internal.siteText = priorSiteText &&
+      normalizeBodySiteKey(priorSiteText) === internal.siteLookupRequest.canonical
+      ? priorSiteText : internal.siteLookupRequest.text;
   }
   // A selected anatomy replaces the source-derived wording for that nominal.
   // Its authored modifiers and spatial relation remain with their own owners.

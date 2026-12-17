@@ -36,9 +36,9 @@ import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
-import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
+import { measurementComparisonSuffix, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
 import { resolveCourseLanguage } from "../i18n";
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartDisplay, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartLabel, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
 import { localizedValue } from "../localization";
@@ -358,15 +358,18 @@ function boundaryMeaning(boundary: CanonicalBoundary) {
     // A generic event code does not identify which treatment was named.
     const qualifier = (text?: string, locale?: string) => {
       const label = text?.trim();
-      if (!label || genericTreatmentStartDisplay({ ...coding, display: label }) ||
-          label.toLowerCase() === resolveCourseLanguage(locale ?? inferMedicationLocale(label)).treatmentStart.toLowerCase())
+      if (!label || genericTreatmentStartLabel(label,
+          resolveCourseLanguage(locale ?? inferMedicationLocale(label)).treatmentStart))
         return undefined;
       return label;
     };
     const translated = getPrimitiveTranslations(coding._display, coding.i18n);
+    // Shared concept text does not cover a different Coding label.
     const labels: string[] = [];
-    const label = qualifier(concept.text) ?? qualifier(coding.display);
-    if (label) labels.push(label);
+    for (const source of [concept.text, coding.display]) {
+      const label = qualifier(source);
+      if (label) labels.push(label);
+    }
     for (const locale of new Set([...Object.keys(concept.i18n ?? {}), ...Object.keys(translated ?? {})])) {
       const text = qualifier(localizedValue(concept.i18n, locale) ?? translated?.[locale], locale);
       if (text) labels.push(text);
@@ -513,16 +516,9 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         if (state?.policy.unknownContent === "exact") return false;
         // A bare cutoff can legitimately change with the unit. Preserve any
         // independent wording, including the posture of the observation.
-        const qualified = (condition: typeof a) => {
-          if (condition.text?.trim().toLowerCase() === condition.name.toLowerCase()) return false;
-          const label = realizeMedicationMeasurement(condition);
-          const text = retainedMedicationMeasurementWording(condition.text, label, label);
-          // Only a complete registered comparison can cover alternate operator
-          // wording. A leading measurement does not cover posture or a window.
-          return text && !measurementConditionWordingCovered(
-            { role: AdviceArgumentRole.Condition, text, measurement: condition },
-            inferMedicationLocale(text), text, true);
-        };
+        // Alternate complete operator wording states the same typed comparison.
+        const qualified = (condition: typeof a) => retainedMedicationMeasurementWording(condition,
+          realizeMedicationMeasurement(condition), condition.name + measurementComparisonSuffix(condition)) !== undefined;
         return !qualified(a) && !qualified(b) || !!state && uncertain(state, path, a, b, "uncompared-modifier");
       }
       case "state": {

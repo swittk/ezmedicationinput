@@ -27,7 +27,7 @@ import { cloneStructuredValue, equalStructuredValues } from "../stable-structure
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
-import { getDoseQuantityUnit, genericTreatmentStartDisplay, wordingIncludesLabel } from "../maps";
+import { getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getMedicationLexerLocalePack } from "../lexer/locale";
@@ -380,14 +380,23 @@ function treatmentBoundaryRangeText(
 export function boundaryContextCoding(boundary: CanonicalBoundary | undefined, locale?: string): FhirCoding | undefined {
   let displayed: FhirCoding | undefined;
   let fallback: FhirCoding | undefined;
+  let anchorOnly: FhirCoding | undefined;
   const codings: readonly FhirCoding[] = boundary?.contextCode?.coding ?? [];
   for (const coding of codings) {
-    if (getPrimitiveTranslation(coding._display, locale) || localizedValue(coding.i18n, locale)) return coding;
-    if (coding.display?.trim() && (!displayed ||
-        boundary?.anchor === "treatment-start" && genericTreatmentStartDisplay(displayed))) displayed = coding;
+    const translated = getPrimitiveTranslation(coding._display, locale) || localizedValue(coding.i18n, locale);
+    const label = translated || coding.display?.trim();
+    if (label && boundary?.anchor === "treatment-start" && namesOnlyTreatmentStart(label, locale)) {
+      // A stock anchor wording yields to any label naming a particular start.
+      if (!anchorOnly || translated) anchorOnly = coding;
+    } else if (translated) return coding;
+    else if (label && !displayed) displayed = coding;
     if (!fallback && coding.code?.trim()) fallback = coding;
   }
-  return displayed ?? fallback;
+  return displayed ?? anchorOnly ?? fallback;
+}
+
+function namesOnlyTreatmentStart(label: string, locale?: string): boolean {
+  return genericTreatmentStartLabel(label, resolveCourseLanguage(locale ?? inferMedicationLocale(label)).treatmentStart);
 }
 
 /** Select whole-boundary wording independently of its executable position. */
@@ -404,8 +413,12 @@ function calendarBoundaryNote(
   if (!boundary || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
       !isPreviousPhaseAnchor(boundary.anchor)) return undefined;
   const coding = boundaryContextCoding(boundary, locale);
-  const context = (localizedValue(boundary.contextCode?.i18n, locale) ?? getPrimitiveTranslation(coding?._display, locale) ??
+  let context = (localizedValue(boundary.contextCode?.i18n, locale) ?? getPrimitiveTranslation(coding?._display, locale) ??
     localizedValue(coding?.i18n, locale) ?? (boundary.contextCode?.text?.trim() || coding?.display))?.trim();
+  // Stock concept wording does not stand for a Coding naming a particular start.
+  const named = coding?.display?.trim();
+  if (boundary.anchor === "treatment-start" && context && named && namesOnlyTreatmentStart(context, locale) &&
+      !namesOnlyTreatmentStart(named, locale)) context = named;
   const event = context && !timing.toLowerCase().includes(context.toLowerCase()) ? context : undefined;
   const note = point && boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");
   if (!note || note === context) return event;
@@ -475,8 +488,10 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
   const referenceLabel = getPrimitiveTranslation((reference as { _display?: FhirR6PrimitiveElement } | undefined)?._display, locale);
   const display = reference?.display?.trim();
   const label = referenceLabel ?? display;
+  // Source wording accounts for the source display, not for an independently
+  // selected translation of the reference.
   const separateReference = whole && label && !wordingIncludesLabel(whole, label) &&
-    !(display && boundary.description && (!referenceLabel || whole !== boundary.description) &&
+    !(!referenceLabel && display && boundary.description &&
       wordingIncludesLabel(boundary.description, display)) ? label : undefined;
   return { context, whole, referenceLabel, separateReference };
 }
@@ -1985,6 +2000,17 @@ function formatStageScope(
         ? nextDayWindow ? words.dayRange(startDays + 1, finiteEnd, "next-day") : words.dayRange(startDays + 1, finiteEnd)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : finiteEnd !== undefined ? words.throughDay(finiteEnd) : "";
+      // Ordinals cannot state a qualified unit. Keep its full boundary beside them.
+      let qualified: string | undefined;
+      for (const boundary of [step.start, displayEnd]) {
+        const quantity = boundary?.displacement && treatmentStepOffsetQuantity(boundary);
+        if (!quantity) continue;
+        if (formatCourseTimeQuantity(quantity, words, boundaryLocale) ===
+            formatCourseTimeQuantity({ value: quantity.value, code: "d" }, words, boundaryLocale)) continue;
+        const point = courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart, boundaryLocale)!;
+        qualified = qualified ? qualified + "; " + point : point;
+      }
+      if (qualified) timing = timing ? timing + " (" + qualified + ")" : qualified;
       openingPoint = closingPoint = timing;
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;

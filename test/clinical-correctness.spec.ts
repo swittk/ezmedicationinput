@@ -15,7 +15,7 @@ import { retainDraftSteps } from "../src/adapters/canonical-course";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation } from "../src/types";
 import { calculateTotalUnits, formatSig, lintSig, nextDueDoses, parseStrengthComponents, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays, setDosageExcludedWeekdays, toDosageDetails, toFhirR5Dosages, evaluateMedicationCondition, RouteCode } from "../src";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
-import { parseMedicationGuard } from "../src/medication-condition";
+import { parseMedicationGuard } from "../src/hpsg/constructions";
 import { setDosageCondition } from "../src";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import { getDosageAlternativeChoice, setDosageAlternativeChoice, DOSAGE_ALTERNATIVE_CHOICE_URL, fromFhir, fromFhirDosage, parseSig as parseBatch, parseSigAsync as parseBatchAsync } from "../src";

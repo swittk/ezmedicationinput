@@ -25,8 +25,9 @@ import {
 } from "./relation-terminology";
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { getQuantityDurationUnit } from "./unit-lexicon";
+import { isCompleteMeasurementComparison, isMeasurementName, medicationConditionLexicalFeatures } from "./medication-condition";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile } from "./locale-realization";
+import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile, thaiNegatedModalityPrefix } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
@@ -163,15 +164,22 @@ export function localizedMedicationMeasurementName(
     ? undefined : translated;
 }
 
-/** Rendering and audit share the decision to retain a complete authored
- * comparison beside the live typed measurement. */
+/** The one decision that authored measurement wording adds to the live
+ * comparison, shared by rendering, audit and agreement. A normalized cutoff
+ * alone is no proof: it does not state posture or other qualifiers. Display
+ * also keeps alternate wording without a normalized comparison. */
 export function retainedMedicationMeasurementWording(
-  text: string, canonical: string, comparison: string, normalized?: string
+  condition: Extract<MedicationCondition, { kind: "measurement" }>, comparison: string,
+  normalized?: string
 ): string | undefined {
-  const authored = text.trim();
-  if (!authored) return undefined;
+  const authored = condition.text?.trim();
+  if (!authored || isMeasurementName(authored, condition.name)) return undefined;
   const wording = authored.toLowerCase();
-  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
+  const canonical = condition.name + measurementComparisonSuffix(condition);
+  return wording === comparison.toLowerCase() || wording === canonical.toLowerCase() ||
+    normalized === canonical &&
+    isCompleteMeasurementComparison(authored, condition,
+      medicationConditionLexicalFeatures(inferMedicationLocale(authored)))
     ? undefined : authored;
 }
 
@@ -195,11 +203,9 @@ export function realizeMedicationMeasurement(
   preserveAuthoredWording = false,
   normalized?: string
 ): string {
-  const value = measurementComparisonSuffix(condition);
-  const canonical = condition.name + value;
-  const comparison = (localizedMedicationMeasurementName(condition.name, words) ?? condition.name) + value;
-  const authored = preserveAuthoredWording &&
-    retainedMedicationMeasurementWording(condition.text, canonical, comparison, normalized);
+  const comparison = (localizedMedicationMeasurementName(condition.name, words) ?? condition.name) +
+    measurementComparisonSuffix(condition);
+  const authored = preserveAuthoredWording && retainedMedicationMeasurementWording(condition, comparison, normalized);
   return authored ? comparison + " (" + authored + ")" : comparison;
 }
 
@@ -284,12 +290,14 @@ export function localizedTemporalInstruction(
       coding.display !== undefined && sameCompleteTemporalInstructionLabel(instruction.text, coding.display)
       ? localizedValue(coding.i18n, locale) : undefined);
   let suppliedText = instruction.text ?? coding.display;
-  for (const labels of [instruction.i18n, coding.i18n]) if (labels && (!suppliedText || isRegisteredTemporalInstructionText(suppliedText, concept,
-      inferMedicationLocale(suppliedText) ?? locale))) for (const language in labels) {
-    const label = labels[language];
-    if (label && !isRegisteredTemporalInstructionText(label, concept, language)) {
-      suppliedText = label;
-      break;
+  // A head-only label never covers a qualified Coding or translated label.
+  const headOnly = (label: string, language = inferMedicationLocale(label) ?? locale) =>
+    isRegisteredTemporalInstructionText(label, concept, language);
+  if (!suppliedText || headOnly(suppliedText)) {
+    if (coding.display && !headOnly(coding.display)) suppliedText = coding.display;
+    else for (const labels of [instruction.i18n, coding.i18n]) if (labels) for (const language in labels) {
+      const label = labels[language];
+      if (label && (!suppliedText || headOnly(suppliedText)) && !headOnly(label, language)) suppliedText = label;
     }
   }
   // A concept identifies the time head, not every authored qualification.
@@ -1922,18 +1930,6 @@ function renderEnglish(
     }
     default: return undefined;
   }
-}
-
-const TH_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
-  [AdviceModality.May]: "อาจไม่", [AdviceModality.Can]: "ไม่สามารถ",
-  [AdviceModality.Might]: "อาจไม่", [AdviceModality.Could]: "อาจไม่",
-  [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม", [AdviceModality.Need]: "ไม่ต้อง"
-};
-/** Shared stock wording; registered advice/action callbacks keep their own output. */
-export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
-  // Descriptive effects express possibility; a directed negation denies permission.
-  return frame.modality === AdviceModality.May && frame.predicate.semanticClass !== "effect"
-    ? "ห้าม" : (frame.modality && TH_NEGATED_MODALITY_PREFIX[frame.modality]) ?? "ห้าม";
 }
 
 export const TH_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {

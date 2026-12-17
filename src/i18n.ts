@@ -1903,7 +1903,8 @@ function formatSiteThai(
     ? baseTranslation.slice(0, -selectedSuffix.length) : baseTranslation;
   // The stock unqualified anatomy has its own side composition below.
   const authoredTranslation = chosenTranslation && text && chosenTranslation !== unqualifiedBaseTranslation
-    ? siteLabelKeepingSource(text, chosenTranslation, wordingLocale) : chosenTranslation;
+    ? siteLabelKeepingSource(text, chosenTranslation, wordingLocale,
+      siteTranslationWording(getInstructionActionLocaleAdapter(wordingLocale))) : chosenTranslation;
   const nominalBaseTranslation = resolvedSite?.nominalModifiers?.length
     ? THAI_SITE_DEFINITION_TRANSLATIONS[resolvedSite.resolutionCanonical] ??
       THAI_SITE_TRANSLATIONS[resolvedSite.resolutionCanonical] : undefined;

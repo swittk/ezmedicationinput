@@ -286,6 +286,14 @@ function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: stri
     (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, primaryClause));
 }
 
+/** A partial limit amount bypasses the dose vocabulary and prints its unit. */
+function untranslatedLimitAmount(amount: CanonicalMeasure | undefined, locale: string): boolean {
+  if (!amount || amount.value !== undefined && Number.isFinite(amount.value))
+    return untranslatedMeasure(amount, locale);
+  return Boolean(amount.unit?.trim() && !measureUnitTranslation(amount, locale) &&
+    untranslatedVerbatimUnitLabel(amount.unit, locale));
+}
+
 function untranslatedInstructionQuantity(quantity: AdviceArgument["quantity"], locale: string): boolean {
   if (!quantity?.unit || quantity.value === undefined &&
       quantity.range?.low === undefined && quantity.range?.high === undefined) return false;
@@ -406,9 +414,8 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
     if (translated || compatibleLocale(sourceLocale, locale)) return false;
     if (supplied && selectedConditionCoversMeasurementSource(condition) &&
         getInstructionActionLocaleAdapter(locale).renderConditionMeasurement) return false;
-    const canonical = realizeMedicationMeasurement(condition.measurement);
     const comparison = realizeMedicationMeasurement(condition.measurement, resolveCourseLanguage(locale));
-    return retainedMedicationMeasurementWording(condition.measurement.text, canonical, comparison, condition.normalized) !== undefined;
+    return retainedMedicationMeasurementWording(condition.measurement, comparison, condition.normalized) !== undefined;
   }
   if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
@@ -540,7 +547,7 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
           _text: (limit.period as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit }, locale)) return true;
     if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
           : missingCompanionWording(metadata?._text, locale)) ||
-        untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||
+        untranslatedExpression(limit.expression, locale) || untranslatedLimitAmount(limit.amount, locale) ||
         !temporalWording && untranslatedMeasure(limit.period, locale)) return true;
   }
   return false;

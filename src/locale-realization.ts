@@ -1,6 +1,7 @@
 import source from "./locale-realization.json";
 import { productMethodRealizations } from "./hpsg/lexical-classes.json";
 import { localizedConfig, localizedValue, normalizeLocaleTag } from "./localization";
+import { AdviceModality, type AdviceFrame } from "./types";
 
 export interface LocaleRealizationProfile {
   tokenSeparator: string;
@@ -75,4 +76,16 @@ export function renderLocaleTemplate(
     rendered = rendered.split(`{${key}}`).join(values[key] ?? "");
   }
   return rendered.replace(/\s+/gu, " ").replace(/\s+([,.;:])/gu, "$1").trim();
+}
+
+const TH_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
+  [AdviceModality.May]: "อาจไม่", [AdviceModality.Can]: "ไม่สามารถ",
+  [AdviceModality.Might]: "อาจไม่", [AdviceModality.Could]: "อาจไม่",
+  [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม", [AdviceModality.Need]: "ไม่ต้อง"
+};
+/** Shared stock wording; registered advice/action callbacks keep their own output. */
+export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
+  // Descriptive effects express possibility; a directed negation denies permission.
+  return frame.modality === AdviceModality.May && frame.predicate.semanticClass !== "effect"
+    ? "ห้าม" : (frame.modality && TH_NEGATED_MODALITY_PREFIX[frame.modality]) ?? "ห้าม";
 }

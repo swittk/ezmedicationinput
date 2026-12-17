@@ -290,7 +290,8 @@ export function lateralBodySiteDefinition(
     const own = BODY_SITE_LATERALITIES.find(entry => key.indexOf(entry.textPrefix + " ") === 0);
     const stock = own && DEFAULT_BODY_SITE_SNOMED[key];
     const local = configured && lookupBodySiteDefinition(configured, key)?.coding;
-    if (side && own && stock?.coding && (stock.coding.code === site.coding.code ||
+    // An exact configured Coding also identifies a registered uncoded side.
+    if (side && own && stock && (stock.coding?.code === site.coding.code ||
         local?.code === site.coding.code && codingSystemWithSnomedDefault(local) === codingSystemWithSnomedDefault(site.coding))) {
       const paired = side.textPrefix + key.slice(own.textPrefix.length);
       const target = lookupBodySiteDefinition(configured, paired) ?? DEFAULT_BODY_SITE_SNOMED[paired];
@@ -305,7 +306,8 @@ export function lateralBodySiteDefinition(
     const key = side.textPrefix + " " + head;
     if (key === normalizeBodySiteKey(site.text!)) return undefined;
     const local = lookupBodySiteDefinition(configured, key);
-    if (local) return { ...local, lookupKey: key };
+    // A coding-only entry is named by the side it was selected for.
+    if (local) return { ...local, text: local.text ?? key, lookupKey: key };
     const target = DEFAULT_BODY_SITE_SNOMED[key];
     return target?.text === key && !target.coding ? target : undefined;
   }
@@ -316,7 +318,7 @@ export function lateralBodySiteDefinition(
   if (!text) return undefined;
   const key = normalizeBodySiteKey(text);
   const local = lookupBodySiteDefinition(configured, key);
-  if (local) return { ...local, lookupKey: key };
+  if (local) return { ...local, text: local.text ?? key, lookupKey: key };
   const definition = DEFAULT_BODY_SITE_SNOMED[key];
   return { ...definition, text, coding: { ...definition?.coding, ...coding } };
 }
@@ -462,7 +464,10 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
 
 /** A broader selected anatomy may omit a side already owned by its source head.
  * Explicit selected laterality and unrelated anatomy retain their own authority. */
-export function siteLabelKeepingSource(source: string, label: string, locale: string): string {
+export function siteLabelKeepingSource(
+  source: string, label: string, locale: string,
+  wording?: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality">
+): string {
   const full = source.trim().toLowerCase(), short = label.trim().toLowerCase();
   if (!full || !short || full === short) return label;
   // A label that is only part of its own source omits a restriction or side.
@@ -473,8 +478,16 @@ export function siteLabelKeepingSource(source: string, label: string, locale: st
   const side = splitBodySiteLaterality(full);
   if (!side) return label;
   const language = locale.toLowerCase().split("-")[0];
-  const words = language === "en" ? [full.slice(0, full.indexOf(" "))] : side.localeSuffixes[language];
-  return !words?.length || words.some(word => short.indexOf(word) >= 0) ? label : label + " (" + source + ")";
+  const prefix = full.slice(0, full.indexOf(" ")) as "left" | "right" | "both";
+  const words = language === "en" ? [prefix] : side.localeSuffixes[language];
+  if (words?.length) {
+    if (words.some(word => short.indexOf(word) >= 0)) return label;
+  } else {
+    // A registered provider can add its side; silence does not prove coverage.
+    const sided = wording?.bodySiteLaterality?.(label, prefix);
+    if (sided && sided !== label) return sided;
+  }
+  return label + " (" + source + ")";
 }
 
 export function bodySiteTextWithInheritedLaterality(
@@ -559,7 +572,8 @@ const COUNTED_BODY_SITE_WORDING = (() => {
     else index.set(code, aliases.slice());
   };
   for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
-    const definition = source.definition, coding = definition.coding, count = definition.administrationTargetCount;
+    const definition = source.definition, coding = definition.coding;
+    const count = definition.administrationTargetCount ?? bodySiteCodingTargetCount(coding);
     if (!count || !coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) continue;
     const aliases: string[] = [];
     for (const name of source.names) {

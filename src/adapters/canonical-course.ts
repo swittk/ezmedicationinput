@@ -866,6 +866,8 @@ function baseAdministration(
   format: "r5" | "r6",
   sourceContext = false
 ): CanonicalAdministration {
+  // Saved agreement fingerprints the submitted row, before timing expansion.
+  const submitted = raw as EzDosage;
   raw = readProvisionalTiming(raw);
   const input = raw as EzDosage;
   const target = format === "r6" ? (raw as FhirR6Dosage).site?.concept : input.site;
@@ -905,12 +907,12 @@ function baseAdministration(
     ? clinicalCarrierQuantityFromFhir(raw as FhirDosage) : undefined;
   if (format === "r5" && (sourceContext || graphSource || sourceFields?.clocks || carrier?.carrierMaterial) &&
       sourceTextVerified !== false && raw.extension?.length) {
-    const matches = dosageMatchesSavedProjection(input);
+    const matches = dosageMatchesSavedProjection(submitted);
     if (matches === false) {
       const originalText = getDosageSourceTextFingerprint(raw);
       // A cached clinical mismatch invalidates old graph wording, while an
       // explicitly replaced external text still owns its current display.
-      if (raw.text === undefined || originalText === undefined || originalText === dosageTextFingerprint(input))
+      if (raw.text === undefined || originalText === undefined || originalText === dosageTextFingerprint(submitted))
         sourceTextVerified = false;
     } else if (matches === undefined && sourceTextVerified === undefined &&
         (graphSource || carrier?.carrierMaterial) && !getFreshDoseSource(input)) {

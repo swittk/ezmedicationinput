@@ -28,7 +28,7 @@ import {
   toFhir as parserStateToFhir, getAdministrationOffsetMinutes, ADMINISTRATION_OFFSET_EXTENSION_URL, CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
   buildInfusionCarrierMaterialStructureDefinition, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL
 } from "../src/fhir";
-import { parseMedicationGuard } from "../src/medication-condition";
+import { parseMedicationGuard } from "../src/hpsg/constructions";
 import { courseToR6 } from "../src/adapters/canonical-course";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import {

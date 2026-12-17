@@ -1,7 +1,7 @@
 import { lexInput } from "../src/lexer/lex";
 import { normalizeUnit } from "../src/unit-lexicon";
 import { getDoseQuantityUnit } from "../src/maps";
-import { parseMedicationGuard } from "../src/medication-condition";
+import { parseMedicationGuard } from "../src/hpsg/constructions";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 import { scanSurfaceTokens } from "../src/lexer/surface";

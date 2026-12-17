@@ -4436,6 +4436,18 @@ describe("Shared timing and selected wording on independent orders", () => {
     }
   });
 
+  it("renders a supplied graph unit translation before the raw unit", () => {
+    const sourceText = "Mix 10 milliliters";
+    const frame = parseInstructionActions("Mix 10 mL")[0];
+    frame.sourceText = sourceText;
+    frame.span = { start: 0, end: sourceText.length };
+    frame.args = [{ role: AdviceArgumentRole.Amount, text: "10 milliliters", quantity: { value: 10, unit: "milliliters",
+      fieldMetadata: { unit: { _valueString: withPrimitiveTranslation(undefined, "th", "มิลลิลิตร") } } } }];
+    const wire = { ...tablet, extension: [buildInstructionGraphExtension({ sourceText, actions: [frame] })!] };
+    expect(wording(wire, "th")).toContain("10 มิลลิลิตร");
+    expect(hasUntranslatedText(wire, "th")).toBe(false);
+  });
+
   it("shows one explicit weekly allowance across the listed days and clock positions", () => {
     for (const count of [{ frequency: 1 }, {}]) {
       const input: FhirDosage[] = [{ ...tablet, timing: { repeat: { ...count, period: 2,

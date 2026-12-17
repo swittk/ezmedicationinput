@@ -6,8 +6,6 @@ import { isSentenceBoundaryChar } from "./lexer/surface";
 
 // One public entry point, implemented by the HPSG constituent grammar. This
 // module supplies lexical atoms and pure evaluation, never Boolean attachment.
-export { parseMedicationGuard } from "./hpsg/constructions";
-export type { ParsedMedicationGuard } from "./hpsg/constructions";
 
 export interface CountedAdviceSituation {
   end: number;
@@ -382,4 +380,19 @@ export function evaluateMedicationCondition(
       return unresolved ? undefined : false;
     }
   }
+}
+
+/** A registered phrase that is nothing but this comparison. A leading
+ * comparison with posture or timing wording is not complete. */
+export function isCompleteMeasurementComparison(
+  text: string, measurement: Extract<MedicationCondition, { kind: "measurement" }>,
+  lexicon = medicationConditionLexicalFeatures()
+): boolean {
+  const complete = lexicon.measurement.exec(text);
+  if (complete?.index !== 0 || complete[0].length !== text.length) return false;
+  const expression = medicationConditionAtomLexeme(text, lexicon).expression;
+  if (expression?.kind !== "predicate" || expression.value.kind !== "measurement") return false;
+  const value = expression.value;
+  return isMeasurementName(value.name, measurement.name) && value.operation === measurement.operation &&
+    value.value === measurement.value && measurementUnitIdentity(value.unit) === measurementUnitIdentity(measurement.unit);
 }

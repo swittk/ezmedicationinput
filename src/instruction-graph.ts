@@ -25,13 +25,13 @@ import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, PRODUCT_FORM_HINTS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, PRODUCT_FORM_HINTS, wordingIncludesLabel } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered } from "./medication-condition";
+import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered, isCompleteMeasurementComparison } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
@@ -2173,9 +2173,10 @@ function translatedQuantity(
     : quantity.value === 1;
   const labels = quantity.unit ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) : undefined;
   const localizedLabels = labels ? localizedConfig(labels.locales, locale, "en") : undefined;
-  const unit = localizedLabels
+  // A supplied unit translation precedes the stock table and the raw unit.
+  const unit = getPrimitiveTranslation(quantity.fieldMetadata?.unit?._valueString, locale) ?? (localizedLabels
     ? (singular ? localizedLabels.one : localizedLabels.other)
-    : (quantity.unit ?? "");
+    : (quantity.unit ?? ""));
   const qualifier = quantityComparatorText(quantity.comparator, locale);
   if (quantity.range) {
     const { low, high } = quantity.range;
@@ -2873,6 +2874,9 @@ function realizeAction(
   // Only stock wording consumes this evidence. Keep the lexical adapter
   // independent of the timing grammar's module initialization.
   if (stockCadence) input.stockDailyCadence = true;
+  // A warned total keeps its collective wording; independently selected
+  // timing still composes through the owners below.
+  let collectiveWarning: string | undefined;
   // A measured warning owns its dose and anatomy, even when there is no
   // executable administration. Only a complete, unqualified stock site can
   // be replaced with its registered per-target wording.
@@ -2887,7 +2891,7 @@ function realizeAction(
       const collective = frame.sourceText && collectiveDoseWarning(frame.sourceText);
       if (collective && frame.polaritySource !== "shared" &&
           explicitlyNegatedInstruction(frame.sourceText))
-        return trimSemanticText(frame.sourceText);
+        collectiveWarning = trimSemanticText(frame.sourceText);
       if (!collective && clause?.dose?.allocation !== "total" &&
           paired?.administrationTargetCount === 2 && paired.coding?.code === target.coding.code &&
           visible?.coding?.code === target.coding.code)
@@ -2912,7 +2916,9 @@ function realizeAction(
       ? DEFAULT_ACTION_REALIZER(input, input.frame === frame ? defaultArguments : undefined)
       : genericRealizer(input)
     : undefined);
-  const realized = negated ? adapter.renderNegated(input, genericText ??
+  // Discarded generic wording must not claim the Time the warning omits.
+  if (collectiveWarning) input.timeWasRendered = !!timeArg && wordingIncludesLabel(collectiveWarning, timeArg.text);
+  const realized = collectiveWarning ?? (negated ? adapter.renderNegated(input, genericText ??
       (realizerKey === "mix-substance" || realizerKey === "amount-duration" || realizerKey === "site-relation" ||
         realizerKey === "object-amount-material" ||
         realizerKey === "relation-duration" && frame.args.some(arg =>
@@ -2921,7 +2927,7 @@ function realizeAction(
         (realizerKey === "relation-duration" || realizerKey === "object-time") && firstArguments[AdviceArgumentRole.Amount]?.quantity
           ? adapter.render(realizerKey, input) : undefined))
     : untilTime ? DEFAULT_ACTION_REALIZER(input)
-    : genericText ?? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input);
+    : genericText ?? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input));
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
   let complete = localCadence ? joinLocalizedTokens(locale, [realized, localCadence]) : realized;
@@ -2944,6 +2950,7 @@ function realizeAction(
     let preparationPhrases: string[] | undefined;
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
+      if (collectiveWarning && adjunct.text && wordingIncludesLabel(collectiveWarning, adjunct.text)) continue;
       if (adjunct === siteCadence && adjunct.text && !missingClockOptions(adjunct) && !adjunct.coding && !adjunct.conceptId && !adjunct.i18n) {
         // A complete cadence is not a point in time. Do not prefix it with
         // the direct-Time governor a second time.
@@ -3576,12 +3583,7 @@ export function measurementConditionWordingCovered(
       }
     }
   }
-  const lexicon = medicationConditionLexicalFeatures(locale);
-  const complete = lexicon.measurement.exec(supplied);
-  if (complete?.index !== 0 || complete[0].length !== supplied.length) return false;
-  const expression = medicationConditionAtomLexeme(supplied, lexicon).expression;
-  return expression?.kind === "predicate" && expression.value.kind === "measurement" &&
-    sameMeasurement(expression.value);
+  return isCompleteMeasurementComparison(supplied, selected, medicationConditionLexicalFeatures(locale));
 }
 
 /** A translation of the measurement primitive covers exactly the source
