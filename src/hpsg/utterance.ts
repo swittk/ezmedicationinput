@@ -24716,14 +24716,22 @@ function scalarMemberTransport(state: UtteranceConstraint,
       return "retain-right";
   }
   if (one && left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
-      right.stage === "terminal-directive-observation" && right.precedingAmount) {
+      (right.stage === "terminal-directive-observation" && right.precedingAmount ||
+        right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" &&
+          right.receiving.bound && right.receiving.doseRange && !right.receiving.guarded &&
+          // Two separately clocked doses: each owns its own occurrence.
+          right.receiving.clockRange && left.receiving.body.kind === "scalar-administration" &&
+          left.receiving.body.clockRange)) {
     const prior = left.receiving.body, marker = left.receiving.marker;
-    const following = right.precedingAmount.doseRange, link = marker.sourceRange;
+    const following = right.stage === "terminal-directive-observation"
+      ? right.precedingAmount!.doseRange
+      : (right.receiving as ScalarAdministrationReceivingRead).doseRange!;
+    const link = marker.sourceRange;
     if (prior.bound && prior.doseRange && !left.source.signedNegative && !marker.implicit && link &&
         (marker.coordination === "conjunction" || marker.coordination === "disjunction") &&
         prior.doseRange.end <= link.start && link.end <= following.start)
-      // The existing marker separates two actual Amounts. A terminal
-      // directive cannot collapse those Amounts into a single owner.
+      // The existing marker separates two actual Amounts. Neither a terminal
+      // directive nor a following dose can collapse them into a single owner.
       return "incompatible";
   }
   if (closed && left.stage === "scalar-members" && left.hasAmountSource && left.hasIndependentLink &&
