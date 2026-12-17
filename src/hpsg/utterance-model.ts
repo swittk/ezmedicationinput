@@ -65,6 +65,8 @@ export interface HpsgUtteranceAdjunct {
   alternativeGroup?: string;
   /** A whole postposed schedule daughter awaits its actual clause boundary. */
   boundaryPending?: true;
+  /** An explicit later phase selects this adjunct once its own omitted head is bound. */
+  pendingPhaseQualifier?: true;
 }
 export const utteranceAdjunctSigns = new WeakMap<HpsgUtteranceAdjunct, HpsgSign>();
 /** The authored numeric compound owns its ordered meal slots, including zero doses. */

@@ -1,3 +1,5 @@
+import { tokenBoundaryAtOrAfter } from "../lexer/lex";
+import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { convertQuantityValue } from "../utils/units";
 import { selectedClockChoiceRange } from "./rules/timing-rules";
@@ -37,7 +39,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
@@ -58,7 +60,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
@@ -16414,7 +16416,31 @@ function join(
   if (b.adjuncts) {
     const incidence = independent ? scopeIncidence(b) : undefined;
     for (let i = 0; i < b.adjuncts.length; i++) {
-      const original = b.adjuncts[i];
+      const original: HpsgUtteranceAdjunct = b.adjuncts[i];
+      if (original.pendingPhaseQualifier) {
+        if (connective.kind !== "sequence" || connective.implicit || condition ||
+            original.from !== original.to || ends) return undefined;
+        const slot = offset + original.from;
+        const target = members[slot], actual = utteranceAdjunctSigns.get(original);
+        const head = target && memberSigns.get(target);
+        if (!head?.synsem.head.dose?.unit || !actual || target.sourceRange.end > original.sourceRange.start) return undefined;
+        const unbound = b.members[original.from], localHead = memberSigns.get(unbound)!;
+        const conditionFeature = actual.synsem.valence.instructionCondition &&
+          selectedInstructionCondition(actual, localHead, context.deps.sourceText, context.tokens,
+            context.options, connectiveSigns.get(connective));
+        const selected = conditionFeature && scopeInstructionCondition(conditionFeature, actual, localHead, actual, context.deps);
+        const completed = selected && clauseMother(localHead, actual, selected, "hpsg.utterance.selected-scope");
+        if (!completed || completed.synsem.head.dose) return undefined;
+        const predicate = original.synsem.valence.instructionCondition!;
+        if (!completed.synsem.valence.instructionConditionAntecedents?.some(p =>
+              selectedConditionPredicateSign(p) === actual &&
+              p.sourceStart === predicate.sourceStart && p.sourceEnd === predicate.sourceEnd)) return undefined;
+        const local = changedMember({ ...target, sourceRange: sourceRange(completed) }, completed.synsem, completed);
+        const qualified = inheritHead(local, predecessor, true);
+        if (qualified.synsem.head.dose !== head.synsem.head.dose) return undefined;
+        members[slot] = qualified;
+        continue;
+      }
       if (incidence && dischargedSchedulePort(original, b, incidence, true, right.span.end === context.limit))
         continue;
       const scope = movedScope(original, offset + (ends && original.from ? ends[original.from - 1] + 1 : original.from),
@@ -17841,6 +17867,24 @@ function extendCore(
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeStop(adjunct) || headSide === "left" && postposedAuthoredText(adjunct, context)) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
+  if (headSide === "left" && value.pending?.kind === "sequence" && !value.pending.implicit &&
+      !value.pending.condition && value.members.length === 1 && !value.links.length &&
+      phrase.span.end === adjunct.span.start) {
+    const current = value.members[0], selected = memberSigns.get(current)!;
+    const predicate = scalarScopeConstraint(adjunct, context.options, context);
+    const typed = predicate?.kind === "scope-predicate" && predicate.executable && !predicate.marked &&
+      completePhasePredicateSource(context, scalarScopeReceivingRead(adjunct), adjunct.span.start, adjunct.span.end);
+    if (typed && cadenceFragment(selected) &&
+        current.sourceRange.end <= sourceRange(adjunct).start) {
+      // The actual Then member has a cadence but no administration head.
+      // Keep the original adjunct on that member until its inherited Amount
+      // is bound. Neither adjacency nor the earlier Dose owns this predicate.
+      const qualified: HpsgUtteranceAdjunct = { synsem: adjunct.synsem,
+        sourceRange: sourceRange(adjunct), from: 0, to: 0, pendingPhaseQualifier: true };
+      utteranceAdjunctSigns.set(qualified, adjunct);
+      return { ...value, adjuncts: value.adjuncts ? [...value.adjuncts, qualified] : [qualified] };
+    }
+  }
   if (adjunct.synsem.cont.clinicalAdjunct?.conditionTarget?.clockWindow)
     adjunct = bindWindowRecipient(value, adjunct);
   const closure = selectedDirectiveClosure(adjunct), method = adjunct.synsem.head.method;
@@ -21769,6 +21813,7 @@ interface MarkedBoundModifierRead {
 interface ScalarScopeReceivingRead {
   readonly kind: "scope-predicate";
   readonly key: string;
+  readonly uncodedState?: TextRange;
   readonly indicationRange?: TextRange;
   readonly standaloneNeed?: true;
 }
@@ -21827,9 +21872,12 @@ function scalarScopeReceivingRead(sign: HpsgSign): ScalarScopeReceivingRead {
   const condition = sign.synsem.valence.instructionCondition!;
   const indicationRange = scalarIndicationRange(condition);
   const standaloneNeed = indicationRange && standaloneNeedReading(condition) ? true : undefined;
-  return { kind: "scope-predicate", indicationRange, standaloneNeed,
+  const predicate = condition.predicate;
+  const uncodedState = condition.clinicalCondition?.kind === "state" && predicate && !("operator" in predicate) &&
+    !predicate.coding && !predicate.conceptId && predicate.span;
+  return { kind: "scope-predicate", indicationRange, standaloneNeed, uncodedState: uncodedState || undefined,
     key: "scope-indication:" + indicationRange?.start + ":" + indicationRange?.end +
-      (standaloneNeed ? ":need" : "") };
+      (standaloneNeed ? ":need" : "") + (uncodedState ? ":uncoded-state:" + uncodedState.start + ":" + uncodedState.end : "") };
 }
 
 function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarAdministrationReceivingRead,
@@ -23609,12 +23657,13 @@ interface OpenMeasuredPhase {
   readonly occupied: number;
   readonly courseOrigin?: TextRange;
   readonly courseRange?: TextRange;
+  readonly phasePredicate?: TextRange;
 }
 interface OpenMeasuredPhaseQuery extends HpsgActiveConstraint, OpenMeasuredPhase {}
 
 function openMeasuredPhaseQuery(body: OpenMeasuredPhase): OpenMeasuredPhaseQuery {
   return { ...body, key: "open-measured-phase:" + [
-    body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end, body.courseRange?.start, body.courseRange?.end
+    body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end, body.courseRange?.start, body.courseRange?.end, body.phasePredicate?.start, body.phasePredicate?.end
   ].join(":") };
 }
 
@@ -23702,6 +23751,45 @@ function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body:
       ? !completesCourse && adjunct.courseStartOnly ? adjunct.selectedCourseRange : undefined : body.courseOrigin,
     courseRange: completesCourse ? unionTextRanges(body.courseRange, adjunct.selectedCourseRange)
       : adjunct.selectedCourseRange ?? body.courseRange };
+}
+
+const phaseOperatorFrontier = new WeakMap<HpsgClauseContext, Int32Array>();
+/** An uncoded state can be an authored predicate. It cannot seal another
+ * registered predicate/indication inside it as if that operator were a word. */
+function completePhasePredicateSource(context: HpsgClauseContext, receiving: ScalarScopeReceivingRead,
+  start: number, end: number): boolean {
+  const source = receiving.uncodedState;
+  if (!source) return true;
+  let frontier = phaseOperatorFrontier.get(context);
+  if (!frontier) {
+    frontier = new Int32Array(context.limit + 1);
+    frontier[context.limit] = context.limit;
+    for (let i = context.limit - 1; i >= 0; i--)
+      frontier[i] = intrinsicConditionMarkerAt(context, i) ||
+        isExplicitPrnClauseLead(context.tokens, i, context.state.consumed) ? i : frontier[i + 1];
+    phaseOperatorFrontier.set(context, frontier);
+  }
+  const at = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", source.start, start);
+  const next = frontier[Math.min(at, end)];
+  return next >= end || context.tokens[next].sourceStart >= source.end;
+}
+
+/** A qualified inherited phase still needs an Amount donor. Preserve the
+ * typed local predicate in its original receiving relation, not as a
+ * condition on the preceding administration. */
+function refineInheritedPhasePredicate(context: HpsgClauseContext,
+  active: HpsgActiveConstraint | undefined, body: OpenMeasuredPhase,
+  adjunct: UtteranceScopePredicateCurrent | UtteranceScopePredicateQuery,
+  split: number, end: number): OpenMeasuredPhase | undefined {
+  const state = active as UtteranceConstraint | undefined;
+  const pending = state?.pending;
+  if (state?.kind !== "utterance" || state.members !== 1 || pending?.kind !== "sequence" ||
+      pending.implicit || pending.condition || !equalStructuredValues(pending.sourceRange, body.link) ||
+      body.dose || body.phasePredicate || adjunct.source.marked || adjunct.source.leadingDelimiter ||
+      !completePhasePredicateSource(context, adjunct.receiving, split, end)) return;
+  const range = { start: context.tokens[split].sourceStart, end: context.tokens[end - 1].sourceEnd };
+  if (range.start < body.link.end || !adjunct.source.executable) return;
+  return { ...body, phasePredicate: range };
 }
 
 interface UtteranceScopePredicateCurrent {
@@ -27662,6 +27750,11 @@ export function utteranceCurrentQuery(
         }
         if (left.stage === "open-measured-phase" && retainsPhaseWithLocalAdvice(active, left, right))
           return left;
+        if (left.stage === "open-measured-phase" && right.stage === "scope-predicate") {
+          const body = refineInheritedPhasePredicate(context, active, left, right, split, end);
+          if (body) return openMeasuredPhaseQuery(body);
+        }
+
         if (left.stage === "open-measured-phase" && left.dose && right.stage === "scope-predicate" &&
             right.source.clinical && !right.source.executable && isConstructedUtterance(active))
           // The original measured scope has no port for an advice-only
@@ -27923,6 +28016,11 @@ export function utteranceCurrentQuery(
         }
         if (left.stage === "open-measured-phase" && retainsPhaseWithLocalAdvice(active, left, right))
           return left;
+        if (left.stage === "open-measured-phase" && right.stage === "scope-predicate") {
+          const body = refineInheritedPhasePredicate(context, active, left, right, split, end);
+          if (body) return body;
+        }
+
         if (left.stage === "open-measured-phase" && left.dose && right.stage === "scope-predicate" &&
             right.source.clinical && !right.source.executable && isConstructedUtterance(active))
           // The original measured scope has no port for an advice-only

@@ -2896,7 +2896,8 @@ export function selectedGuardedSequence(
 export function selectedInstructionCondition(
   conditionSign: HpsgConditionInput, targetSign: HpsgConditionInput,
   sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
-  options?: ParseOptions
+  options?: ParseOptions,
+  phaseMarker?: HpsgSign
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
   if (!daughter || targetSign.synsem.valence.instructionCondition) return undefined;
@@ -3130,12 +3131,19 @@ export function selectedInstructionCondition(
     const indicatedLimit = initial && !!daughter.prnReading?.conditional &&
       medicationLimit(targetSign.synsem.head.schedule);
     const preposed = daughter.sourceEnd <= first.sourceStart;
+    const link = phaseMarker?.synsem.cont.instructionRelationMarkers?.find(row =>
+      row.kind === AdviceRelation.Then && !row.implicit);
+    const scheduleSources = targetSign.synsem.head.schedule?.sourceRanges;
+    const localPhase = !!link && phaseMarker!.span.end === targetSign.span.start &&
+      link.sourceRange.end <= first.sourceStart && last.sourceEnd <= daughter.sourceStart &&
+      !daughter.alternative && (daughter.clinicalGuard || daughter.prnReading?.enabled) &&
+      !!scheduleSources?.length && coversConditionTarget(targetSign.tokens, scheduleSources);
     if (!opaqueTarget && !conditionTargetIsAdministration(targetSign.synsem, actions, preposed,
         indicatedLimit ? daughter : undefined) ||
-        !preposed && !indicatedLimit) return undefined;
+        !preposed && !indicatedLimit && !localPhase) return undefined;
     // With no overt medication head, an actual consequent delimiter separates
     // its timing from an event still inside the predicate ("if fever after dinner").
-    let consequent = indicatedLimit;
+    let consequent = indicatedLimit || localPhase;
     for (let side = 0; side < 2 && !consequent; side++) {
       const sign = side ? targetSign : conditionSign;
       const cursor = new SourceCursor(sign.tokens);
