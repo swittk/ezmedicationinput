@@ -25212,7 +25212,8 @@ function pendingTimeRead(read: ScalarReceivingRead | undefined, conjunction = fa
   // cannot select an alternative recipient without a separate head.
   return read?.kind === "scalar-modifier" && !!(read.position || read.eventChoice || read.timeFrontier?.activity) ||
     conjunction && read?.kind === "scalar-recipient" && !read.coordinationMarker &&
-      !!(read.eventRange || read.siteRange && read.selectedCadenceRange &&
+      !!(read.eventRange || read.siteRange && read.clockRange &&
+        read.siteRange.end <= read.clockRange.start || read.siteRange && read.selectedCadenceRange &&
         read.siteRange.end <= read.selectedCadenceRange.start);
 }
 
