@@ -13,6 +13,7 @@ import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
   realizeBodySiteRestriction,
+  registeredBodySiteSuffix,
   resolveBodySitePhrase,
   resolveBodySiteRestrictionPredicate
 } from "./body-site-grammar";
@@ -2240,20 +2241,27 @@ function canonicalTokenRange(parts: readonly Lexeme[], start: number, end: numbe
 }
 
 
-function codedSiteEndsAt(
+function codedCompanionEndsAt(
   parts: Lexeme[], argumentStart: number, end: number, input: string, options?: ParseOptions
 ): boolean {
-  // Read at most the longest registered anatomical phrase before the boundary.
-  for (let start = Math.max(argumentStart, end - 4); start < end; start++) {
-    const site = argumentFromParts(parts, start, end, input, undefined, options);
-    if (site?.role === AdviceArgumentRole.Site && site.coding?.code) return true;
-    // A registered drink, vehicle or meal closes its nominal the same way.
-    if (site?.conceptId && (site.role === AdviceArgumentRole.Substance ||
-        site.role === AdviceArgumentRole.Material || site.role === AdviceArgumentRole.MealState)) return true;
+  const builtInStart = Math.max(argumentStart, end - 4);
+  for (let start = builtInStart; start < end; start++) {
+    const companion = argumentFromParts(parts, start, end, input, undefined, options);
+    if (companion?.role === AdviceArgumentRole.Site && companion.coding?.code) return true;
+    // Registered drinks, vehicles and meal/Event nominals close the
+    // existing argument before PRN using their own typed lexical evidence.
+    if (companion?.conceptId && (companion.role === AdviceArgumentRole.Substance ||
+        companion.role === AdviceArgumentRole.Material || companion.role === AdviceArgumentRole.MealState)) return true;
     const event = eventTimingExpressionAt(parts, start);
     if (event && start + event.length === end) return true;
   }
-  return false;
+  // A registered Site supplies its exact extent, without guessing how
+  // many lexemes its source uses.
+  return registeredBodySiteSuffix(parts, argumentStart, end, input, options?.siteCodeMap, start => {
+    if (start >= builtInStart) return false;
+    const site = argumentFromParts(parts, start, end, input, undefined, options);
+    return site?.role === AdviceArgumentRole.Site && !!site.coding?.code;
+  });
 }
 
 function doseHeadCoversPrefix(
@@ -10010,7 +10018,7 @@ export function instructionActionLexicalCandidates(
       if (definition.semanticClass === "administration" && index > argumentStart &&
           prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality &&
           !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index) &&
-          codedSiteEndsAt(parts, argumentStart, index, sourceText, options)) {
+          codedCompanionEndsAt(parts, argumentStart, index, sourceText, options)) {
         end = index;
         break;
       }

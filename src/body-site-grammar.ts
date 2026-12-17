@@ -9,6 +9,7 @@ import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "./snomed";
 import { mergeI18nRecords } from "./fhir-translations";
 import { DEFAULT_SYMPTOM_DEFINITIONS, resolveSymptomDefinition } from "./symptom-terminology";
 import { objectEntries } from "./utils/object";
+import { isLoosePhraseSeparatorChar } from "./utils/text";
 import { AMBIGUOUS_DIGIT_SITE_KEYS, HAND_CONTEXT_KEYS, FOOT_CONTEXT_KEYS } from "./body-site-context-terminology";
 import { BodySiteCode, BodySiteDefinition, BodySiteSpatialRelation, FhirCoding, RouteCode,
   type BodySiteRestriction, type BodySiteRestrictionPredicate, type TextRange } from "./types";
@@ -229,6 +230,11 @@ export function bodySiteModifierNominalAt(
 interface BodySiteAliasIndex {
   normalized: Map<string, BodySiteDefinition>;
   firstConflict?: Map<string, BodySiteDefinition>;
+  suffixes?: BodySiteAliasSuffix;
+}
+interface BodySiteAliasSuffix {
+  terminal?: true;
+  next?: Map<string, BodySiteAliasSuffix>;
 }
 
 const BODY_SITE_ALIAS_INDEXES = new WeakMap<Record<string, BodySiteDefinition>, BodySiteAliasIndex>();
@@ -254,6 +260,62 @@ function buildOrGetBodySiteAliasIndex(map: Record<string, BodySiteDefinition>): 
   }
   BODY_SITE_ALIAS_INDEXES.set(map, index);
   return index;
+}
+
+/** Visit exact registered nominal starts, nearest first, at an original
+ * right boundary. An unrelated registration adds no traversal. The
+ * caller still validates the normal typed nominal at every actual hit. */
+export function registeredBodySiteSuffix(
+  parts: readonly Token[], start: number, end: number, input: string,
+  map: Record<string, BodySiteDefinition> | undefined, visit: (start: number) => boolean
+): boolean {
+  if (!map) return false;
+  const index = buildOrGetBodySiteAliasIndex(map);
+  let node = index.suffixes;
+  if (!node) {
+    node = index.suffixes = {};
+    for (const alias of index.normalized.keys()) {
+      if (!alias) continue;
+      let tail: BodySiteAliasSuffix = node;
+      for (let i = alias.length - 1; i >= 0; i--) {
+        const next = tail.next ??= new Map<string, BodySiteAliasSuffix>();
+        let part = next.get(alias[i]);
+        if (!part) next.set(alias[i], part = {});
+        tail = part;
+      }
+      tail.terminal = true;
+    }
+  }
+  if (start >= end) return false;
+  let cursor = parts[end - 1].sourceEnd;
+  let seen = false, separator = false;
+  for (let i = end - 1; i >= start; i--) {
+    // Lexeme boundaries need not be spaces (for example, Thai). Read the
+    // same original normalized source as the normal terminology lookup.
+    const at = parts[i].sourceStart;
+    while (cursor > at) {
+      let begin = cursor - 1;
+      const tail = input.charCodeAt(begin), head = input.charCodeAt(begin - 1);
+      if (begin > at && tail >= 0xdc00 && tail <= 0xdfff && head >= 0xd800 && head <= 0xdbff)
+        begin--;
+      const unit = input.slice(begin, cursor);
+      cursor = begin;
+      if (isLoosePhraseSeparatorChar(unit)) { separator = seen; continue; }
+      if (separator) {
+        node = node.next?.get(" ");
+        if (!node) return false;
+        separator = false;
+      }
+      const lowered = unit.toLowerCase();
+      for (let j = lowered.length - 1; j >= 0; j--) {
+        node = node.next?.get(lowered[j]);
+        if (!node) return false;
+      }
+      seen = true;
+    }
+    if (node.terminal && visit(i)) return true;
+  }
+  return false;
 }
 
 export function lookupBodySiteDefinition(
