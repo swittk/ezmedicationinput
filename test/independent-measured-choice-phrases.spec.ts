@@ -25,3 +25,36 @@ it.each([
     expect(() => nextDueDoses(form, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
   }
 });
+
+it("executes each required successor after its own sentence's course, not the other sentence's course", () => {
+  const first = "Take 1 tablet at 08:00 or noon for two days then 2 tablets at 22:00 for three days.";
+  const second = "Take 3 tablets at 09:00 or afternoon for five days then 4 tablets at 20:00 for three days.";
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+    eventClock: { NOON: "12:00", AFT: "15:00" }, limit: 20 };
+  function due(source: string, chooseCalendar: boolean) {
+    const result = parseSig(source);
+    expect(result.meta.leftoverText).toBeUndefined();
+    return [result.meta.canonical.course!, result.fhir, result.fhirNext].map(view => {
+      const form = JSON.parse(JSON.stringify(view));
+      const alternativeChoices: Record<string, string> = {};
+      const course = importCanonicalCourse(form);
+      for (const stage of course.stages) for (const member of stage.administrations) {
+        if (!member.choice) continue;
+        const isCalendar = !!member.schedule?.recurrence?.anchors?.length;
+        if (isCalendar === chooseCalendar)
+          alternativeChoices[member.choice.groupId] = member.choice.branchId;
+      }
+      return nextDueDoses(form, { ...query, alternativeChoices });
+    });
+  }
+  for (const calendar of [false, true]) {
+    const separateFirst = due(first, calendar), separateSecond = due(second, calendar);
+    const together = due(first + " " + second, calendar);
+    for (let i = 0; i < together.length; i++) {
+      expect(together[i]).toEqual(separateFirst[i].concat(separateSecond[i]).sort());
+      expect(together[i]).toContain("2027-01-06T22:00:00+00:00");
+      expect(together[i]).toContain("2027-01-09T20:00:00+00:00");
+      expect(together[i]).toHaveLength(13);
+    }
+  }
+});
