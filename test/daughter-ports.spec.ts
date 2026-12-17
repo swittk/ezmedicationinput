@@ -702,3 +702,21 @@ it("proves ordered consecutive source columns exactly without hiding gaps", () =
   expect(index.intern(port(new JoinedVector([Number.MAX_SAFE_INTEGER], [Number.MAX_SAFE_INTEGER + 1]))))
     .toBe(index.intern(port([Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1])));
 });
+
+it("keeps exact discontiguous coverage across several equivalent source bracketings", () => {
+  const index = new NativePortIndex();
+  const before = [1, 2, 3, 4], after = [16, 17, 18, 19];
+  const root = new JoinedVector<number>(before, after);
+  const first = index.intern(numericPort(numericExtra(root)));
+  for (let cut = 1; cut < before.length; cut++) {
+    const left = new JoinedVector<number>(before.slice(0, cut), before.slice(cut));
+    const right = new JoinedVector<number>(after.slice(0, cut), after.slice(cut));
+    const combined = new JoinedVector<number>(left, right);
+    expect(index.intern(numericPort(numericExtra(combined)))).toBe(first);
+    expect(combined.values).toBeUndefined();
+  }
+  const distinct = new JoinedVector<number>(before, [16, 17, 18, 20]);
+  expect(index.intern(numericPort(numericExtra(distinct)))).not.toBe(first);
+  expect(index.intern(numericPort(numericExtra(before.concat(after))))).toBe(first);
+  expect(root.values).toBeUndefined();
+});

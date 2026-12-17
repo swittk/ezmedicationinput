@@ -3059,6 +3059,21 @@ function splitNumericValue(parts: NumericValuePiece[]): boolean {
   return true;
 }
 
+interface EqualSourceClass {
+  parent?: EqualSourceClass;
+  rank: number;
+}
+
+/** Each link is a proved equality, not a matching hash. Cells carry
+ * no reference back to the authored objects that own them. */
+function equalSourceRoot(cell: EqualSourceClass): EqualSourceClass {
+  while (cell.parent) {
+    if (cell.parent.parent) cell.parent = cell.parent.parent;
+    cell = cell.parent;
+  }
+  return cell;
+}
+
 /** Scoped to one rule, side and parse. Only observations are retained.
  * A matched tuple never stands in for a live derivation or its evidence. */
 export class NativePortIndex {
@@ -3071,7 +3086,7 @@ export class NativePortIndex {
   private readonly nominalRelationColumns = new WeakMap<HpsgInstructionRelationView, NativeNominalColumn>();
   private readonly equalNominals = new WeakMap<NativeNominalColumn, WeakSet<NativeNominalColumn>>();
   private readonly sourceValues = new WeakMap<object, boolean>();
-  private readonly equalValues = new WeakMap<object, WeakSet<object>>();
+  private readonly equalValues = new WeakMap<object, EqualSourceClass>();
   private readonly meanings = new NativeRelationAdmissionHash();
   private nextName = 0;
   private nextState = 0;
@@ -3212,13 +3227,29 @@ export class NativePortIndex {
   }
 
   private knownValues(left: object, right: object): boolean {
-    return !!(this.equalValues.get(left)?.has(right) || this.equalValues.get(right)?.has(left));
+    const a = this.equalValues.get(left);
+    if (!a) return false;
+    const b = this.equalValues.get(right);
+    return !!b && (a === b || equalSourceRoot(a) === equalSourceRoot(b));
   }
 
   private rememberValues(left: object, right: object): void {
-    let row = this.equalValues.get(left);
-    if (!row) this.equalValues.set(left, row = new WeakSet());
-    row.add(right);
+    const a = this.equalValues.get(left), b = this.equalValues.get(right);
+    if (!a && !b) {
+      const cell: EqualSourceClass = { rank: 0 };
+      this.equalValues.set(left, cell);
+      this.equalValues.set(right, cell);
+    } else if (!a) this.equalValues.set(left, equalSourceRoot(b!));
+    else if (!b) this.equalValues.set(right, equalSourceRoot(a));
+    else if (a !== b) {
+      const x = equalSourceRoot(a), y = equalSourceRoot(b);
+      if (x === y) return;
+      if (x.rank < y.rank) x.parent = y;
+      else {
+        y.parent = x;
+        if (x.rank === y.rank) x.rank++;
+      }
+    }
   }
 
   private equalNumbers(left: PhaseList<number>, right: PhaseList<number>): boolean {
@@ -3256,7 +3287,14 @@ export class NativePortIndex {
       }
       const whole = x.start === 0 && x.length === x.source.length &&
         y.start === 0 && y.length === y.source.length;
-      const known = whole && (x.source === y.source || this.knownValues(x.source, y.source));
+      // The original numeric fold already certifies contiguous runs on
+      // source pieces. Their unique value at each offset proves equal
+      // slices across unequal bracketings without walking the leaves.
+      const firstX = this.numericRows.get(x.source)?.first;
+      const firstY = this.numericRows.get(y.source)?.first;
+      const completeRun = firstX !== undefined && firstY !== undefined;
+      if (completeRun && firstX + x.start !== firstY + y.start) return false;
+      const known = completeRun || whole && (x.source === y.source || this.knownValues(x.source, y.source));
       if (!known) {
         if (whole) proofs.push({ left: x.source, right: y.source, end: position + x.length });
         const splitLeft = splitNumericValue(a), splitRight = splitNumericValue(b);
@@ -3610,7 +3648,7 @@ function equalSelectedIndices(a: HpsgMotherTraits | NativeUnificationSource,
 
 interface ChildOwnerRow {
   readonly classes: SourceVector<number>;
-  readonly key: number;
+  key?: number;
 }
 
 /** A chart may compare weights only after proving that subsequent
@@ -3704,20 +3742,19 @@ export class NativePacking extends NativeRelationAdmissionHash {
   // ordered member and adjunct vectors. Intern child classes once per
   // immutable vector, in this packing's lexical identity namespace.
   private childClasses?: WeakMap<object, ChildOwnerRow>;
-  private childOwnerRow(classes: SourceVector<number>): ChildOwnerRow {
-    return { classes, key: this.owners.intern([{ kind: "value", value: classes }]).id };
-  }
   private children(items: PhaseList<HpsgUtteranceMember | HpsgUtteranceAdjunct>): number {
     if (!items.length) return 0;
-    // Preserve exact ownership classes, including empty child classes.
-    // Their numeric names belong only to this original packing index.
+    // Fold the exact child ownership classes, but name only the vector
+    // actually requested by a receiving port. Prefixes in a source tree
+    // need not themselves be admitted or compared as complete owners.
     const row = foldPhaseRow(items, this.childClasses ??= new WeakMap<object, ChildOwnerRow>(),
-      (prior, item) => {
+      (prior, item): ChildOwnerRow => {
         const next = [this.ownership(item.synsem)];
-        return this.childOwnerRow(prior ? new JoinedVector(prior.classes, next) : next);
+        return { classes: prior ? new JoinedVector(prior.classes, next) : next };
       },
-      (left, right) => this.childOwnerRow(new JoinedVector(left.classes, right.classes)));
-    return row?.key ?? 0;
+      (left, right): ChildOwnerRow => ({ classes: new JoinedVector(left.classes, right.classes) }));
+    if (!row) return 0;
+    return row.key ??= this.owners.intern([{ kind: "value", value: row.classes }]).id;
   }
 
   private ownership(s: NativeMeaning, view?: HpsgInstructionRelationView): number {
