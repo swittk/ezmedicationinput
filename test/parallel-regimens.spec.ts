@@ -7275,9 +7275,9 @@ describe("authored boundaries on a governed dose changing to as-needed use", () 
         expect(asNeeded.amounts[0].quantity).toBeDefined();
         expect(asNeeded.asNeeded).toBe(true);
         expect(() => nextDueDoses(input, options))
-          .toThrowError(expect.objectContaining({ code: "phase-boundary-unresolved" }));
+          .toThrowError(/RelativeTime.*treatment-start offset/u);
         expect(() => calculateTotalUnits({ dosage: input, ...options }))
-          .toThrowError(expect.objectContaining({ code: "phase-boundary-unresolved" }));
+          .toThrowError(/RelativeTime.*treatment-start offset/u);
       }
     });
 });
