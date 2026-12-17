@@ -646,6 +646,18 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.input).toBe("apply 1 daily");
   });
 
+  it("does not schedule a standalone Method from inside a prohibition", () => {
+    const parsed = parseBatch("Swallow 2 tablets whole without chewing every morning");
+    for (const wire of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(wire).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+      expect(members[0].method?.text).toBe("Swallow");
+    }
+  });
+
   it.each(["Take 2 times daily", "2 daily"])("preserves an explicit or standalone counted cadence: %s", source => {
     const parsed = parseBatch(source), saved = JSON.stringify(parsed);
     expect(parsed.meta.canonical.clauses[0].dose?.value).toBeUndefined();

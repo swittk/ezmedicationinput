@@ -19,7 +19,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
-import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, exactLexicalMethodOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
+import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 
 const FHIR_DAYS_OF_WEEK = new Set<string>([
   FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday,
@@ -1403,6 +1403,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureActivityEnd?: number;
   readonly amountOwner?: TextRange & { readonly site: boolean };
+  readonly expectsOwnAmount?: true;
   readonly localProcedureScope?: true;
   readonly scopedProcedureLink?: true;
   readonly outgoingScopedProcedureLink?: TextRange;
@@ -2034,8 +2035,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const binding = head.dose?.actionBinding;
   const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
+  const expectsOwnAmount = !localObject && !prepared && method?.procedureHead && !binding;
   if (method && !localObject && (method.headClass !== "administration" ||
-      !prepared && method.procedureHead && !binding && !exactLexicalMethodOwner(sign, method, actions))) return;
+      expectsOwnAmount && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
   let action: AdviceFrame | undefined;
   if (prepared) action = prepared;
   else if (actions?.length) {
@@ -2263,6 +2265,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (expectsOwnAmount) {
+    const key = result.key + "|expects-own-amount";
+    return { ...result, expectsOwnAmount: true, key, countFreeKey: key };
+  }
   if (elapsedDemand) return withElapsedDemand(result, elapsedDemand);
   if (eventMeasure) result = withBoundedEventMeasure(result, eventMeasure);
   else if (context && !action && !cont.coordinationMarker) {
@@ -2861,6 +2867,9 @@ function composeScalarConstraintFields(
   // scheduling origins. They cannot both modify one measured head;
   // the existing Utterance relation joins the corresponding members.
   if (left.immediate && right.elapsedClosed || right.immediate && left.elapsedClosed) return;
+  // The provisional lexical Method may close its original Amount port,
+  // but cannot license a schedule, marker or unrelated recipient alone.
+  if (right.expectsOwnAmount || left.expectsOwnAmount && !right.amountOwner) return;
   const earlier = left.boundedEventMeasure, later = right.boundedEventMeasure;
   if (earlier?.kind === "supply" && !earlier.compoundEventEnd || later?.kind === "demand") return;
   const demand = earlier?.kind === "demand" ? earlier : undefined;

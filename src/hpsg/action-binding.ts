@@ -530,15 +530,15 @@ export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodF
   return originOwnsMethod(selectedActionOrigin(frame), method);
 }
 
-/** A lexical Method may be a configured administration even when its
- * Action concept belongs to the broader procedure class. An independent
- * scalar port can observe only the actual, fully covered Method owner. */
-export function exactLexicalMethodOwner(sign: HpsgSign, method: HpsgMethodFeature,
-  actions: readonly AdviceFrame[] | undefined): boolean {
+/** An explicitly declared primary Method can wait for its own Amount
+ * even if its registered Action concept is in the broader procedure class. */
+export function lexicalMethodAmountOwner(sign: HpsgSign, method: HpsgMethodFeature,
+  actions: readonly AdviceFrame[] | undefined, options?: ParseOptions): boolean {
   return sign.type === "method-sign" && actions?.length === 1 &&
     actions[0].span.start === sign.tokens[0]?.sourceStart &&
     actions[0].span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
-    selectedActionOwnsMethod(actions[0], method);
+    selectedActionOwnsMethod(actions[0], method) &&
+    frameActionDefinition(actions[0], options)?.primaryAdministrationHead === true;
 }
 
 /** A transfer ends inside one alternative when both applications
