@@ -1,3 +1,4 @@
+import { lateralizesBodySite } from "../body-site-target";
 
 import { mergeMethodFields, methodWithSourceRanges, procedureMethodSource, type ProcedureMethodSource } from "./procedure-method-source";
 import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint, ProcedureMethodOccurrence } from "./procedure-method-domains";
@@ -298,6 +299,13 @@ function mergeSite(
       left.lateralComplementRequired !== right.lateralComplementRequired) return undefined;
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
+  // A sided site states the side of the same unsided region.
+  const sided = lateralizesBodySite(left, right) ? right : lateralizesBodySite(right, left) ? left : undefined;
+  if (sided) {
+    const region = sided === left ? right : left;
+    return mergeSite({ ...region, text: sided.text, coding: sided.coding, i18n: sided.i18n,
+      lookupRequest: sided.lookupRequest }, sided, context);
+  }
   const mergedClass = attachmentClass(left.attachmentClass);
   if (
     left.text &&

@@ -123,6 +123,15 @@ function bodySiteSelectionIdentity(site: SiteSelection): { siteCode: string; lat
     : undefined;
 }
 
+/** A lateral or bilateral site states the side of an unsided region. */
+export function lateralizesBodySite(region: SiteSelection, sided: SiteSelection): boolean {
+  const coding = region.coding;
+  if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
+      bodySiteSelectionIdentity(region)) return false;
+  const identity = bodySiteSelectionIdentity(sided);
+  return !!identity && bodySiteSelectionBase(identity.siteCode) === bodySiteSelectionBase(coding.code);
+}
+
 /** Intrinsic multiplicity of a registered anatomical identity, independent of
  * an additionally supplied count or its provider-owned surface. */
 export function bodySiteCodingTargetCount(coding: Pick<FhirCoding, "system" | "code"> | undefined): number | undefined {
