@@ -1900,12 +1900,23 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     routeRange.end <= methodRange.end);
   const phase = civilPhaseIntervalDaughter(sign.synsem);
   const hasFrontedPhase = phase?.sourceRange.start === sign.tokens[0].sourceStart;
+  // A manner on an unmeasured administration (an application) is advice on
+  // that Action. A measured dose keeps the existing manner ownership.
+  // A following authored clause still needs the manner-bearing recipient to
+  // join it. Until that join exists, keep such input on the unchanged path.
+  const followingClause = !!context && context.tokens.some((token, index) =>
+    index >= sign.span.end && index < context.tokens.length - 1 &&
+    (token.original === ";" || token.original === "." || token.original === ","));
+  const unmeasuredManner = !followingClause && !head.dose && !head.schedule && !!valence.instructionManners?.length &&
+    valence.instructionManners.every(manner => manner.frame.predicate.semanticClass === "administration" &&
+      manner.frame.args.every(argument => argument.role === AdviceArgumentRole.Manner ||
+        argument.role === AdviceArgumentRole.Site));
   const owned = scalarSourceOwned(sign);
   if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
         ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
-        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(hasFrontedPhase || selectedElapsedStart(sign.synsem) ? ["relativeInterval"] : [])]) ||
+        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(unmeasuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem) ? ["relativeInterval"] : [])]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
@@ -2110,7 +2121,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // still excludes any row carrying another selected recipient.
   const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem);
   for (const instruction of valence.instructions ?? [])
-    if (instruction.frames?.length && instruction !== authoredTime?.instruction) return;
+    if (instruction.frames?.length && instruction !== authoredTime?.instruction &&
+        !(unmeasuredManner && valence.instructionManners!.some(manner => manner.instruction === instruction))) return;
   const scopeOwner = !action || action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution;
   if (guarded) {
     const occurrences = actions?.length ? selectedActionOccurrences(actions) : undefined;
@@ -2131,7 +2143,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (value.selectedScope === "procedure" || value.owner &&
           (!action || selectedActionOrigin(value.owner) !== selectedActionOrigin(action))) return;
   }
-  if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && !authoredTime && !calendarExclusion && sign.type !== "connector-sign") return;
+  if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && !authoredTime && !calendarExclusion &&
+      !unmeasuredManner && sign.type !== "connector-sign") return;
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
