@@ -13487,6 +13487,10 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
     const selection = selectUnification(leftInput, rightInput, context, requiredHead);
     if (!selection || selection.selectedConstruction.construction.operation !== operation) return selection;
+    if (selection.selectedConstruction.motherType === "site-coordination-phrase") {
+      const { selectedLeft, selectedRight } = selection.prepared;
+      return { ...selection, deduceSpecial: () => siteCoordinationSynsem(selectedLeft, selectedRight, context) };
+    }
     if (operation === "form-site-relative")
       return { ...selection, deduceSpecial: () => siteRelativeSynsem(selection.left, selection.right, context) };
     if (operation === "restrict-site")
@@ -13495,7 +13499,8 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
     const { prepared } = selection;
     return { ...selection, deduceSpecial: () => actionCoordinationSynsem(
       selection.left, selection.right, prepared.selectedLeft, prepared.selectedRight, context) };
-  }, operation, context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
+  }, producing.type === "site-coordination-phrase" ? "coordinate-sites" : operation,
+    context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
   if (!selected) return;
   const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
@@ -14353,6 +14358,21 @@ interface UnificationPredicates {
   readonly right?: HpsgSign;
 }
 
+/** A coordinated Site cannot replace a different Site already selected
+ * by this explicit measured Action. It can refine that exact extent, or
+ * fill an unselected Site on a genuinely headless Amount. */
+function conflictingSelectedSiteGroup(target: HpsgSynsem, complement: HpsgSynsem): boolean {
+  const group = complement.valence.site?.coordination, range = group?.range;
+  const dose = target.head.dose?.actionBinding, owner = dose?.administration ?? dose?.frame;
+  if (!range || !owner || dose?.preparation && !dose.administration) return false;
+  for (const arg of owner.args) {
+    const selected = arg.span;
+    if (arg.role === AdviceArgumentRole.Site && selected &&
+        (selected.end <= range.start || range.end <= selected.start)) return true;
+  }
+  return false;
+}
+
 function selectUnification<T extends HpsgFinalizationInput>(left: T, right: T, context: HpsgUnificationContext,
   requiredHead?: "administration" | "preparation-use", predicates?: UnificationPredicates) {
   let leftCondition: HpsgConditionFeature | undefined;
@@ -14405,6 +14425,7 @@ function selectUnification<T extends HpsgFinalizationInput>(left: T, right: T, c
         equalStructuredValues(d.frame.args, prefix.frame.args))) return undefined;
   const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
   if (ordinary && rs.valence.site?.treatmentLocus && detachedVerbalTreatmentSite(left, right)) return undefined;
+  if (ordinary && (conflictingSelectedSiteGroup(ls, rs) || conflictingSelectedSiteGroup(rs, ls))) return undefined;
   if (ordinary && !requiresPreparationUse && ls.valence.site?.actionOwner && rs.valence.site?.actionOwner &&
       ls.head.dose && rs.head.dose && fixedPreparationSites(left, right) &&
       canPlanNativeUnification(context)) return undefined;
@@ -14778,10 +14799,21 @@ export function unificationDaughterPorts(context: HpsgUnificationContext, routes
 /** The original semantic/source deduction, before its result shell is
  * requested. Native local constructors and ordinary Sign publication use
  * the same selection, preparation, cache, and completion operation. */
+type NativeUnificationOperation = "unify" | "scope" | "coordinate-actions" | "coordinate-sites" | "form-site-relative" | "restrict-site";
+
+/** Site coordination has its own selected mother, even though the shared
+ * construction table declares its operation under unification. */
+function selectedUnificationOperation(selection: UnificationSelection, operation?: NativeUnificationOperation): boolean {
+  if (!operation) return true;
+  if (operation === "unify") return selection.ordinary;
+  if (operation === "coordinate-sites") return selection.selectedConstruction.motherType === "site-coordination-phrase";
+  return selection.selectedConstruction.construction.operation === operation;
+}
+
 function selectedCombinedMeaning(
   left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
   leftInput: HpsgFinalizationInput, rightInput: HpsgFinalizationInput,
-  select: () => UnificationSelection | undefined, requiredOperation: "unify" | "scope" | "coordinate-actions" | "form-site-relative" | "restrict-site" | undefined,
+  select: () => UnificationSelection | undefined, requiredOperation: NativeUnificationOperation | undefined,
   context: HpsgUnificationContext, acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
   requiredHead?: "administration" | "preparation-use",
@@ -14796,14 +14828,10 @@ function selectedCombinedMeaning(
     selection = select() ?? false;
     // A different native producer may own this special construction. Its
     // absence here cannot cache a failure for the original signed operation.
-    if (selection && requiredOperation &&
-        (requiredOperation === "unify" ? !selection.ordinary :
-          selection.selectedConstruction.construction.operation !== requiredOperation)) return;
+    if (selection && !selectedUnificationOperation(selection, requiredOperation)) return;
     if (cell) cell.selection = selection;
   }
-  if (!selection || requiredOperation &&
-      (requiredOperation === "unify" ? !selection.ordinary :
-        selection.selectedConstruction.construction.operation !== requiredOperation)) return;
+  if (!selection || !selectedUnificationOperation(selection, requiredOperation)) return;
   const currentPredicate = selection.leftHeads ? predicates?.right : predicates?.left;
   if (selection.selectedConstruction.construction.operation === "scope" &&
       (!selection.predicateSource || !currentPredicate))
