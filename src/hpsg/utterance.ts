@@ -1991,9 +1991,7 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0): boolean {
     selectedDirectiveClosure(sign).closed;
 }
 
-function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): {
-  type: HpsgSign["type"]; rule: string; boundary?: boolean;
-} | undefined {
+function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): MarkedAdjunctSelection | undefined {
   const implicit = slot !== AdjunctSlot.Conjunction;
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
