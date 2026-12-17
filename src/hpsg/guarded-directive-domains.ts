@@ -1959,11 +1959,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         !hold.requiresNegation || selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
     // A retained latent recipient proof cannot choose a per-target
     // interpretation. A counted Site which closes the Action keeps its
-    // collective scope; one followed by further arguments stays unproved.
+    // collective scope, as does one followed only by timing. A counted Site
+    // followed by any other argument stays unproved.
     for (const argument of action.args)
       if (argument.role === AdviceArgumentRole.Site &&
           (argument.administrationTargetCount ?? 1) !== 1 &&
-          argument.span?.end !== action.span.end) return;
+          argument.span?.end !== action.span.end &&
+          (!argument.span || action.args.some(later => later.span && later.span.start >= argument.span!.end &&
+            later.role !== AdviceArgumentRole.Time))) return;
     if (!hold.targetComplete) {
       // One measured Action may select several ordered Time arguments.
       // Its latent target stays open through the last selected endpoint.
@@ -2015,7 +2018,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (isPositiveMealState(argument) && head.dose?.actionBinding &&
             hold.target.dose && span.start >= end) continue;
         if (span.start < end || span.end > action.span.end || pending &&
-            (!head.dose || pending.role !== AdviceArgumentRole.Time ||
+            // The measured target may still owe its Site before its Time.
+            (!head.dose || pending.role !== AdviceArgumentRole.Time &&
+               !(pending.role === AdviceArgumentRole.Site && hold.target.dose && !followingClause &&
+                 !action.polarity) ||
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
         if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
         pending = argument;
