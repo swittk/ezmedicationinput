@@ -1518,13 +1518,35 @@ function scalarPreparationRecipient(synsem: HpsgSynsem): AdviceFrame | undefined
 /** A measured, registered Activity supplies a Time argument, not an
  * independently executed Action. Its lexical instruction reading keeps
  * the actual two selected arguments until a recipient binds the Event. */
+function activityReferenceDenotesNominal(nominal: HpsgEventSelection["daughters"][number]["nominal"]): boolean {
+  // A lexical Activity may also be registered as a Method. Retain its original
+  // D, including the nonfinite analysis; only an argument-free lexical alias
+  // of this exact coded Activity can occupy the same timing interface.
+  const action = nominal.actionSynsem;
+  if (!action) return true;
+  const range = nominal.argument?.span, method = action.head.method;
+  const frames = action.valence.instructionActions, directives = action.valence.instructionDirectives;
+  if (!range || !nominal.temporalActivity?.coding?.code || !method?.sourceRange ||
+      method.sourceRange.start !== range.start || method.sourceRange.end !== range.end ||
+      !onlyProcedureFields(action.head, ["method"]) || !onlyProcedureFields(action.cont, ["clauseKind"]) ||
+      !onlyProcedureFields(action.valence, ["instructionActions", "instructionDirectives", "instructionWithholding"]) ||
+      action.nonlocal && !onlyProcedureFields(action.nonlocal, []) ||
+      frames?.length !== 1 || directives?.length !== 1) return false;
+  const frame = frames[0], directive = directives[0];
+  if (directive.frame !== frame || directive.activityForm !== "nonfinite" || frame.args.length ||
+      frame.polarity || frame.modality || frame.span.start !== range.start || frame.span.end !== range.end) return false;
+  for (const hold of action.valence.instructionWithholding ?? [])
+    if (!hold.requiresNegation || hold.frame.span.start !== range.start || hold.frame.span.end !== range.end) return false;
+  return true;
+}
+
 export function scalarActivityTime(synsem: HpsgSynsem): HpsgEventSelection | undefined {
   const events = synsem.cont.eventSelections;
   if (events?.length !== 1 || synsem.head.schedule?.activityTiming?.length !== 1) return;
   const event = events[0], timing = event.timing, daughter = event.daughters[0];
   if (!timing || timing.schedule.activityTiming?.length !== 1 || event.kind !== "complement" ||
       event.condition || event.initialActivity || event.daughters.length !== 1 ||
-      daughter.nominal.kind !== "activity" || daughter.nominal.action || daughter.nominal.actionSynsem ||
+      daughter.nominal.kind !== "activity" || daughter.nominal.action || !activityReferenceDenotesNominal(daughter.nominal) ||
       !daughter.quantity || (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) ||
       timing.arguments.length !== 2) return;
   let activity = false, duration = false;

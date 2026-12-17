@@ -23435,11 +23435,12 @@ function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: S
       antecedent.doseRange && !antecedent.eventChoiceRange &&
       successor?.kind === "scalar-modifier" && !successor.coordinationMarker && !successor.route &&
       !successor.procedureSchedule) {
-    const first = antecedent.clockRange ?? antecedent.ownedEventRange ?? antecedent.boundCadence ?? antecedent.boundPrn;
-    const timing = !!(successor.dimensions & ScalarModifierDimension.Time) &&
-      !(successor.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course));
+    const first = antecedent.clockRange ?? antecedent.ownedEventRange ?? antecedent.activityRange ?? antecedent.boundCadence ?? antecedent.boundPrn;
+    const position = ScalarModifierDimension.Time | ScalarModifierDimension.ActivityTime;
+    const timing = !!(successor.dimensions & position) &&
+      !(successor.dimensions & ~(position | ScalarModifierDimension.Course));
     const next = timing
-      ? successor.timeFrontier?.clock ?? successor.timeFrontier?.eventChoice ?? successor.timeFrontier?.event
+      ? successor.timeFrontier?.clock ?? successor.timeFrontier?.eventChoice ?? successor.timeFrontier?.event ?? successor.timeFrontier?.activity
       : permissionChoiceRange(successor);
     const course = successor.selectedCourseRange;
     if (first && next && (!(successor.dimensions & ScalarModifierDimension.Course) || course && next.end <= course.start)) {
@@ -24800,7 +24801,8 @@ function conjunctiveTimeAttachesToBoundAdministration(
   amount: ScalarAdministrationReceivingRead | undefined,
   right: UtteranceCurrent | UtteranceCurrentConstraint
 ): boolean {
-  const qualifierDimensions = ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course;
+  const position = ScalarModifierDimension.Time | ScalarModifierDimension.ActivityTime;
+  const qualifierDimensions = position | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course;
   if (!amount?.bound || !amount.doseRange || amount.guarded || amount.incoming || amount.outgoing ||
       (amount.dimensions & ~qualifierDimensions) ||
       (amount.dimensions & ScalarModifierDimension.Cadence) && !amount.boundCadence ||
@@ -24808,20 +24810,22 @@ function conjunctiveTimeAttachesToBoundAdministration(
       right.stage !== "pending-time" || right.marker.stage !== "conjunction-marker" ||
       right.pendingRecipientMarker || right.rawRecipient || right.localSite) return false;
   const marker = right.marker.receiving?.marker, next = right.body.receiving;
-  const leftTimes = [amount.clockRange, amount.ownedEventRange].filter((range): range is TextRange => !!range);
+  let lastLeft = amount.clockRange;
+  const event = amount.ownedEventRange, activity = amount.activityRange;
+  if (event && (!lastLeft || event.end > lastLeft.end)) lastLeft = event;
+  if (activity && (!lastLeft || activity.end > lastLeft.end)) lastLeft = activity;
   if (!marker?.sourceRange || marker.implicit || marker.coordination !== "conjunction" ||
-      !(amount.dimensions & ScalarModifierDimension.Time) || !leftTimes.length ||
+      !(amount.dimensions & position) || !lastLeft ||
       !next || next.kind !== "scalar-modifier" || next.coordinationMarker || next.route ||
-      next.procedureSchedule || next.eventChoice || !(next.dimensions & ScalarModifierDimension.Time) ||
+      next.procedureSchedule || next.eventChoice || !(next.dimensions & position) ||
       (next.dimensions & ~qualifierDimensions) ||
       (next.dimensions & ScalarModifierDimension.Cadence) &&
         (!next.selectedCadenceRange || (amount.dimensions & ScalarModifierDimension.Cadence)) ||
       (next.dimensions & ScalarModifierDimension.Course) &&
         (!next.selectedCourseRange || (amount.dimensions & ScalarModifierDimension.Course)))
     return false;
-  const nextTime = next.timeFrontier?.event ?? next.timeFrontier?.clock;
-  if (!nextTime || !next.timeFrontier?.event && !next.independentClock) return false;
-  const lastLeft = leftTimes.reduce((later, range) => range.end > later.end ? range : later);
+  const nextTime = next.timeFrontier?.event ?? next.timeFrontier?.clock ?? next.timeFrontier?.activity;
+  if (!nextTime || !next.timeFrontier?.event && !next.timeFrontier?.activity && !next.independentClock) return false;
   const range = marker.sourceRange;
   return amount.doseRange.end <= lastLeft.start &&
     lastLeft.end <= range.start && range.end <= nextTime.start;
@@ -24843,12 +24847,13 @@ function scheduledModifierContinuesMember(read: ScalarReceivingRead | undefined)
 /** This is an observation of the original Utterance edge, not a
  * second attachment or ranking decision. Exact selected Amount, Time,
  * Condition and order remain on their own retained sources. */
-function scalarMemberTransport(state: UtteranceConstraint,
+function scalarMemberTransport(context: HpsgClauseContext, state: UtteranceConstraint,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
-  right: UtteranceCurrent | UtteranceCurrentConstraint, terminal: boolean):
+  right: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number):
   "join" | "retain" | "retain-right" | "incompatible" | undefined {
   const closed = !state.pending && state.members > 1;
   const one = !state.pending && state.members === 1;
+  const terminal = end === context.limit;
   if (closed && right.stage === "scalar-members" && right.hasAmountSource && right.hasIndependentLink &&
       !right.trailingAlternative && left.stage === "scalar-source" && !left.source.members) {
     const adjunct = left.receiving;
@@ -25040,6 +25045,20 @@ function scalarMemberTransport(state: UtteranceConstraint,
     (left.stage === "scalar-members" && left.hasAmountSource && !left.trailingAlternative ||
       left.stage === "closed-directive-pair" && left.hasAmountSource && !left.outerPending &&
         !left.trailingAlternative && state.members === (left.memberCount ?? 2));
+  if ((pendingTimeOwner && state.members === 1 || groupedTimeOwner && left.stage === "scalar-members") &&
+      right.stage === "scalar-source" && !right.source.members) {
+    const modifier = right.receiving;
+    const activity = modifier?.kind === "scalar-modifier" && modifier.timeFrontier?.activity;
+    if (activity && modifier.kind === "scalar-modifier" &&
+        modifier.dimensions === ScalarModifierDimension.ActivityTime && !modifier.leadingMarker &&
+        !modifier.coordinationMarker && !modifier.route && !modifier.procedureSchedule &&
+        context.tokens[split - 1].sourceEnd <= activity.start &&
+        activity.end === context.tokens[end - 1].sourceEnd)
+      // This unmarked Time can refine the final member's own measured
+      // recipient. Neither the preceding scalar nor the link is replaced.
+      // The original Adjunct still chooses the exact member and relation.
+      return "retain";
+  }
   if ((pendingTimeOwner || groupedTimeOwner) && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Time &&
       !right.receiving.route && !right.receiving.procedureSchedule) {
@@ -25183,7 +25202,7 @@ function permissionChoiceRange(read: ScalarReceivingRead | undefined): TextRange
 function pendingTimeRead(read: ScalarReceivingRead | undefined, conjunction = false): boolean {
   // Both native daughters retain their own Time; the Site observation
   // cannot select an alternative recipient without a separate head.
-  return read?.kind === "scalar-modifier" && !!(read.position || read.eventChoice) ||
+  return read?.kind === "scalar-modifier" && !!(read.position || read.eventChoice || read.timeFrontier?.activity) ||
     conjunction && read?.kind === "scalar-recipient" && !!read.eventRange && !read.coordinationMarker;
 }
 
@@ -25211,11 +25230,11 @@ function pendingChoiceCourse(active: HpsgActiveConstraint | undefined,
       !retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return false;
   const preceding = left.body.receiving;
   if (preceding?.kind !== "scalar-modifier" || successor?.kind !== "scalar-modifier" ||
-      !(preceding.dimensions & ScalarModifierDimension.Time) ||
+      !(preceding.dimensions & (ScalarModifierDimension.Time | ScalarModifierDimension.ActivityTime)) ||
       !!(preceding.dimensions & ScalarModifierDimension.Course) ||
       successor.dimensions !== ScalarModifierDimension.Course ||
       successor.coordinationMarker || successor.route || successor.procedureSchedule) return false;
-  const time = preceding.timeFrontier?.eventChoice ?? preceding.timeFrontier?.clock ?? preceding.timeFrontier?.event;
+  const time = preceding.timeFrontier?.eventChoice ?? preceding.timeFrontier?.clock ?? preceding.timeFrontier?.event ?? preceding.timeFrontier?.activity;
   const extent = successor.selectedCourseRange;
   return !!time && !!extent && time.end <= extent.start;
 }
@@ -25235,7 +25254,7 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
     (!(qualifier.dimensions & ScalarModifierDimension.Cadence) || !!qualifier.selectedCadenceRange) &&
     !qualifier.coordinationMarker && !qualifier.route && !qualifier.procedureSchedule;
   const priorTime = left.receiving?.kind === "scalar-modifier" &&
-    (left.receiving.timeFrontier?.clock ?? left.receiving.timeFrontier?.event);
+    (left.receiving.timeFrontier?.clock ?? left.receiving.timeFrontier?.event ?? left.receiving.timeFrontier?.activity);
   const localIndication = context && priorTime && qualifier?.kind === "scalar-modifier" &&
     qualifier.dimensions === ScalarModifierDimension.Prn && !qualifier.coordinationMarker &&
     !qualifier.leadingMarker && !qualifier.procedureSchedule && !qualifier.route &&
@@ -26916,6 +26935,26 @@ export function utteranceCurrentQuery(
     return anchoredTail !== undefined && anchoredTail <= range.end ||
       anchoredHead !== undefined && anchoredHead >= range.start;
   }
+  // The same fixed lexical Activity reference cannot be a new daughter
+  // administration across juxtaposed punctuation or after cadence alone.
+  // It carries no Action or Amount, and the measured independent Time
+  // construction requires two positions and an overt coordination.
+  function activityNeedsLocalRecipient(active: HpsgActiveConstraint | undefined,
+    left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+    if (!isConstructedUtterance(active) || left.stage !== "scalar-source" || right.stage !== "pending-time") return false;
+    const state = active as UtteranceConstraint, owner = left.receiving, operand = right.body.receiving;
+    const marker = right.marker.receiving?.marker, activity = operand?.kind === "scalar-modifier" && operand.timeFrontier?.activity;
+    if (state.pending || state.members !== 2 || owner?.kind !== "scalar-administration" || !owner.bound ||
+        owner.guarded || !owner.doseRange || owner.incoming || owner.outgoing || owner.requiredSite || owner.requiredTime ||
+        owner.hasEventSelection || owner.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence) ||
+        !activity || operand.kind !== "scalar-modifier" || operand.route || operand.procedureSchedule ||
+        operand.dimensions & ~(ScalarModifierDimension.ActivityTime | ScalarModifierDimension.Course) ||
+        right.body.source.members || right.pendingRecipientMarker || right.rawRecipient || right.localSite ||
+        marker?.coordination !== "conjunction" || !marker.sourceRange || marker.sourceRange.end > activity.start) return false;
+    const position = owner.clockRange ?? owner.boundCadence;
+    return !!position && owner.doseRange.end <= position.start && position.end <= marker.sourceRange.start &&
+      (marker.implicit || !owner.clockRange && !!owner.boundCadence);
+  }
   function ownedTimeCannotOpenMember(active: HpsgActiveConstraint | undefined,
     left: UtteranceCurrent | UtteranceCurrentConstraint,
     right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): boolean {
@@ -27280,7 +27319,7 @@ export function utteranceCurrentQuery(
           const body = refineOpenMeasuredPhase(active, left, right.receiving, right.stage === "scope-predicate");
           if (body) return openMeasuredPhaseQuery(body);
         }
-        if (ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
+        if (activityNeedsLocalRecipient(active, left, right) || ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
         if (left.stage === "scalar-source" && right.stage === "pending-time" && isConstructedUtterance(active)) {
           if (amountInteriorCannotOwnChoice(left, right, start)) return undefined;
           const selection = boundTimeJoin(left.receiving, right.body.receiving, right.marker.receiving?.marker);
@@ -27334,7 +27373,7 @@ export function utteranceCurrentQuery(
                 left.pending.sourceRange.end <= right.read.doseRange.start) &&
               retainsScalarMemberMarker(active, left))
             return pendingScalarsQuery(left, true);
-          const members = scalarMemberTransport(active as UtteranceConstraint, left, right, end === context.limit);
+          const members = scalarMemberTransport(context, active as UtteranceConstraint, left, right, split, end);
           if (members === "join") return scalarMembersQuery(true, true, undefined, scalarGroupHasIndependentLink(left, right), undefined, scalarGroupTailBoundary(right));
           if (members === "retain") return left;
           if (members === "retain-right") return right;
@@ -27500,7 +27539,7 @@ export function utteranceCurrentQuery(
           const body = refineOpenMeasuredPhase(active, left, right.receiving, right.stage === "scope-predicate");
           if (body) return body;
         }
-        if (ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
+        if (activityNeedsLocalRecipient(active, left, right) || ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
         if (left.stage === "scalar-source" && right.stage === "pending-time" && isConstructedUtterance(active)) {
           if (amountInteriorCannotOwnChoice(left, right, start)) return undefined;
           const selection = boundTimeJoin(left.receiving, right.body.receiving, right.marker.receiving?.marker);
@@ -27552,7 +27591,7 @@ export function utteranceCurrentQuery(
                 left.pending.sourceRange.end <= right.read.doseRange.start) &&
               retainsScalarMemberMarker(active, left))
             return { stage: "pending-scalars", marker: left, hasAmountSource: true };
-          const members = scalarMemberTransport(active as UtteranceConstraint, left, right, end === context.limit);
+          const members = scalarMemberTransport(context, active as UtteranceConstraint, left, right, split, end);
           if (members === "join") return { stage: "scalar-members", hasAmountSource: true,
             hasIndependentLink: scalarGroupHasIndependentLink(left, right), tailBoundary: scalarGroupTailBoundary(right) };
           if (members === "retain") return left;
