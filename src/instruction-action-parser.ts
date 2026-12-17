@@ -7011,10 +7011,17 @@ function buildActionFrame(
   if (span.end < lexicalSpan.end) {
     const close = input[lexicalSpan.end - offset - 1];
     const open = close === "}" ? "{" : close === "]" ? "[" : close === ")" ? "(" : undefined;
+    const terminal = parts[semanticEnd - 1];
+    // Preserve punctuation inside the last actual Time lexeme, not a
+    // standalone separator closing the clause. Otherwise the selected
+    // argument would extend past the Action that owns it.
+    const terminalIsInternal = terminal && terminal.sourceEnd + offset === lexicalSpan.end &&
+      terminal.sourceStart + offset < span.end;
     for (const arg of args) {
       if (arg.span?.end !== lexicalSpan.end) continue;
-      if (arg.quantity || close === "." && arg === boundedDose?.time || close === "." && typeof bound === "object" &&
-          arg.role === AdviceArgumentRole.Time && bound.args.indexOf(arg) >= 0 ||
+      if (arg.quantity || close === "." && arg === boundedDose?.time || close === "." &&
+          arg.role === AdviceArgumentRole.Time && (terminalIsInternal &&
+            arg.span.start <= terminal.sourceStart + offset || typeof bound === "object" && bound.args.indexOf(arg) >= 0) ||
           open && input[arg.span.start - offset] === open) {
         span.end = lexicalSpan.end;
         break;

@@ -43,3 +43,22 @@ it("recognizes the attached Thai suffix in a complete clock list", () => {
 it("keeps a complete English meridiem at each slash boundary", () => {
   check("Take 1 tablet at 8 a.m./2 p.m./8 p.m.", ["08:00:00", "14:00:00", "20:00:00"]);
 });
+
+it.each([
+  ["8 a.m.", ["08:00:00"]],
+  ["8 a.m. and 8 p.m.", ["08:00:00", "20:00:00"]],
+  ["8 a.m., 2 p.m., and 8 p.m.", ["08:00:00", "14:00:00", "20:00:00"]],
+  ["8 am.", ["08:00:00"]],
+] as const)("retains a selected Amount beside the complete written clock: %s", (time, clocks) => {
+  const parsed = parseSig("Take 1 tablet at " + time);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const value of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(value));
+    const { administrations } = importCanonicalCourse(input).stages[0];
+    expect(administrations).toHaveLength(1);
+    expect(administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(administrations[0].schedule?.recurrence?.clocks).toEqual(clocks);
+    expect(nextDueDoses(input, { ...query, limit: clocks.length }))
+      .toEqual(clocks.map(clock => "2027-01-01T" + clock + "+00:00"));
+  }
+});
