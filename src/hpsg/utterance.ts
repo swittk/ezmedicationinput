@@ -24046,6 +24046,17 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
 function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): UtteranceBoundAmountCurrent | null {
   const { head, valence, cont } = sign.synsem;
   const binding = head.dose?.actionBinding, method = head.method, actions = valence.instructionActions;
+  if (!cont.utterance && binding && !binding.preparation && method?.headClass === "administration" &&
+      !method.doseReference && actions?.length === 1 && !actions[0].polarity && !actions[0].modality &&
+      selectedActionOwnsMethod(actions[0], method) &&
+      selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(actions[0]) &&
+      actions[0].span.start === sign.tokens[0]?.sourceStart &&
+      actions[0].span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd && selectedDirectiveClosure(sign).closed) {
+    const read = scalarAdministrationRead(context, sign, false, true);
+    if (read?.doseRange && read.directiveClosed && !read.openDirectiveEnd &&
+        !read.incoming && !read.outgoing && !read.guarded)
+      return { stage: "bound-amount-owner", read, fields: procedureMemberRead(sign.synsem).fields };
+  }
   if (sign.type !== "head-complement-phrase" || sign.selectedScheduleDaughters || !binding || binding.preparation ||
       method?.headClass !== "administration" || method.doseReference ||
       head.schedule || valence.temporal?.clocks?.length || valence.temporal?.eventAnchors?.length ||
@@ -24507,6 +24518,9 @@ function signedGovernorUsesAlternativeScope(context: HpsgClauseContext, start: n
 function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
   if (input.stage === "closed-directive-pair") return !!input.hasAmountSource && !input.outerPending && !input.trailingAlternative;
   if (scalarAmountRead(input)) return true;
+  if (input.stage === "bound-amount-owner" && input.read.directiveClosed && input.read.doseRange &&
+      !input.read.openDirectiveEnd && !input.read.incoming && !input.read.outgoing && !input.read.guarded)
+    return true;
   // An already selected independent Amount remains an original member
   // after its Site or Route closes. Those observations use their own
   // receiving view and do not mask the existing Dose slot.

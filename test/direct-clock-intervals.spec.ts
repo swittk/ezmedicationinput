@@ -513,6 +513,20 @@ describe("Direct clock intervals and independent amounts", () => {
     }
   });
 
+  it.each(["before", "after"] as const)("keeps a selected %s Clock reference with its own measured dose", relation => {
+    const source = `Take 1 tablet ${relation} 8 pm, 2 tablets at 10 pm.`;
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(rows[0].syntax?.instructionGraph?.actions?.[0].args).toContainEqual(expect.objectContaining({
+        role: "time", relation, normalized: "20:00:00"
+      }));
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(rows[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
+      expect(nextDueDoses(order, { ...query, limit: 1 })).toEqual(["2027-01-04T22:00:00+00:00"]);
+    }
+  });
+
   it.each([
     "Take 1 tablet before 8 pm to 2 tablets at 10 pm.",
     "Take 1 tablet after 8 pm, 2 tablets at 10 pm."
