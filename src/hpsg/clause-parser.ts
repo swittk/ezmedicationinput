@@ -18110,6 +18110,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       const end = right.tokens[right.tokens.length - 1].sourceEnd;
       // A following minute offset still belongs to these times.
       const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) && (right.type === "event-coordination-phrase" ||
+        right.type === "schedule-sign" && (right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
         right.type === "event-complement-phrase" && !!left.synsem.head.schedule) &&
         !Array.from(context.clinicalCache.lexicalAmountEnd?.keys() ?? []).some(start => start >= end);
       if (!marked && !timed) return;

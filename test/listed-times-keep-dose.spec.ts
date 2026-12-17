@@ -7,7 +7,9 @@ describe("a measured head keeps its dose beside coordinated times", () => {
     "ทาน 1 เม็ด เช้า เย็น หลังอาหาร 5 วัน",
     "ทาน 1 เม็ด เช้า กลางวัน เย็น ก่อนนอน",
     "Take 1 tablet in the morning and evening after meals",
-    "Take 1 tablet in the morning and evening with food"
+    "Take 1 tablet in the morning and evening with food",
+    "Take 1 tablet at 8am and 8pm after meals",
+    "Take 1 tablet at 8am and 8pm at bedtime"
   ]) {
     it(input, () => {
       const result = parseSig(input);
