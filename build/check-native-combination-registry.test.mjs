@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
-import { nativeCombinationAuditProgram, unregisteredNativeCombinationReferences } from "./check-native-combination-registry.mjs";
+import {
+  nativeCombinationAuditProgram,
+  nativeCombinationGrowthCoverageViolations,
+  nativeCombinationStrategyInventory,
+  unregisteredNativeCombinationReferences
+} from "./check-native-combination-registry.mjs";
 
 test("raw pairing cannot be imported, aliased, destructured or passed to a callback", () => {
   const name = resolve("src/hpsg/__native_combination_negative_fixture.ts");
@@ -152,4 +157,86 @@ test("partner enumeration requires a registered origin: direct and helper all-pa
   assert.deepEqual([...linesFor("__partner_pair_plan_negative_fixture")].sort((a, b) => a - b), [8]);
   assert.deepEqual([...linesFor("__partner_pair_positive_fixture")], []);
   assert.equal(violations.length, 5);
+});
+
+test("every declared native combination strategy has growth metadata and explicit coverage", () => {
+  const program = nativeCombinationAuditProgram();
+  const inventory = nativeCombinationStrategyInventory(program);
+  assert.ok(inventory.names.length > 0);
+  assert.deepEqual(inventory.violations, []);
+  for (const name of inventory.names) {
+    assert.ok(inventory.callers[name]?.length, "missing production caller for " + name);
+  }
+  assert.ok(inventory.callers.correlatedArmDelta.some(line => line.includes("constraint-forest.ts")));
+  assert.ok(inventory.callers.declaredReceiverDelta.some(line => line.includes("constraint-forest.ts")));
+  assert.ok(inventory.callers.scheduledPositionRelation.some(line => line.includes("utterance.ts")));
+  assert.deepEqual(nativeCombinationGrowthCoverageViolations(program), []);
+});
+
+test("a new registry strategy without a growth case fails the build gate", () => {
+  const grammarPath = resolve("src/hpsg/native-combination-registry.ts");
+  const original = readFileSync(grammarPath, "utf8");
+  const inserted = original.replace(
+    "export const nativeCombinationStrategies = {\n",
+    "export const nativeCombinationStrategies = {\n" +
+    "  uncoveredTestStrategy: declareStrategy({ partners: \"x\", distinction: \"x\", sharing: \"x\", growth: \"One composition.\" }, () => {}),\n"
+  );
+  assert.notEqual(inserted, original);
+  const violations = nativeCombinationGrowthCoverageViolations(
+    nativeCombinationAuditProgram(new Map([[grammarPath, inserted]])));
+  assert.ok(violations.includes("missing native combination growth coverage: uncoveredTestStrategy"), violations.join("\n"));
+  assert.ok(violations.includes("native combination strategy uncoveredTestStrategy has no production caller"), violations.join("\n"));
+});
+
+test("missing growth metadata and stale coverage entries fail the build gate", () => {
+  const grammarPath = resolve("src/hpsg/native-combination-registry.ts");
+  const original = readFileSync(grammarPath, "utf8");
+  const withoutGrowth = original.replace(
+    '    growth: "One range comparison per original connector, independent of downstream alternatives."\n', "");
+  assert.notEqual(withoutGrowth, original);
+  const program = nativeCombinationAuditProgram(new Map([[grammarPath, withoutGrowth]]));
+  const metadataViolations = nativeCombinationGrowthCoverageViolations(
+    program);
+  assert.ok(metadataViolations.some(value => value.includes("scheduledPositionRelation must declare nonempty growth")),
+    metadataViolations.join("\n"));
+
+  const specPath = resolve("test/native-combination-growth.spec.ts");
+  const spec = readFileSync(specPath, "utf8");
+  const mutated = spec.replace('"querySourceDelta"\n', '"removedStrategy",\n"querySourceDelta"\n');
+  assert.notEqual(mutated, spec);
+  const coverageViolations = nativeCombinationGrowthCoverageViolations(
+    program, mutated);
+  assert.ok(coverageViolations.includes("stale native combination growth coverage: removedStrategy"),
+    coverageViolations.join("\n"));
+});
+
+test("an uncovered strategy caller and a dynamic strategy access are flagged", () => {
+  const grammarPath = resolve("src/hpsg/native-combination-registry.ts");
+  const original = readFileSync(grammarPath, "utf8");
+  const inserted = original.replace(
+    "export const nativeCombinationStrategies = {\n",
+    "export const nativeCombinationStrategies = {\n" +
+    "  uncoveredTestStrategy: declareStrategy({ partners: \"x\", distinction: \"x\", sharing: \"x\", growth: \"One composition.\" }, () => {}),\n"
+  );
+  const spec = readFileSync(resolve("test/native-combination-growth.spec.ts"), "utf8")
+    .replace('"querySourceDelta"\n', '"uncoveredTestStrategy",\n  "querySourceDelta"\n');
+  const consumerPath = resolve("src/hpsg/closed-native-product.ts");
+  const consumer = readFileSync(consumerPath, "utf8");
+  const dynamic = consumer.replace(
+    "nativeCombinationStrategies.independentIntervalFold.run(",
+    "nativeCombinationStrategies[\"independentIntervalFold\"].run(");
+  assert.notEqual(dynamic, consumer);
+  const program = nativeCombinationAuditProgram(new Map([
+    [grammarPath, inserted],
+    [consumerPath, dynamic]
+  ]));
+  const callerViolations = nativeCombinationGrowthCoverageViolations(program, spec);
+  assert.ok(callerViolations.includes("native combination strategy uncoveredTestStrategy has no production caller"),
+    callerViolations.join("\n"));
+  // The growth inventory flags computed strategy access independently.
+  const dynamicViolations = nativeCombinationStrategyInventory(program);
+  assert.ok(dynamicViolations.violations.some(value =>
+    value.includes("dynamic nativeCombinationStrategies access bypasses the registered caller inventory")),
+  dynamicViolations.violations.join("\n"));
+  assert.ok(Array.isArray(unregisteredNativeCombinationReferences(program)));
 });

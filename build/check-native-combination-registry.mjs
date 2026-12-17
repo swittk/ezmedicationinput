@@ -9,6 +9,7 @@ const incidence = resolve(app, "hpsg/daughter-role-incidence.ts");
 const signature = resolve(app, "hpsg/signature.ts");
 const daughterCompiler = resolve(app, "hpsg/daughter-relation.ts");
 const selectedOperands = resolve(app, "hpsg/selected-operands.ts");
+const growthSpec = resolve(root, "test/native-combination-growth.spec.ts");
 const trustedDaughterDispatchers = new Set(["compileDaughterPlan", "publishAdmittedChartDaughter", "publishNominatedDaughter", "sameRegisteredDaughterProduction"]);
 
 function literalProperty(node, checker) {
@@ -64,6 +65,203 @@ function missingScheduledPositionReceipts(program, checker) {
   for (const [receiver, check] of checks)
     if (!check.seen) rejected.push(relative(root, check.file) + ": " + receiver + " must consume the registered scheduledPositionRelation");
   return rejected;
+}
+
+function unwrapInventoryExpression(expr) {
+  while (expr && (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) ||
+      ts.isSatisfiesExpression(expr) || ts.isTypeAssertionExpression(expr) ||
+      ts.isNonNullExpression(expr)))
+    expr = expr.expression;
+  return expr;
+}
+
+function propertyNameText(name) {
+  if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)))
+    return name.text;
+}
+
+/** Enumerate the actual declared strategy table from the registry source.
+ * Do not maintain a second hand-written list in the build checker. */
+export function nativeCombinationStrategyInventory(program) {
+  const source = program.getSourceFile(registry);
+  if (!source) throw new TypeError("Missing native combination registry source");
+  const names = [], violations = [];
+  const callers = new Map();
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
+        node.name.text === "nativeCombinationStrategies" && node.initializer) {
+      const table = unwrapInventoryExpression(node.initializer);
+      if (!ts.isObjectLiteralExpression(table)) {
+        violations.push("nativeCombinationStrategies must be an object literal");
+        return;
+      }
+      for (const property of table.properties) {
+        if (!ts.isPropertyAssignment(property)) continue;
+        const name = propertyNameText(property.name);
+        if (!name) continue;
+        names.push(name);
+        const initializer = unwrapInventoryExpression(property.initializer);
+        if (!ts.isCallExpression(initializer) || !ts.isIdentifier(initializer.expression) ||
+            initializer.expression.text !== "declareStrategy") {
+          violations.push("native combination strategy " + name + " must use declareStrategy");
+          continue;
+        }
+        const declaration = initializer.arguments[0] &&
+          unwrapInventoryExpression(initializer.arguments[0]);
+        const fields = new Set();
+        if (declaration && ts.isObjectLiteralExpression(declaration)) {
+          for (const field of declaration.properties) {
+            if (!ts.isPropertyAssignment(field)) continue;
+            const key = propertyNameText(field.name);
+            const value = unwrapInventoryExpression(field.initializer);
+            if (key && ts.isStringLiteralLike(value) && value.text.trim()) fields.add(key);
+          }
+        }
+        for (const field of ["partners", "distinction", "sharing", "growth"])
+          if (!fields.has(field))
+            violations.push("native combination strategy " + name + " must declare nonempty " + field);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  if (!names.length) violations.push("native combination registry declares no strategies");
+  const unique = new Set();
+  for (const name of names) {
+    if (unique.has(name)) violations.push("duplicate native combination strategy: " + name);
+    unique.add(name);
+  }
+  function merge(target, values) {
+    for (const value of values) target.add(value);
+    return target;
+  }
+  function expressionStrategies(expr, aliases) {
+    expr = unwrapInventoryExpression(expr);
+    const found = new Set();
+    if (!expr) return found;
+    if (ts.isIdentifier(expr)) return new Set(aliases.get(expr.text) ?? []);
+    if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.expression) &&
+        expr.expression.text === "nativeCombinationStrategies" && unique.has(expr.name.text))
+      return new Set([expr.name.text]);
+    if (ts.isConditionalExpression(expr))
+      return merge(merge(found, expressionStrategies(expr.whenTrue, aliases)),
+        expressionStrategies(expr.whenFalse, aliases));
+    if (ts.isBinaryExpression(expr) &&
+        [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken,
+          ts.SyntaxKind.QuestionQuestionToken].includes(expr.operatorToken.kind))
+      return merge(merge(found, expressionStrategies(expr.left, aliases)),
+        expressionStrategies(expr.right, aliases));
+    return found;
+  }
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile) continue;
+    const path = resolve(file.fileName);
+    if (!path.startsWith(app + "/") || path === registry) continue;
+    // Synthetic fixtures exercise the checker itself; they are not production callers.
+    if (/(^|\/)__[^/]+\.tsx?$/.test(path)) continue;
+    const aliases = new Map();
+    const declarations = [];
+    function collect(node) {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        declarations.push(node);
+        const found = expressionStrategies(node.initializer, aliases);
+        if (found.size) aliases.set(node.name.text, found);
+      }
+      ts.forEachChild(node, collect);
+    }
+    collect(file);
+    // Resolve aliases that refer to another local alias, e.g. conditional joins.
+    for (let pass = 0; pass < 4; pass++) {
+      let changed = false;
+      for (const declaration of declarations) {
+        const name = declaration.name.text;
+        const found = expressionStrategies(declaration.initializer, aliases);
+        const previous = aliases.get(name);
+        if (found.size && (!previous || found.size !== previous.size ||
+            [...found].some(value => !previous.has(value)))) {
+          aliases.set(name, found);
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    function callerLine(node) {
+      const start = node.getStart(file);
+      const { line } = file.getLineAndCharacterOfPosition(start);
+      return relative(root, path) + ":" + (line + 1);
+    }
+    function scan(node) {
+      if (ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) &&
+          node.expression.text === "nativeCombinationStrategies")
+        violations.push(callerLine(node) + ": dynamic nativeCombinationStrategies access bypasses the registered caller inventory");
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "run") {
+        const selected = expressionStrategies(node.expression.expression, aliases);
+        for (const name of selected) {
+          let entry = callers.get(name);
+          if (!entry) callers.set(name, entry = []);
+          const line = callerLine(node);
+          if (!entry.includes(line)) entry.push(line);
+        }
+      }
+      ts.forEachChild(node, scan);
+    }
+    scan(file);
+  }
+  for (const name of names) {
+    const entries = callers.get(name) ?? [];
+    if (!entries.length)
+      violations.push("native combination strategy " + name + " has no production caller");
+  }
+  return {
+    names, violations,
+    callers: Object.fromEntries(names.map(name => [name, (callers.get(name) ?? []).slice().sort()]))
+  };
+}
+
+/** Every declared strategy must have a direct growth case in the test spec.
+ * A new registry strategy without an increasing-size test fails the build
+ * gate instead of silently escaping measured coverage. */
+export function nativeCombinationGrowthCoverageViolations(program, growthSourceText) {
+  const inventory = nativeCombinationStrategyInventory(program);
+  const violations = [...inventory.violations];
+  const text = growthSourceText ?? ts.sys.readFile(growthSpec);
+  if (!text) {
+    violations.push("missing native combination growth spec: test/native-combination-growth.spec.ts");
+    return violations;
+  }
+  const source = ts.createSourceFile(growthSpec, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let covered;
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
+        node.name.text === "nativeCombinationGrowthCoverage" && node.initializer) {
+      const value = unwrapInventoryExpression(node.initializer);
+      if (ts.isArrayLiteralExpression(value))
+        covered = value.elements.map(element => {
+          const item = unwrapInventoryExpression(element);
+          return ts.isStringLiteral(item) ? item.text : undefined;
+        });
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  if (!covered) {
+    violations.push("missing nativeCombinationGrowthCoverage array in test/native-combination-growth.spec.ts");
+    return violations;
+  }
+  const registered = new Set(inventory.names), seen = new Set();
+  for (const name of covered) {
+    if (!name) {
+      violations.push("nativeCombinationGrowthCoverage must contain only strategy name strings");
+      continue;
+    }
+    if (seen.has(name)) violations.push("duplicate native combination growth coverage: " + name);
+    seen.add(name);
+    if (!registered.has(name)) violations.push("stale native combination growth coverage: " + name);
+  }
+  for (const name of inventory.names)
+    if (!seen.has(name)) violations.push("missing native combination growth coverage: " + name);
+  return violations;
 }
 
 /* Registered partner-selection provenance.
@@ -904,7 +1102,11 @@ export function nativeCombinationAuditProgram(fixtures = new Map()) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const violations = unregisteredNativeCombinationReferences(nativeCombinationAuditProgram());
+  const program = nativeCombinationAuditProgram();
+  const violations = [
+    ...unregisteredNativeCombinationReferences(program),
+    ...nativeCombinationGrowthCoverageViolations(program)
+  ];
   for (const line of violations) console.error(line);
   if (violations.length) process.exitCode = 1;
 }
