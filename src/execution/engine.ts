@@ -1240,14 +1240,18 @@ function concreteSupplyCadence(dosage: CanonicalAdministration): CanonicalAdmini
   return { ...dosage, schedule: { ...dosage.schedule!, recurrence: { ...repeat, frequencyMax: undefined } } };
 }
 
+/** A total that leaves eligible doses out is never the interval's maximum. */
+function markSubtotal(result: TotalUnitsResult): void {
+  result.quantityKind = "scheduled";
+  result.incomplete = true;
+}
+
 /** The single reading of everything a requested total left out. */
 function reportSupplyShortfall(result: TotalUnitsResult, shortfall: SupplyShortfall): TotalUnitsResult {
   const error = shortfall.visit ?? shortfall.rounds;
   if (!error) return result;
   if (!(result.totalUnits > 0)) throw error;
-  // A partial total is never reported as the maximum for the interval.
-  result.quantityKind = "scheduled";
-  result.incomplete = true;
+  markSubtotal(result);
   const notes = [shortfall.visit && VISIT_SUBTOTAL_NOTE, shortfall.rounds && ROUNDS_SUBTOTAL_NOTE]
     .filter((note): note is string => !!note && !result.explanation?.includes(note));
   if (notes.length) result.explanation = [...notes, result.explanation].filter(Boolean).join(" ");
@@ -1431,6 +1435,10 @@ function exactTimingEventOccurrences(
           }
         }
       }
+      // A month or year appointment is as untimed as a bare date. A counted
+      // owner reads this status, so the known doses can stay a subtotal.
+      if (partialEvent && eventStatus && (eventStatus.requireClock || unlocatedVisitDate))
+        eventStatus.unlocatedVisitDate = true;
       continue;
     }
     const dateOnly = value.match(/^(\d{4})-(\d{2})-(\d{2})$/u);
@@ -1644,7 +1652,9 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
     const order = chronological(before[0], after[0]);
     if (order <= 0) beforeRound = 0;
     else if (order > 0) {
-      if (before[0].quantity && after[0].quantity) beforeRound = 1;
+      // A measured limit names one position, so the other limit, measured
+      // or not, belongs to the other round.
+      if (before[0].quantity || after[0].quantity) beforeRound = 1;
     } else {
       // A measured range has no single position to order. Its own range
       // check identifies the round each limit describes.
@@ -7494,7 +7504,9 @@ function prnExecutionInput(
       const track = item.sourceMember === undefined ? undefined : trackOwners?.get(item.sourceMember);
       const cycle = trackOwners ? track && track.count !== 1 ? track.interval : undefined
         : input.cycleCount !== 1 ? input.cycleInterval : undefined;
-      const length = item.schedule?.recurrence?.courseLength;
+      // A calendar end may occupy the core bound, leaving the cycle-relative
+      // length with its anchored owner.
+      const length = item.schedule?.recurrence?.courseLength ?? item.anchoredLength?.quantity;
       const independent = cycle && length && !length.comparator && !cycle.comparator &&
         durationFitsEveryCycle(cycle, length) && !durationFitsEveryCycle(length, cycle);
       const sharedDay = (step.count ?? 1) > 1 || Boolean(cycle && !independent);
@@ -11753,6 +11765,7 @@ function maximumChronologicalCourseUnits(
     else requireKnownClippedSupply(combined ?? [timed]);
     timed.total.explanation = [timed.total.explanation, timed.clipped.pendingMembers ? CLIPPED_MEMBER_NOTE :
       timed.clipped.independentVisits ? CLIPPED_APPOINTMENT_NOTE : CLIPPED_SUPPLY_NOTE].filter(Boolean).join(" ");
+    markSubtotal(timed.total);
   }
   if (combined) return sumCourseUnits(combined, options, undefined, unitResult);
   if (unitResult) unitResult.unit = timed.unit;
@@ -12407,6 +12420,7 @@ function calculateCourseTotalUnits(
   if (waitingMemberInQuery) assumptions.push(CLIPPED_MEMBER_NOTE);
   else if (unresolvedClippedTransition && !capacityOnly)
     assumptions.push(countedIndependentAppointment ? CLIPPED_APPOINTMENT_NOTE : CLIPPED_SUPPLY_NOTE);
+  if (waitingMemberInQuery || unresolvedClippedTransition && !capacityOnly) markSubtotal(result);
   if (assumptions.length) result.explanation = [result.explanation, ...assumptions].filter(Boolean).join(" ");
   return qualifyCourseSupply(course, result);
 }

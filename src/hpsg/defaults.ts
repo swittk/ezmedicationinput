@@ -1,4 +1,5 @@
 import { inferRouteFromContext, inferUnitFromContext } from "../context";
+import { choiceAnchorCount } from "../timing-summary";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -680,7 +681,13 @@ function applyCoordinatedWeekdayFrequency(state: ParserState): void {
     // explicit clocks are. Do not add both lists blindly: "08:00 morning"
     // can describe one clock-qualified dose rather than two doses.
     // Unification has already removed dayparts that qualify clocks.
-    const slots = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
+    const choice = choiceAnchorCount(schedule.eventAlternatives);
+    // Unlike options leave each to state its own count after selection.
+    if (choice === undefined) {
+      delete schedule.frequency;
+      return;
+    }
+    const slots = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) + choice;
     schedule.frequency = schedule.dayOfWeek.length * (slots || 1);
   }
 }

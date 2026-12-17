@@ -1075,17 +1075,29 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   const pair = registeredBilateralBodySiteDefinition({ system: site.coding.system,
     code: openingCode ?? site.coding.code });
   if (!pair?.coding || pair.administrationTargetCount !== 2) return;
-  const start = head.span.end;
-  if (start >= context.limit) return;
+  // The openings of an unpaired organ may also be named before the dose.
+  let start = head.span.end;
+  while (openingCode && start < context.limit && context.tokens[start].siteMarker) {
+    const next = siteMarkerEnd(context, start, context.tokens[start].siteMarker!.sourceEnd);
+    if (next === undefined) return;
+    start = next;
+  }
+  const leading = tokensAvailable(context, head.span.end, start - head.span.end);
+  if (!leading || start >= context.limit) return;
   const end = explicitDoseLexicalEnd(context.tokens, start, context.options, context.limit);
-  if (end === undefined || end >= context.limit) return;
-  const marker = context.tokens[end].siteMarker;
-  if (marker?.kind !== "bilateral") return;
-  const next = siteMarkerEnd(context, end, marker.sourceEnd);
-  if (next === undefined) return;
-  const tokens = tokensAvailable(context, end, next - end);
-  if (!tokens) return;
-  const nominal = context.state.input.slice(site.range.start, site.range.end) + marker.nominalSuffix;
+  if (end === undefined) return;
+  let tokens: Token[] = [], suffix = "";
+  if (!leading.length) {
+    if (end >= context.limit) return;
+    const marker = context.tokens[end].siteMarker;
+    if (marker?.kind !== "bilateral") return;
+    const next = siteMarkerEnd(context, end, marker.sourceEnd);
+    const trailing = next === undefined ? undefined : tokensAvailable(context, end, next - end);
+    if (!trailing) return;
+    tokens = trailing;
+    suffix = marker.nominalSuffix;
+  }
+  const nominal = context.state.input.slice(site.range.start, site.range.end) + suffix;
   const target = resolveBodySiteLexeme(openingCode ? pair.text ?? "" : nominal, context.options?.siteCodeMap);
   if (!target?.coding || target.coding.code !== pair.coding.code ||
       registeredTargetCount(target.definition, target.coding) !== pair.administrationTargetCount ||
@@ -1097,14 +1109,18 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   // A measured total on the organ does not enter two openings.
   if (openingCode && !doseUnitUsesTargetScope(amounts[0].synsem.head.dose?.unit)) return;
   const selected = lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.bare",
-    tokens: head.tokens, siteTokenIndices: head.siteTokenIndices, score: head.score,
+    tokens: [...head.tokens, ...leading],
+    siteTokenIndices: [...(head.siteTokenIndices ?? []), ...leading.map(token => token.index)],
+    score: head.score + leading.length,
     synsem: { ...head.synsem, valence: { site: {
+      ...(leading.length ? { administrationTargetCount: pair.administrationTargetCount } : {}),
       text: target.displayText, coding: target.coding, i18n: target.siteI18n ?? target.definition?.i18n,
       source: "text", range: site.range,
       lookupRequest: { ...site.lookupRequest, text: nominal, normalized: nominal.toLowerCase(),
         canonical: target.resolutionCanonical ?? target.canonical }
     } } } });
   const measured = combineSigns(selected, amounts[0], context.deps, "hpsg.phrase.unify-adjacent");
+  if (leading.length) return measured;
   const qualifier = lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.postposed-laterality",
     tokens, siteTokenIndices: tokens.map(token => token.index),
     synsem: { head: {}, valence: { site: { administrationTargetCount: pair.administrationTargetCount } },

@@ -5608,7 +5608,7 @@ describe("FULL6292439675 known doses across a clipped transition", () => {
       const saved = structuredClone(input);
       due(input, start, [["2027-01-02T08:00:00+00:00", 1]]);
       const known = supply(input, noon);
-      expect(known).toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "maximum" });
+      expect(known).toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled", incomplete: true });
       expect(known.explanation?.match(/Later stages were not counted/g)).toHaveLength(1);
       expect(() => supply(input, "2027-01-03T00:00:00Z")).toThrowError(unresolved);
       expect(input).toStrictEqual(saved);

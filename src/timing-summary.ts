@@ -193,6 +193,21 @@ export function measuredClockShiftSeconds(
 
 /** Exact grouping on treatment days within a whole civil-day interval.
  * Preview and execution retain their own behavior outside this shared scope. */
+/** Positions one choice contributes to an administration day. Its options
+ * are mutually exclusive, so one complete option is counted, never their sum.
+ * Returns 0 without a choice and undefined when the options disagree. */
+export function choiceAnchorCount(
+  alternatives: readonly { when?: readonly EventTiming[] }[] | undefined
+): number | undefined {
+  let count: number | undefined;
+  for (const option of alternatives ?? []) {
+    const own = option.when?.filter(event => event !== EventTiming.Immediate).length ?? 0;
+    if (count !== undefined && own !== count) return undefined;
+    count = own;
+  }
+  return count ?? 0;
+}
+
 export function isExactTreatmentDayCadence(
   repeat: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number; periodUnit?: string }
 ): boolean {

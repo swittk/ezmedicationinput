@@ -373,10 +373,9 @@ function lowerInitial(value: string): string {
 function oralTakeEvidence(frame: AdviceFrame, definition: MedicationInstructionActionDefinition, locale: string): boolean {
   const route = routeCodeFromCodings(frame.predicate.codings);
   if (route !== undefined) return route === RouteCode["Oral route"];
+  // A meal or vehicle restriction names no route: a sublingual dose may
+  // equally forbid water. Only coding or the action's own wording does.
   if (definition.verbRouteHint !== RouteCode["Oral route"]) return false;
-  if (frame.args.some(arg => arg.role === AdviceArgumentRole.MealState ||
-      arg.role === AdviceArgumentRole.Substance && (arg.relation ?? frame.relation) === AdviceRelation.With))
-    return true;
   const source = frame.sourceText.trim();
   if (!source || !definition.dualUseActivityAliases?.length) return false;
   return definition.dualUseActivityAliases.some(head => {
@@ -1384,7 +1383,14 @@ export function explicitlyNegatedInstruction(source: string): boolean {
 
 /** A collective maximum is independent of the site's number of targets. */
 export function collectiveDoseWarning(source: string): boolean {
-  for (const adapter of ADAPTERS.values()) if (adapter.collectiveDose?.test(source)) return true;
+  for (const adapter of ADAPTERS.values()) {
+    const pattern = adapter.collectiveDose;
+    if (!pattern) continue;
+    // A registered global or sticky pattern must not remember a prior read.
+    const single = pattern.global || pattern.sticky
+      ? new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "")) : pattern;
+    if (single.test(source)) return true;
+  }
   return false;
 }
 
@@ -2269,10 +2275,14 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       oralTakeEvidence(input.frame, input.definition, input.locale)
       ? "Take by mouth" : undefined;
     const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold ??
-      (oralDouble(input) ? "Double the dose by mouth" : undefined);
+      (oralDouble(input) && !input.selectedObject && !input.theme ? "Double the dose by mouth" : undefined);
     return label ? { ...input, label } : input;
   },
-  render: renderEnglish,
+  render(realizer, c) {
+    const text = renderEnglish(realizer, c);
+    // A supplied object is the dose being doubled; the route follows it.
+    return text && (c.selectedObject || c.theme) && oralDouble(c) ? text + " by mouth" : text;
+  },
   renderNegated(c: InstructionActionRealizationInput & SelectedTimeInput, completeAction) {
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;

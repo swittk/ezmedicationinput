@@ -567,7 +567,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
               return values;
             };
             if (!sameSet(labels(a.wording), labels(b.wording)))
-              return !!state && uncertain(state, path, a.wording, b.wording, "uncompared-modifier");
+              return !!state && state.policy.unknownContent !== "exact" && uncertain(state, path, a.wording, b.wording, "uncompared-modifier");
           }
         }
         if ((a.wording?.measurement || b.wording?.measurement) &&

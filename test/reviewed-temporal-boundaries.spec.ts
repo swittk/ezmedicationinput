@@ -2456,7 +2456,10 @@ describe("FULL6302684421 appointment, restart and clock ownership", () => {
       ] })) {
         const options = { ...utc, from: "2027-01-04T00:00:00Z", eventClock: { CM: "08:00" } };
         verify(input, options, [["2027-01-04T09:00:00+00:00", 2]], 1, 2);
-        verify(input, options, [["2027-01-04T09:00:00+00:00", 2]], 32, "timing-required");
+        // The untimed February visit leaves January's doses as a subtotal.
+        verify(input, options, [["2027-01-04T09:00:00+00:00", 2]], 32, 2);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 32, durationUnit: day }))
+          .toMatchObject({ totalUnits: 2, incomplete: true, quantityKind: "scheduled" });
       }
     }
   });

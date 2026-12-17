@@ -1,4 +1,5 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
+import { choiceAnchorCount } from "../timing-summary";
 import { normalizeClock } from "../execution/calendar";
 import { eventAlternativeScheduleProjections, remainingDosePositions, sharePartitionedAdministrationAllowance } from "./coordination-scope";
 import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
@@ -951,9 +952,9 @@ function inheritSequentialPhases(
       }) : shared?.eventAlternatives;
     const eventChoiceSource = completeProjectedChoice ? projectedSource!.source
       : states[prior[0]]?.eventAlternativeSource ?? eventAlternatives?.[0];
-    const alternativeAnchorCount = eventAlternatives?.[0]?.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0;
-    const sameAlternativeAnchorCount = eventAlternatives?.every(alternative =>
-      (alternative.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0) === alternativeAnchorCount) ?? true;
+    const optionAnchorCount = choiceAnchorCount(eventAlternatives);
+    const alternativeAnchorCount = optionAnchorCount ?? 0;
+    const sameAlternativeAnchorCount = optionAnchorCount !== undefined;
     const sharedAnchors = schedules.every((schedule, position) =>
       // An unallocated exception cannot donate the unmodified positions.
       !states[prior[position]].primaryClause.clinicalAdjuncts?.conditionTarget?.localException &&
@@ -1245,7 +1246,12 @@ function inheritSequentialPhases(
             if (!inheritsReference) fields.push(key);
           }
         }
-        if (selectedWeeks && inheritsReference && inheritedRecurrence && !hasLocalAnchor) {
+        // A weekly count copied with the donor's cadence counted the donor's
+        // positions. This phase counts the positions it actually retains.
+        const borrowedWeeklyCount = inheritedCadence?.periodUnit === FhirPeriodUnit.Week &&
+          inheritedCadence.frequencyMax === undefined &&
+          inheritedCadence.frequency === (inheritedCadence.dayOfWeek?.length ?? 0) * donorAnchorCount;
+        if (inheritsReference && inheritedRecurrence && (borrowedWeeklyCount || selectedWeeks && !hasLocalAnchor)) {
           // Split positions have separate allowances. A unified choice needs
           // enough slots for all positions in one branch, never both branches.
           const choicePositions = !split && schedule.eventAlternatives?.length && sameAlternativeAnchorCount
@@ -1850,10 +1856,11 @@ function expandSelectedAdjustments(
           if (local.frequencyMax !== undefined) local.frequencyMax = local.frequency;
           if (local.frequency !== schedule.frequency) delete local.timingCode;
         }
-        if (local.periodUnit === FhirPeriodUnit.Week && local.period! > 1 && local.dayOfWeek?.length &&
-            local.frequency === undefined && local.frequencyMax === undefined) {
+        if (local.periodUnit === FhirPeriodUnit.Week && local.dayOfWeek?.length &&
+            local.frequencyMax === undefined && !current.primaryClause.prn?.enabled &&
+            (local.frequency !== undefined || local.period! > 1)) {
           const slots = (local.when?.length ?? 0) + (local.timeOfDay?.length ?? 0);
-          if (slots * local.dayOfWeek.length > 1) {
+          if (local.frequency !== undefined || slots * local.dayOfWeek.length > 1) {
             local.frequency = slots * local.dayOfWeek.length;
             delete local.timingCode;
           }

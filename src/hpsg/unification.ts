@@ -1,4 +1,5 @@
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
+import { choiceAnchorCount } from "../timing-summary";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { normalizeLoosePhraseKey } from "../utils/text";
@@ -1680,15 +1681,29 @@ function scheduleRefinementSynsems(
  * The lexical daughters own both the cadence and the connective. Adjacent
  * qualifiers contribute no link. A selected list comma joins positions. */
 function bindDailyPositions(
-  left: HpsgSign, right: HpsgSign, mother: HpsgSynsem
+  left: HpsgSign, right: HpsgSign, mother: HpsgSynsem, qualifyingTokens?: readonly number[]
 ): HpsgSynsem {
   const schedule = mother.head.schedule;
   if (!schedule || schedule.attachmentClass === "procedure" ||
       schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
       schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
-      schedule.eventAlternatives?.length ||
       schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return mother;
   const positions = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
+  if (schedule.eventAlternatives?.length) {
+    // Independent positions accompany every option of a choice, however the
+    // two are punctuated. Only a bare daily interval yields to their count.
+    const options = choiceAnchorCount(schedule.eventAlternatives);
+    if (!options || !positions) return mother;
+    let daily = false;
+    for (const daughter of [left, right]) for (const item of daughter.evidence) {
+      const fields = item.scheduleFields;
+      if (!fields || fields.indexOf("frequency") < 0 && fields.indexOf("timingCode") < 0) continue;
+      if (item.scheduleDefault !== "daily-frequency") return mother;
+      daily = true;
+    }
+    return !daily || schedule.frequency === positions + options ? mother :
+      { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, positions + options) } };
+  }
   const marker = mother.cont.coordinationMarker;
   const asNeeded = mother.valence.prn?.enabled === true;
   if (positions < 2 || schedule.frequency === positions && !asNeeded ||
@@ -1711,6 +1726,14 @@ function bindDailyPositions(
     }
   }
 
+  // A daypart that only qualifies a clock is that clock's wording, not a
+  // position of its own, although its source evidence is still retained.
+  let qualifiers: Set<number> | undefined;
+  for (const tokens of [qualifyingTokens,
+    ...left.evidence.concat(right.evidence).map(item =>
+      item.rule === FIXED_CLOCK_DAYPART_QUALIFICATION_RULE ? item.tokenIndices : undefined)]) {
+    for (const index of tokens ?? []) (qualifiers ??= new Set()).add(index);
+  }
   let daily = false, selected = 0, separatelyGoverned = 0, joined = false, nextClock = -1;
   for (const daughter of [left, right]) {
     for (const item of daughter.evidence) {
@@ -1721,6 +1744,9 @@ function bindDailyPositions(
       }
       if (item.coordination === "conjunction") {
         joined = selected > 0;
+      } else if (qualifiers && fields && fields.indexOf("timeOfDay") < 0 &&
+          item.tokenIndices.every(index => qualifiers!.has(index))) {
+        continue;
       } else if (fields && (schedule.when?.length && fields.indexOf("when") >= 0 ||
           schedule.timeOfDay?.length && fields.indexOf("timeOfDay") >= 0)) {
         // Complete adjacent clocks also form a list without punctuation.
@@ -1785,7 +1811,7 @@ export function combineSigns(
       ? siteCoordinationSynsem(refinement.left, refinement.right, context)
     : unifySynsem(refinement.left, refinement.right, context);
   if (!combined) return undefined;
-  const synsem = bindDailyPositions(left, right, combined);
+  const synsem = bindDailyPositions(left, right, combined, refinement.qualifiedDaypartTokens);
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
   // Some conditional daughters consume a later alternative marker outside

@@ -2222,7 +2222,7 @@ function stockProhibitionTime(time: AdviceArgument, code: string, locale: string
       return joinLocalizedTokens(locale, [cadence, missing ? translatedArgument(time, locale) : label]);
     const phrase = label.trim(), lower = phrase.toLowerCase();
     let remainder = phrase;
-    for (const value of [cadence, code]) {
+    for (const value of [cadence, cadence.replace(/ daily$/u, " a day"), code]) {
       const key = value.toLowerCase();
       if (lower.startsWith(key)) remainder = phrase.slice(key.length).trim();
       else if (lower.endsWith(key)) remainder = phrase.slice(0, -key.length).trim();
@@ -5199,7 +5199,9 @@ function completeDirectGuard(
     graph.sourceText.slice(span.end, directNode.end));
   let terminal = span.end === directNode.end && span.start > target.span.start;
   let guardStop: number | undefined;
-  if (terminal && relation.conditionTiming) {
+  // A selected row may rename the action and still end in the same guard.
+  // Locating that guard keeps its own comparison or Time from repeating.
+  if (terminal && (relation.conditionTiming || measured)) {
     const separator = localeRealizationProfile(locale).tokenSeparator;
     const retained = relation.text && trimSemanticText(relation.text);
     let guard = retained ? directGuardTail(directNode.text, retained, separator) : undefined;

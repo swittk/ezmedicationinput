@@ -212,9 +212,8 @@ export function eventAlternativeScheduleProjections(
     // Empty options retain their original index until the caller drops them.
     if (shares[index] === 0) continue;
     const selected = projections[index].schedule;
-    selected.frequency = shares[index];
-    selected.period = 1;
-    selected.periodUnit = FhirPeriodUnit.Day;
+    // A weekly recurrence keeps its interval; only its position count divides.
+    selected.frequency = shares[index] * (dailyShareDays(schedule) ?? 1);
     // An explicit undefined overrides the source code during clause lowering.
     selected.timingCode = undefined;
   }
@@ -581,7 +580,8 @@ function materializeOrdinalWeekStageDurations(
     // A week header scopes the entire following coordinated/parallel stage,
     // not just the last dose touching its outgoing sequence boundary.
     // Keep explicit local bounds and an open-ended final stage intact.
-    if (!scope || scope.header.openEnded || hasCourseDuration(clause.schedule)) continue;
+    const field = courseTimingField(clause);
+    if (!scope || scope.header.openEnded || hasCourseDuration(clause[field])) continue;
     const offset = scope.state.start - clauseState.start;
     const evidence: CanonicalEvidence = {
       rule: 'hpsg.cx.regimen.ordinal-week-stage-duration',
@@ -593,15 +593,21 @@ function materializeOrdinalWeekStageDurations(
       scheduleFields: ['duration', 'durationUnit'],
       note: 'A bounded ordinal-week header scopes every administration in its source stage.'
     };
-    clause.schedule = {
-      ...(clause.schedule ?? {}),
+    const bounded = clause[field] = {
+      ...(clause[field] ?? {}),
       duration: 1,
       durationUnit: FhirPeriodUnit.Week,
-      evidence: [...(clause.schedule?.evidence ?? [])]
+      evidence: [...(clause[field]?.evidence ?? [])]
     };
-    appendEvidence(clause.schedule.evidence!, cloneEvidence(evidence));
+    appendEvidence(bounded.evidence, cloneEvidence(evidence));
     appendEvidence(clause.evidence, evidence);
   }
+}
+
+/** A course bound stays with the timing that holds the cadence. A separate
+ * executable schedule holding only the bound would displace review-only timing. */
+function courseTimingField(clause: CanonicalSigClause): "schedule" | "provisionalSchedule" {
+  return !clause.schedule && clause.provisionalSchedule ? "provisionalSchedule" : "schedule";
 }
 
 function instructionDurationUnit(unit: string | undefined): FhirPeriodUnit | undefined {
@@ -626,7 +632,7 @@ function instructionDurationUnit(unit: string | undefined): FhirPeriodUnit | und
  * construction can distribute it; no instruction wording is reparsed here.
  */
 export function materializeTypedContinueCourseDuration(clause: CanonicalSigClause): void {
-  const field = !clause.schedule && clause.provisionalSchedule ? "provisionalSchedule" : "schedule";
+  const field = courseTimingField(clause);
   const existing = clause[field];
   if (hasCourseDuration(existing)) return;
   const actions = clause.instructionGraph?.actions;
@@ -2624,14 +2630,22 @@ function scopeFrontedMedicationCondition(
   return true;
 }
 
+/** Weekdays that each carry the whole daily position set: one for a daily
+ * cadence, the selected days for a weekly recurrence counted over them. */
+function dailyShareDays(schedule: CanonicalScheduleExpr): number | undefined {
+  if (schedule.periodUnit === FhirPeriodUnit.Day) return schedule.period === 1 ? 1 : undefined;
+  return schedule.periodUnit === FhirPeriodUnit.Week ? schedule.dayOfWeek?.length || undefined : undefined;
+}
+
 /** One fixed daily cadence is partitioned only by its complete typed positions.
  * A selected alternative contributes one daughter beside the independent set. */
 function partitionCoordinatedDailyMealCadence(
   schedule: CanonicalScheduleExpr, daughters: readonly CanonicalScheduleExpr[],
   alternativeStart?: number
 ): number[] | undefined {
-  if (daughters.length < 2 || !Number.isInteger(schedule.frequency) ||
-      (schedule.frequency ?? 0) < 2 || schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+  const days = dailyShareDays(schedule);
+  const perDay = (schedule.frequency ?? 0) / (days ?? 1);
+  if (daughters.length < 2 || !days || !Number.isInteger(perDay) || perDay < 2 ||
       schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
       schedule.frequencyWithinDay !== undefined || schedule.timingText) return undefined;
   const events = new Set<NonNullable<CanonicalScheduleExpr['when']>[number]>();
@@ -2685,12 +2699,12 @@ function partitionCoordinatedDailyMealCadence(
             local.when.indexOf(event) !== position) return undefined;
       }
       // Every surviving option must account for the same remaining authored positions.
-      if (total + local.when.length !== schedule.frequency) return undefined;
+      if (total + local.when.length !== perDay) return undefined;
       hasAlternative = true;
     }
     shares.push(local.when.length);
   }
-  if (alternativeStart === undefined ? total !== schedule.frequency : !hasAlternative) return undefined;
+  if (alternativeStart === undefined ? total !== perDay : !hasAlternative) return undefined;
   return shares;
 }
 
@@ -2719,9 +2733,9 @@ function scopeCoordinatedDailyMealCadence(
   const fields: CanonicalScheduleSemanticField[] = ['frequency', 'period', 'periodUnit', 'timingCode'];
   for (let index = 0; index < members.length; index++) {
     const member = members[index], clause = member.state.primaryClause, local = clause.schedule!;
-    local.frequency = shares[index];
-    local.period = 1;
-    local.periodUnit = FhirPeriodUnit.Day;
+    local.frequency = shares[index] * (dailyShareDays(schedule) ?? 1);
+    local.period = schedule.period;
+    local.periodUnit = schedule.periodUnit;
     delete local.timingCode;
     clause.sourceProjectionVerified = false;
     const spans: CanonicalEvidence['spans'] = [];

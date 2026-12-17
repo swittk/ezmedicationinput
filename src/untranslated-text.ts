@@ -194,6 +194,7 @@ function untranslatedUnit(unit: string | undefined, locale: string,
   const text = unit?.trim();
   if (!text) return Boolean(missingCompanionWording(element, locale));
   if (suppliedTranslation(locale, element)) return false;
+  if (missingUnitQualification(element, locale)) return true;
   const normalized = normalizeUnit(text);
   const labels = selectedDoseUnitLabels(locale, primaryClause);
   const label = labels?.[text.toLowerCase()] ?? (normalized ? labels?.[normalized.toLowerCase()] : undefined);
@@ -219,10 +220,19 @@ function untranslatedUnit(unit: string | undefined, locale: string,
     (normalized?.toLowerCase() === text.toLowerCase() || englishDoseUnitPlural(text.toLowerCase()) !== undefined));
 }
 
+/** A companion can say more than its unit ("hours during dialysis"). A stock
+ * unit label cannot stand in for that wording in another language. */
+function missingUnitQualification(element: FhirR6PrimitiveElement | undefined, locale: string): boolean {
+  const supplied = element?.extension?.length ? missingCompanionWording(element, locale)?.trim() : undefined;
+  return !!supplied && !getQuantityDurationUnit({ unit: supplied }) && !normalizeUnit(supplied) &&
+    !registeredDoseUnitLabel(supplied, selectedDoseUnitLabels("en"));
+}
+
 function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
   const text = (measure?.unit ?? measure?.code)?.trim();
   const companion = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
   if (suppliedTranslation(locale, companion)) return false;
+  if (missingUnitQualification(companion, locale)) return true;
   // A unit code identifies the measure but cannot translate a supplied
   // qualification of the delivery or collection site.
   if (!measure?.unit?.trim() && missingCompanionWording(companion, locale)) return true;
@@ -717,8 +727,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
 
   const memberText = a.provenance?.data._text as FhirR6PrimitiveElement | undefined;
   const sourceOnly = sourceOnlyAdministrationText(a);
-  if ((sourceOnly || hasSeparateMemberDirections(a, graph)) &&
-      !soleAdviceWording(a) && !suppliedTranslation(locale, memberText, undefined, sourceLocale)) return true;
+  if ((sourceOnly || hasSeparateMemberDirections(a, graph)) && !soleAdviceWording(a) &&
+      !suppliedTranslation(locale, memberText, undefined, !a.text?.trim() || !graph ||
+        instructionSourceRange(graph, a.text) ? sourceLocale : inferMedicationLocale(a.text))) return true;
   // With no scalar summary, the primitive may be the only source of a
   // separate direction even beside a fully structured administration.
   if (!a.text?.trim() && missingCompanionWording(memberText, locale)) return true;
@@ -773,8 +784,11 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     }
     for (const relation of graph.relations ?? []) {
       // A separately supplied Time is not proved by the patient wording.
-      if (relation.conditionTiming && untranslatedArgument(relation.conditionTiming, locale, sourceLocale,
-          relation.conditionTiming.relation, true)) return true;
+      const timing = relation.conditionTiming;
+      if (timing && untranslatedArgument(timing, locale,
+          // A separately authored Time is not in the graph's language by default.
+          timing.span || timing.text && instructionSourceRange(graph, timing.text) ? sourceLocale : undefined,
+          timing.relation, true)) return true;
       if (relation.text && patientCovers(relation.text)) continue;
       const translatedGroup = selectedCompoundConditionWording(relation) &&
         compoundWordingTranslation(relation.condition, locale);

@@ -221,7 +221,8 @@ export function routePrimitiveQualification(
     });
     if (selected) return { text: selected, translated: true };
   }
-  return { text: specific, translated: false };
+  const local = getPrimitiveTranslation(element, locale, label => !code || !stockRouteLabel(code, label));
+  return local ? { text: local, translated: true } : { text: specific, translated: false };
 }
 
 /** Resolve whole-concept wording separately from the selected coded-route label. */
@@ -262,8 +263,9 @@ export function routeDisplayForFormat(
   const selectedWording = translated ?? routeCodingTranslation(coding, locale);
   // An uncoded route can still name a registered technique. Classify its
   // wording before a generic translation; this never adds Coding to the order.
-  const textCode = !code && !coding && route.text?.trim()
-    ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(route.text)]?.code : undefined;
+  const scalar = route.text?.trim() || translated;
+  const textCode = !code && !coding && scalar
+    ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(scalar)]?.code : undefined;
   const qualifiedText = !textCode && !code && !coding && !!route.text && !!translated &&
     hasNativeRouteWording(locale, undefined, route.text);
   const labelCode = routeWordingCode(coding, translated, code, locale, qualifiedText) ?? textCode;
@@ -833,16 +835,16 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both upper arms", i18n: { th: "ต้นแขนทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["shoulder", "shoulders"],
-      definition: { coding: { code: "16982005", display: "Shoulder region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["shoulder", "shoulders", "ไหล่", "ข้อไหล่"],
+      definition: { coding: { code: "16982005", display: "Shoulder region structure" }, i18n: { en: "shoulder", th: "ไหล่" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left shoulder"],
-      definition: { coding: { code: "91775009", display: "Left shoulder" }, routeHint: RouteCode["Topical route"] }
+      names: ["left shoulder", "ไหล่ซ้าย", "ข้อไหล่ซ้าย", "ไหล่ข้างซ้าย", "ข้อไหล่ข้างซ้าย"],
+      definition: { coding: { code: "91775009", display: "Left shoulder" }, i18n: { en: "left shoulder", th: "ไหล่ซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right shoulder"],
-      definition: { coding: { code: "91774008", display: "Right shoulder" }, routeHint: RouteCode["Topical route"] }
+      names: ["right shoulder", "ไหล่ขวา", "ข้อไหล่ขวา", "ไหล่ข้างขวา", "ข้อไหล่ข้างขวา"],
+      definition: { coding: { code: "91774008", display: "Right shoulder" }, i18n: { en: "right shoulder", th: "ไหล่ขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["forearm"],
@@ -860,16 +862,16 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "right forearm", i18n: { th: "ปลายแขนขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["elbow"],
-      definition: { coding: { code: "127949000", display: "Elbow region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["elbow", "ข้อศอก"],
+      definition: { coding: { code: "127949000", display: "Elbow region structure" }, i18n: { en: "elbow", th: "ข้อศอก" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left elbow"],
-      definition: { coding: { code: "368148009", display: "Left elbow" }, routeHint: RouteCode["Topical route"] }
+      names: ["left elbow", "ข้อศอกซ้าย", "ข้อศอกข้างซ้าย"],
+      definition: { coding: { code: "368148009", display: "Left elbow" }, i18n: { en: "left elbow", th: "ข้อศอกซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right elbow"],
-      definition: { coding: { code: "368149001", display: "Right elbow" }, routeHint: RouteCode["Topical route"] }
+      names: ["right elbow", "ข้อศอกขวา", "ข้อศอกข้างขวา"],
+      definition: { coding: { code: "368149001", display: "Right elbow" }, i18n: { en: "right elbow", th: "ข้อศอกขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["both elbows", "bilateral elbows", "each of the elbows", "each of elbows", "ข้อศอกทั้งสองข้าง", "ข้อศอกข้างละ"],
@@ -981,17 +983,17 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["knee"],
-      definition: { coding: { code: "72696002", display: "Knee region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["knee", "เข่า", "ข้อเข่า", "หัวเข่า"],
+      definition: { coding: { code: "72696002", display: "Knee region structure" }, i18n: { en: "knee", th: "เข่า" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left knee", "เข่าซ้าย"],
+      names: ["left knee", "เข่าซ้าย", "ข้อเข่าซ้าย", "หัวเข่าซ้าย", "เข่าข้างซ้าย", "ข้อเข่าข้างซ้าย", "หัวเข่าข้างซ้าย"],
       definition: { coding: { code: "82169009", display: "Left knee" },
         i18n: { en: "left knee", th: "เข่าซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right knee"],
-      definition: { coding: { code: "6757004", display: "Right knee" }, routeHint: RouteCode["Topical route"] }
+      names: ["right knee", "เข่าขวา", "ข้อเข่าขวา", "หัวเข่าขวา", "เข่าข้างขวา", "ข้อเข่าข้างขวา", "หัวเข่าข้างขวา"],
+      definition: { coding: { code: "6757004", display: "Right knee" }, i18n: { en: "right knee", th: "เข่าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าข้างละ"],
@@ -1005,28 +1007,28 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["wrist"],
-      definition: { coding: { code: "8205005", display: "Wrist region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["wrist", "ข้อมือ"],
+      definition: { coding: { code: "8205005", display: "Wrist region structure" }, i18n: { en: "wrist", th: "ข้อมือ" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left wrist"],
-      definition: { coding: { code: "5951000", display: "Structure of left wrist" }, routeHint: RouteCode["Topical route"] }
+      names: ["left wrist", "ข้อมือซ้าย", "ข้อมือข้างซ้าย"],
+      definition: { coding: { code: "5951000", display: "Structure of left wrist" }, i18n: { en: "left wrist", th: "ข้อมือซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right wrist"],
-      definition: { coding: { code: "9736006", display: "Structure of right wrist" }, routeHint: RouteCode["Topical route"] }
+      names: ["right wrist", "ข้อมือขวา", "ข้อมือข้างขวา"],
+      definition: { coding: { code: "9736006", display: "Structure of right wrist" }, i18n: { en: "right wrist", th: "ข้อมือขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["ankle"],
-      definition: { coding: { code: "344001", display: "Ankle region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["ankle", "ข้อเท้า"],
+      definition: { coding: { code: "344001", display: "Ankle region structure" }, i18n: { en: "ankle", th: "ข้อเท้า" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left ankle"],
-      definition: { coding: { code: "51636004", display: "Structure of left ankle" }, routeHint: RouteCode["Topical route"] }
+      names: ["left ankle", "ข้อเท้าซ้าย", "ข้อเท้าข้างซ้าย"],
+      definition: { coding: { code: "51636004", display: "Structure of left ankle" }, i18n: { en: "left ankle", th: "ข้อเท้าซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right ankle"],
-      definition: { coding: { code: "6685009", display: "Structure of right ankle" }, routeHint: RouteCode["Topical route"] }
+      names: ["right ankle", "ข้อเท้าขวา", "ข้อเท้าข้างขวา"],
+      definition: { coding: { code: "6685009", display: "Structure of right ankle" }, i18n: { en: "right ankle", th: "ข้อเท้าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าข้างละ"],
@@ -1040,16 +1042,16 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["hip"],
-      definition: { coding: { code: "29836001", display: "Hip region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["hip", "สะโพก", "ข้อสะโพก"],
+      definition: { coding: { code: "29836001", display: "Hip region structure" }, i18n: { en: "hip", th: "สะโพก" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left hip"],
-      definition: { coding: { code: "287679003", display: "Left hip" }, routeHint: RouteCode["Topical route"] }
+      names: ["left hip", "สะโพกซ้าย", "ข้อสะโพกซ้าย", "สะโพกข้างซ้าย", "ข้อสะโพกข้างซ้าย"],
+      definition: { coding: { code: "287679003", display: "Left hip" }, i18n: { en: "left hip", th: "สะโพกซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right hip"],
-      definition: { coding: { code: "287579007", display: "Right hip" }, routeHint: RouteCode["Topical route"] }
+      names: ["right hip", "สะโพกขวา", "ข้อสะโพกขวา", "สะโพกข้างขวา", "ข้อสะโพกข้างขวา"],
+      definition: { coding: { code: "287579007", display: "Right hip" }, i18n: { en: "right hip", th: "สะโพกขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["hand", "มือ"],

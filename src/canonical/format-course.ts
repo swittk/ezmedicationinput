@@ -416,7 +416,8 @@ function calendarBoundaryNote(
   let context = (localizedValue(boundary.contextCode?.i18n, locale) ?? getPrimitiveTranslation(coding?._display, locale) ??
     localizedValue(coding?.i18n, locale) ?? (boundary.contextCode?.text?.trim() || coding?.display))?.trim();
   // Stock concept wording does not stand for a Coding naming a particular start.
-  const named = coding?.display?.trim();
+  const named = (getPrimitiveTranslation(coding?._display, locale) ?? localizedValue(coding?.i18n, locale) ??
+    coding?.display)?.trim();
   if (boundary.anchor === "treatment-start" && context && named && namesOnlyTreatmentStart(context, locale) &&
       !namesOnlyTreatmentStart(named, locale)) context = named;
   const event = context && !timing.toLowerCase().includes(context.toLowerCase()) ? context : undefined;
@@ -441,9 +442,11 @@ export function codedEventDescription(
   const event = boundary.contextCode?.text?.trim() || coding?.display?.trim();
   if (!event) return { qualifier: description };
   if (description.toLowerCase() === event.toLowerCase()) return undefined;
-  const provider = getMedicationLexerLocalePack(inferMedicationLocale(description) ?? locale);
-  const match = provider?.relativeEventDescription?.(
+  // A selected provider may register no detector. Undetected wording is
+  // offered to it first and then to the default reading.
+  const read = (language: string) => getMedicationLexerLocalePack(language)?.relativeEventDescription?.(
     description, event, boundary.displacement?.value !== undefined || !!boundary.displacementRange);
+  const match = read(inferMedicationLocale(description, locale)) ?? read(inferMedicationLocale(description));
   if (!match) return { qualifier: description };
   return match.qualifier || match.occurrence ? match : undefined;
 }

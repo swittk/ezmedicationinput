@@ -15,6 +15,7 @@ import {
 
 import { buildConditionExtension, isModeledConditionExtension, buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { canonicalChoiceSelected } from "../src/canonical/course";
+import { collectiveDoseWarning } from "../src/instruction-action-locale-adapter";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
@@ -6101,5 +6102,106 @@ describe("borrowed sides, measured windows and translated triggers", () => {
         { ...call, sourceText: "Inhale", span: { start: 0, end: 6 },
           predicate: { lemma: "inhale", display: "Inhale", semanticClass: "administration" } }] })!] },
       "long", { locale: "en" })).toContain("Rinse your mouth");
+  });
+});
+
+describe("counted slots, unresolved visits and owned wording", () => {
+  const day = FhirPeriodUnit.Day;
+  const rows = (source: string) => parseSig(source).items.map(item => {
+    const repeat = item.fhir.timing?.repeat;
+    return [item.fhir.doseAndRate?.[0]?.doseQuantity?.value, repeat?.frequency, repeat?.period, repeat?.periodUnit];
+  });
+  const choice = "30 minutes before or 1 hour after breakfast";
+  const clocks = "at 14:00 and 20:00";
+
+  it.each([`${choice}, ${clocks}`, `${clocks}, ${choice}`])("counts clocks beside one option of a choice: %s", order => {
+    expect(rows(`Take 1 tablet every other Monday, ${order}`))
+      .toEqual([[1, 2, 2, "wk"], [1, 1, 2, "wk"], [1, 1, 2, "wk"]]);
+  });
+
+  it("yields a bare daily interval to the positions but keeps an authored count", () => {
+    expect(rows(`Take 1 tablet daily, ${choice}, ${clocks}`))
+      .toEqual([[1, 2, 1, "d"], [1, 1, 1, "d"], [1, 1, 1, "d"]]);
+    expect(rows("Take 1 tablet daily in the morning at 08:00 and 10:00, and at bedtime")[0][1]).toBe(3);
+  });
+
+  it("recounts a weekly successor after a named omission", () => {
+    const next = rows("Take 1 tablet every other Monday at 08:00 and 20:00 for 6 weeks, " +
+      "then take 2 tablets at the same times except the 20:00 dose");
+    expect(next).toEqual([[1, 2, 2, "wk"], [2, 1, 2, "wk"]]);
+    const split = rows(`Take 1 tablet every other Monday, ${choice}, at 20:00 for 6 weeks, ` +
+      "then take 2 tablets at the same times except the 20:00 dose");
+    expect(split.slice(-2)).toEqual([[2, 1, 2, "wk"], [2, 1, 2, "wk"]]);
+  });
+
+  it("keeps a review-only cadence with its week bound", () => {
+    const clause = parseSig("Week 1: take 1 tablet every day before breakfast with milk and dinner 30 minutes. " +
+      "Week 2: take 2 tablets daily", { instructionConceptMap: { "breakfast with milk": {
+        code: "qualified-meal", display: "breakfast with milk", role: AdviceArgumentRole.MealState } } })
+      .meta.canonical.clauses[0];
+    expect(clause.schedule).toBeUndefined();
+    expect(clause.provisionalSchedule).toMatchObject({ frequency: 1, periodUnit: day, duration: 1 });
+  });
+
+  it("keeps a counted owner's known doses beside a month-only visit", () => {
+    const amount = (value: number) => [{ quantity: { value, unit: "tab" } }];
+    const total = calculateTotalUnits({ dosage: { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: amount(1), schedule: { recurrence: {
+        frequency: 1, period: 1, periodUnit: day, clocks: ["08:00:00"],
+        courseLength: { value: 1, unit: "d", comparator: "~" },
+        sharedCount: { groupId: "induction", count: 2 } } } }] },
+      { administrations: [{ kind: "administration", amounts: amount(2),
+        schedule: { explicitEvents: ["2027-01", "2027-02-04T09:00:00Z"] } }] }
+    ] }, from: "2027-01-02T00:00:00Z", orderedAt: "2027-01-02T00:00:00Z", durationValue: 34,
+      durationUnit: day, timeZone: "UTC" });
+    expect(total).toMatchObject({ totalUnits: 3, incomplete: true, quantityKind: "scheduled" });
+  });
+
+  it("gives overlapping cycles their own PRN day when the length is anchored", () => {
+    const course: CanonicalCourse = { kind: "course", cycleCount: 2, cycleInterval: { value: 1, unit: "d" },
+      stages: [{ administrations: [{ kind: "administration", asNeeded: true,
+        amounts: [{ quantity: { value: 1, unit: "tab" } }], anchoredLength: { quantity: { value: 3, unit: "d" } },
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: day, clocks: ["08:00:00"],
+          calendarWindow: { end: "2027-01-10" } } } }] }] };
+    expect(calculateTotalUnits({ dosage: course, from: "2027-01-03T00:00:00Z", orderedAt: "2027-01-02T00:00:00Z",
+      timeZone: "UTC", durationValue: 1, durationUnit: day }).totalUnits).toBe(2);
+  });
+
+  it("reads a partitive strength range as the full dose", () => {
+    expect(parseSig("Take 1 to 2 of the 500 mg tablets daily").fhir[0].doseAndRate?.[0]?.doseRange)
+      .toMatchObject({ low: { value: 1 }, high: { value: 2 } });
+  });
+
+  it.each(["พ่นจมูกทั้งสองข้าง ข้างละ 1 สเปรย์ วันละครั้ง", "พ่นจมูก ข้างละ 1 สเปรย์ วันละครั้ง"])(
+    "counts both nostrils when they are named before the dose: %s", source => {
+      expect(parseSig(source).meta.canonical.clauses[0].site?.administrationTargetCount).toBe(2);
+    });
+
+  it.each([["ข้อเข่าซ้าย", "left knee"], ["หัวเข่าขวา", "right knee"], ["ข้อมือซ้าย", "left wrist"],
+    ["ข้อเท้าซ้าย", "left ankle"]])("keeps the Thai joint and side of %s", (site, english) => {
+    expect(formatSig(parseSig("ทา" + site + " วันละครั้ง").fhir, "long", { locale: "en" })).toContain(english);
+  });
+
+  it("keeps a route technique that only translations supply, without a dose", () => {
+    const element = withPrimitiveTranslation(withPrimitiveTranslation(undefined, "en", "via IV catheter"),
+      "en-GB", "intravenous");
+    expect(formatSig({ route: { _text: element } }, "long", { locale: "en-GB" })).toContain("catheter");
+  });
+
+  it("compares named treatment starts that carry only codes", () => {
+    const step = (code: string) => ({ step: [{ start: { contextCode: { coding: [
+      { system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" },
+      { system: "urn:clinic", code }] },
+      offsetDuration: { value: 1, system: "http://unitsofmeasure.org", code: "d" } },
+      component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] }] });
+    expect(compareDosages(step("chemo"), step("radio")).status).toBe("different");
+  });
+
+  it("reads a global collective pattern the same way every time", () => {
+    const stock = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...stock, collectiveDose: /\baltogether\b/giu });
+      expect([1, 2, 3].map(() => collectiveDoseWarning("2 drops altogether"))).toEqual([true, true, true]);
+    } finally { registerInstructionActionLocaleAdapter(stock); }
   });
 });

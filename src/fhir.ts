@@ -2756,6 +2756,18 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
 }
 
 export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions): ParserState {
+  // Review-only timing is read back into its own owner, never the executable one.
+  const readable = readProvisionalTiming(dosage);
+  const state = readParserState(readable, options);
+  const clause = state.primaryClause;
+  if (readable !== dosage && clause.schedule) {
+    clause.provisionalSchedule = clause.schedule;
+    delete clause.schedule;
+  }
+  return state;
+}
+
+function readParserState(dosage: FhirDosage, options?: ParseOptions): ParserState {
   const state = new ParserState(dosage.text ?? "", []);
   state.primaryClause.clinicalAdjuncts = clinicalAdjunctsFromFhir(dosage);
   const timingBounds = extractCanonicalTimingBounds(dosage);
