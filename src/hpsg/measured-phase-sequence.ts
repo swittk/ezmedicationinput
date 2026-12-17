@@ -593,8 +593,9 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   if (single && (!utterance || !adjacent || !starts[0]?.some(({ sign }) =>
       sign?.synsem.head.method?.headClass === "administration"))) return;
   const parallel = !single && !continuation;
-  const links = single ? [] : explicitLinks(context, starts, parallel);
-  if (!links) return;
+  const selectedLinks = single ? [] : explicitLinks(context, starts, parallel);
+  if (!selectedLinks) return;
+  const links = selectedLinks;
   const parts: PhaseExtent[] = [], localEnd: number[] = [], markedEnd: number[] = [];
   function signedLocalSchedule(sign: HpsgSign): boolean {
     const schedule = sign.synsem.head.schedule;
