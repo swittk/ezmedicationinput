@@ -825,8 +825,8 @@ function fixedTimeQuantity(
   }, undefined, durationRangeSchedule(duration)), duration?.routes);
 }
 
-/** A division complement supplies cardinality, never an administered dose. */
-function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
+/** The registered division argument owns its complete authored extent. */
+export function dividedDoseCountAt(context: HpsgClauseContext, start: number) {
   const first = normalizeTokenLower(context.tokens[start]);
   let cursor = start;
   if (DOSE_DIVISION_HEADS.has(first)) {
@@ -855,14 +855,23 @@ function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
   if (context.tokens[cursor] && DOSE_DIVISION_MODIFIERS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
   if (context.tokens[cursor] && DOSE_DIVISION_PARTICIPLES.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
   const doses = context.tokens[cursor];
-  if (!doses || !available(context, cursor) || !DOSE_DIVISION_NOUNS.has(normalizeTokenLower(doses))) return undefined;
-  const tokens = context.tokens.slice(start, cursor + 1);
+  if (!doses || !DOSE_DIVISION_NOUNS.has(normalizeTokenLower(doses))) return undefined;
+  for (let at = start; at <= cursor; at++) if (!available(context, at)) return undefined;
+  return { end: cursor + 1, count, unresolved: !!(ranged || alternative) };
+}
+
+/** A division complement supplies cardinality, never an administered dose. */
+function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
+  const selected = dividedDoseCountAt(context, start);
+  if (!selected) return;
+  const tokens = context.tokens.slice(start, selected.end);
+  const doses = tokens[tokens.length - 1];
   const text = context.state.input.slice(tokens[0].sourceStart, doses.sourceEnd);
   const divisionInstruction: HpsgInstructionFeature = {
     text, evidence: [{ rule: "hpsg.lex.clinicalQuantity.division", lexicalCategory: "instruction",
       spans: [{ start: tokens[0].sourceStart, end: doses.sourceEnd, text }] }]
   };
-  if (ranged || alternative) {
+  if (selected.unresolved) {
     // A range or disjunction owns its whole cardinality, but supplies no
     // scalar division count. Preserve the source beside the existing dose.
     return lexicalSign({
@@ -875,7 +884,7 @@ function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
   return lexicalSign({
     type: "dose-sign", rule: "hpsg.lex.clinicalQuantity.divisionCount",
     tokens,
-    synsem: { head: { dose: { divisionCount: count, divisionInstruction } }, valence: {}, cont: {} },
+    synsem: { head: { dose: { divisionCount: selected.count, divisionInstruction } }, valence: {}, cont: {} },
     score: 45
   });
 }

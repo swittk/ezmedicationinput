@@ -21477,6 +21477,7 @@ interface UtterancePendingScalarsCurrent {
   readonly stage: "pending-scalars";
   readonly marker: ScalarMemberMarkerCurrent;
   readonly hasAmountSource: boolean;
+  readonly measured?: { readonly start: number; readonly body: UtteranceScalarSourceCurrent };
   readonly innerAlternative?: ConditionalLinkObservation;
   readonly outgoingCourse?: TextRange;
 }
@@ -23982,6 +23983,7 @@ interface UtteranceScalarsQuery extends HpsgActiveConstraint {
   readonly multiple: boolean;
   readonly hasAmountSource: boolean;
   readonly receiving?: ScalarAdministrationReceivingRead;
+  readonly amountProducer?: ScalarUnificationConstraint;
   readonly hasIndependentLink?: true;
   readonly tailBoundary?: TextRange;
   readonly trailingAlternative?: ConditionalLinkObservation;
@@ -24003,6 +24005,7 @@ interface UtterancePendingScalarsQuery extends HpsgActiveConstraint {
   readonly stage: "pending-scalars";
   readonly marker: ScalarMemberMarkerQuery;
   readonly hasAmountSource: boolean;
+  readonly measured?: { readonly start: number; readonly body: UtteranceScalarSourceQuery };
   readonly innerAlternative?: ConditionalLinkObservation;
   readonly outgoingCourse?: TextRange;
 }
@@ -24584,13 +24587,15 @@ function scalarCurrentHasAmountSource(current: UtteranceAmountCurrent | Utteranc
 
 function scalarMembersQuery(multiple: boolean, hasAmountSource: boolean,
   receiving?: ScalarAdministrationReceivingRead, hasIndependentLink?: true,
-  trailingAlternative?: ConditionalLinkObservation, tailBoundary?: TextRange): UtteranceScalarsQuery {
+  trailingAlternative?: ConditionalLinkObservation, tailBoundary?: TextRange,
+  amountProducer?: ScalarUnificationConstraint): UtteranceScalarsQuery {
   return { stage: "scalar-members",
     key: "utterance-current-scalars:" + Number(multiple) + ":" + Number(hasAmountSource) +
       (receiving ? ":" + receiving.key : "") + (hasIndependentLink ? ":separate-link" : "") +
       (trailingAlternative ? ":" + trailingAlternative.key : "") +
-      (tailBoundary ? ":tail:" + tailBoundary.start + ":" + tailBoundary.end : ""),
-    multiple, hasAmountSource, receiving, hasIndependentLink, trailingAlternative, tailBoundary };
+      (tailBoundary ? ":tail:" + tailBoundary.start + ":" + tailBoundary.end : "") +
+      (amountProducer ? ":amount-producer:" + amountProducer.key : ""),
+    multiple, hasAmountSource, receiving, hasIndependentLink, trailingAlternative, tailBoundary, amountProducer };
 }
 
 function scalarGroupHasIndependentLink(left: UtteranceCurrent | UtteranceCurrentConstraint,
@@ -24620,11 +24625,14 @@ function innerOtherwiseCannotBindSequence(left: UtteranceCurrent | UtteranceCurr
 }
 
 function pendingScalarsQuery(
-  marker: ScalarMemberMarkerQuery, hasAmountSource: boolean, innerAlternative?: ConditionalLinkObservation
+  marker: ScalarMemberMarkerQuery, hasAmountSource: boolean, innerAlternative?: ConditionalLinkObservation,
+  measured?: UtterancePendingScalarsQuery["measured"]
 ): UtterancePendingScalarsQuery {
   return { stage: "pending-scalars",
     key: "utterance-current-pending-scalars:" + marker.key + ":" + Number(hasAmountSource) +
-      (innerAlternative ? ":" + innerAlternative.key : ""), marker, hasAmountSource, innerAlternative };
+      (innerAlternative ? ":" + innerAlternative.key : "") +
+      (measured ? ":measured:" + measured.start + ":" + measured.body.key : ""),
+    marker, hasAmountSource, innerAlternative, measured };
 }
 
 function scopedScalarsQuery(memberFields: number, ownerAtTail: boolean, site: boolean): UtteranceScopedScalarsQuery {
@@ -25274,6 +25282,61 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
   if (!source) return;
   const receiving = transferScalarReceiving(context, source, left.receiving, right.receiving, start, split, end);
   if (!receiving) return;
+  return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source, 0) } };
+}
+
+/** Keep the original singleton Amount as the pending member's receiving
+ * operation, rather than exposing only that the group contains an Amount. */
+function pendingMeasuredBody(value: UtteranceCurrent | UtteranceCurrentConstraint,
+  context: HpsgClauseContext): (UtteranceScalarSourceCurrent & { source: ScalarUnificationConstraint }) | undefined {
+  const read = scalarAmountRead(value);
+  if (!read?.doseRange || read.guarded || read.incoming || read.outgoing) return;
+  const source = value.stage === "scalar-source" ? value.source :
+    value.stage === "scalar-amount" ? scalarScopeConstraint(value.sign, context.options, context) :
+      value.stage === "scalar-members" && "amountProducer" in value ? value.amountProducer : undefined;
+  if (source?.kind !== "scalar-unification" || source.directiveScope || source.signedNegative ||
+      source.preparationBinding || source.pendingEnd !== undefined) return;
+  return { stage: "scalar-source", source, receiving: read, memberRead: { fields: scalarProcedureFields(source, 0) } };
+}
+
+function pendingMeasuredMember(value: UtteranceCurrent | UtteranceCurrentConstraint,
+  context: HpsgClauseContext, start: number): UtterancePendingScalarsCurrent["measured"] {
+  const body = pendingMeasuredBody(value, context);
+  return body && { start, body };
+}
+
+function pendingMeasuredMemberQuery(measured: UtterancePendingScalarsCurrent["measured"]):
+  UtterancePendingScalarsQuery["measured"] {
+  if (!measured) return;
+  const { start, body } = measured;
+  return { start, body: scalarSourceQuery(body.source, body.memberRead.fields, body.receiving) };
+}
+
+function refinePendingMeasuredBody(context: HpsgClauseContext,
+  producer: HpsgRestrictedProduction<HpsgClauseContext>, active: HpsgActiveConstraint | undefined,
+  pending: UtterancePendingScalarsQuery | UtterancePendingScalarsCurrent,
+  modifier: UtteranceScalarSourceQuery | UtteranceScalarSourceCurrent,
+  split: number, end: number): UtteranceScalarSourceCurrent | undefined {
+  if (pending.innerAlternative || pending.outgoingCourse || !pending.measured ||
+      !isConstructedUtterance(active) || (active as UtteranceConstraint).members !== 1 ||
+      !retainsScalarMemberMarker(active as UtteranceConstraint, pending.marker) ||
+      modifier.source.kind !== "scalar-unification" || modifier.source.members || modifier.source.directiveScope ||
+      modifier.receiving?.kind !== "scalar-modifier" || modifier.receiving.initialIndicationRange ||
+      modifier.receiving.leadingMarker) return;
+  const position = modifier.receiving, fields = position.dimensions & ~ScalarModifierDimension.Division;
+  if (!observesPendingScalarTiming(position) &&
+      (!(position.dimensions & ScalarModifierDimension.Division) || position.coordinationMarker ||
+        position.route || position.procedureSchedule ||
+        fields && !observesPendingScalarTiming({ ...position, dimensions: fields }))) return;
+  const { start, body } = pending.measured;
+  const before = body.receiving;
+  if (before?.kind !== "scalar-administration" || !before.doseRange ||
+      before.doseRange.end > context.tokens[split].sourceStart) return;
+  const source = scalarProcedureSource(producer.compose(context, body.source, modifier.source, start, split, end));
+  if (source?.kind !== "scalar-unification") return;
+  const receiving = transferScalarReceiving(context, source, before, modifier.receiving, start, split, end);
+  if (receiving?.kind !== "scalar-administration" ||
+      receiving.doseRange?.start !== before.doseRange.start || receiving.doseRange.end !== before.doseRange.end) return;
   return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source, 0) } };
 }
 
@@ -27244,17 +27307,19 @@ export function utteranceCurrentQuery(
         return { stage: "scope-predicate", source: current.source, receiving: current.receiving,
           key: "utterance-current-scope-predicate:" + current.source.key + ":" + current.receiving.key };
       if (current.stage === "scalar-amount" || current.stage === "scalar-members")
-        // A scalar group enters native extension, whereas a single Amount
-        // has no Utterance body. Keep that actual future read in I. Exact
-        // quantities and member counts remain on the original source.
+        // A singleton retains its own typed Amount producer for a later
+        // local refinement. A group exposes only its actual outer links;
+        // its per-member quantities stay on the original source.
         return scalarMembersQuery(current.stage === "scalar-members", scalarCurrentHasAmountSource(current),
           current.stage === "scalar-amount" ? current.receiving : undefined,
           current.stage === "scalar-members" ? current.hasIndependentLink : undefined,
           current.stage === "scalar-members" ? current.trailingAlternative : undefined,
-          current.stage === "scalar-members" ? current.tailBoundary : undefined);
+          current.stage === "scalar-members" ? current.tailBoundary : undefined,
+          current.stage === "scalar-amount" ? pendingMeasuredBody(current, context)?.source : undefined);
       if (current.stage === "pending-scalars") {
         const value = pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery,
-          current.hasAmountSource, current.innerAlternative), link = current.outgoingCourse;
+          current.hasAmountSource, current.innerAlternative, pendingMeasuredMemberQuery(current.measured)),
+          link = current.outgoingCourse;
         return link ? { ...value, outgoingCourse: link, key: value.key + ":outgoing-course:" + link.start + ":" + link.end } : value;
       }
       if (current.stage === "independent-source")
@@ -27397,18 +27462,30 @@ export function utteranceCurrentQuery(
         // current view does not project a receiving rank/interface.
         if (isConstructedUtterance(active)) {
           const receiving = implicitScalarMemberMarker(active, left, right);
-          if (receiving && left.stage === "implicit-delimiter")
-            return pendingScalarsQuery({ stage: "conjunction-marker", receiving, key: left.key }, true);
+          if (receiving && left.stage === "implicit-delimiter") {
+            return pendingScalarsQuery({ stage: "conjunction-marker", receiving, key: left.key }, true, undefined,
+              pendingMeasuredMemberQuery(pendingMeasuredMember(right, context, split)));
+          }
           if (left.stage === "implicit-delimiter" && right.stage === "pending-scalars" &&
               retainsScalarMemberMarker(active, right.marker)) return right;
           if (left.stage === "conjunction-marker" && scalarMemberSeries(right) &&
-              retainsPendingTimeMarker(active, left.receiving?.marker)) return pendingScalarsQuery(left, true);
+              retainsPendingTimeMarker(active, left.receiving?.marker)) {
+            return pendingScalarsQuery(left, true, undefined,
+              pendingMeasuredMemberQuery(pendingMeasuredMember(right, context, split)));
+          }
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
               (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
                 right.read.bound && right.read.doseRange && !right.read.guarded &&
                 left.pending.sourceRange.end <= right.read.doseRange.start) &&
-              retainsScalarMemberMarker(active, left))
-            return pendingScalarsQuery(left, true);
+              retainsScalarMemberMarker(active, left)) {
+            return pendingScalarsQuery(left, true, undefined,
+              pendingMeasuredMemberQuery(pendingMeasuredMember(right, context, split)));
+          }
+          if (left.stage === "pending-scalars" && right.stage === "scalar-source") {
+            const body = refinePendingMeasuredBody(context, independentActions, active, left, right, split, end);
+            if (body) return pendingScalarsQuery(left.marker, true, undefined,
+              pendingMeasuredMemberQuery({ start: left.measured!.start, body }));
+          }
           if (left.stage === "conjunction-marker" && right.stage === "scalar-source" &&
               right.receiving?.kind === "scalar-administration" && !right.receiving.doseRange &&
               right.receiving.dimensions === ScalarModifierDimension.Cadence &&
@@ -27622,20 +27699,30 @@ export function utteranceCurrentQuery(
           return { stage: "pending-member", body: right, marker: left, memberStart: split };
         if (isConstructedUtterance(active)) {
           const receiving = implicitScalarMemberMarker(active, left, right);
-          if (receiving && left.stage === "implicit-delimiter")
+          if (receiving && left.stage === "implicit-delimiter") {
             return { stage: "pending-scalars", marker: { stage: "conjunction-marker",
-              sign: left.sign, receiving, pending: left.pending }, hasAmountSource: true };
+              sign: left.sign, receiving, pending: left.pending }, hasAmountSource: true,
+              measured: pendingMeasuredMember(right, context, split) };
+          }
           if (left.stage === "implicit-delimiter" && right.stage === "pending-scalars" &&
               retainsScalarMemberMarker(active, right.marker)) return right;
           if (left.stage === "conjunction-marker" && scalarMemberSeries(right) &&
-              retainsPendingTimeMarker(active, left.receiving.marker))
-            return { stage: "pending-scalars", marker: left, hasAmountSource: true };
+              retainsPendingTimeMarker(active, left.receiving.marker)) {
+            return { stage: "pending-scalars", marker: left, hasAmountSource: true,
+              measured: pendingMeasuredMember(right, context, split) };
+          }
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
               (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
                 right.read.bound && right.read.doseRange && !right.read.guarded &&
                 left.pending.sourceRange.end <= right.read.doseRange.start) &&
-              retainsScalarMemberMarker(active, left))
-            return { stage: "pending-scalars", marker: left, hasAmountSource: true };
+              retainsScalarMemberMarker(active, left)) {
+            return { stage: "pending-scalars", marker: left, hasAmountSource: true,
+              measured: pendingMeasuredMember(right, context, split) };
+          }
+          if (left.stage === "pending-scalars" && right.stage === "scalar-source") {
+            const body = refinePendingMeasuredBody(context, independentActions, active, left, right, split, end);
+            if (body) return { ...left, measured: { start: left.measured!.start, body } };
+          }
           const members = scalarMemberTransport(context, active as UtteranceConstraint, left, right, split, end);
           if (members === "join") return { stage: "scalar-members", hasAmountSource: true,
             hasIndependentLink: scalarGroupHasIndependentLink(left, right), tailBoundary: scalarGroupTailBoundary(right) };

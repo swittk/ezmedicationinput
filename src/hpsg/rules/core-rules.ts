@@ -141,7 +141,7 @@ import {
 import { HpsgLexicalRule, HpsgSign, HpsgDoseFeature, emptySynsem, lexicalSign } from "../signature";
 import { combineSigns } from "../unification";
 import { combineSignFeatureStructures, signFeatureStructure } from "../feature-structure";
-import { clinicalQuantityLexicalRule } from "./clinical-quantity-rules";
+import { clinicalQuantityLexicalRule, dividedDoseCountAt } from "./clinical-quantity-rules";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
@@ -850,6 +850,10 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
       if (!route) {
         continue;
       }
+      // A stock route abbreviation cannot claim just the leading token
+      // of a selected Dose division argument. A caller-declared Route
+      // remains an independent registered reading.
+      if (span === 1 && !customCode && dividedDoseCountAt(context, start)) continue;
       // A configured Action spelling can contain a stock Route cue.
       // Require its complete head to be available before excluding a
       // shorter stock reading. Keep independent configured Routes.
