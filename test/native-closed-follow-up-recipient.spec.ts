@@ -22,3 +22,27 @@ it.each([
       .toEqual([["09:00", 1]]);
   }
 });
+
+it("keeps a timed follow-up's dependency out of the medication clocks", () => {
+  const p = parseSig("Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm on Friday.");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const copy = JSON.parse(JSON.stringify(wire)) as typeof wire;
+    const rows = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
+    const action = rows[0].syntax?.instructionGraph?.actions[0];
+    expect(action?.predicate.lemma).toBe("call");
+    expect(action?.args.map(arg => arg.text)).toEqual(["the clinic", "Friday", "8 pm to 10 pm"]);
+  }
+});
+
+it("does not detach a condition from an otherwise complete follow-up prefix", () => {
+  const p = parseSig("Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm if dizzy.");
+  expect(p.meta.leftoverText).toContain("Call the clinic 8 pm to 10 pm if dizzy");
+  for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])).toEqual([]);
+    expect(rows[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
+  }
+});

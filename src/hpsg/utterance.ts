@@ -1888,10 +1888,16 @@ function adjunctSlot(sign: HpsgSign): AdjunctSlot | 0 {
   return implicitCoordinationDelimiter(sign) ? AdjunctSlot.Counted : AdjunctSlot.Implicit;
 }
 
-interface MarkedAdjunctSelection { type: HpsgSign["type"]; rule: string; boundary?: boolean }
+interface MarkedAdjunctSelection {
+  type: HpsgSign["type"];
+  rule: string;
+  boundary?: boolean;
+  standaloneAdvice?: boolean;
+}
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
 
-function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign, meaning?: object): {
+function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
+  context: HpsgClauseContext | undefined, meaning?: object): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
   let selected = meaning && markedAdjunctMeanings.get(meaning);
@@ -1900,7 +1906,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign, meaning?: object
     selected = (slot && selectedAdjunctOperand(right, slot, left.span.end === right.span.start)) || false;
     if (meaning) markedAdjunctMeanings.set(meaning, selected);
   }
-  if (!selected) return;
+  if (!selected || selected.standaloneAdvice && context &&
+      intrinsicConditionMarkerAt(context, right.span.end)) return;
   // The shared decision may nominate a boundary, but the actual edge
   // supplies its real typed relation and antecedent witness.
   const markers = selected.boundary && left.synsem.cont.instructionRelationMarkers;
@@ -1991,7 +1998,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
   if (adjacent && right.type !== "utterance-adjunct-phrase" && closedRecipientAdvice(right))
-    return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
+    return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
+      standaloneAdvice: true };
   if (!implicit && !overtAdjunctOperand(right)) return;
   // An alternative marker can first take its punctuation while still
   // waiting for the antecedent. In particular, withholding advice has no
@@ -2189,7 +2197,7 @@ function displacedPosition(context: HpsgClauseContext, left: HpsgSign, right: Hp
 }
 /** A marked adjunct and an open conjunction are distinct daughters. */
 function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
-  if (!selectedClauseAdjunct(left, right)) return false;
+  if (!selectedClauseAdjunct(left, right, context)) return false;
   // A complete local Day+Time is also a potential coordinated position.
   // Its earlier measured recipient decides whether it coalesces. Keep
   // the ordinary adjunct reading live, but do not discard the clause.
@@ -2297,7 +2305,7 @@ function markedClauseAdjunct(
   left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance, context?: HpsgClauseContext,
   deduction?: HpsgDaughterDeduction
 ): HpsgSign | undefined {
-  const selected = selectedClauseAdjunct(left, right, deduction?.meaning);
+  const selected = selectedClauseAdjunct(left, right, context, deduction?.meaning);
   if (!selected) return undefined;
   const { type, programBoundary } = selected;
   const local = programBoundary && type === "utterance-adjunct-phrase" && measuredProhibition(right);
