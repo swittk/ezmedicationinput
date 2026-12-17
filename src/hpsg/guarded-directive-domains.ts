@@ -3873,11 +3873,14 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Head &&
       !(b.repeatSlots & (RepeatFields.Marked | RepeatFields.OpenAmount)) &&
       (a.kind === "predicate-boundary" || b.repeatSlots & RepeatFields.Antecedent &&
-        (a.kind === "procedure-sequence-marker" && a.relation === AdviceRelation.Then || a.kind === "conjunction-marker"))) {
+        (a.kind === "procedure-sequence-marker" && a.relation === AdviceRelation.Then || a.kind === "conjunction-marker" ||
+         a.kind === "implicit-then-marker" && a.sequence?.relation === AdviceRelation.Then &&
+         !!(b.repeatSlots & RepeatFields.Need || b.repeatSlots & RepeatFields.OpenNominal && b.repeatSlots & RepeatFields.Cadence)))) {
     const width = a.kind === "procedure-sequence-marker" ? a.spanEnd - a.spanStart : a.sourceWidth;
     return repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
       false, false, b.prn, false, b.clause, b.members, a.owned + b.owned, false, width + b.sourceWidth, false),
-      b.repeatSlots | RepeatFields.Marked | (a.kind === "procedure-sequence-marker" ? RepeatFields.Sequence : 0));
+      b.repeatSlots | RepeatFields.Marked |
+      (a.kind === "procedure-sequence-marker" || a.kind === "implicit-then-marker" ? RepeatFields.Sequence : 0));
   }
   if (a.kind !== "scalar-unification" && a.kind !== "guarded-scalar") return;
   if (a.elapsedDemand) {
@@ -3924,7 +3927,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     if (selected?.construction.operation !== "unify") return;
     // A following indication, continuation or recipient can still own the interval.
     // Only the complete clause can inherit an immediate predecessor's dose here.
-    const slots = (a.repeatSlots & ~(fields === RepeatFields.Cadence && a.repeatSlots & RepeatFields.ScalarNominal ? RepeatFields.OpenAmount : 0)) | fields;
+    // Once the actual nominal has selected its cadence, its quantity
+    // still belongs to that Object; it is no longer another Amount port.
+    const closedCadence = fields & RepeatFields.Cadence && a.repeatSlots & (RepeatFields.ScalarNominal | RepeatFields.OpenNominal);
+    const slots = (a.repeatSlots & ~(closedCadence ? RepeatFields.OpenAmount : 0)) | fields;
     const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
     const closed = terminal && (slots === bare || slots === (bare | RepeatFields.Count) ||
       slots === (bare | RepeatFields.Course));
@@ -4410,7 +4416,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         right: (state.stage === "recipient" ? 8 : 0) | scalar
       };
       if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left | (state.calendarBoundary ? HoldBoundary : 0) |
-        (state.sequence ? LocalMeasureDelimiter : 0), right: sparse.right };
+        (state.sequence ? LocalMeasureDelimiter | RepeatMarker : 0), right: sparse.right };
       if (state.kind === "marked-independent-actions") return { left: 0, right: 0 };
       const marked = !state.incoming && !state.terminal && state.members >= 2 && state.amountFree &&
         state.commandRole === BoundaryRole.Open && state.eventsInherited;
