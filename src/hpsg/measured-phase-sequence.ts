@@ -647,6 +647,9 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     const start = part.amount.span.end;
     const end = part.bounds[0]?.span.start ?? (starts[part.end - 1]?.some(({ sign }) =>
       sign?.span.end === part.end && terminalDelimiter(sign)) ? part.end - 1 : part.end);
+    return buildLocalEventProductAt(start, end);
+  }
+  function buildLocalEventProductAt(start: number, end: number): HpsgSign | undefined {
     let ambiguous = false;
     const hasKind = (i: number, kind: NonNullable<HpsgSynsem["cont"]["eventSyntax"]>["kind"]): HpsgSign | undefined => {
       let selected: HpsgSign | undefined;
@@ -659,7 +662,18 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     };
     const measure = hasKind(start, "measure");
     const head = hasKind(measure?.span.end ?? start, "head");
-    if (!head || ambiguous || measure && (hasKind(start, "head") || ambiguous)) return;
+    if (!head || ambiguous) return;
+    if (measure) {
+      // A shorter lexical prefix cannot compete unless its registered
+      // Event also has an adjacent constituent to receive it.
+      const bare = hasKind(start, "head");
+      if (ambiguous) return;
+      const nominal = bare && hasKind(bare.span.end, "nominal");
+      if (ambiguous) return;
+      const competing = bare && nominal && composeLocalEvent(bare, nominal);
+      if (competing?.synsem.cont.eventSyntax?.kind === "phrase" &&
+          competing.synsem.cont.eventSyntax.selection.representation === "schedule") return;
+    }
     const first = hasKind(head.span.end, "nominal");
     if (!first || ambiguous || !measure && first.span.end === end) return;
     // A lexical complement already owns its head and nominal. Apply
@@ -1501,7 +1515,15 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       const times = sharedDaughterViews(part.markedTimes?.get(measured.span.end) ?? [],
         [attach.left, attach.right, coordinate.right, partners(EVENT_CONSTITUENT_PHRASE_RULE).left]);
       const candidates = timeCandidates(times, alternatives, interposed);
-      for (const [end, { row }] of ends) for (const time of candidates(end)) {
+      const positions = (end: number): readonly HpsgSign[] => {
+        const lexical = candidates(end);
+        if (part.alternatives?.length) return lexical;
+        const bound = buildLocalEventProductAt(measured.span.end, end);
+        // Competing sources still go through the same native admission
+        // and semantic agreement check for the entire measured member.
+        return bound && !lexical.includes(bound) ? [...lexical, bound] : lexical;
+      };
+      for (const [end, { row }] of ends) for (const time of positions(end)) {
         const choices: HpsgSign[] = [];
         if (alternatives) for (let j = firstLink; j < alternatives.length; j++) {
           const marker = alternatives[j];
