@@ -7330,3 +7330,55 @@ it("retains each separately authored time choice before the next measured phase"
     expect(later.map(member => member.schedule?.recurrence?.clocks)).toEqual([["22:00:00"], ["20:00:00"]]);
   }
 });
+
+it.each([
+  ["Take 1 tablet at 07:00 for 2 days", "at 22:00 or before breakfast", "07:00"],
+  ["Take 1 tablet at 07:00 for 2 days", "before breakfast or at 22:00", "07:00"],
+  ["กิน 1 เม็ด ตอนเช้า 2 วัน", "at 22:00 or before breakfast", "08:00"]
+])("inherits the Method, not the timing, in a headless choice after %s (%s)", (prefix, choice, standingClock) => {
+  const parsed = parseSig(prefix + "; then 2 tablets " + choice + " for 3 days.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const course = parsed.meta.canonical.course!, wires = projectCanonicalCourse(course);
+  for (const view of [course, wires.fhir, wires.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+    expect(members.map(member => member.amounts[0].quantity?.value)).toEqual([1, 2, 2]);
+    const clock = members.find(member => member.schedule?.recurrence?.clocks?.[0] === "22:00:00")?.choice;
+    const meal = members.find(member => member.schedule?.recurrence?.anchors?.[0] === "ACM")?.choice;
+    expect(clock?.groupId).toBeDefined();
+    expect(meal?.groupId).toBe(clock?.groupId);
+    expect(meal?.branchId).not.toBe(clock?.branchId);
+    for (const [selected, time] of [[clock!, "22:00"], [meal!, "06:00"]] as const) {
+      expect(nextDueDoses(input, {
+        orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+        durationValue: 7, durationUnit: FhirPeriodUnit.Day, limit: 10, eventClock: { ACM: "06:00", MORN: "08:00" },
+        alternativeChoices: { [selected.groupId]: selected.branchId }
+      })).toEqual([
+        "2027-01-04T" + standingClock + ":00+00:00", "2027-01-05T" + standingClock + ":00+00:00",
+        "2027-01-06T" + time + ":00+00:00", "2027-01-07T" + time + ":00+00:00",
+        "2027-01-08T" + time + ":00+00:00"
+      ]);
+    }
+  }
+});
+
+it("keeps the following course independent of an inherited local time choice", () => {
+  const source = "Take 1 tablet at 07:00 for 2 days; then 2 tablets at 22:00 or before breakfast for 3 days; " +
+    "then 3 tablets at 09:00 for 4 days; then 1 tablet at 20:00 for 2 days; then 2 tablets at noon for 3 days.";
+  const parsed = parseSig(source);
+  const course = parsed.meta.canonical.course!, wires = projectCanonicalCourse(course);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [course, wires.fhir, wires.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const local = importCanonicalCourse(input);
+    expect(local.stages.map(s => s.administrations.map(m => m.amounts[0].quantity?.value))).toEqual([[1], [2, 2], [3], [1], [2]]);
+    const branch = local.stages[1].administrations.find(m => m.schedule?.recurrence?.clocks?.[0] === "22:00:00")!.choice!;
+    const due = nextDueDoses(input, { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", durationValue: 14, durationUnit: FhirPeriodUnit.Day, limit: 20, eventClock: { NOON: "12:00" },
+      alternativeChoices: { [branch.groupId]: branch.branchId } });
+    expect(due.slice(5)).toEqual(["2027-01-09T09:00:00+00:00", "2027-01-10T09:00:00+00:00",
+      "2027-01-11T09:00:00+00:00", "2027-01-12T09:00:00+00:00", "2027-01-13T20:00:00+00:00",
+      "2027-01-14T20:00:00+00:00", "2027-01-15T12:00:00+00:00", "2027-01-16T12:00:00+00:00",
+      "2027-01-17T12:00:00+00:00"]);
+  }
+});

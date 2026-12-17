@@ -721,7 +721,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
           selectedActionOrigin(dose.frame) !== selectedActionOrigin(head)) return false;
     } else if (!allowInherited || !part.start || dose || part.amount.span.start !== part.start ||
         !part.amount.synsem.head.dose?.unit || part.amount.synsem.head.dose.unresolvedAmount ||
-        !part.bounds.length || part.alternatives || part.onset || part.modifier || part.allowance ||
+        !part.bounds.length || part.onset || part.modifier || part.allowance ||
         part.need || part.openNeed || part.terminalGuard) return false;
     if (part.allowance) return !part.bounds.length && !part.routes.length && !part.alternatives &&
       part.timings.some(time => time.span.end === part.allowance!.span.start);
@@ -934,7 +934,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   }
   const localChoice = !dependent && parts.some(part => part.alternatives?.length);
   if (dependent ? parts.some(p => !p.amount || !p.timings.length) :
-      parts.some(p => p.alternatives && !p.amounts && !closedPointPhase(p))) return;
+      parts.some((p, i) => p.alternatives && !p.amounts && !closedPointPhase(p, i !== 0))) return;
   // Retain the native competition between a Time combined inside
   // the last reference and a shared adjunct of the selected positions.
   const tail = parts[parts.length - 1], scope: boolean[] = [];
@@ -1910,6 +1910,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     if (!utterance || !adjacent || !pointOnly && !multi && !boundTailReference) return;
     const operands: HpsgSign[] = [];
     let finalDelimiter: HpsgSign | undefined;
+    let waitingForMethod = false;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       if (part.amounts) {
@@ -2124,7 +2125,13 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       if (!sawSchedule || !part.onset && !member.synsem.cont.utterance && !phaseReading(part, member.synsem) ||
           !(member.span.end === part.end || i === parts.length - 1 && finalDelimiter) ||
           member.consumedTokenIndices.length !== member.span.end - part.start) return;
-      if (!head && !part.reference) {
+      // A closed choice can keep its Method port open until the
+      // enclosing native sequence binds it. Subsequent headless phases
+      // in that run cannot pre-select a Method the local member does not
+      // yet have. The whole-product verifier checks every actual donor.
+      if (head || part.reference) waitingForMethod = false;
+      else if (part.alternatives?.length && member.synsem.cont.utterance) waitingForMethod = true;
+      if (!head && !part.reference && !member.synsem.cont.utterance && !waitingForMethod) {
         const prior = operands[i - 1], marker = links[i - 1];
         if (!prior || !marker) return;
         const pending = registeredNativeDaughter(utterance, context, marker, member);
@@ -2430,13 +2437,30 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
           // keeps its own Calendar and the same measured Action.
           if (part.weekdayChoice || localChoice && part.alternatives?.length && member.choice) {
             const binding = member.synsem.head.dose?.actionBinding;
-            if (!member.choice || !binding?.argument) return false;
+            const method = !binding && !part.method && i > 0 && part.alternatives?.length && part.amount &&
+              !part.amount.synsem.head.dose?.actionBinding && pointOnly
+              ? members[first - 1]?.synsem.head.method : undefined;
+            if (!member.choice || (!binding?.argument &&
+                (!method || member.synsem.head.method !== method))) return false;
             while (pos < members.length && members[pos].phase === i) {
               const peer = members[pos++], selected = peer.synsem.head.dose?.actionBinding;
               if (peer.authored === false || peer.choice?.groupId !== member.choice.groupId ||
-                  selected?.argument !== binding.argument ||
-                  selectedActionOrigin(selected.frame) !== selectedActionOrigin(binding.frame)) return false;
+                  (binding ? selected?.argument !== binding.argument ||
+                    selectedActionOrigin(selected.frame) !== selectedActionOrigin(binding.frame)
+                    : selected || peer.synsem.head.method !== method)) return false;
             }
+          }
+          if (localChoice && pointOnly && i > 0 && !part.method && !part.reference) {
+            const prior = members[first - 1], method = prior?.synsem.head.method;
+            const unit = part.amount?.synsem.head.dose?.unit;
+            // The existing native link can only certify omission here
+            // when both sides select the same registered presentation.
+            // A change of unit is not evidence for borrowing the Method.
+            if (!prior || !method || !unit || prior.synsem.head.dose?.unit !== unit) return false;
+            for (let j = first - 2; j >= 0 && members[j].phase === prior.phase; j--)
+              if (members[j].synsem.head.method !== method || members[j].synsem.head.dose?.unit !== unit) return false;
+            for (let j = first; j < pos; j++)
+              if (members[j].synsem.head.method !== method) return false;
           }
           const end = members[pos - 1].sourceRange.end;
           if (end !== context.tokens[part.end - 1].sourceEnd && !(part.end === context.limit && part.end > part.start + 1 &&
