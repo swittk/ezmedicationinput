@@ -24927,7 +24927,10 @@ function scalarMemberTransport(state: UtteranceConstraint,
         amount.lastDayStart < marker.sourceRange.start &&
         next?.kind === "scalar-modifier" && next.position?.day && !next.coordinationMarker &&
         !next.route && !next.procedureSchedule && marker.sourceRange.end <= next.position.firstDay &&
-        !(next.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time))) return "join";
+        !(next.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time | ScalarModifierDimension.Course)) &&
+        (!(next.dimensions & ScalarModifierDimension.Course) || !amount.boundCourse &&
+          next.selectedCourseRange && next.position.lastDay < next.selectedCourseRange.start &&
+          observesPendingScalarTiming(next))) return "join";
   }
   if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
       right.stage === "pending-time" && right.marker.stage === "conjunction-marker" &&

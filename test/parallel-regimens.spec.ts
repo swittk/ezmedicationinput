@@ -58,6 +58,27 @@ const options = (from: string, limit = 8) => ({
 });
 
 describe("concurrent independent treatment sequences", () => {
+  it("keeps a coordinated weekday course separate from a concurrent shorter treatment", () => {
+    const first = "Take 1 tablet Monday and Thursday for 2 weeks then 2 tablets at 20:00 for 3 days.";
+    const second = "Take 2 tablets every morning for 2 days then 3 tablets at 22:00 for 3 days.";
+    const parsed = parseSig(first + " " + second);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    const course = parsed.meta.canonical.course!;
+    const wire = projectCanonicalCourse(course);
+    const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", limit: 30 };
+    for (const input of [course, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))]) {
+      const observed = nextDueDosesDetailed(input, query);
+      expect(observed.map(dose => [dose.time.slice(0, 16), dose.administration.amounts?.[0]?.quantity?.value]))
+        .toEqual([
+          ["2027-01-04T00:00", 1], ["2027-01-04T08:00", 2], ["2027-01-05T08:00", 2],
+          ["2027-01-06T22:00", 3], ["2027-01-07T00:00", 1], ["2027-01-07T22:00", 3],
+          ["2027-01-08T22:00", 3], ["2027-01-11T00:00", 1], ["2027-01-14T00:00", 1],
+          ["2027-01-18T20:00", 2], ["2027-01-19T20:00", 2], ["2027-01-20T20:00", 2]
+        ]);
+    }
+  });
+
 
   it.each([
     "Apply 1 drop right eye at 08:00, wait 5 minutes, then left eye",

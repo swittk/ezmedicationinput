@@ -1116,9 +1116,9 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   if (alternativesAt !== undefined && (!pointOnly || localChoice || counted)) return;
   // Each alternative or administration can close its own temporal
   // coordination before it participates in any higher-scope relation.
-  /** A governed weekday list is one local Calendar. Its conjunctions
-   * join actual weekday daughters. A connector selecting the next
-   * measured Amount stays outside the Calendar. */
+  /** A coordinated weekday list is one local Calendar. Its original
+   * conjunctions join typed weekdays with or without a governor. A
+   * connector selecting the next Amount stays outside the Calendar. */
   function governedCalendar(adjacent: Production, schedules: ReadonlySet<HpsgSign>,
     start: number, end: number): HpsgSign | undefined {
     // A full lexical selector already includes its introducing governor.
@@ -1131,8 +1131,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       if (head) return;
       head = sign;
     }
-    if (!head) return;
-    let days: HpsgSign | undefined, at = head.span.end;
+    let days: HpsgSign | undefined, at = head?.span.end ?? start;
+    const nominalDays = head ? undefined : new Set<string>();
     while (at < end) {
       let connector: HpsgSign | undefined;
       if (days) {
@@ -1152,12 +1152,22 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         day = sign;
       }
       if (!day) return;
+      if (nominalDays) {
+        const value = day.synsem.head.schedule!.dayOfWeek![0];
+        if (nominalDays.has(value)) return;
+        nominalDays.add(value);
+      }
       const operand = connector ? registeredNativeDaughter(adjacent, context, connector, day) : day;
       days = days && operand ? registeredNativeDaughter(adjacent, context, days, operand) : operand;
       if (!days || days.span.end <= at || !ownsTime(day, days.synsem)) return;
       at = days.span.end;
     }
-    return days && at === end ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, head, days) : undefined;
+    if (!days || at !== end) return;
+    if (head) return registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, head, days);
+    const witnessed = days.synsem.head.schedule?.dayOfWeek;
+    if (!nominalDays || nominalDays.size < 2 || witnessed?.length !== nominalDays.size) return;
+    for (const day of witnessed) if (!nominalDays.has(day)) return;
+    return days;
   }
 
   // Select the authored schedule domain first. An equal lexical reading
