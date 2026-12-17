@@ -25,7 +25,7 @@ import {
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS
 } from "../../maps";
-import { DEFAULT_SYMPTOM_DEFINITIONS } from "../../symptom-terminology";
+import { DEFAULT_SYMPTOM_DEFINITIONS, symptomSurfaceState } from "../../symptom-terminology";
 import { baseLanguageTag, localizedConfig } from "../../localization";
 import {
   getRelationLocaleSuggestionLexemes,
@@ -1446,6 +1446,10 @@ export function applyThaiLocaleLexicon(
       const dotted = canonicalLocaleLexeme(token.lower + ".");
       if (dotted) token.dottedCanonical = dotted;
     }
+    // Before a registered symptom "เวลา" states when to use the dose. A
+    // clock, bedtime or other time phrase keeps its own reading.
+    if (token.lower === "เวลา" && dot && symptomSurfaceState(dot.lower) === 2)
+      token.canonical = "when";
     normalized[end++] = token;
   }
   normalized.length = end;
