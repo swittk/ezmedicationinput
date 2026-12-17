@@ -4510,13 +4510,21 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       observation?: ConstraintSpanObservation;
     }
     interface DeferredBranch {
-      end: number;
-      last: number;
       left?: DeferredBranch;
       right?: DeferredBranch;
       span?: DeferredSpan;
     }
-    let deferredRoot: DeferredBranch | undefined, deferredReverse: DeferredBranch | undefined, deferredSequence = 0;
+    interface DeferredWidthRow {
+      high: number;
+      root: DeferredBranch | undefined;
+    }
+    // A prefix/suffix asks for one original endpoint. Index only the
+    // dependency widths admitted at that endpoint, not the square of
+    // the complete input length. Fixed-width constituent scopes retain
+    // the same update and query depth as unrelated scopes are added.
+    const deferredForward = new Map<number, DeferredWidthRow>();
+    const deferredReverse = new Map<number, DeferredWidthRow>();
+    let deferredSequence = 0;
     const deferredSpans = new Map<number, DeferredSpan>();
     const deferredStarts = new Map<number, Set<DeferredSpan>>(), deferredEnds = new Map<number, Set<DeferredSpan>>();
     const changedScopeSpans = new Set<DeferredSpan>();
@@ -4530,24 +4538,36 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const receiptAcceptance: HpsgMotherAcceptance = () => true;
     const waitingStarts = new Map<number, ConstraintNode[]>(), waitingEnds = new Map<number, ConstraintNode[]>();
     const waitingNodes = new WeakSet<ConstraintNode>();
-    const lastSpan = spanStride * spanStride - 1;
-    function indexDeferred(branch: DeferredBranch | undefined, low: number, high: number,
-      key: number, span?: DeferredSpan, reverse = false): DeferredBranch | undefined {
+    function editDeferred(branch: DeferredBranch | undefined, low: number, high: number,
+      width: number, span?: DeferredSpan): DeferredBranch | undefined {
       stats.deferredSpanProbes++;
       if (!branch && !span) return;
-      branch ??= { end: Infinity, last: -Infinity };
-      if (low === high) {
-        if (!span) return;
-        branch.span = span;
-        branch.end = branch.last = reverse ? limit - span.start : span.end;
-        return branch;
-      }
+      if (low === high) return span ? { span } : undefined;
+      branch ??= {};
       const middle = Math.floor((low + high) / 2);
-      if (key <= middle) branch.left = indexDeferred(branch.left, low, middle, key, span, reverse);
-      else branch.right = indexDeferred(branch.right, middle + 1, high, key, span, reverse);
-      branch.end = Math.min(branch.left?.end ?? Infinity, branch.right?.end ?? Infinity);
-      branch.last = Math.max(branch.left?.last ?? -Infinity, branch.right?.last ?? -Infinity);
-      return branch.end === Infinity ? undefined : branch;
+      if (width <= middle) branch.left = editDeferred(branch.left, low, middle, width, span);
+      else branch.right = editDeferred(branch.right, middle + 1, high, width, span);
+      return branch.left || branch.right ? branch : undefined;
+    }
+    function indexDeferred(rows: Map<number, DeferredWidthRow>, endpoint: number,
+      width: number, span?: DeferredSpan): void {
+      let row = rows.get(endpoint);
+      if (!row) {
+        if (!span) return;
+        rows.set(endpoint, row = { high: 1, root: undefined });
+      }
+      while (row.high < width) {
+        if (!span) return;
+        if (row.root) row.root = { left: row.root };
+        row.high = 2 * row.high + 1;
+      }
+      row.root = editDeferred(row.root, 0, row.high, width, span);
+      if (!row.root) rows.delete(endpoint);
+    }
+    function unindexDeferred(span: DeferredSpan): void {
+      const width = span.end - span.start;
+      indexDeferred(deferredForward, span.start, width);
+      indexDeferred(deferredReverse, span.end, width);
     }
     function originalSpan(start: number, end: number): DeferredSpan {
       const key = start * spanStride + end;
@@ -4582,9 +4602,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (!starts) deferredStarts.set(span.start, starts = new Set());
       if (!ends) deferredEnds.set(span.end, ends = new Set());
       starts.add(span); ends.add(span);
-      deferredRoot = indexDeferred(deferredRoot, 0, lastSpan, span.start * spanStride + span.end, span);
-      deferredReverse = indexDeferred(deferredReverse, 0, lastSpan,
-        (limit - span.end) * spanStride + limit - span.start, span, true);
+      const width = span.end - span.start;
+      indexDeferred(deferredForward, span.start, width, span);
+      indexDeferred(deferredReverse, span.end, width, span);
     }
     function deactivateDeferred(span: DeferredSpan): void {
       span.active = false;
@@ -4620,9 +4640,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       receiptPairs.delete(pair);
       if (!span.pairs.size && span.active) {
         deactivateDeferred(span);
-        deferredRoot = indexDeferred(deferredRoot, 0, lastSpan, span.start * spanStride + span.end);
-        deferredReverse = indexDeferred(deferredReverse, 0, lastSpan,
-          (limit - span.end) * spanStride + limit - span.start, undefined, true);
+        unindexDeferred(span);
       }
     }
     function deferPair(left: ConstraintNode, right: ConstraintNode, partial: boolean): DeferredPair {
@@ -4758,8 +4776,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     function releaseDeferred(start: number, end: number, partial: boolean,
       shape?: "prefix" | "suffix", after = -1, scopeChanged = false): void {
       const ready: DeferredPair[] = [], removed: DeferredSpan[] = [];
-      const reverse = shape === "suffix", near = reverse ? limit - end : start;
-      const far = reverse ? limit - start : end, before = reverse ? limit - after : after;
+      const reverse = shape === "suffix", endpoint = reverse ? end : start;
+      const minWidth = reverse ? end - after + 1 : after - start + 1;
+      const maxWidth = end - start;
       function release(span: DeferredSpan) {
         deactivateDeferred(span);
         removed.push(span);
@@ -4769,8 +4788,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       function select(branch: DeferredBranch | undefined, low: number, high: number): DeferredBranch | undefined {
         stats.deferredSpanProbes++;
-        if (!branch || branch.end > far || branch.last <= before || high < near * spanStride ||
-            low >= (near + 1) * spanStride) return branch;
+        if (!branch || high < minWidth || low > maxWidth) return branch;
         if (low === high) {
           const span = branch.span!;
           if (!partial && !requestedSpan(graphSeed!, span.start, span.end, false)) return branch;
@@ -4779,28 +4797,24 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const middle = Math.floor((low + high) / 2);
         branch.left = select(branch.left, low, middle);
         branch.right = select(branch.right, middle + 1, high);
-        branch.end = Math.min(branch.left?.end ?? Infinity, branch.right?.end ?? Infinity);
-        branch.last = Math.max(branch.left?.last ?? -Infinity, branch.right?.last ?? -Infinity);
-        return branch.end === Infinity ? undefined : branch;
+        return branch.left || branch.right ? branch : undefined;
       }
       if (shape) {
-        if (reverse) deferredReverse = select(deferredReverse, 0, lastSpan);
-        else deferredRoot = select(deferredRoot, 0, lastSpan);
-        // Both coordinates reference the same original span bucket. The
-        // opposite index loses exactly the buckets released above.
+        const rows = reverse ? deferredReverse : deferredForward;
+        const row = rows.get(endpoint);
+        if (!row) return;
+        row.root = select(row.root, 0, row.high);
+        if (!row.root) rows.delete(endpoint);
         for (const span of removed) {
-          if (reverse) deferredRoot = indexDeferred(deferredRoot, 0, lastSpan,
-            span.start * spanStride + span.end);
-          else deferredReverse = indexDeferred(deferredReverse, 0, lastSpan,
-            (limit - span.end) * spanStride + limit - span.start, undefined, true);
+          const width = span.end - span.start;
+          if (reverse) indexDeferred(deferredForward, span.start, width);
+          else indexDeferred(deferredReverse, span.end, width);
         }
       } else {
-        const key = start * spanStride + end, span = deferredSpans.get(key);
+        const span = deferredSpans.get(start * spanStride + end);
         if (!span?.active) return;
         release(span);
-        deferredRoot = indexDeferred(deferredRoot, 0, lastSpan, key);
-        deferredReverse = indexDeferred(deferredReverse, 0, lastSpan,
-          (limit - end) * spanStride + limit - start, undefined, true);
+        unindexDeferred(span);
       }
       if (shape) ready.sort((a, b) => a.at - b.at);
       for (const edge of ready) resumeDeferredPair(edge, partial, scopeChanged);
