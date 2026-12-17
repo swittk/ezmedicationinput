@@ -2639,6 +2639,16 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const eventRelation = lexicalRelation && relationHasSemanticClass(lexicalRelation, "temporal")
       ? lexicalRelation : undefined;
     const compactList = COMPACT_LIST_SEPARATORS.has(lower);
+    // A separator inside a compact list of written clocks belongs to that one
+    // Time constituent. It never coordinates two utterance members.
+    if (compactList && start > 0) {
+      const left = clockOperandStartBefore(context.tokens, start, context.state.consumed);
+      const right = parseClockAt(context.tokens, start + 1, context.limit, context.state.consumed);
+      const written = (clock: ReturnType<typeof parseClockAt>) => !!clock &&
+        (clock.explicitMeridiem || clock.tokens[0].original.includes(":"));
+      if (left !== undefined && written(right) &&
+          written(parseClockAt(context.tokens, left, start, context.state.consumed))) return [];
+    }
     const boundaryPunctuation = INSTRUCTION_LEADING_SEPARATORS.has(token.original) ||
       HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) || measuredClockSeparator(context, start);
     // The actual canonical tokens, including provider-produced aliases, must
