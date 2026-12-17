@@ -1771,8 +1771,9 @@ function isFixedElapsedStartArgument(argument: AdviceFrame["args"][number]): boo
 }
 
 function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
-  selectedClocks: readonly string[] | undefined, context: HpsgClauseContext | undefined): boolean {
-  let amount: TextRange | undefined, site: TextRange | undefined, clocks: Set<string> | undefined;
+  target: HpsgInstructionWithholdingDaughter["target"], context: HpsgClauseContext | undefined): boolean {
+  const { timeOfDay, when } = target;
+  let amount: TextRange | undefined, site: TextRange | undefined, positions: Set<string> | undefined;
   let timeStart = Infinity, timeEnd = -1;
   for (const argument of action.args) {
     const span = argument.span;
@@ -1787,8 +1788,8 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
       timeStart = Math.min(timeStart, span.start);
       timeEnd = span.end;
     } else if (argument.role === AdviceArgumentRole.Time && argument.normalized &&
-        selectedClocks?.length && (!argument.relation || argument.relation === AdviceRelation.On) &&
-        span.start >= timeEnd && (clocks ??= new Set(selectedClocks)).has(argument.normalized)) {
+        (timeOfDay?.length || when?.length) && (!argument.relation || argument.relation === AdviceRelation.On) &&
+        span.start >= timeEnd && (positions ??= new Set<string>([...(timeOfDay ?? []), ...(when ?? [])])).has(argument.normalized)) {
       // This Time is already selected by the same Action. Keep the
       // complete unresolved extent; do not transfer its value to Site.
       timeStart = Math.min(timeStart, span.start);
@@ -1802,9 +1803,16 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
   // The lexical Action's covering extent may include its elapsed start
   // without making the start a Site argument. Only the original timing
   // daughter can establish this outstanding suffix.
-  if (!context || timeEnd >= 0 || argumentEnd >= action.span.end) return false;
+  if (!context || argumentEnd >= action.span.end) return false;
   const at = exactSourceTokenIndex(context.tokens, "ends", argumentEnd) + 1;
-  return at > 0 && registeredElapsedStartEndAt(context, at) === action.span.end;
+  if (at <= 0) return false;
+  if (timeEnd < 0) return registeredElapsedStartEndAt(context, at) === action.span.end;
+  // A selected Event may leave a course suffix outside its argument.
+  // Retain this exact outstanding headed duration on the same Action;
+  // the original timing and course daughters must still discharge it.
+  const course = durationNominalAt(context.tokens, at, context.limit)?.synsem.valence.temporal?.durations;
+  return !!(course?.length === 1 && course[0].kind === "duration" && course[0].relation === AdviceRelation.For &&
+    course[0].sourceRange.end === action.span.end);
 }
 
 // A closed Calendar restriction is a typed adjunct, never a new dose.
@@ -2007,7 +2015,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           !!(head.schedule?.duration || head.schedule?.administrationDuration || head.schedule?.administrationDurationRange),
           !!method.durationValence, !!hold.target.site)) continue;
       if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
-          !!hold.target.dose, hold.target.timeOfDay, context)) continue;
+          !!hold.target.dose, hold.target, context)) continue;
       if (method.durationValence && !head.dose && !hold.target.dose &&
           (!action.args.length || pendingDimensionalDuration(sign, context, action, end))) continue;
       if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
