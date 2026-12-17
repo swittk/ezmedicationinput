@@ -4309,7 +4309,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
       if (state.kind === "scope-predicate")
-        return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0),
+        return { left: scalar | (!state.marked ? PredicateBoundaryRole : 0),
           right: state.leadingDelimiter ? scalar | RepeatModifier : state.marked ? 0 : scalar | RepeatModifier | (!state.clinical ? PredicateBoundaryRole : 0) };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole, right: 0 };
@@ -4458,13 +4458,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { ...b, type: selected.motherType, traits, marked: true, leadingDelimiter: true,
           sourceWidth, owned, key, countFreeKey: key };
       }
-      if (a.kind === "scope-predicate" && a.clinical && !a.marked && b.kind === "predicate-boundary") {
+      // A selected local consequent delimiter can close either predicate
+      // reading, without converting an indication into a restrictive guard.
+      if (a.kind === "scope-predicate" && !a.marked && b.kind === "predicate-boundary" &&
+          (a.clinical || b.localDelimiter && hasSelectedConsequent(context, end))) {
         const mark = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
         const traits = a.traits | SIGN_TRAIT_BITS.marked;
         const sourceWidth = a.sourceWidth + b.sourceWidth, owned = a.owned + b.owned;
-        const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.executable),
-          Number(!!a.occurrenceAdvice)].join("|");
+        const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.clinical),
+          Number(!!a.executable), Number(!!a.occurrenceAdvice)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
       }
       // The unmarked calendar is an argument of a following clinical predicate.
