@@ -17838,7 +17838,7 @@ function extendCore(
     phrase = selected;
   }
   let value = phrase.synsem.cont.utterance ??
-    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeStop(adjunct) || headSide === "left" && postposedAuthoredText(adjunct)) &&
+    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeStop(adjunct) || headSide === "left" && postposedAuthoredText(adjunct, context)) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   if (adjunct.synsem.cont.clinicalAdjunct?.conditionTarget?.clockWindow)
@@ -19344,11 +19344,64 @@ function separatedInstructionText(sign: HpsgSign): TextRange | undefined {
   return span && isPunctuation(normalizeTokenLower(first)) && span.start === sign.tokens[1].sourceStart &&
     span.end === sign.tokens[sign.tokens.length - 1].sourceEnd ? span : undefined;
 }
-export function postposedAuthoredText(sign: HpsgSign): boolean {
-  if (sign.type !== "instruction-sign" || !separatedInstructionText(sign)) return false;
-  // A comma or sequence connector may still select a guard or a new
-  // measured member. Only an already lexed sentence boundary closes here.
-  return isSentenceBoundaryChar(sign.tokens[0].original, 0);
+function postposedTextCandidate(sign: HpsgSign): boolean {
+  return sign.type === "instruction-sign" && isSentenceBoundaryChar(sign.tokens[0].original, 0) &&
+    !!separatedInstructionText(sign);
+}
+const closedAuthoredSource = new WeakMap<HpsgClauseContext, WeakSet<HpsgSign>>();
+
+/** A raw row has no declared dependencies of its own. That does not prove
+ * that its text has no typed owner, or even that it spans the whole sentence.
+ * Observe the original registered postings, never the surface vocabulary. */
+export function certifyAuthoredText(
+  context: HpsgClauseContext, starts: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]
+): void {
+  let sawCandidate = false;
+  for (let i = 0; i < context.limit && !sawCandidate; i++) {
+    if (!isSentenceBoundaryChar(context.tokens[i].original, 0)) continue;
+    for (const { sign } of starts[i] ?? [])
+      if (sign && postposedTextCandidate(sign)) { sawCandidate = true; break; }
+  }
+  if (!sawCandidate) { closedAuthoredSource.delete(context); return; }
+  const certified = new WeakSet<HpsgSign>();
+  closedAuthoredSource.set(context, certified);
+
+  // A feature supplied by an independent lexical owner remains live until
+  // the registered native recipient closes it. Prefix maximum plus one
+  // suffix minimum per token avoids scanning the interior per text reading.
+  const crossing = new Int32Array(context.limit + 1);
+  const nextOwner = new Int32Array(context.limit + 1);
+  let priorEnd = 0;
+  for (let i = 0; i < context.limit; i++) {
+    crossing[i] = priorEnd;
+    for (const { sign } of starts[i] ?? []) {
+      if (!sign) continue;
+      const { head, valence, cont, nonlocal } = sign.synsem;
+      if (cont.clinicalAdjunct || cont.condition || cont.guard || valence.instructionCondition ||
+          valence.instructionReferences?.length || valence.instructionWithholding?.some(target => !target.requiresNegation) ||
+          nonlocal?.scopeRequirements?.length || head.schedule?.cycleDayConstraint ||
+          head.schedule?.timingReference || head.schedule?.eventAlternatives?.length) {
+        nextOwner[i] = 1;
+        priorEnd = Math.max(priorEnd, sign.span.end);
+      }
+    }
+  }
+  nextOwner[context.limit] = context.limit;
+  for (let i = context.limit - 1; i >= 0; i--) nextOwner[i] = nextOwner[i] ? i : nextOwner[i + 1];
+
+  for (let i = 0; i < context.limit; i++) {
+    if (!isSentenceBoundaryChar(context.tokens[i].original, 0) || crossing[i] > i + 1) continue;
+    for (const { sign } of starts[i] ?? []) {
+      if (!sign || !postposedTextCandidate(sign)) continue;
+      const { end } = sign.span;
+      if (nextOwner[i] < end ||
+          end < context.limit && !isSentenceBoundaryChar(context.tokens[end].original, 0)) continue;
+      certified.add(sign);
+    }
+  }
+}
+export function postposedAuthoredText(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  return closedAuthoredSource.get(context)?.has(sign) === true;
 }
 function scopeOperand(sign: HpsgSign): boolean {
   const { head, cont } = sign.synsem;
@@ -19687,7 +19740,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
       const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
       if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
-      if (postposedAuthoredText(sign)) return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
+      if (postposedAuthoredText(sign, context)) return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
       if (openTemporalGovernor(sign)) return recipient | delimiter;
       let roles = acceptedUtteranceLinks(sign, false, context) | recipient | delimiter |
         (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
@@ -27467,7 +27520,7 @@ export function utteranceCurrentQuery(
         const range = ranges?.length === 1 && ranges[0];
         const separatedText = separatedInstructionText(sign);
         if (separatedText) {
-          const independentAuthoredScope = postposedAuthoredText(sign) ? true : undefined;
+          const independentAuthoredScope = postposedAuthoredText(sign, context) ? true : undefined;
           return { stage: "instruction-text", independentAuthoredScope,
             key: "separated-instruction-text:" + separatedText.start + ":" + separatedText.end +
               (independentAuthoredScope ? ":local-authored-scope" : ""), featureBound: 1, separatedText };
@@ -28240,7 +28293,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // Daughter licensing is independent of whether rank bounds are available.
     const frontedPendingRight = frontedSlots(sign, guarded, context) |
       (measuredWarning ? UtteranceRole.BeforeIndependent : 0);
-    const postposedText = postposedAuthoredText(sign);
+    const postposedText = postposedAuthoredText(sign, context);
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration, postposedText: postposedText ? true : undefined,
       juxtaposition: juxtapositionOperand(sign) ||
@@ -28648,7 +28701,7 @@ export function utterancePhraseRule(
       sign.synsem.cont.eventSyntax?.kind === "positions" ||
       !sign.synsem.head.dose && !sign.synsem.head.method && sign.synsem.cont.eventSelections?.length === 1 ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) || markedAnatomicalCalendar(sign) ||
-      postposedAuthoredText(sign) }
+      postposedTextCandidate(sign) }
   ],
   restricted: {
     ...restrictedUtteranceProduction,
@@ -28841,7 +28894,7 @@ export function utterancePhraseRule(
         admittedRecipient(context, left, right, acceptMother)) return undefined;
     const scope = acceptMother?.nativeInstructionRelations || acceptMother?.sharedDaughterDemand
       ? composeSharedAdjunct : composeAdjunct;
-    const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" || postposedAuthoredText(right) ||
+    const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" || postposedAuthoredText(right, context) ||
       pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right) || markedAnatomicalCalendar(right)
       ? extend(left, right, "left", context, scope, acceptMother)
       : right.synsem.cont.utterance || frontedCalendarWarning(left)

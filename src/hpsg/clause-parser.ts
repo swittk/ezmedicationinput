@@ -142,7 +142,7 @@ import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/a
 import {
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  postposedAuthoredText,
+  certifyAuthoredText, postposedAuthoredText,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -12645,7 +12645,7 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
       if (sign.span.end === i + 1 && terminalDelimiter(sign)) {
         if (link) return;
         link = sign;
-      } else if (keepClosedDependents && postposedAuthoredText(sign) &&
+      } else if (keepClosedDependents && postposedAuthoredText(sign, context) &&
           (dependentEnd === undefined || dependentEnd === sign.span.end)) {
         dependentEnd = sign.span.end;
       } else return;
@@ -12762,7 +12762,7 @@ function groundedSentenceBoundaries(
         if (!valence.patientInstruction && !valence.opaqueInstruction &&
             (head.method || head.dose || head.schedule && ownedEvent ||
              valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
-             connective || cont.coordinationMarker?.implicit || terminalDelimiter(sign) || postposedAuthoredText(sign)))
+             connective || cont.coordinationMarker?.implicit || terminalDelimiter(sign) || postposedAuthoredText(sign, context)))
           witnessed = Math.max(witnessed, sign.span.end);
       }
     }
@@ -12902,6 +12902,7 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  observeLexicalInventory: certifyAuthoredText,
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
       return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??

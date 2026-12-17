@@ -189,6 +189,9 @@ export interface HpsgLexicalClosure<TContext> {
   nativeDependencyCut?(context: TContext, grammar: HpsgGrammar<TContext>,
     starts: readonly (readonly LiveDaughter[] | undefined)[]): ForestSpanAdmission | undefined;
 
+  /** Read the admitted lexical inventory before selecting semantic closure or rank. */
+  observeLexicalInventory?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): void;
+
   /** Publish prospective lexical obligations before any rule observes
    * its daughters. The actual winner still belongs to the live chart. */
   prepare?(context: TContext, lexicalEnd: number,
@@ -4131,6 +4134,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       });
     }
   }
+  lexicalClosure?.observeLexicalInventory?.(context, byStart);
   const argumentsBound = argumentsToBind && lexicalClosure!.bindArguments!(context,
     argumentsToBind, byStart, byEnd, grammar, () => generation);
   // Native constraint edges retain correlated support independently of
