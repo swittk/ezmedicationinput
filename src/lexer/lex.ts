@@ -1,6 +1,7 @@
 import { STARTS_DECIMAL, ALL_DECIMAL, DECIMAL_RANGE } from "../unicode-patterns";
 import type { ParseOptions } from "../types";
-import { DAY_OF_WEEK_TOKENS } from "../maps";
+import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS } from "../maps";
+import { EventTiming } from "../types";
 import lexicalVocabulary, {
   hardSegmentBoundaryTokens as fixedLexicalHardSegmentBoundaryTokens
 } from "../hpsg/lexical-classes.json";
@@ -1212,6 +1213,11 @@ function tryTimeLikeToken(
   };
 }
 
+function isListedEventWord(word: string): boolean {
+  const timing = EVENT_TIMING_TOKENS[word];
+  return !!timing && timing !== EventTiming.Immediate;
+}
+
 function pushTextToken(output: LexToken[], surface: SurfaceToken, input: string): void {
   // A slash attached to its right daughter is the same separator as a spaced
   // slash. Reuse ordinary compact-token expansion for the remaining term.
@@ -1220,6 +1226,22 @@ function pushTextToken(output: LexToken[], surface: SurfaceToken, input: string)
     output.push(buildToken("/", [surface], input, surface.start, surface.start + 1, true));
     pushTextToken(output, { ...surface, original: surface.original.slice(1),
       lower: surface.lower.slice(1), start: surface.start + 1 }, input);
+    return;
+  }
+  // A slash between two registered Event words lists both of them, as it does
+  // between written clocks. Locale providers license their own surfaces.
+  const slash = surface.lower.indexOf("/");
+  if (slash > 0 && isListedEventWord(surface.lower.slice(0, slash)) &&
+      isListedEventWord(surface.lower.slice(slash + 1).split("/", 1)[0])) {
+    const head = buildToken(surface.original.slice(0, slash), [surface], input,
+      surface.start, surface.start + slash, true);
+    head.compactEventCoordination = true;
+    output.push(head);
+    output.push(buildToken("/", [surface], input, surface.start + slash, surface.start + slash + 1, true));
+    const next = output.length;
+    pushTextToken(output, { ...surface, original: surface.original.slice(slash + 1),
+      lower: surface.lower.slice(slash + 1), start: surface.start + slash + 1 }, input);
+    if (output[next]) output[next].compactEventCoordination = true;
     return;
   }
   const slashUnitMatch = surface.original.match(
