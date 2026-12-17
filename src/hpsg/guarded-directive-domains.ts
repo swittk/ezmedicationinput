@@ -1554,12 +1554,34 @@ export function scalarAuthoredEventTime(synsem: HpsgSynsem): HpsgEventSelection 
   return event;
 }
 
+/** A negated or listed companion keeps its own clause scope. */
+function isPositiveMealState(argument: AdviceFrame["args"][number]): boolean {
+  return argument.role === AdviceArgumentRole.MealState && !!argument.conceptId &&
+    (argument.relation === AdviceRelation.With || argument.relation === AdviceRelation.Before ||
+      argument.relation === AdviceRelation.After);
+}
+
+/** A registered qualified meal state is advice on the administration. It has
+ * no Event timing of its own and keeps its authored instruction. */
+function scalarMealStateAdvice(synsem: HpsgSynsem): HpsgEventSelection | undefined {
+  const events = synsem.cont.eventSelections;
+  if (events?.length !== 1) return;
+  const event = events[0], instruction = event.instruction, arg = event.arguments?.[0];
+  if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
+      event.condition || event.initialActivity || event.daughters.length !== 1 ||
+      event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
+      event.arguments?.length !== 1 || !arg || !isPositiveMealState(arg) ||
+      instruction?.coding || instruction?.attachment !== "administration" ||
+      instruction.frames?.length !== 1 || instruction.frames[0].args.length !== 1) return;
+  return event;
+}
+
 /** A completed schedule Event has no hidden Action constructor. Retain its
  * actual Event/source record in D; only the selected administration may own it. */
 function scalarScheduleEvents(synsem: HpsgSynsem, owner: AdviceFrame | undefined): boolean {
   const events = synsem.cont.eventSelections, syntax = synsem.cont.eventSyntax;
   if (!events?.length) return !syntax;
-  const authored = scalarAuthoredEventTime(synsem);
+  const authored = scalarAuthoredEventTime(synsem) ?? scalarMealStateAdvice(synsem);
   if (!synsem.head.schedule && !authored || syntax && syntax.kind !== "phrase") return false;
   let selectedSyntax = !syntax;
   const activity = scalarActivityTime(synsem);
@@ -1637,6 +1659,10 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
       case AdviceArgumentRole.Result:
         if (result || argument.relation !== AdviceRelation.Until) return false;
         result = span;
+        break;
+      case AdviceArgumentRole.MealState:
+        // A qualified meal state is advice and occupies no target slot.
+        if (!isPositiveMealState(argument) || !expectsAmount) return false;
         break;
       default: return false;
     }
@@ -1970,6 +1996,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       for (const argument of action.args) {
         const span = argument.span;
         if (!span || span.end <= end) continue;
+        // A qualified meal state is advice on this measured administration.
+        // Its adjunct daughter covers it without occupying a target slot.
+        if (isPositiveMealState(argument) && head.dose?.actionBinding &&
+            hold.target.dose && span.start >= end) continue;
         if (span.start < end || span.end > action.span.end || pending &&
             (!head.dose || pending.role !== AdviceArgumentRole.Time ||
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
@@ -2075,7 +2105,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // Clock/meal refinement can retain an authored row without adding an
   // Action. Such rows contribute rank while the existing head/owner proof
   // still excludes any row carrying another selected recipient.
-  const authoredTime = scalarAuthoredEventTime(sign.synsem);
+  const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem);
   for (const instruction of valence.instructions ?? [])
     if (instruction.frames?.length && instruction !== authoredTime?.instruction) return;
   const scopeOwner = !action || action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution;
