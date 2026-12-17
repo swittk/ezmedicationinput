@@ -47,3 +47,24 @@ describe("an alternative between a clock and a bare event", () => {
         arg.role === AdviceArgumentRole.Time).map(arg => arg.text))).toEqual([["07:00"], ["noon"]]);
   });
 });
+
+it("continues through later courses after either chosen time", () => {
+  const result = parseSig("Take 1 tablet at 07:00 or noon for 2 days; then 2 tablets at 22:00 for 3 days; then 3 tablets nightly.");
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(raw));
+    const { stages } = importCanonicalCourse(wire);
+    expect(stages.map(s => s.administrations.map(a => a.amounts?.[0]?.quantity?.value))).toEqual([[1, 1], [2], [3]]);
+    for (const [i, firstTime] of ["07:00", "12:00"].entries()) {
+      const choice = stages[0].administrations[i].choice!;
+      const due = nextDueDosesDetailed(wire, {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 6,
+        alternativeChoices: { [choice.groupId]: choice.branchId }
+      });
+      expect(due.map(d => [d.time.slice(8, 10), d.administration.amounts?.[0]?.quantity?.value])).toEqual([
+        ["01", 1], ["02", 1], ["03", 2], ["04", 2], ["05", 2], ["06", 3]
+      ]);
+      expect(due.slice(0, 5).map(d => d.time.slice(11, 16))).toEqual([firstTime, firstTime, "22:00", "22:00", "22:00"]);
+    }
+  }
+});

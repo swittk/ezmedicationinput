@@ -23332,13 +23332,15 @@ interface UtteranceBoundTimeChoice {
   readonly firstTime: TextRange;
   readonly events: TextRange;
   readonly link: TextRange;
+  readonly course?: TextRange;
 }
 interface UtteranceBoundTimeChoiceQuery extends HpsgActiveConstraint, UtteranceBoundTimeChoice {}
 
 function boundTimeChoiceQuery(value: UtteranceBoundTimeChoice): UtteranceBoundTimeChoiceQuery {
   return { ...value, key: "bound-time-choice:" + [
     value.dose.start, value.dose.end, value.firstTime.start, value.firstTime.end,
-    value.events.start, value.events.end, value.link.start, value.link.end
+    value.events.start, value.events.end, value.link.start, value.link.end,
+    value.course?.start, value.course?.end
   ].join(":") };
 }
 
@@ -23348,16 +23350,23 @@ function boundTimeChoiceQuery(value: UtteranceBoundTimeChoice): UtteranceBoundTi
  * conjunct. The temporal conjunction remains in its ordinary unifier. */
 function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: ScalarReceivingRead | undefined,
   connector: ScalarCoordinationReceivingRead["marker"] | undefined): UtteranceBoundTimeChoice | null | undefined {
-  if (antecedent?.kind === "scalar-administration" && antecedent.bound && !antecedent.guarded &&
-      antecedent.doseRange && antecedent.ownedEventRange && !antecedent.clockRange && !antecedent.eventChoiceRange &&
+  if (connector?.coordination === "disjunction" && antecedent?.kind === "scalar-administration" &&
+      antecedent.bound && !antecedent.guarded && antecedent.doseRange && !antecedent.eventChoiceRange &&
       successor?.kind === "scalar-modifier" && !successor.coordinationMarker && !successor.route &&
-      !successor.procedureSchedule && successor.dimensions === ScalarModifierDimension.Time &&
-      successor.timeFrontier?.event) {
-    const binding = nativeCombinationStrategies.scheduledPositionRelation.run(
-      antecedent.ownedEventRange, successor.timeFrontier.event, connector);
-    if (binding?.kind === "choose")
-      return { stage: "bound-time-choice", dose: antecedent.doseRange, firstTime: antecedent.ownedEventRange,
-        events: successor.timeFrontier.event, link: binding.range };
+      !successor.procedureSchedule && !!(successor.dimensions & ScalarModifierDimension.Time) &&
+      !(successor.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course))) {
+    const first = antecedent.clockRange ?? antecedent.ownedEventRange;
+    const next = successor.timeFrontier?.clock ?? successor.timeFrontier?.eventChoice ?? successor.timeFrontier?.event;
+    const course = successor.selectedCourseRange;
+    if (first && next && (!(successor.dimensions & ScalarModifierDimension.Course) || course && next.end <= course.start)) {
+      // Equal placement rules apply to Clock, Event and a previously
+      // scoped Event choice. A selected postposed Course is still native
+      // payload of this result, not a third timed alternative.
+      const binding = nativeCombinationStrategies.scheduledPositionRelation.run(first, next, connector);
+      if (binding?.kind === "choose")
+        return { stage: "bound-time-choice", dose: antecedent.doseRange, firstTime: first,
+          events: next, link: binding.range, course };
+    }
   }
   if (antecedent?.kind !== "scalar-administration" || !antecedent.bound || antecedent.guarded ||
       !antecedent.doseRange || !antecedent.clockRange || antecedent.eventChoiceRange ||
@@ -25017,6 +25026,21 @@ function pendingTimeQuery(body: UtteranceScalarSourceQuery, marker: UtteranceTim
       (localSite ? ":site:" + localSite.start + ":" + localSite.end : "") };
 }
 
+function pendingChoiceCourse(active: HpsgActiveConstraint | undefined,
+  left: UtterancePendingTimeCurrent | UtterancePendingTimeQuery, successor: ScalarReceivingRead | undefined): boolean {
+  if (left.marker.stage !== "alternative-marker" ||
+      !retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return false;
+  const preceding = left.body.receiving;
+  if (preceding?.kind !== "scalar-modifier" || successor?.kind !== "scalar-modifier" ||
+      !(preceding.dimensions & ScalarModifierDimension.Time) ||
+      !!(preceding.dimensions & ScalarModifierDimension.Course) ||
+      successor.dimensions !== ScalarModifierDimension.Course ||
+      successor.coordinationMarker || successor.route || successor.procedureSchedule) return false;
+  const time = preceding.timeFrontier?.eventChoice ?? preceding.timeFrontier?.clock ?? preceding.timeFrontier?.event;
+  const extent = successor.selectedCourseRange;
+  return !!time && !!extent && time.end <= extent.start;
+}
+
 function extendPendingTimeSource(context: HpsgClauseContext | undefined,
   producer: HpsgRestrictedProduction<HpsgClauseContext>,
   left: Pick<UtteranceScalarSourceCurrent, "source" | "receiving">,
@@ -25711,8 +25735,31 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.directiveAlternative === "bound" && right.stage === "pending-scalars" &&
       right.hasAmountSource && right.marker.stage !== "conjunction-marker")
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
-  if (!state.pending && state.members === 2 && left.stage === "bound-time-choice" &&
-      right.stage === "implicit-delimiter" && end === context.limit) return left;
+  if (!state.pending && state.members === 2 && left.stage === "bound-time-choice") {
+    if (right.stage === "implicit-delimiter" && end === context.limit) return left;
+    if (!left.course && right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
+        right.receiving.dimensions === ScalarModifierDimension.Course && !right.receiving.coordinationMarker &&
+        !right.receiving.route && !right.receiving.procedureSchedule) {
+      const extent = right.receiving.selectedCourseRange;
+      if (extent && left.events.end <= extent.start)
+        // The selected Course qualifies this clock/event choice, not an
+        // independent new administration. Both original branches stay.
+        return boundTimeChoiceQuery({ ...left, course: extent }) as P;
+    }
+  }
+  if (!state.pending && state.members > 2 && left.stage === "bound-time-choice" && left.course) {
+    const pending = right.stage === "pending-scalars" && right.hasAmountSource && !right.innerAlternative &&
+      right.marker.stage !== "conjunction-marker" ? right.marker.pending : undefined;
+    const following = right.stage === "open-measured-phase" && right.dose ? right.link :
+      pending?.kind === "sequence" && !pending.condition ? pending.sourceRange : undefined;
+    if (following && left.course.end <= following.start)
+      // Later measured phases are required regardless of which Time in
+      // the earlier finite Course is selected. Keep the native product.
+      return ("key" in left
+        ? scalarMembersQuery(true, true, undefined, true, undefined, following)
+        : { stage: "scalar-members", hasAmountSource: true, hasIndependentLink: true,
+          tailBoundary: following }) as P;
+  }
   // A terminal delimiter keeps a composed body's matching exterior
   // ownership receipt. It cannot supply or change the preceding member.
   if (left.stage === "closed-directive-pair" &&
@@ -27008,7 +27055,8 @@ export function utteranceCurrentQuery(
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
-            (left.marker.stage === "conjunction-marker" || pendingWeekdayClock(active, left, right.receiving))) {
+            (left.marker.stage === "conjunction-marker" || pendingWeekdayClock(active, left, right.receiving) ||
+              pendingChoiceCourse(active, left, right.receiving))) {
           const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
           return body ? pendingTimeQuery(scalarSourceQuery(body.source, body.memberRead.fields, body.receiving),
             left.marker, left.memberStart) : null;
@@ -27225,7 +27273,8 @@ export function utteranceCurrentQuery(
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
-            (left.marker.stage === "conjunction-marker" || pendingWeekdayClock(active, left, right.receiving))) {
+            (left.marker.stage === "conjunction-marker" || pendingWeekdayClock(active, left, right.receiving) ||
+              pendingChoiceCourse(active, left, right.receiving))) {
           const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
           return body ? { stage: "pending-time", body, marker: left.marker, memberStart: left.memberStart } : null;
         }
