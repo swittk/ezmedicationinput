@@ -62,3 +62,56 @@ describe("execution of inherited phases with separate cadence and clock sources"
     }
   });
 });
+
+describe("independent successor of a completed medication phase", () => {
+  it.each([false, true])("preserves the next authored dose and clock (previous phase guarded: %s)", guarded => {
+    const text = "Take 1 tablet daily for 7 days then twice daily" +
+      (guarded ? " only if SBP is over 160" : "") + "; then take 2 tablets at 20:00.";
+    const parsed = parseSig(text);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const value of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const plan = importCanonicalCourse(JSON.parse(JSON.stringify(value)));
+      const [first, second, third] = plan.stages.map(stage => stage.administrations[0]);
+      expect(plan.stages).toHaveLength(3);
+      expect(first.predicate).toBeUndefined();
+      if (guarded) expect(second.predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 160 });
+      else expect(second.predicate).toBeUndefined();
+      expect(third.predicate).toBeUndefined();
+      expect(third.amounts?.[0]?.quantity.value).toBe(2);
+      expect(third.schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+    }
+  });
+});
+
+it("keeps multiple written phase conditions independent across measured successors", () => {
+  const parsed = parseSig("Take 1 tablet daily then twice daily only if BP >160; " +
+    "then take 2 tablets daily only if glucose is below 70; then take 3 tablets at 20:00.");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const value of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const plan = importCanonicalCourse(JSON.parse(JSON.stringify(value)));
+    const rows = plan.stages.map(stage => stage.administrations[0]);
+    expect(rows.map(row => row.amounts?.[0]?.quantity.value)).toEqual([1, 1, 2, 3]);
+    expect(rows[0].predicate).toBeUndefined();
+    expect(rows[1].predicate).toMatchObject({ name: "bp", operation: "gt", value: 160 });
+    expect(rows[2].predicate).toMatchObject({ name: "glucose", operation: "lt", value: 70 });
+    expect(rows[3].predicate).toBeUndefined();
+    expect(rows[3].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+  }
+});
+
+it.each([4, 8])("does not reinterpret registered measurement operands as doses across %i phases", count => {
+  let source = "Take 1 tablet daily for 1 day";
+  for (let i = 1; i < count; i++) source += "; then take " + (i + 1) + " tablets daily only if SBP is over " + (100 + i);
+  const result = parseSig(source + ".");
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const decoded = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+    const phases = decoded.stages.map(stage => stage.administrations[0]);
+    expect(phases).toHaveLength(count);
+    expect(phases[0].predicate).toBeUndefined();
+    for (let i = 0; i < count; i++) {
+      expect(phases[i].amounts?.[0]?.quantity.value).toBe(i + 1);
+      if (i) expect(phases[i].predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 100 + i });
+    }
+  }
+});

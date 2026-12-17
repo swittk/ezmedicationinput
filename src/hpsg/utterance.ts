@@ -12,7 +12,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, directCourseResultRange, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { RepeatFields, directCourseResultRange, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -16430,13 +16430,13 @@ function join(
             context.options, connectiveSigns.get(connective));
         const selected = conditionFeature && scopeInstructionCondition(conditionFeature, actual, localHead, actual, context.deps);
         const completed = selected && clauseMother(localHead, actual, selected, "hpsg.utterance.selected-scope");
-        if (!completed || completed.synsem.head.dose) return undefined;
+        if (!completed || completed.synsem.head.dose !== localHead.synsem.head.dose) return undefined;
         const predicate = original.synsem.valence.instructionCondition!;
         if (!completed.synsem.valence.instructionConditionAntecedents?.some(p =>
               selectedConditionPredicateSign(p) === actual &&
               p.sourceStart === predicate.sourceStart && p.sourceEnd === predicate.sourceEnd)) return undefined;
         const local = changedMember({ ...target, sourceRange: sourceRange(completed) }, completed.synsem, completed);
-        const qualified = inheritHead(local, predecessor, true);
+        const qualified = inheritHead(local, predecessor, !localHead.synsem.head.dose);
         if (qualified.synsem.head.dose !== head.synsem.head.dose) return undefined;
         members[slot] = qualified;
         continue;
@@ -17874,11 +17874,15 @@ function extendCore(
     const predicate = scalarScopeConstraint(adjunct, context.options, context);
     const typed = predicate?.kind === "scope-predicate" && predicate.executable && !predicate.marked &&
       completePhasePredicateSource(context, scalarScopeReceivingRead(adjunct), adjunct.span.start, adjunct.span.end);
-    if (typed && cadenceFragment(selected) &&
+    const dose = selected.synsem.head.dose, amount = doseSource(selected);
+    const measured = dose?.unit && !dose.defaulted && !dose.unresolvedAmount &&
+      dose.attachmentClass !== "procedure" && !!amount && amount.end <= current.sourceRange.end &&
+      closed(selected) && (!dose.actionBinding || !dose.actionBinding.preparation);
+    if (typed && (measured || cadenceFragment(selected)) &&
         current.sourceRange.end <= sourceRange(adjunct).start) {
-      // The actual Then member has a cadence but no administration head.
-      // Keep the original adjunct on that member until its inherited Amount
-      // is bound. Neither adjacency nor the earlier Dose owns this predicate.
+      // Keep the predicate on the actual Then member until that phase
+      // joins its predecessor. An authored or inherited Amount remains
+      // local to that member; the earlier Dose does not own its predicate.
       const qualified: HpsgUtteranceAdjunct = { synsem: adjunct.synsem,
         sourceRange: sourceRange(adjunct), from: 0, to: 0, pendingPhaseQualifier: true };
       utteranceAdjunctSigns.set(qualified, adjunct);
@@ -21262,7 +21266,8 @@ function utteranceLiveAdmits(context: HpsgClauseContext, left: HpsgSign, right: 
   const cache = context.clinicalCache;
   observe?.(() => context.clinicalCache);
   observe?.(() => cache.crossesSelectedTime);
-  if (cache.crossesSelectedTime?.(left, right, observe)) return false;
+  if (cache.crossesSelectedTime?.(left, right, observe) ||
+      ownsPredicateNumericOperand(left, context) || ownsPredicateNumericOperand(right, context)) return false;
   observe?.(() => cache.measuredOpening);
   if (cache.measuredOpening?.(left, right, observe)) return false;
   observe?.(() => cache.hasPendingCalendar);
@@ -23785,10 +23790,10 @@ function refineInheritedPhasePredicate(context: HpsgClauseContext,
   const pending = state?.pending;
   if (state?.kind !== "utterance" || state.members !== 1 || pending?.kind !== "sequence" ||
       pending.implicit || pending.condition || !equalStructuredValues(pending.sourceRange, body.link) ||
-      body.dose || body.phasePredicate || adjunct.source.marked || adjunct.source.leadingDelimiter ||
+      body.phasePredicate || adjunct.source.marked || adjunct.source.leadingDelimiter ||
       !completePhasePredicateSource(context, adjunct.receiving, split, end)) return;
   const range = { start: context.tokens[split].sourceStart, end: context.tokens[end - 1].sourceEnd };
-  if (range.start < body.link.end || !adjunct.source.executable) return;
+  if (range.start < body.link.end || body.dose && range.start < body.dose.end || !adjunct.source.executable) return;
   return { ...body, phasePredicate: range };
 }
 
@@ -23833,6 +23838,8 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly hasClosedUndosedMethod?: true;
   readonly orderedProcedureEnd?: number;
   readonly lastMeasuredPhase?: OpenMeasuredPhase;
+  /** The selected closed medication sequence may accept a later authored phase. */
+  readonly closedPhaseEnd?: number;
   readonly frontedActivity?: TextRange;
   readonly frontedActivitySite?: TextRange;
   readonly alternativeTail?: TextRange;
@@ -26222,7 +26229,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       right.stage === "scope-predicate" && right.source.clinical && right.source.executable) {
     // The registered predicate refines the actual closed member, but
     // cannot create another Amount or select an opposite branch.
-    return { ...left, directiveAntecedent: true, key: left.key + ":scoped" };
+    const closedPhaseEnd = left.closedPhaseEnd === context.tokens[split - 1].sourceEnd &&
+      completePhasePredicateSource(context, right.receiving, split, end)
+        ? context.tokens[end - 1].sourceEnd : undefined;
+    return { ...left, closedPhaseEnd, directiveAntecedent: true, key: left.key + ":scoped:" + (closedPhaseEnd ?? "") };
   }
   if (!state.pending && left.stage === "closed-directive-pair" && left.directiveAntecedent &&
       !left.trailingAlternative && right.stage === "conditional-link" &&
@@ -26444,6 +26454,20 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return ("key" in left ? scalarMembersQuery(true, true, undefined, true) :
       { stage: "scalar-members", hasAmountSource: true, hasIndependentLink: true }) as P;
   if (!state.pending && right.stage === "open-measured-phase" && right.dose &&
+      left.stage === "closed-directive-pair" && left.hasAmountSource && !left.outerPending &&
+      !left.trailingAlternative && !left.alternativeTail &&
+      left.closedPhaseEnd !== undefined && context.tokens[split - 1].sourceEnd === left.closedPhaseEnd &&
+      left.closedPhaseEnd <= right.link.start && right.link.end <= right.dose.start &&
+      state.members === (left.memberCount ?? 2) + 1) {
+    // The later measured phase owns its own amount, and the predecessor
+    // already closed all prior Phase and Condition edges. Retain both;
+    // this is not a request to share the earlier guard or donor.
+    const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
+    return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+      closedPhaseEnd, lastMeasuredPhase: right,
+      key: "closed-directive-pair:phase:" + state.members + ":" + closedPhaseEnd + ":" + openMeasuredPhaseQuery(right).key };
+  }
+  if (!state.pending && right.stage === "open-measured-phase" && right.dose &&
       left.stage === "closed-directive-pair" && left.hasAmountSource &&
       left.orderedProcedureEnd !== undefined && left.orderedProcedureEnd <= right.link.start &&
       right.link.end <= right.dose.start &&
@@ -26483,10 +26507,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // The native join already consumed the phase link. The closed first
     // member cannot supply or change the next Amount; its actual scope
     // stays on its own original edge.
-    if (measured || literal || terminal || unmeasured)
-      return { stage: "closed-directive-pair", hasAmountSource: true,
+    if (measured || literal || terminal || unmeasured) {
+      const closedPhaseEnd = (measured || literal) ? context.tokens[end - 1].sourceEnd : undefined;
+      return { stage: "closed-directive-pair", hasAmountSource: true, closedPhaseEnd,
         lastMeasuredPhase: right.dose ? right : undefined,
-        key: "closed-directive-pair:amount" + (right.dose ? ":" + openMeasuredPhaseQuery(right).key : "") };
+        key: "closed-directive-pair:amount" + (right.dose ? ":" + openMeasuredPhaseQuery(right).key : "") +
+          (closedPhaseEnd === undefined ? "" : ":phase-end:" + closedPhaseEnd) };
+    }
   }
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
       left.source.localProcedureActivity === "bound" &&
@@ -26686,8 +26713,11 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // The original selected edge adds cadence to the final measured
     // phase. Its separately retained exterior link is not a donor.
     const retained = { ...left.lastMeasuredPhase, occupied: left.lastMeasuredPhase.occupied | ScalarModifierDimension.Cadence };
-    return { ...left, lastMeasuredPhase: retained, key: left.key + ":cadence:" +
-      right.receiving.selectedCadenceRange.start + ":" + right.receiving.selectedCadenceRange.end };
+    const closedPhaseEnd = left.closedPhaseEnd === context.tokens[split - 1].sourceEnd &&
+      right.receiving.selectedCadenceRange.end === context.tokens[end - 1].sourceEnd
+      ? right.receiving.selectedCadenceRange.end : undefined;
+    return { ...left, lastMeasuredPhase: retained, closedPhaseEnd, key: left.key + ":cadence:" +
+      right.receiving.selectedCadenceRange.start + ":" + right.receiving.selectedCadenceRange.end + ":" + (closedPhaseEnd ?? "") };
   }
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
       left.lastMeasuredPhase && right.stage === "scalar-source" &&
@@ -28381,7 +28411,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     ownedSourceBound: constraintOwnedSourceBound, familyOwnedSourceBound: literalActionOwnedSourceBound,
     isPending: constraintIsPending,
     scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
-  classify(context, sign, identity, rankFeatureLimit, sharedSources): UtteranceConstraint {
+  classify(context, sign, identity, rankFeatureLimit, sharedSources): UtteranceConstraint | undefined {
+    if (ownsPredicateNumericOperand(sign, context)) return;
     const connective = marker(sign), isAdministration = administration(sign);
     const general = rankFeatureLimit === 8 || rankFeatureLimit === 9 || rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
     const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined;

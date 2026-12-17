@@ -12661,15 +12661,16 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
 /** A hard authored boundary separates scopes only when the actual
  * source has no reference, guard, or selected governor crossing it. */
 function groundedSentenceBoundaries(
-  context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean, requireIndependentSupport = false
+  context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean, requireIndependentSupport = false,
+  selectedMarks?: readonly HpsgSign[]
 ): number[] | undefined {
   const { limit, tokens } = context;
-  const marks = authoredSentenceDelimiters(context, starts, false, requireIndependentSupport);
+  const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport);
   if (!marks) return;
   const boundaries: number[] = [];
   for (const mark of marks) boundaries.push(mark.span.start);
   for (let k = 0; k <= boundaries.length; k++) {
-    const start = k ? boundaries[k - 1] + 1 : 0, end = boundaries[k] ?? limit;
+    const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
     const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
     let anchored = false, covered = start, witnessed = start;
     for (const { sign } of starts[start] ?? []) {
@@ -12901,13 +12902,67 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
   } });
 }
 
+/** A registered Then crossing a hard delimiter joins an already authored
+ * phase to its predecessor. When all phase bodies prove the same native
+ * source closure used by sentence partitioning, no other cross-boundary
+ * chart interval can complete a selected phase. */
+function groundedOrderedCoverage(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { tokens, limit } = context;
+  const marks: HpsgSign[] = [];
+  for (let i = 1; i + 1 < limit; i++) {
+    const token = tokens[i];
+    if (token.kind !== LexKind.Separator || !hardConditionDelimiter(token)) continue;
+    let selected: HpsgSign | undefined;
+    for (const { sign } of starts[i] ?? []) {
+      const relation = sign?.synsem.cont.instructionRelationMarkers;
+      if (sign?.type === "connector-sign" && relation?.length === 1 &&
+          relation[0].kind === AdviceRelation.Then && !relation[0].implicit && sign.span.end > i + 1) {
+        if (selected) return;
+        selected = sign;
+      } else if (!sign || !terminalDelimiter(sign) || sign.span.end !== i + 1) return;
+    }
+    if (!selected) return;
+    marks.push(selected);
+    i = selected.span.end - 1;
+  }
+  if (!marks.length || !groundedSentenceBoundaries(context, starts, true, true, marks)) return;
+  const ends = new Int32Array(limit + 1), complete = new Uint8Array(limit + 1), splits: number[][] = [];
+  let begin = 0;
+  for (const mark of marks) {
+    const { start, end } = mark.span;
+    ends.fill(start, begin, start);
+    ends.fill(end, start, end);
+    complete[start] = 1;
+    begin = end;
+  }
+  const last = marks[marks.length - 1].span;
+  ends.fill(limit, begin);
+  for (let i = 1; i < marks.length; i++) splits[marks[i].span.start] = [marks[i - 1].span.start, marks[i - 1].span.end];
+  complete[limit] = 1;
+  splits[limit] = [last.start, last.end];
+  const terminal = starts[limit - 1]?.some(({ sign }) =>
+    sign?.span.end === limit && terminalDelimiter(sign));
+  if (terminal) {
+    complete[limit - 1] = 1;
+    splits[limit].push(limit - 1);
+    splits[limit - 1] = [last.start, last.end];
+  }
+  for (let i = 0; i < marks.length; i++) {
+    const end = marks[i + 1]?.span.start ?? limit;
+    ends.fill(end, marks[i].span.start, marks[i].span.end);
+  }
+  const admits = (start: number, end: number) => end <= ends[start] || start === 0 && !!complete[end];
+  return Object.assign(admits, { sealed: { admits, end: (start: number) => start === 0 ? limit : ends[start],
+    splits: (start: number, end: number) => start === 0 ? splits[end] : undefined } });
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory: certifyAuthoredText,
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
       return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??
-        groundedSentenceCoverage(context, starts);
+        groundedOrderedCoverage(context, starts) ?? groundedSentenceCoverage(context, starts);
     }
   },
 

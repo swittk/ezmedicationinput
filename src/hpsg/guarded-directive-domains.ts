@@ -2052,7 +2052,19 @@ function hasFollowingAuthoredClause(context: HpsgClauseContext | undefined, end:
   return end <= boundary;
 }
 
+/** A unitless numeral inside the shared extent of the registered predicate
+ * alternatives is not a free medication Amount. A real bound or dimensional
+ * Amount keeps its own competing interpretation. */
+export function ownsPredicateNumericOperand(sign: HpsgSign, context?: HpsgClauseContext): boolean {
+  const end = context?.clinicalCache.lexicalPredicateEnd?.[sign.span.start];
+  if (!end || sign.span.end > end) return false;
+  const { head, valence } = sign.synsem, dose = head.dose;
+  return !!dose && !dose.unit && !dose.actionBinding && !dose.clinicalQuantity &&
+    !head.method && !valence.instructionActions?.length;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  if (ownsPredicateNumericOperand(sign, context)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const markedAdjunctType = markedRepeatIndication(sign);
   const measuredFollowUp = measuredFollowUpAction(sign);
