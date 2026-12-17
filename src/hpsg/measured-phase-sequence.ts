@@ -584,13 +584,17 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   // An implicit Then alone cannot own a phase. The following
   // signed interval must close on its own measured recipient and
   // survive the actual sequence rule before narrowing the domain.
-  const parallel = !context.clinicalCache.explicitPhaseSequence &&
-    !starts.some(row => row?.some(({ sign }) => sign?.synsem.head.schedule?.relativeAdministrationInterval &&
+  const continuation = context.clinicalCache.explicitPhaseSequence ||
+    starts.some(row => row?.some(({ sign }) => sign?.synsem.head.schedule?.relativeAdministrationInterval &&
       civilInterval(sign)));
-  if (parallel && !context.clinicalCache.explicitConjunction) return;
-  const selectedLinks = explicitLinks(context, starts, parallel);
-  if (!selectedLinks) return;
-  const links = selectedLinks;
+  // A complete single recipient is the zero-link case of the same
+  // ordered product. It still has to own every original typed daughter.
+  const single = !continuation && !context.clinicalCache.explicitConjunction;
+  if (single && (!utterance || !adjacent || !starts[0]?.some(({ sign }) =>
+      sign?.synsem.head.method?.headClass === "administration"))) return;
+  const parallel = !single && !continuation;
+  const links = single ? [] : explicitLinks(context, starts, parallel);
+  if (!links) return;
   const parts: PhaseExtent[] = [], localEnd: number[] = [], markedEnd: number[] = [];
   function signedLocalSchedule(sign: HpsgSign): boolean {
     const schedule = sign.synsem.head.schedule;
@@ -2041,6 +2045,25 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     }
     return closePhaseProduct(operands, utterance, finalDelimiter, admit);
   }
+  function closedTemporalGroup(part: PhaseExtent): boolean {
+    let first = Infinity, end = 0, widest = 0;
+    for (const sign of part.timings) {
+      const schedule = sign.synsem.head.schedule!;
+      if (!schedule.when?.length && !schedule.timeOfDay?.length &&
+          !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length) continue;
+      if (sign.span.start < first) { first = sign.span.start; widest = 0; }
+      if (sign.span.start === first) widest = Math.max(widest, sign.span.end);
+      end = Math.max(end, sign.span.end);
+    }
+    if (widest === end) return true;
+    // Adjacent positional words alone do not prove separate operands:
+    // a registered Event may govern all of them. Require its complete
+    // original relation before allowing the enclosing recipient to close.
+    const local = localEventProduct(part);
+    return !!local && local.span.start <= first && end <= local.span.end;
+  }
+  if (single && (!pointOnly || localChoice || counted || parts[0].modifier || parts[0].onset || parts[0].need ||
+      parts[0].openNeed || parts[0].terminalGuard || !closedTemporalGroup(parts[0]))) return;
   const conflict = dependent ? conflictingTarget(starts, parts, context.limit) : undefined;
   // An explicit Then keeps its original boundary. Continuation Time
   // resolves on the complete ordered links, so it need not copy every
@@ -2167,6 +2190,13 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       return course;
     } : undefined,
     owns(root: Pick<HpsgSign, "span" | "synsem">): boolean {
+      if (single) {
+        if (root.span.start || root.span.end !== context.limit) return false;
+        const course = root.synsem.cont.utterance, part = parts[0];
+        if (!course) return phaseReading(part, root.synsem);
+        return !course.pending && !course.links.length && !course.adjuncts?.length &&
+          course.members.length === 1 && phaseReading(part, course.members[0].synsem);
+      }
       const course = root.synsem.cont.utterance;
       if (!course || course.pending) return false;
       if (openLocalNeeds) {
@@ -2410,6 +2440,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   });
   const product = selected?.span.end === context.limit &&
     (admitted === selected.synsem || domain.owns(selected)) ? selected : undefined;
+  if (single && !product) return;
   if (parts.some(part => part.terminalGuard || part.modifier) && !product) return;
   // A distinct typed predicate first requires a complete native proof.
   // A missing or competing local witness must not narrow ordinary scope.
