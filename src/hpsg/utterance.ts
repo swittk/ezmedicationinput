@@ -27373,6 +27373,14 @@ export function utteranceCurrentQuery(
                 left.pending.sourceRange.end <= right.read.doseRange.start) &&
               retainsScalarMemberMarker(active, left))
             return pendingScalarsQuery(left, true);
+          if (left.stage === "conjunction-marker" && right.stage === "scalar-source" &&
+              right.receiving?.kind === "scalar-administration" && !right.receiving.doseRange &&
+              right.receiving.dimensions === ScalarModifierDimension.Cadence &&
+              !right.receiving.unmeasuredSite && !right.receiving.requiredSite)
+            // A coordinated predicate that adds only its frequency stays
+            // behind its marker and supplies no dose slot. A local time or
+            // Site would still need its own member.
+            return pendingScalarsQuery(left, false);
           const members = scalarMemberTransport(context, active as UtteranceConstraint, left, right, split, end);
           if (members === "join") return scalarMembersQuery(true, true, undefined, scalarGroupHasIndependentLink(left, right), undefined, scalarGroupTailBoundary(right));
           if (members === "retain") return left;
