@@ -1333,6 +1333,13 @@ describe("conditional observation quantities never become medication doses", () 
       } else expect(condition).toMatchObject({ kind: "text" });
       expect(getDosageCondition(toFhirR5Dosages(parsed.fhirNext)[0])).toEqual(condition);
       expect(parsed.fhirNext.renderedInstruction).toBe(input);
+    const query = { orderedAt: "2026-11-02T00:00:00+07:00", from: "2026-11-02T00:00:00+07:00",
+      timeZone: "Asia/Bangkok", limit: 1 };
+    for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const view = JSON.parse(JSON.stringify(wire));
+      expect(nextDueDoses(view, { ...query, evaluateCondition: () => false })).toEqual([]);
+      expect(nextDueDoses(view, { ...query, evaluateCondition: () => true })).toEqual(["2026-11-02T08:00:00+07:00"]);
+    }
     }
   );
 

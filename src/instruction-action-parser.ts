@@ -6268,6 +6268,29 @@ interface FrameRelationAnalysis {
   laterAccompaniments: AdviceArgument[] | undefined;
 }
 
+/** The registered guard marker owns its entire lead, including any
+ * modifier on the other side of an already selected lexical boundary. */
+function guardLeadBoundary(parts: Lexeme[], first: number, marker: number, input: string,
+  options: ParseOptions | undefined): number {
+  if (marker <= first || !parts[marker]) return marker;
+  const start = parts[first].sourceStart, end = parts[marker].sourceEnd;
+  const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input));
+  const source = input.slice(start, end);
+  const lead = lexicon.guardLead.exec(source);
+  let boundary = marker;
+  if (lead && lead.index + lead[0].length === source.length) {
+    const markerStart = start + lead.index;
+    while (boundary > first && parts[boundary - 1].sourceStart >= markerStart) boundary--;
+  }
+  // The selected negator is part of the marker, not the preceding nominal.
+  if (boundary > first) {
+    const previous = parts[boundary - 1], current = parts[boundary];
+    if (negatesConditionLead(input.slice(previous.sourceStart, current.sourceEnd),
+        current.sourceStart - previous.sourceStart, lexicon)) boundary--;
+  }
+  return boundary;
+}
+
 function analyzeFrameRelations(
   parts: Lexeme[],
   argumentStart: number,
@@ -6335,24 +6358,7 @@ function analyzeFrameRelations(
     const candidate = index === relIndex ? rawRelation : index === nextRelationIndex ? nextRelation
       : actionArgumentRelation(key(parts[index]), definition.preferredRelationSemanticClasses);
     if (relationHasGrammarFeature(candidate, "conditionalTail")) {
-      semanticEnd = index;
-      // The registered complete guard lead owns its modifier as well as IF.
-      // Keep that lexical daughter outside the preceding action's extent.
-      const startSource = parts[argumentStart].sourceStart;
-      const boundary = input.slice(startSource, parts[index].sourceEnd);
-      const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input));
-      const lead = lexicon.guardLead.exec(boundary);
-      if (lead && lead.index + lead[0].length === boundary.length) {
-        const markerStart = startSource + lead.index;
-        while (semanticEnd > argumentStart && parts[semanticEnd - 1].sourceStart >= markerStart) semanticEnd--;
-      }
-      // The same negator that scopes this marker for PRN selection must
-      // stay outside the preceding Action and its nominal complement.
-      if (semanticEnd > argumentStart) {
-        const previous = parts[semanticEnd - 1], marker = parts[semanticEnd];
-        if (negatesConditionLead(input.slice(previous.sourceStart, marker.sourceEnd),
-            marker.sourceStart - previous.sourceStart, lexicon)) semanticEnd--;
-      }
+      semanticEnd = guardLeadBoundary(parts, argumentStart, index, input, options);
       // This newly closed condition boundary leaves a preceding coordinator
       // with its own chart daughter, as the ordinary lexical boundary does.
       while (semanticEnd > argumentStart &&
@@ -6657,7 +6663,12 @@ function buildActionFrame(
   if (!actionMatch) return undefined;
   const definition = actionMatch.definition;
   const authoredBoundStart = typeof bound === "number" ? bound : bound?.start;
-  const argumentLimit = authoredBoundStart ?? segmentEnd;
+  // The outer lexical partition may have ended on the bare registered
+  // marker. Its own complete lead, not that interior split, owns every
+  // prefix token. Establish the original argument extent before any reads.
+  const argumentLimit = authoredBoundStart ?? (parts[segmentEnd] &&
+    relationHasGrammarFeature(actionArgumentRelation(key(parts[segmentEnd]), definition.preferredRelationSemanticClasses), "conditionalTail")
+    ? guardLeadBoundary(parts, argumentStart, segmentEnd, input, options) : segmentEnd);
   const selectedDoseSlot: { time?: DoseSlotTimeCandidate } | undefined =
     isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ||
       definition.semanticClass === "repeat" && polarity !== AdvicePolarity.Negate ? {} : undefined;
