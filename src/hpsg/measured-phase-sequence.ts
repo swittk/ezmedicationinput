@@ -726,10 +726,10 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   // Clock. Keep all the native heads and the actual links for the
   // named change, including the ordinary shared-Course competition.
   function openingPositions(end: number) {
-    const markers = explicitLinks(context, starts, true)?.filter(sign => sign.span.start < end);
+    const markers = explicitLinks(context, starts, true, scopeStart)?.filter(sign => sign.span.start < end);
     if (!markers?.length) return;
     const positions: PhaseExtent[] = [];
-    let at = 0;
+    let at = scopeStart;
     for (let i = 0; i <= markers.length; i++) {
       const marker = markers[i], stop = marker?.span.start ?? end;
       const position = phaseExtent(starts, at, stop, false, false);
