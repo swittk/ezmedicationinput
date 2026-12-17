@@ -19,7 +19,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
-import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
+import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, exactLexicalMethodOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 
 const FHIR_DAYS_OF_WEEK = new Set<string>([
   FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday,
@@ -1402,7 +1402,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly positionedTime?: true;
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureActivityEnd?: number;
-  readonly amountOwner?: TextRange;
+  readonly amountOwner?: TextRange & { readonly site: boolean };
   readonly localProcedureScope?: true;
   readonly scopedProcedureLink?: true;
   readonly outgoingScopedProcedureLink?: TextRange;
@@ -2034,7 +2034,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const binding = head.dose?.actionBinding;
   const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
-  if (method && !localObject && (method.headClass !== "administration" || !prepared && (method.procedureHead && !binding))) return;
+  if (method && !localObject && (method.headClass !== "administration" ||
+      !prepared && method.procedureHead && !binding && !exactLexicalMethodOwner(sign, method, actions))) return;
   let action: AdviceFrame | undefined;
   if (prepared) action = prepared;
   else if (actions?.length) {
@@ -2191,7 +2192,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const amount = binding.argument, span = amount.span, frame = binding.frame;
     if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity || !span ||
         span.start !== sign.tokens[0].sourceStart || span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
-        frame.span.start >= span.start || frame.span.end < span.end || frame.polarity || frame.modality) return;
+        frame.span.start >= span.start || frame.polarity || frame.modality) return;
     let selectedSite: TextRange | undefined;
     for (const arg of frame.args) {
       if (arg.role !== AdviceArgumentRole.Site) continue;
@@ -2199,11 +2200,17 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           arg.span.end > span.start) return;
       selectedSite = arg.span;
     }
-    if (!selectedSite) return;
+    // A lexical Amount can already name its owner even when that
+    // Method has no preselected argument. Admit the immediate
+    // complement against the actual Method extent, or the existing
+    // pending Site-bearing owner. The original equation checks identity.
+    const site = !!selectedSite;
+    if (site ? frame.span.end < span.end :
+        frame.span.end !== context?.tokens[sign.span.start - 1]?.sourceEnd) return;
     const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false);
-    const key = scalar.key + "|amount-owner:" + frame.span.start + ":" + frame.span.end;
-    return { ...scalar, key, countFreeKey: key, amountOwner: frame.span };
+    const key = scalar.key + "|amount-owner:" + frame.span.start + ":" + frame.span.end + ":" + Number(site);
+    return { ...scalar, key, countFreeKey: key, amountOwner: { ...frame.span, site } };
   }
   if (binding && (!action || binding.preparation && !prepared ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
@@ -2944,10 +2951,12 @@ function composeScalarConstraintFields(
   // A selected lexical Amount does not introduce another Action.
   // Its already-declared original owner must be the same pending Method;
   // final native unification verifies the actual Action identity.
-  if (left.amountOwner || right.amountOwner &&
-      (left.members !== 1 || left.traits & SIGN_TRAIT_BITS.dose ||
-        !(left.traits & SIGN_TRAIT_BITS.site) || !(left.traits & SIGN_TRAIT_BITS["administration-head"]) ||
-        left.pendingEnd !== right.amountOwner.end || sourceStart !== right.amountOwner.start)) return;
+  if (left.amountOwner) return;
+  const amountOwner = right.amountOwner;
+  if (amountOwner && (left.members !== 1 || left.traits & SIGN_TRAIT_BITS.dose ||
+      !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||
+      (amountOwner.site ? !(left.traits & SIGN_TRAIT_BITS.site) || left.pendingEnd !== amountOwner.end :
+        left.type !== "method-sign" || left.pendingEnd !== undefined))) return;
   if (left.relativeTime || right.relativeTime || left.directiveScope || right.directiveScope || left.members && right.members ||
       (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
       (right.traits & SIGN_TRAIT_BITS["administration-head"])) return;

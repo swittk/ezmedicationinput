@@ -530,6 +530,17 @@ export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodF
   return originOwnsMethod(selectedActionOrigin(frame), method);
 }
 
+/** A lexical Method may be a configured administration even when its
+ * Action concept belongs to the broader procedure class. An independent
+ * scalar port can observe only the actual, fully covered Method owner. */
+export function exactLexicalMethodOwner(sign: HpsgSign, method: HpsgMethodFeature,
+  actions: readonly AdviceFrame[] | undefined): boolean {
+  return sign.type === "method-sign" && actions?.length === 1 &&
+    actions[0].span.start === sign.tokens[0]?.sourceStart &&
+    actions[0].span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
+    selectedActionOwnsMethod(actions[0], method);
+}
+
 /** A transfer ends inside one alternative when both applications
  * select their own measured arguments on opposite sides of the link. */
 export function independentApplicationChoice(left: HpsgSynsem, right: HpsgSynsem, link: TextRange): boolean {

@@ -55,7 +55,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
-import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, exactLexicalMethodOwner } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -24099,20 +24099,23 @@ function openMethodWithoutReceivingEndpoint(source: ScalarUnificationConstraint 
     !markedBoundModifier(left, right.marker, start);
 }
 
-/** Read a Dose from its exact original Method+Site/Amount incidence.
+/** Read a Dose from its exact original owner/Amount incidence.
  * The native equation has already bound the owner; this view does not
  * consume the lexical Time still outstanding on that same Action. */
-function boundSelectedSiteAmount(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
+function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: ScalarUnificationConstraint | GuardedScalarConstraint, amount: DetachedAmountObservation,
   start: number, split: number, end: number): ScalarAdministrationReceivingRead | undefined {
   const owner = amount.ownerRange, range = amount.doseRange;
   if (!owner || source.kind !== "scalar-unification" || source.type !== "head-complement-phrase" ||
-      left.type !== "head-complement-phrase" || !(left.traits & SIGN_TRAIT_BITS.site) ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || left.traits & SIGN_TRAIT_BITS.dose ||
       source.members !== 1 || !(source.traits & SIGN_TRAIT_BITS.dose) ||
       source.prn || source.schedule || source.preparationBinding ||
-      left.pendingEnd !== owner.end || context.tokens[start].sourceStart !== owner.start ||
+      context.tokens[start].sourceStart !== owner.start ||
       context.tokens[split].sourceStart !== range.start || context.tokens[end - 1].sourceEnd !== range.end) return;
+  if (left.traits & SIGN_TRAIT_BITS.site) {
+    if (left.type !== "head-complement-phrase" || left.pendingEnd !== owner.end) return;
+  } else if (left.type !== "method-sign" || left.pendingEnd !== undefined ||
+      context.tokens[split - 1]?.sourceEnd !== owner.end) return;
   const openDirectiveEnd = source.pendingEnd;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound: true,
     doseRange: range, literalAmount: amount.literalAmount, openDirectiveEnd, directiveClosed: openDirectiveEnd === undefined,
@@ -24161,7 +24164,8 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
         !closedLiteralActionObject(sign, context, true) &&
         (!method || method.headClass !== "administration" ||
-          method.procedureHead && !sign.synsem.head.dose?.actionBinding ||
+          method.procedureHead && !sign.synsem.head.dose?.actionBinding &&
+            !exactLexicalMethodOwner(sign, method, actions) ||
           !selectedActionOwnsMethod(actions[0], method))) return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
   if (sign.synsem.head.dose?.actionBinding && !receiving &&
@@ -27310,7 +27314,7 @@ export function utteranceCurrentQuery(
       if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return scalarSourceQuery(scalar, 0);
       if (scalar && left.stage === "scalar-source" && right.stage === "detached-amount") {
-        const read = boundSelectedSiteAmount(context, scalar, left.source, right, start, split, end);
+        const read = boundSelectedAmount(context, scalar, left.source, right, start, split, end);
         if (read) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, left.memberFields), read);
       }
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
@@ -27528,7 +27532,7 @@ export function utteranceCurrentQuery(
       if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
       if (scalar && left.stage === "scalar-source" && right.stage === "detached-amount") {
-        const receiving = boundSelectedSiteAmount(context, scalar, left.source, right, start, split, end);
+        const receiving = boundSelectedAmount(context, scalar, left.source, right, start, split, end);
         if (receiving) return { stage: "scalar-source", source: scalar, receiving,
           memberRead: { fields: scalarProcedureFields(scalar, left.memberRead.fields) } };
       }
