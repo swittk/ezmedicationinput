@@ -1083,10 +1083,19 @@ function immediateRepeatSource(
 
 /** An authored PRN can select an omitted Amount through its actual Then link.
  * The ordinary adjunct reading remains available outside that sequence. */
-function prnSequenceFragment(sign: HpsgSign): boolean {
+function prnSequenceFragment(sign: HpsgSign, context?: HpsgClauseContext): boolean {
   const s = sign.synsem;
   const condition = s.valence.instructionCondition;
   if (condition && (!condition.prnReading?.enabled || condition.clinicalGuard)) return false;
+  if (context && condition?.clinicalCondition && condition.sourceEnd <= sourceRange(sign).end) {
+    let next = sign.span.end;
+    if (context.tokens[next]?.kind === LexKind.Separator && context.tokens[next].original === ",") next++;
+    const token = context.tokens[next];
+    // A following registered Action can fill the overt consequent.
+    // Without that lexical incidence, the symptom can be the authored
+    // indication of the existing standalone PRN ellipsis.
+    if (token && next < context.limit && framesStartingAt(context, token.sourceStart).length) return false;
+  }
   if (s.cont.utterance || s.head.dose || s.valence.site || s.head.method?.headClass === "procedure" ||
       !(s.valence.prn?.enabled || condition?.prnReading?.enabled && !condition.clinicalGuard) ||
       procedureHeadsRecurrence(s)) return false;
@@ -19174,7 +19183,8 @@ function markedApplicationDaughters(context: HpsgClauseContext, left: HpsgSign, 
  * body, including locally coordinated Actions, as its own member. */
 function sequencedProcedureOperand(sign: HpsgSign,
   selectedRelation?: HpsgInstructionRelationMarker, options?: ParseOptions): boolean {
-  if (!selectedRelation && (closedIndependentProcedure(sign) || closedLiteralInstructionOperand(sign))) return true;
+  if (!selectedRelation && (closedIndependentProcedure(sign) || closedLiteralInstructionOperand(sign) ||
+      guardedInstruction(sign))) return true;
   const s = sign.synsem, actions = s.valence.instructionActions, site = s.valence.site;
   if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
       s.cont.utterance || s.cont.condition || s.cont.guard || s.cont.clinicalAdjunct ||
@@ -19242,7 +19252,8 @@ function coordinatedDurationProcedure(sign: HpsgSign, options?: ParseOptions): b
     selectedDirectiveClosure(sign).closed;
 }
 
-function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, options?: ParseOptions): number {
+function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, context: HpsgClauseContext): number {
+  const { options } = context;
   return (isAdministration || scheduledNominalAction(sign) || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
     (indexedAddition(sign) || openLocatedApplication(sign) || independentInstructionOperand(sign)
       ? UtteranceRole.ImplicitIndependent : 0) | (nextDayFragment(sign) ? 5 : 0) |
@@ -19251,7 +19262,7 @@ function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, optio
     (coordinatedDurationProcedure(sign, options) ? UtteranceRole.ExplicitProcedureConjunction : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ||
       localTerminalAlternative(sign) ? 2 : 0) |
-    (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || closedBarePhaseEvent(sign) || sequencedProcedureOperand(sign) ? 4 : 0);
+    (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign, context) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || closedBarePhaseEvent(sign) || sequencedProcedureOperand(sign) ? 4 : 0);
 }
 /** An open marker selects its own modifier domain. In particular an
  * alternative has a left operand but no position for a fronted modifier.
@@ -19653,14 +19664,14 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
         return consumer | UtteranceRole.Following | UtteranceRole.Terminal;
       const body = sign.synsem.cont.utterance;
       if (body) return body.pending ? UtteranceRole.Link | UtteranceRole.Pending | pendingSlots(body.pending) |
-          acceptedUtteranceLinks(sign, false, context.options) : 8 |
+          acceptedUtteranceLinks(sign, false, context) : 8 |
         UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase |
           (directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
       const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
       const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
       if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
       if (openTemporalGovernor(sign)) return recipient | delimiter;
-      let roles = acceptedUtteranceLinks(sign, false, context.options) | recipient | delimiter |
+      let roles = acceptedUtteranceLinks(sign, false, context) | recipient | delimiter |
         (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
       if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
         roles |= UtteranceRole.Juxtaposition;
@@ -25677,23 +25688,32 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
   if (!state.pending && state.members === 1 && left.stage === "scope-predicate" &&
-      left.source.clinical && left.source.executable && left.source.marked &&
-      right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration") {
+      left.source.marked && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-administration") {
     const dose = right.receiving;
-    if (dose.bound && dose.directiveClosed && !dose.guarded && !dose.requiredSite &&
+    const indication = left.receiving.indicationRange;
+    const localIndication = indication?.start === context.tokens[start].sourceStart &&
+      indication.end <= context.tokens[split - 1].sourceEnd;
+    const localPrn = localIndication && dose.indicationEligible &&
+      ownsIndicatedMeasure(indication, dose.doseRange, context.tokens[split].sourceStart, context.tokens[end - 1].sourceEnd);
+    if ((left.source.clinical || localIndication) &&
+        dose.bound && dose.directiveClosed && !dose.guarded && !dose.requiredSite &&
         dose.doseRange && context.tokens[split - 1].sourceEnd <= dose.doseRange.start) {
       // The original marked predicate targets the following completed
       // measured source. The interface only retains that recipient;
       // the source construction owns and transports the predicate.
-      const receiving = scalarAdministrationReceiving(context, { ...dose, guarded: true }, start, end);
+      const receiving = scalarAdministrationReceiving(context, { ...dose, guarded: true,
+        ...(localPrn ? { boundPrn: indication, dimensions: dose.dimensions | ScalarModifierDimension.Prn } : {}) }, start, end);
       const receipt = terminalDirectiveBound(right.source.features + 4);
       return { ...receipt, selectedAdministration: receiving,
         key: receipt.key + ":closed-measured-guard:" + receiving.key };
     }
   }
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
-      left.source.kind === "guarded-scalar" && left.source.measuredClinicalScope &&
+      left.source.kind === "guarded-scalar" &&
       left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.guarded &&
+      (left.source.measuredClinicalScope ||
+        left.source.prn && left.source.scopeOwner && left.receiving.boundPrn) &&
       left.receiving.doseRange && !left.receiving.requiredSite && !left.receiving.openDirectiveEnd &&
       right.stage === "implicit-delimiter" && end === context.limit) return left;
   if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
@@ -28090,7 +28110,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
       terminalBody: isAdministration || closedTerminalInstruction(sign) || closedLiteralInstructionOperand(sign),
       closedLiteralInstruction: closedLiteralInstructionOperand(sign) ? true : undefined,
-      acceptsMarker: acceptedUtteranceLinks(sign, isAdministration, context.options),
+      acceptsMarker: acceptedUtteranceLinks(sign, isAdministration, context),
       localAlternateDirective: localTerminalAlternative(sign) ? true : undefined,
       adjunct: guarded || measuredWarning || sign.type !== "procedure-duration-sign" &&
         !connective && !isAdministration && !openTemporalGovernor(sign) && selectedDirectiveClosure(sign).closed &&
@@ -28601,7 +28621,7 @@ export function utterancePhraseRule(
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
           alternativeTiming(right) || connective.condition && localTerminalAlternative(right) ||
           !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||
-        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right) || !connective.implicit && !connective.condition && closedBarePhaseEvent(right) || !connective.implicit && !connective.condition && sequencedProcedureOperand(right)) ||
+        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right, context) || elapsedRepeatPoint(right) || additionSequenceFragment(right) || !connective.implicit && !connective.condition && closedBarePhaseEvent(right) || !connective.implicit && !connective.condition && sequencedProcedureOperand(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
       // An independent or sequential daughter lies outside this consequent.
