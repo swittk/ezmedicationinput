@@ -5200,7 +5200,16 @@ function realizeInstructionGraphInternal(
   let explicitHolds: Set<CanonicalInstructionRelation> | undefined;
   let patientRanges: TextRange[] | undefined;
   if (preview?.clause.patientInstruction) {
-    const exact = instructionSourceRange(graph, preview.clause.patientInstruction, preview.source);
+    const clause = preview.clause, raw = clause.raw, patient = clause.patientInstruction;
+    // Prefer an exact selected member's authored occurrence to searching the
+    // whole course. Equal sibling text is not competing evidence for this row.
+    const local = !clause.patientInstructionI18n && raw.start < raw.end &&
+      raw.text === graph.sourceText.slice(raw.start, raw.end) &&
+      graph.actions.some(action => action.authoredOccurrenceId &&
+        raw.start <= action.span.start && action.span.end <= raw.end)
+      ? instructionSourceRange(graph, patient, raw.text.toLocaleLowerCase("en")) : undefined;
+    const exact = local ? { start: raw.start + local.start, end: raw.start + local.end }
+      : instructionSourceRange(graph, patient, preview.source);
     if (exact) patientRanges = [exact];
     else if (!preview.clause.patientInstructionI18n) {
       // A repeated surface form has no unique offset in the course. A

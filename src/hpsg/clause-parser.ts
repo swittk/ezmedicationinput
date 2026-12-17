@@ -12627,22 +12627,33 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
   } });
 }
 
+/** Discover authored separators from registered terminal signs. A hard
+ * separator is not itself proof that a selected dependent cannot cross. */
+function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
+  includeTerminal = false): HpsgSign[] | undefined {
+  const { limit, tokens } = context, marks: HpsgSign[] = [];
+  const stop = includeTerminal ? limit : limit - 1;
+  for (let i = 1; i < stop; i++) {
+    const token = tokens[i];
+    if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1 ||
+        !isSentenceBoundaryChar(context.state.input, token.sourceStart)) continue;
+    const row = starts[i], link = row?.length === 1 ? row[0].sign : undefined;
+    if (!link || link.span.end !== i + 1 || !terminalDelimiter(link)) return;
+    marks.push(link);
+  }
+  return marks.length ? marks : undefined;
+}
+
 /** A hard authored boundary separates scopes only when the actual
  * source has no reference, guard, or selected governor crossing it. */
 function groundedSentenceBoundaries(
   context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean, requireIndependentSupport = false
 ): number[] | undefined {
   const { limit, tokens } = context;
+  const marks = authoredSentenceDelimiters(context, starts);
+  if (!marks) return;
   const boundaries: number[] = [];
-  for (let i = 1; i + 1 < limit; i++) {
-    const token = tokens[i];
-    if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1 ||
-        !isSentenceBoundaryChar(context.state.input, token.sourceStart)) continue;
-    const row = starts[i], link = row?.length === 1 ? row[0].sign : undefined;
-    if (!link || link.span.end !== i + 1 || !terminalDelimiter(link)) return;
-    boundaries.push(i);
-  }
-  if (!boundaries.length) return;
+  for (const mark of marks) boundaries.push(mark.span.start);
   for (let k = 0; k <= boundaries.length; k++) {
     const start = k ? boundaries[k - 1] + 1 : 0, end = boundaries[k] ?? limit;
     const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
@@ -12767,6 +12778,83 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
     const pending = registeredNativeDaughter(UTTERANCE_RULE, context, markers[i - 1], right);
     return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
   });
+}
+
+/** Close an authored independent sentence in its original local grammar.
+ * A measured preparation may contribute Material and elapsed Duration;
+ * those do not become a foreign receiving administration at a sentence edge. */
+function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
+  const { tokens, limit } = context, cuts = authoredSentenceDelimiters(context, starts, true);
+  if (!cuts || cuts.length === 1 && cuts[0].span.end === limit) return;
+  const parts: HpsgSign[] = [];
+  let start = 0, terminal: HpsgSign | undefined;
+  for (let i = 0; i <= cuts.length; i++) {
+    const edge = cuts[i], end = edge?.span.start ?? limit;
+    if (start === end) {
+      if (start !== limit || !i) return;
+      terminal = cuts[i - 1];
+      break;
+    }
+    let at = start, body: HpsgSign | undefined, pending: HpsgSign | undefined;
+    const owners = new Set<AdviceFrame>();
+    while (at < end) {
+      let part: HpsgSign | undefined, owner: AdviceFrame | undefined;
+      for (const { sign } of starts[at] ?? []) {
+        if (!sign || sign.span.end > end || sign.warnings?.length) continue;
+        const { head, valence, cont, nonlocal } = sign.synsem;
+        const act = valence.instructionActions?.[0], binding = head.dose?.actionBinding;
+        if (!act || valence.instructionActions?.length !== 1 || act.polarity || act.modality ||
+            act.force !== AdviceForce.Sequence || !frameActionDefinition(act, context.options)?.procedural ||
+            act.span.start !== tokens[at].sourceStart || act.span.end !== tokens[sign.span.end - 1].sourceEnd ||
+            sign.consumedTokenIndices.length !== sign.span.end - at || head.schedule || head.method?.doseReference ||
+            valence.instructionReferences?.length || valence.instructionCondition || valence.prn || valence.patientInstruction ||
+            cont.utterance || cont.guard || cont.condition || cont.coordinationMarker ||
+            nonlocal?.scopeRequirements?.length || !selectedDirectiveClosure(sign).closed ||
+            head.dose && (!binding || binding.preparation !== "amount" || binding.administration ||
+              selectedActionOrigin(binding.frame) !== selectedActionOrigin(act) ||
+              act.args.indexOf(binding.argument) < 0)) continue;
+        if (part && (!equalStructuredValues(part.synsem, sign.synsem) || part.span.end !== sign.span.end)) return;
+        owner = selectedActionOrigin(act);
+        if (!part || sign.score > part.score) part = sign;
+      }
+      if (!part || !owner) return;
+      owners.add(owner);
+      if (!body) body = part;
+      else {
+        if (!pending) return;
+        const linked = registeredNativeDaughter(UNIFY_ADJACENT, context, body, pending);
+        body = linked && registeredNativeDaughter(UNIFY_ADJACENT, context, linked, part);
+        if (!body) return;
+      }
+      at = part.span.end;
+      if (at < end) {
+        const link = alignedSequenceLink(starts, at);
+        if (link?.synsem.cont.instructionRelationMarkers?.[0].implicit) return;
+        if (!link || link.span.end >= end) return;
+        pending = link;
+        at = link.span.end;
+      }
+    }
+    if (!body || body.span.start !== start || body.span.end !== end ||
+        body.consumedTokenIndices.length !== end - start || !selectedDirectiveClosure(body).closed ||
+        body.synsem.nonlocal?.scopeRequirements?.length ||
+        body.synsem.valence.instructionActions?.length !== owners.size ||
+        body.synsem.valence.instructionActions.some(frame => !owners.has(selectedActionOrigin(frame)))) return;
+    for (let token = start; token < end; token++) for (const { sign } of starts[token] ?? []) {
+      if (!sign) continue; // Replaced lexical entries have no live native support.
+      if (sign.span.end > end || sign.synsem.nonlocal?.scopeRequirements?.length ||
+          sign.synsem.valence.instructionReferences?.length ||
+          sign.synsem.valence.instructionActions?.some(frame => !owners.has(selectedActionOrigin(frame)))) return;
+    }
+    parts.push(body);
+    start = edge?.span.end ?? limit;
+  }
+  if (parts.length < 2) return;
+  const combined = joinIndependentOperands(parts, (left, i, right) => {
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, cuts[i - 1], right);
+    return marked && registeredNativeDaughter(UTTERANCE_RULE, context, left, marked);
+  });
+  return combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
 }
 
 /** The original chart still composes complete native operands. Exclude
@@ -13154,7 +13242,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (paired) return paired;
     }
     if (native && !partial && context.clinicalCache.explicitPhaseSequence) {
-      const product = composeGroundedSentences(context, starts);
+      const product = composeGroundedSentences(context, starts) ?? groundedProcedureProducts(context, starts);
       if (product) return product;
     }
     let phaseRead = false, knownPhases: ReturnType<typeof measuredPhaseDomains>;
