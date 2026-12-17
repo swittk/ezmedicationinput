@@ -494,6 +494,7 @@ interface QueryEdgeState {
   pending: boolean;
 }
 interface QueryEdgeAxis {
+  readonly pinned?: ConstraintQueryRow | null;
   through: number;
   readonly rows: ConstraintQueryRow[];
 }
@@ -630,11 +631,25 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     rights.set(right, value);
     return value;
   }
+  function edgeAxis(partition: QueryPartition, required?: ConstraintQueryRow,
+    original?: ConstraintSourceHandle): QueryEdgeAxis | undefined {
+    if (!required && !original) return;
+    const fact = original && (original as QueryDomainSlot).fact;
+    let pinned: ConstraintQueryRow | null | undefined = required?.query === query ? required : undefined;
+    if (required && required.node !== partition.node ||
+        fact && (fact.node !== partition.node || !fact.compatible)) pinned = null;
+    if (pinned !== null && fact) for (const row of fact.rows) {
+      if (row.query !== query) continue;
+      if (pinned && pinned !== row) { pinned = null; break; }
+      pinned = row;
+    }
+    return { pinned, through: 0, rows: [] };
+  }
   function addEdge(owner: QueryPartition, edge: ConstraintEdge) {
     const left = ensure(edge.left), right = ensure(edge.right);
     const state: QueryEdgeState = { owner, edge, left, right,
-      before: edge.leftQuery || edge.leftSource ? { through: 0, rows: [] } : undefined,
-      after: edge.rightQuery || edge.rightSource ? { through: 0, rows: [] } : undefined,
+      before: edgeAxis(left, edge.leftQuery, edge.leftSource),
+      after: edgeAxis(right, edge.rightQuery, edge.rightSource),
       leftThrough: 0, rightThrough: 0, pending: false };
     left.dependents.push(state); right.dependents.push(state);
     schedule(state); stats.sourceEdges++;
@@ -1153,9 +1168,17 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   }
   function extendEdgeAxis(state: QueryEdgeState, axis: QueryEdgeAxis, partition: QueryPartition,
     required?: ConstraintQueryRow, original?: ConstraintSourceHandle): void {
-    const through = partition.rows.length;
+    const pinned = axis.pinned;
+    // A partition contains alternative rows for one current operation.
+    // An original source already naming a row of this same operation
+    // makes every different row incompatible in joint(), irrespective of
+    // future witnesses. Visit just that exact original incidence.
+    if (pinned === null) return;
+    const through = pinned ? 1 : partition.rows.length;
     while (axis.through < through) {
-      const row = partition.rows[axis.through++];
+      const at = axis.through++;
+      const row = pinned ?? partition.rows[at];
+      if (pinned && (pinned.term ? partition.keys.get(pinned.term.active.key) : partition.unknown) !== pinned) continue;
       stats.unaryPortVisits++;
       const support = joint(required ? [row, required] : [row], partition.node, undefined,
         { sources: original ? [original] : undefined });
