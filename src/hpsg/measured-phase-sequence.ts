@@ -703,7 +703,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     } else if (!allowInherited || !part.start || dose || part.amount.span.start !== part.start ||
         !part.amount.synsem.head.dose?.unit || part.amount.synsem.head.dose.unresolvedAmount ||
         !part.bounds.length || part.alternatives || part.onset || part.modifier || part.allowance ||
-        part.need || part.openNeed || part.terminalGuard || part.routes.length) return false;
+        part.need || part.openNeed || part.terminalGuard) return false;
     if (part.allowance) return !part.bounds.length && !part.routes.length && !part.alternatives &&
       part.timings.some(time => time.span.end === part.allowance!.span.start);
     if (part.onset || part.modifier) return true;
