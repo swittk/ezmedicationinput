@@ -15574,13 +15574,26 @@ function join(
     !successor.synsem.head.dose && !successor.synsem.head.method &&
     (weekdayAlternative || eventFragment(successorSign) || pendingActivityTime(successorSign) || clockFragment(successorSign) ||
       alternativeTiming(successorSign));
-  // A PRN dose can supply the Amount of a timed alternative even
-  // without a first clock or event.
-  if (timeAlternative && !timeAlternativeAntecedent(predecessor) &&
-      !(predecessor.synsem.valence.prn?.enabled && predecessor.synsem.head.dose?.unit &&
-        (successor.synsem.valence.temporal?.clocks?.length ||
-          successor.synsem.valence.temporal?.eventAnchors?.some(a => a.bare && !a.onset &&
-            successor.synsem.head.schedule?.when?.some(value => value === a.event))))) return undefined;
+  const priorSelection = predecessor.synsem, followingSelection = successor.synsem;
+  const indication = priorSelection.valence.prn;
+  const firstTime = priorSelection.valence.temporal;
+  const nextTime = followingSelection.valence.temporal;
+  const nextPosition = nextTime?.clocks?.[0]?.sourceRange ?? nextTime?.eventAnchors?.[0]?.sourceRange ??
+    nextTime?.recurrenceRanges?.[0];
+  // When PRN is itself the first position rather than an adjunct of an
+  // authored Time, a local second position cannot inherit that PRN.
+  // The same registered relation licenses the actual ordered daughters.
+  const localIndicationAlternative = timeAlternative && connector && !connective.implicit &&
+    indication?.enabled && !indication.conditional && indication.sourceRange &&
+    priorSelection.head.dose?.unit && measuredAdministrationOwner(priorSelection) &&
+    !priorSelection.head.schedule && !firstTime?.clocks?.length && !firstTime?.eventAnchors?.length &&
+    !firstTime?.recurrenceRanges?.length && !followingSelection.valence.prn &&
+    nextPosition && nativeCombinationStrategies.scheduledPositionRelation.run(
+      indication.sourceRange, nextPosition, connector.synsem.cont.coordinationMarker)?.kind === "choose";
+  if (timeAlternative && !timeAlternativeAntecedent(predecessor) && !localIndicationAlternative &&
+      !(indication?.enabled && priorSelection.head.dose?.unit &&
+        (nextTime?.clocks?.length || nextTime?.eventAnchors?.some(a => a.bare && !a.onset &&
+          followingSelection.head.schedule?.when?.some(value => value === a.event))))) return undefined;
   // Bare clock complements selected by the preceding relational head
   // cannot simultaneously elide a second independent administration.
   if (timeAlternative && !connective.implicit) {
@@ -15855,7 +15868,7 @@ function join(
     }
   }
   if (eventEllipsis && !boundRepeat && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
-      !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
+      !localIndicationAlternative && !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   // A new numbered period delimits the scope of its course and
   // time references before the schedule can be shared backward.
   const priorPeriod = predecessor.synsem.valence.temporal?.periodHeader;
@@ -15939,7 +15952,7 @@ function join(
     // A need preceding every position qualifies the administration
     // shared by these Time daughters. Keep the same predicate and source
     // identity through further ellipsis. A local indication stays local.
-    if (!index && timeAlternative && eventEllipsis && !connective.implicit && !recipient.valence.prn &&
+    if (!index && timeAlternative && !localIndicationAlternative && eventEllipsis && !connective.implicit && !recipient.valence.prn &&
         !recipient.cont.condition && !recipient.cont.guard && !recipient.valence.instructionCondition &&
         !recipient.valence.instructionConditionAntecedents?.length && recipient.head.schedule?.sourceRanges?.length) {
       const prn = antecedent.synsem.valence.prn, range = prn?.sourceRange;
@@ -23365,15 +23378,18 @@ function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: S
   if (connector?.coordination === "disjunction" && antecedent?.kind === "scalar-administration" &&
       antecedent.bound && !antecedent.guarded && antecedent.doseRange && !antecedent.eventChoiceRange &&
       successor?.kind === "scalar-modifier" && !successor.coordinationMarker && !successor.route &&
-      !successor.procedureSchedule && !!(successor.dimensions & ScalarModifierDimension.Time) &&
-      !(successor.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course))) {
-    const first = antecedent.clockRange ?? antecedent.ownedEventRange;
-    const next = successor.timeFrontier?.clock ?? successor.timeFrontier?.eventChoice ?? successor.timeFrontier?.event;
+      !successor.procedureSchedule) {
+    const first = antecedent.clockRange ?? antecedent.ownedEventRange ?? antecedent.boundCadence ?? antecedent.boundPrn;
+    const timing = !!(successor.dimensions & ScalarModifierDimension.Time) &&
+      !(successor.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course));
+    const next = timing
+      ? successor.timeFrontier?.clock ?? successor.timeFrontier?.eventChoice ?? successor.timeFrontier?.event
+      : permissionChoiceRange(successor);
     const course = successor.selectedCourseRange;
     if (first && next && (!(successor.dimensions & ScalarModifierDimension.Course) || course && next.end <= course.start)) {
-      // Equal placement rules apply to Clock, Event and a previously
-      // scoped Event choice. A selected postposed Course is still native
-      // payload of this result, not a third timed alternative.
+      // These are native authored schedule options, not additional
+      // administrations. A bare Cadence or indication contributes its
+      // selected actual source, and a Course remains native payload.
       const binding = nativeCombinationStrategies.scheduledPositionRelation.run(first, next, connector);
       if (binding?.kind === "choose")
         return { stage: "bound-time-choice", dose: antecedent.doseRange, firstTime: first,
@@ -25011,6 +25027,12 @@ function pendingWeekdayClock(active: HpsgActiveConstraint | undefined,
     !!right.timeFrontier?.clock && day.position.lastDay < right.timeFrontier.clock.start &&
     !right.coordinationMarker && !right.procedureSchedule && !right.route &&
     retainsPendingTimeMarker(active, left.marker.receiving?.marker);
+}
+
+function permissionChoiceRange(read: ScalarReceivingRead | undefined): TextRange | undefined {
+  if (read?.kind !== "scalar-modifier" || read.route || read.procedureSchedule || read.coordinationMarker) return;
+  if (read.dimensions === ScalarModifierDimension.Prn) return read.initialIndicationRange;
+  if (read.dimensions === ScalarModifierDimension.Cadence) return read.selectedCadenceRange;
 }
 
 function pendingTimeRead(read: ScalarReceivingRead | undefined, conjunction = false): boolean {
@@ -27055,7 +27077,8 @@ export function utteranceCurrentQuery(
           if (selection) return boundTimeChoiceQuery(selection);
         }
         if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") && right.stage === "scalar-source" &&
-            pendingTimeRead(right.receiving, left.stage === "conjunction-marker") &&
+            (pendingTimeRead(right.receiving, left.stage === "conjunction-marker") ||
+              left.stage === "alternative-marker" && permissionChoiceRange(right.receiving)) &&
             retainsPendingTimeMarker(active, left.receiving?.marker))
           return pendingTimeQuery(right, left, split);
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
@@ -27271,7 +27294,8 @@ export function utteranceCurrentQuery(
           if (selection) return selection;
         }
         if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") && right.stage === "scalar-source" &&
-            pendingTimeRead(right.receiving, left.stage === "conjunction-marker") &&
+            (pendingTimeRead(right.receiving, left.stage === "conjunction-marker") ||
+              left.stage === "alternative-marker" && permissionChoiceRange(right.receiving)) &&
             retainsPendingTimeMarker(active, left.receiving?.marker))
           // The original leading connective retains this one Time member;
           // its current observation has no selected or inherited recipient.

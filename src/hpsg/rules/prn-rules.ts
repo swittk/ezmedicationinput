@@ -108,7 +108,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
-import { weekdayNominalAt, weekdayRangeAt, singleOccurrencePhraseAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
+import { weekdayNominalAt, weekdayRangeAt, singleOccurrencePhraseAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule, measuredActionEventEnd } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { selectedAnchoredSites } from "./site-rules";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
@@ -393,13 +393,22 @@ function countedCadenceAt(context: HpsgClauseContext, cursor: number, lower: str
  * temporal complement keeps the governor with the Event or Clock. */
 /** A word naming an Event can also begin an indication. Require
  * its complete extent. A following marked need belongs to its own position. */
+function prnComplementBoundary(context: HpsgClauseContext, end: number): boolean {
+  return end === context.limit || isPunctuation(normalizeTokenLower(context.tokens[end])) ||
+    startsMedicationGuard(context, end) || isExplicitPrnClauseLead(context.tokens, end, context.state.consumed);
+}
+
 function completePrnEvent(context: HpsgClauseContext, at: number): boolean {
   if (!quantityTokenAvailable(context, at)) return false;
   const word = normalizeTokenLower(context.tokens[at]);
-  const complete = (end: number) => end === context.limit || isPunctuation(normalizeTokenLower(context.tokens[end])) ||
-    startsMedicationGuard(context, end) || isExplicitPrnClauseLead(context.tokens, end, context.state.consumed);
+  const complete = (end: number) => prnComplementBoundary(context, end);
   const event = eventTimingExpressionAt(context.tokens, at, context.state.consumed, context.limit);
   if (event && complete(at + event.length) || EVENT_TIMING_TOKENS[word] && complete(at + 1)) return true;
+  const relation = resolveActionRelationSurface(word, ["temporal"]);
+  if (relation && MEAL_RELATION_BY_TOKEN.has(word) && quantityTokenAvailable(context, at + 1)) {
+    const end = measuredActionEventEnd(context.tokens, at + 1, relation);
+    if (end !== undefined && end <= context.limit && tokensAvailable(context, at, end - at) && complete(end)) return true;
+  }
   return EVENT_PREPOSITIONS.has(word) && eventTimingPhraseRule().match(context, at).some(sign =>
     sign.synsem.head.schedule?.when?.length && sign.synsem.head.schedule.attachmentClass !== "procedure" &&
     complete(sign.span.end));
@@ -478,9 +487,11 @@ function endsPrnReasonAt(
     const next = cursor + 1, word = normalizeTokenLower(context.tokens[next]);
     const clock = CLOCK_LEAD_TOKENS.has(word) ? next + 1 : next;
     const day = resolveActionRelationSurface(word) === AdviceRelation.On ? next + 1 : next;
+    const cadence = closedCadenceNominalEnd(context, next);
     if ((quantityTokenAvailable(context, clock) &&
         parseClockAt(context.tokens, clock, context.limit, context.state.consumed) || weekdayRangeAt(context, day) ||
-        completePrnEvent(context, next)) &&
+        completePrnEvent(context, next) || cadence !== undefined && prnComplementBoundary(context, cadence)) &&
+        selectedPrnReasonEnd(context, [], cursor, true) === undefined &&
         selectedPrnReasonEnd(context, [], next, true) === undefined) return true;
   }
   // A repeated PRN or onset head introduces its own indication daughter.
