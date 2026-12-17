@@ -35,3 +35,13 @@ describe("comma-separated timed dose lists closed by a period", () => {
     expect(rows(input)).toEqual([[1, ["06:00:00"]], [2, ["07:00:00"]], [1, ["08:00:00"]]]);
   });
 });
+
+describe("per-eye timed dose lists closed by a period", () => {
+  it.each(["", "."])("keeps each eye with its own amount and clock %s", close => {
+    const result = parseSig("Instill 1 drop in the left eye at 08:00, 2 drops in the right eye at 12:00, 1 drop in both eyes at 20:00" + close);
+    expect(result.meta?.leftoverText).toBeUndefined();
+    expect(result.items.map(item => [
+      item.fhir.doseAndRate?.[0]?.doseQuantity?.value, item.fhir.timing?.repeat?.timeOfDay, item.fhir.site?.text
+    ])).toEqual([[1, ["08:00:00"], "left eye"], [2, ["12:00:00"], "right eye"], [1, ["20:00:00"], "both eyes"]]);
+  });
+});

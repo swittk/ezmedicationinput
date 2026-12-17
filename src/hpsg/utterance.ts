@@ -24890,7 +24890,10 @@ function scalarMemberTransport(state: UtteranceConstraint,
         (closed && left.stage === "scalar-members" && left.hasAmountSource ||
           left.stage === "pending-scalars" && left.hasAmountSource &&
             retainsScalarMemberMarker(state, left.marker) ||
-          one && left.stage === "scalar-source" && scalarAmountRead(left))) return "retain";
+          one && left.stage === "scalar-source" && (scalarAmountRead(left) ||
+            // The closing period of the sentence adds no member or link to
+            // a source that has no receiving port at all.
+            !left.receiving && right.pending.kind === "independent"))) return "retain";
   }
   const amount = left.stage === "scalar-source" && !left.source.directiveScope &&
     left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
