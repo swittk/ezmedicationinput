@@ -12671,6 +12671,7 @@ function groundedSentenceBoundaries(
   for (const mark of marks) boundaries.push(mark.span.start);
   for (let k = 0; k <= boundaries.length; k++) {
     const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
+    if (start >= end) return;
     const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
     let anchored = false, covered = start, witnessed = start;
     for (const { sign } of starts[start] ?? []) {
