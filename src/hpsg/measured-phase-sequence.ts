@@ -692,13 +692,18 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     return (measure || count > 1) && current?.span.end === end ? current : undefined;
   }
 
-  function closedPointPhase(part: PhaseExtent): boolean {
-    if (!part.method || !part.amount || part.reference || part.replacement || part.exception || part.indicated ||
+  function closedPointPhase(part: PhaseExtent, allowInherited = false): boolean {
+    if (!part.amount || part.reference || part.replacement || part.exception || part.indicated ||
         part.alternatives?.length && !part.bounds.length || part.weekdayChoice || part.sites.length) return false;
     const dose = part.amount.synsem.head.dose?.actionBinding;
-    const head = part.method.synsem.valence.instructionActions?.[0];
-    if (!dose || !head || dose.preparation ||
-        selectedActionOrigin(dose.frame) !== selectedActionOrigin(head)) return false;
+    if (part.method) {
+      const head = part.method.synsem.valence.instructionActions?.[0];
+      if (!dose || !head || dose.preparation ||
+          selectedActionOrigin(dose.frame) !== selectedActionOrigin(head)) return false;
+    } else if (!allowInherited || !part.start || dose || part.amount.span.start !== part.start ||
+        !part.amount.synsem.head.dose?.unit || part.amount.synsem.head.dose.unresolvedAmount ||
+        !part.bounds.length || part.alternatives || part.onset || part.modifier || part.allowance ||
+        part.need || part.openNeed || part.terminalGuard || part.routes.length) return false;
     if (part.allowance) return !part.bounds.length && !part.routes.length && !part.alternatives &&
       part.timings.some(time => time.span.end === part.allowance!.span.start);
     if (part.onset || part.modifier) return true;
@@ -1034,7 +1039,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     tail.amount.span.start === tail.start && tail.amount.span.end === tail.reference.span.start &&
     tail.reference.span.end === tail.end && !tail.exception && !tail.indicated &&
     parts.every(part => part === tail || !part.alternatives && part.bounds.length && closedPointPhase(part));
-  const pointOnly = !parallel && !dependent && !multi && parts.every(closedPointPhase);
+  const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   if (alternativesAt !== undefined && (!pointOnly || localChoice || counted)) return;
   // Each alternative or administration can close its own temporal
   // coordination before it participates in any higher-scope relation.
@@ -1830,9 +1835,9 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         operands.push(member);
         continue;
       }
-      if (!part.reference && !closedPointPhase(part)) return;
+      if (!part.reference && !closedPointPhase(part, pointOnly && i !== 0)) return;
       const head = part.method, amount = part.amount!;
-      if (head ? head.span.end !== amount.span.start : !bareReference || part !== tail) return;
+      if (head ? head.span.end !== amount.span.start : !pointOnly && (!bareReference || part !== tail)) return;
       let measured = head ? registeredNativeDaughter(adjacent, context, head, amount) : amount;
       if (!measured) return;
       if (part.allowance) {
@@ -2013,6 +2018,14 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       if (!sawSchedule || !part.onset && !member.synsem.cont.utterance && !phaseReading(part, member.synsem) ||
           !(member.span.end === part.end || i === parts.length - 1 && finalDelimiter) ||
           member.consumedTokenIndices.length !== member.span.end - part.start) return;
+      if (!head && !part.reference) {
+        const prior = operands[i - 1], marker = links[i - 1];
+        if (!prior || !marker) return;
+        const pending = registeredNativeDaughter(utterance, context, marker, member);
+        const resolved = pending && inheritedPosition(prior, marker, pending, true);
+        if (!resolved || !phaseReading(part, resolved.synsem, prior.synsem)) return;
+        member = resolved;
+      }
       operands.push(member);
     }
     if (alternativesAt !== undefined) {

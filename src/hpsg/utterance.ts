@@ -5279,7 +5279,9 @@ function inheritHead(
 /** A marked, measured position depends on its actual predecessor's
  * selected head. Resolve only that argument, leaving the marker itself
  * for the ordinary sequence join between complete local operands. */
-export function inheritedPosition(prior: HpsgSign, marker: HpsgSign, tail: HpsgSign): HpsgSign | undefined {
+export function inheritedPosition(
+  prior: HpsgSign, marker: HpsgSign, tail: HpsgSign, requireSameDonatedHead = false
+): HpsgSign | undefined {
   const local = tail.synsem.cont.utterance;
   if (!local || local.pending?.kind !== "sequence" || local.pending.implicit || local.pending.condition ||
       connectiveSigns.get(local.pending) !== marker || marker.span.start !== prior.span.end ||
@@ -5289,6 +5291,16 @@ export function inheritedPosition(prior: HpsgSign, marker: HpsgSign, tail: HpsgS
   if (!donor.synsem.head.method || first.synsem.head.method || !first.synsem.head.dose || first.choice) return;
   const selected = inheritHead(first, donor);
   if (selected.synsem.head.method !== donor.synsem.head.method) return;
+  if (requireSameDonatedHead) {
+    // The local choice may differ in Time or Course. It can be
+    // factored from the continuation only when every licensed arm
+    // produces the same reading of the recipient's open head port.
+    for (let i = 0; i + 1 < previous.length; i++) {
+      const arm = previous[i];
+      if (!donor.choice || arm.choice?.groupId !== donor.choice.groupId ||
+          !equalStructuredValues(inheritHead(first, arm).synsem, selected.synsem)) return;
+    }
+  }
   const sign = memberSigns.get(selected);
   return sign?.span.start === marker.span.end && sign.span.end === tail.span.end &&
     sign.consumedTokenIndices.length === sign.span.end - sign.span.start ? sign : undefined;

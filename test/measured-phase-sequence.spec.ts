@@ -104,3 +104,54 @@ it("keeps the earlier clock active when an overt conjunction adds a later one", 
     expect(calculateTotalUnits({ ...query, dosage, durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(28);
   }
 });
+
+function freshPhasedCourse(source: string) {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  return [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), fresh(parsed.fhirNext)];
+}
+
+it("keeps the weekday course and each later measured amount under the omitted Method", () => {
+  const source = "Take 1 tablet on Monday and Thursday for 2 weeks; then 2 tablets at 22:00 for 3 days; then half a tablet at 09:00 for 2 days.";
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 20 };
+  for (const form of freshPhasedCourse(source)) {
+    const course = importCanonicalCourse(form);
+    expect(course.stages.map(s => s.administrations.length)).toEqual([1, 1, 1]);
+    const members = course.stages.map(s => s.administrations[0]);
+    expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 0.5]);
+    expect(members.map(m => m.schedule?.recurrence?.courseLength?.value)).toEqual([2, 3, 2]);
+    expect(members.map(m => m.route?.text)).toEqual(["by mouth", "by mouth", "by mouth"]);
+    expect(nextDueDoses(form, query).map(t => t.slice(0, 10))).toEqual([
+      "2027-01-04", "2027-01-07", "2027-01-11", "2027-01-14",
+      "2027-01-18", "2027-01-19", "2027-01-20", "2027-01-21", "2027-01-22"
+    ]);
+  }
+});
+
+it("does not duplicate a later bounded phase for the preceding phase's real choice", () => {
+  const source = "Take 1 tablet by mouth at 07:00 or noon for 2 days; then 2 tablets at 22:00 for 3 days.";
+  for (const form of freshPhasedCourse(source)) {
+    const course = importCanonicalCourse(form);
+    expect(course.stages.map(s => s.administrations.length)).toEqual([2, 1]);
+    const [a, b] = course.stages[0].administrations;
+    const [next] = course.stages[1].administrations;
+    expect(a.choice?.groupId).toBeTruthy();
+    expect(a.choice?.groupId).toBe(b.choice?.groupId);
+    expect(a.choice?.branchId).not.toBe(b.choice?.branchId);
+    expect(next.choice).toBeUndefined();
+    expect(next.amounts?.[0]?.quantity?.value).toBe(2);
+    expect(next.schedule?.recurrence?.courseLength?.value).toBe(3);
+    expect(next.schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
+    expect(next.route?.text).toBe("by mouth");
+  }
+});
+
+it("retains Thai measured phases with independently written times and one Method", () => {
+  for (const form of freshPhasedCourse("กิน 1 เม็ดเวลา 08:00 2 วัน จากนั้น 2 เม็ดเวลา 20:00 3 วัน")) {
+    const members = importCanonicalCourse(form).stages.map(s => s.administrations[0]);
+    expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(members.map(m => m.schedule?.recurrence?.courseLength?.value)).toEqual([2, 3]);
+    expect(members.map(m => m.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+  }
+});
