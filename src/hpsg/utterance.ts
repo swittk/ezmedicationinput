@@ -25450,6 +25450,26 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && state.members === 1 && left.stage === "scope-predicate" &&
+      left.source.clinical && left.source.executable && left.source.marked &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration") {
+    const dose = right.receiving;
+    if (dose.bound && dose.directiveClosed && !dose.guarded && !dose.requiredSite &&
+        dose.doseRange && context.tokens[split - 1].sourceEnd <= dose.doseRange.start) {
+      // The original marked predicate targets the following completed
+      // measured source. The interface only retains that recipient;
+      // the source construction owns and transports the predicate.
+      const receiving = scalarAdministrationReceiving(context, { ...dose, guarded: true }, start, end);
+      const receipt = terminalDirectiveBound(right.source.features + 4);
+      return { ...receipt, selectedAdministration: receiving,
+        key: receipt.key + ":closed-measured-guard:" + receiving.key };
+    }
+  }
+  if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
+      left.source.kind === "guarded-scalar" && left.source.measuredClinicalScope &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.guarded &&
+      left.receiving.doseRange && !left.receiving.requiredSite && !left.receiving.openDirectiveEnd &&
+      right.stage === "implicit-delimiter" && end === context.limit) return left;
   if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
       !left.outerPending && !left.leadingGuard && !left.trailingAlternative &&
       left.selectedAdministration?.directiveClosed && left.selectedAdministration.doseRange &&
