@@ -1736,8 +1736,11 @@ export function selectedDoseArgumentBinding(
   context: HpsgClauseContext, dose: HpsgDoseFeature | undefined, sourceStart: number, sourceEnd: number,
   sourceTokenStart?: number, selectedHead?: ActionValenceSelection
 ): HpsgDoseFeature | undefined {
+  const quantity = dose?.clinicalQuantity;
   if (!dose || dose.actionBinding || dose.attachmentClass === "procedure" ||
-      dose.clinicalQuantity || dose.divisionCount !== undefined) return dose;
+      quantity && (quantity.representation !== "dose" || quantity.status !== "resolved" ||
+        quantity.dailyTotal || !dose.unit || dose.value === undefined && !dose.range) ||
+      dose.divisionCount !== undefined) return dose;
   let action = selectedHead ?? selectedActionValenceAt(context, sourceStart, sourceEnd);
   // A measured Object or preparation Amount ends at its unit. The numeric
   // daughter may also consume that unit's registered abbreviation period.
@@ -1778,6 +1781,21 @@ export function selectedDoseArgumentBinding(
       ? { ...dose, unit } : dose;
   }
   const binding = action.dose?.actionBinding;
+  if (quantity) {
+    // A resolved measurement can discharge the already selected Amount.
+    // A lexical carrier with an opaque complement does not certify its
+    // extent: the chart retains the independent quantity and must still
+    // establish the boundaries of that complement.
+    if (!complement || !binding || binding.argument !== complement.argument || binding.preparation) return dose;
+    for (const argument of action.frame.args) {
+      if ((argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+          !hasAdviceArgumentFacts({ ...argument, relation: undefined })) return dose;
+    }
+    const measured = complement.argument.quantity!;
+    if (measured.unit !== dose.unit || measured.value !== dose.value || measured.comparator !== dose.comparator ||
+        !equalStructuredValues(measured.range, dose.range)) return dose;
+    return { ...dose, actionBinding: binding };
+  }
   // A preparation's exact measured Theme already carries its lexical Dose
   // license. Its numeric daughter cannot also become an unrelated Amount.
   const preparedTheme = binding?.preparation === "theme" && binding.argument.role === AdviceArgumentRole.Theme &&

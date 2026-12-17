@@ -40,7 +40,7 @@ import {
   activityEventNominalAt,
   timedActivityNominalAt,
   medicationAmountAt,
-  compoundDoseUnitAt, compoundDoseUnitsForHead,
+  compoundDoseUnitAt, directDoseUnitAfter, compoundDoseUnitsForHead,
   doseNumberValue,
   doseUnitIndexAfter,
   parseClockToken,
@@ -1716,18 +1716,32 @@ function instructionQuantityUnitAt(
   parts: Lexeme[],
   start: number,
   endExclusive: number,
-  options?: ParseOptions
+  options?: ParseOptions,
+  numberEndExclusive = endExclusive
 ): InstructionQuantityUnitMatch | undefined {
   const compound = compoundDoseUnitAt({ tokens: parts, options, limit: endExclusive }, start);
   if (compound) return { unit: compound.unit, endExclusive: compound.end };
+  // The shared unit grammar can extend an ordinary alias with a typed
+  // denominator. Use the same bounded extent as the measured nominal.
+  const unitContext = { tokens: parts, options, limit: numberEndExclusive };
+  let direct = directDoseUnitAfter(unitContext, start);
+  // An open dimensional suffix belongs to the complete registered rate
+  // or period quantity, not to this shorter medication-Amount reading.
+  if (direct && direct.end + 1 < numberEndExclusive) {
+    const separator = parts[direct.end], tail = key(parts[direct.end + 1]);
+    if ((separator.original === "/" || key(separator) === "per") &&
+        (mapIntervalUnit(tail) || clinicalDurationAt(unitContext, direct.end + 1))) direct = undefined;
+  }
   const maxSpan = Math.min(3, endExclusive - start);
   const attachedHyphen = parts[start - 1]?.kind === "NUMBER" &&
     parts[start - 1].sourceEnd === parts[start]?.sourceStart && key(parts[start]).startsWith("-");
   for (let span = maxSpan; span >= 1; span -= 1) {
     const surface = parts.slice(start, start + span).map((part) => key(part)).join(" ");
     const unit = normalizeUnit(attachedHyphen ? surface.slice(1) : surface, options);
+    if (direct && direct.end > start + span) return { unit: direct.unit, endExclusive: direct.end };
     if (unit) return { unit, endExclusive: start + span };
   }
+  if (direct) return { unit: direct.unit, endExclusive: direct.end };
   const candidates = compoundDoseUnitsForHead(key(parts[start]));
   if (!candidates) return undefined;
   for (const compound of candidates) {
@@ -1786,7 +1800,7 @@ export function parseQuantityArgument(
     const compactUnit = qualified?.rawUnit ? normalizeUnit(qualified.rawUnit, unitOptions) : undefined;
     const unitMatch = qualified?.rawUnit
       ? compactUnit ? { unit: compactUnit, endExclusive: numberIndex + 1 } : undefined
-      : instructionQuantityUnitAt(parts, unitStart, endExclusive, unitOptions);
+      : instructionQuantityUnitAt(parts, unitStart, endExclusive, unitOptions, numberEndExclusive);
     if (!unitMatch || unitMatch.endExclusive > numberEndExclusive) continue;
     const unitToken = parts[unitMatch.endExclusive - 1];
     if (!unitToken) continue;
