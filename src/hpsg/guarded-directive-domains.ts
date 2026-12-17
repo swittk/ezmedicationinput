@@ -1407,6 +1407,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureScope?: true;
   readonly scopedProcedureLink?: true;
   readonly outgoingScopedProcedureLink?: TextRange;
+  /** Overt conjunction available to the registered scalar Site rule. */
+  readonly siteConjunction?: true;
   readonly siteOperation?: "form-site-relative" | "restrict-site";
   readonly immediate?: true;
   readonly repeatAlternative?: true;
@@ -2561,7 +2563,15 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const result = readScalarConstraint(sign, false, context) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
-  return result;
+  const marker = sign.synsem.cont.coordinationMarker;
+  return result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
+    (result.type === "connector-sign" || !!(result.traits & SIGN_TRAIT_BITS.site))
+    ? withSiteConjunction(result) : result;
+}
+
+function withSiteConjunction(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|site-conjunction";
+  return { ...value, siteConjunction: true, key, countFreeKey: key };
 }
 
 /** The independent Action's original Site valence carries its own selected
@@ -3130,7 +3140,8 @@ function composeScalarConstraintFields(
     return { ...value, key, countFreeKey: key, localProcedureActivity: "marked" };
   }
   if (right.localProcedureActivity === "open" || left.localProcedureActivity === "open" ||
-      operation !== "unify") return;
+      operation !== "unify" || selected.motherType === "site-coordination-phrase" &&
+        !left.siteConjunction && !right.siteConjunction) return;
   let traits = (left.traits | right.traits) & ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked);
   if (selected.motherType !== "site-sign" && selected.motherType !== "restricted-site-phrase")
     traits &= ~(SIGN_TRAIT_BITS["site-head"] | SIGN_TRAIT_BITS["site-location"]);
@@ -3145,9 +3156,11 @@ function composeScalarConstraintFields(
   // so the same source has one bound across all lexical partitions.
   const scopeOwner = owner?.scopeOwner ?? true;
   const sourceWidth = left.sourceWidth + right.sourceWidth;
-  const result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
+  let result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  if (selected.construction.kind === "head-marker" && traits & SIGN_TRAIT_BITS.site &&
+      !!left.siteConjunction !== !!right.siteConjunction) result = withSiteConjunction(result);
   if (demand && !supply) return withBoundedEventMeasure(result, demand);
   const open = earlier?.kind === "supply" && !later ? earlier :
     !earlier && !supply ? later : undefined;
