@@ -25421,11 +25421,9 @@ function absorbedMeasurementTail(context: HpsgClauseContext,
       right.source.signedNegative && !(right.source.traits & SIGN_TRAIT_BITS.dose);
   if (!receivesScope) return false;
   if (left.stage === "instruction-text") {
-    // An opaque terminal fragment inside the registered measurement
-    // cannot also be an adjunct of the amount after its delimiter.
-    return right.stage === "pending-scalars" && right.marker.stage === "conjunction-marker" &&
-      !!right.marker.receiving?.marker.implicit &&
-      isGuardMeasurementEndpoint(context, split - 1, split, context.tokens[start].sourceStart);
+    return right.stage === "pending-scalars" && right.hasAmountSource &&
+      right.marker.stage === "conjunction-marker" && !!right.marker.receiving?.marker.implicit &&
+      isGuardMeasurementEndpoint(context, split - 1, split, context.tokens[start].sourceStart, left.textEvidence);
   }
   if (left.stage !== "scalar-source" && left.stage !== "scalar-amount") return false;
   const amount = scalarAmountRead(left), range = amount?.doseRange;

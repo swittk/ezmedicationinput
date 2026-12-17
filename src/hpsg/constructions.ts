@@ -2843,10 +2843,12 @@ function precedingMeasurementHead(context: HpsgClauseContext, start: number): nu
   return row.heads[start - 1] ?? -1;
 }
 
-/** A complete registered measured guard owns its terminal numeral read.
- * Other uses of the same lexeme remain available to other native rules. */
+/** A complete registered guard owns its terminal measurement numeral
+ * and any opaque proper suffix of its original predicate. A text-valued
+ * predicate supplies the same evidence boundary, without making its
+ * internal measurement an independently executable condition. */
 export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: number, end: number,
-  sourceStart = context.tokens[start].sourceStart): boolean {
+  sourceStart = context.tokens[start].sourceStart, opaqueTail?: TextRange): boolean {
   const head = precedingMeasurementHead(context, start);
   if (head < 0) return false;
   const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
@@ -2854,6 +2856,9 @@ export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: nu
   for (const sign of intrinsicConditionCandidatesAt(context, head)) {
     const guard = sign.synsem.valence.instructionCondition;
     if (!guard?.clinicalGuard || guard.sourceStart > sourceStart || guard.sourceEnd !== last) continue;
+    const predicate = guard.predicate?.span;
+    if (opaqueTail?.start === sourceStart && opaqueTail.end === last &&
+        predicate && predicate.start < opaqueTail.start && predicate.end === last) return true;
     let condition = guard.clinicalCondition;
     while (condition?.kind === "all" || condition?.kind === "any")
       condition = condition.conditions[condition.conditions.length - 1];

@@ -1212,6 +1212,33 @@ describe("conditional observation quantities never become medication doses", () 
     }
   });
 
+  it.each([
+    ["Take 1 tablet at 07:00. If weight increases by 2 kg, take 2 extra tablets at noon.",
+      [{ value: 1, unit: "tab" }, { value: 2, unit: "tab" }], "weight increases by 2 kg", "07:00"],
+    ["Inject 5 units at 08:00; if creatinine rises by 0.3 mg/dL, inject 3 additional units at noon.",
+      [{ value: 5, unit: "U" }, { value: 3, unit: "U" }], "creatinine rises by 0.3 mg/dL", "08:00"]
+  ] as const)("keeps a text-valued guard on its measured consequent: %s", (input, doses, condition, standingTime) => {
+    const parsed = parsePublicSig(input);
+    expect(parsed.meta.leftoverText ?? "").toBe("");
+    for (const output of [
+      parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhirNext)),
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))
+    ]) {
+      const day = "2026-11-02";
+      const options = { orderedAt: day + "T00:00:00+07:00", from: day + "T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", eventClock: { NOON: "12:00" }, limit: 4 };
+      const times = (enabled: boolean) => nextDueDoses(output, {
+        ...options, evaluateCondition: () => enabled
+      }).filter(value => value.startsWith(day)).map(value => value.slice(11, 16));
+      expect(times(false)).toEqual([standingTime]);
+      expect(times(true)).toEqual([standingTime, "12:00"]);
+    }
+    const rows = toFhirR5Dosages(parsed.fhirNext);
+    expect(rows.map(row => row.doseAndRate?.[0]?.doseQuantity)).toMatchObject(doses);
+    expect(getDosageCondition(rows[0])).toBeUndefined();
+    expect(getDosageCondition(rows[1])).toMatchObject({ kind: "text", text: condition });
+  });
+
   it("still interprets a real quantified medication instruction rather than banning mass units", () => {
     const parsed = parsePublicSig("Take 2 g daily for 3 days.");
     expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 2, unit: "g" });
