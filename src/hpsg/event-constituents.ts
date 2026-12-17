@@ -15,6 +15,7 @@ import {
   EventTiming, type TextRange
 } from "../types";
 import { LexKind } from "../lexer/token-types";
+import { isSentenceBoundaryChar } from "../lexer/surface";
 import { hasTimingAbbreviationMeaning, hasDayOfWeekMeaning, hasRouteMeaning, hasPrnMeaning } from "../lexer/meaning";
 import { EVENT_TIMING_TOKENS, WORD_FREQUENCIES } from "../maps";
 import { normalizeUnit } from "../unit-lexicon";
@@ -208,6 +209,15 @@ function nominalArgument(context: HpsgClauseContext, start: number, end: number)
   const text = source(context, start, end);
   let concept = resolveMedicationInstructionConcept(text, context.options);
   if (!concept) {
+    // A normalized or loose lookup can identify a noun in this text,
+    // but stripping an authored separator does not give the noun
+    // provenance over that token. Only an exact registered source above
+    // can explicitly claim it.
+    for (let i = start; i < end; i++) {
+      const token = context.tokens[i];
+      if (token.kind === LexKind.Separator && token.sourceEnd === token.sourceStart + 1 &&
+          isSentenceBoundaryChar(context.state.input, token.sourceStart)) return;
+    }
     const canonical = context.tokens.slice(start, end).map(normalizeTokenLower).join(" ");
     if (canonical !== text) concept = resolveMedicationInstructionConcept(canonical, context.options);
     if (!concept) return resolveAdviceNominalArgument(canonical, text);
