@@ -1,0 +1,41 @@
+import { expect, it } from "vitest";
+import { formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+
+it.each([
+  ["en", "Take 1 tablet at 08:00. Take 2 tablets every 8 hours as needed for pain. Take 3 tablets at 20:00.", "pain"],
+  ["th", "กิน 1 เม็ด เวลา 08:00. กิน 2 เม็ด ทุก 8 ชั่วโมง เมื่อมีอาการปวด. กิน 3 เม็ด เวลา 20:00", "ปวด"]
+])("keeps an authored indication on only its scheduled member in %s", (locale, source, reason) => {
+  const result = parseSig(source, { locale });
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const wire of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(wire));
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2, 3]);
+    expect(members.map(member => !!member.asNeeded)).toEqual([false, true, false]);
+    expect(members[1].schedule?.recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+    expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(reason);
+    const due = nextDueDosesDetailed(input, {
+      orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 5
+    });
+    expect(due.map(point => [point.time.slice(11, 16), point.asNeeded])).toEqual([
+      ["00:00", true], ["08:00", false], ["08:00", true], ["16:00", true], ["20:00", false]
+    ]);
+  }
+});
+
+it("retains a timed first phase and an independently indicated successor", () => {
+  const source = "Take 2 tablets daily for 7 days then 1 tablet as needed if dizzy.";
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const wire of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(wire));
+    const course = importCanonicalCourse(input);
+    expect(course.stages.map(stage => stage.administrations.map(member =>
+      [member.amounts?.[0].quantity?.value, !!member.asNeeded]))).toEqual([[[2, false]], [[1, true]]]);
+    const courseLength = course.stages[0].administrations[0].schedule?.recurrence?.courseLength;
+    expect(courseLength?.value).toBe(7);
+    expect(courseLength?.code ?? courseLength?.unit).toBe("d");
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/once daily for 7 days.*then take 1 tablet.*as needed for dizziness/isu);
+  }
+});
