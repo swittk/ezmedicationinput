@@ -18,3 +18,24 @@ it.each([
     );
   }
 });
+
+it.each([
+  ["at 08:00 and 20:00", "take 2 tablets at the same times for 2 days", ["08:00", "20:00"], "05"],
+  ["before breakfast and at bedtime", "take 2 tablets at the same times for 2 days", ["07:30", "22:00"], "05"],
+  ["at 08:00", "2 tablets at the same time until 2027-01-08", ["08:00"], "08"],
+  ["at 08:00 and 20:00", "take 2 tablets the next day at the same times", ["08:00", "20:00"], "04"]
+])("retains %s and the receiving phase's separate course %s", (selector, extent, positions, lastDay) => {
+  const parsed = parseSig("Take 1 tablet " + selector + " for 3 days, then " + extent + ".");
+  for (const course of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const due = nextDueDosesDetailed(course, {
+      orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 20,
+      eventClock: { ACM: "07:30", HS: "22:00" }
+    });
+    expect(due).toHaveLength(Number(lastDay) * positions.length);
+    expect(due[3 * positions.length]).toMatchObject({
+      time: "2027-01-04T" + positions[0] + ":00+00:00",
+      administration: { amounts: [{ quantity: { value: 2, unit: "tab" } }] }
+    });
+    expect(due[due.length - 1].time).toBe("2027-01-" + lastDay + "T" + positions[positions.length - 1] + ":00+00:00");
+  }
+});

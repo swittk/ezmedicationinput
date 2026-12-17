@@ -1039,14 +1039,61 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   // A final bare reference has no competing local Time or Course.
   // Resolve it only against a closed measured predecessor. Keep the
   // ordinary scope competition for later modifiers and replacements.
-  const tailReferenceEnd = tail.reference?.span.end;
+  // The reference supplies Time, not a Course. Admit a truly separate
+  // finite bound only when its original daughter makes the tail complete.
+  function selectReferenceBound(part: PhaseExtent): HpsgSign | undefined {
+    if (!part.reference || !part.bounds.length) return;
+    let selectedBound: HpsgSign | undefined;
+    for (const bound of part.bounds) {
+      if (bound.span.start !== part.reference.span.end) continue;
+      if (selectedBound && selectedBound !== bound) return;
+      selectedBound = bound;
+    }
+    if (!selectedBound) return;
+    const { sourceRanges: _source, ...selected } = selectedBound.synsem.head.schedule!;
+    // Contained spellings of the same typed bound do not create another
+    // Course. A different value or another owner still requires the chart.
+    for (const bound of part.bounds) {
+      if (bound === selectedBound) continue;
+      const { sourceRanges: _otherSource, ...alternative } = bound.synsem.head.schedule!;
+      if (bound.span.start < selectedBound.span.start || bound.span.end !== selectedBound.span.end ||
+          !equalStructuredValues(selected, alternative)) return;
+    }
+    return selectedBound;
+  }
+  const localReferenceBound = selectReferenceBound(tail);
+  function selectReferenceOrigin(part: PhaseExtent): HpsgSign | undefined {
+    if (!part.amount || !part.reference || part.amount.span.end >= part.reference.span.start) return;
+    let origin: HpsgSign | undefined;
+    for (const { sign } of starts[part.amount.span.end] ?? []) {
+      if (!sign || sign.span.end !== part.reference.span.start) continue;
+      const { head, valence, cont } = sign.synsem, onset = valence.temporal?.dayOnset;
+      if (!onset || onset.event || !valence.temporal?.singleDayOnset || valence.temporal.independentPhaseOrigin ||
+          head.schedule?.phaseStartReference !== "treatment-day-start" ||
+          head.schedule.treatmentStartOffsetDays === undefined || head.dose || head.method || head.route ||
+          cont.utterance || cont.coordinationMarker || valence.instructionActions?.length) continue;
+      let otherTime = false;
+      for (const key in head.schedule) {
+        if (key === "phaseStartReference" || key === "treatmentStartOffsetDays" || key === "sourceRanges") continue;
+        otherTime = true;
+        break;
+      }
+      if (otherTime) continue;
+      if (origin && origin !== sign) return;
+      origin = sign;
+    }
+    return origin;
+  }
+  const localReferenceOrigin = selectReferenceOrigin(tail);
+  const tailReferenceEnd = localReferenceBound?.span.end ?? tail.reference?.span.end;
   const tailReferenceComplete = tailReferenceEnd === tail.end || tailReferenceEnd !== undefined &&
     starts[tailReferenceEnd]?.some(({ sign }) => sign?.span.end === tail.end && terminalDelimiter(sign));
   const boundTailReference = !parallel && !multi && !opening && tail.reference &&
     tail.timings.length === 1 && tail.amount &&
     (tail.method ? tail.method.span.start === tail.start && tail.method.span.end === tail.amount.span.start
       : !tail.amount.synsem.head.dose?.actionBinding && tail.amount.span.start === tail.start) &&
-    tail.amount.span.end === tail.reference.span.start && tailReferenceComplete && !tail.exception && !tail.indicated &&
+    (tail.amount.span.end === tail.reference.span.start || localReferenceOrigin) && tailReferenceComplete &&
+    (!tail.bounds.length || localReferenceBound) && !tail.exception && !tail.indicated &&
     parts.every(part => part === tail || !part.alternatives && part.bounds.length && closedPointPhase(part));
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   // A caller requesting a source-local proved product cannot reuse this
@@ -1879,8 +1926,16 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       }
       if (part.reference) {
         const time = part.reference;
+        if (boundTailReference && part === tail && localReferenceOrigin) {
+          const located = registeredNativeDaughter(adjacent, context, measured, localReferenceOrigin);
+          if (!located || !ownsTime(localReferenceOrigin, located.synsem) ||
+              located.synsem.head.schedule?.phaseStartReference !== "treatment-day-start") return;
+          measured = located;
+        }
         if (measured.span.end !== time.span.start) return;
-        const referring = registeredNativeDaughter(adjacent, context, measured, time);
+        let referring = registeredNativeDaughter(adjacent, context, measured, time);
+        if (referring && boundTailReference && part === tail && localReferenceBound)
+          referring = registeredNativeDaughter(adjacent, context, referring, localReferenceBound);
         if (!referring || !phaseReading(part, referring.synsem)) return;
         finalDelimiter = referring.span.end === part.end ? undefined : starts[referring.span.end]?.find(({ sign }) =>
           sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
