@@ -77,3 +77,19 @@ it("keeps an unresolved earlier instruction separate from the complete subsequen
     expect(course.stages[1].administrations[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   }
 });
+
+it.each([
+  ["Do not use 1 drop in the right eye every morning, skip the evening dose if dizzy.", "evening"],
+  ["Do not use 1 drop in the right eye at bedtime, skip the morning dose if dizzy.", "morning"]
+])("does not let an inner affirmative reading claim the signed measured site in %s", (source, unresolved) => {
+  const result = parseSig(source);
+  const stage = result.meta.canonical.course!.stages[0];
+  expect(stage.administrations[0].syntax?.instructionGraph?.actions[0].polarity).toBe("negate");
+  expect(result.meta.leftoverText).toContain(unresolved);
+  for (const wire of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(wire));
+    expect(nextDueDosesDetailed(input, {
+      orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 5
+    })).toEqual([]);
+  }
+});

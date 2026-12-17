@@ -1,7 +1,7 @@
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
-import { framesStartingAt, selectedActionValenceAt } from "./procedural-context";
+import { actionValencesEndingAtHead, framesStartingAt, selectedActionValenceAt } from "./procedural-context";
 import { closedAdviceAmount, implicitCoordinationDelimiter } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
@@ -1770,10 +1770,30 @@ function isFixedElapsedStartArgument(argument: AdviceFrame["args"][number]): boo
     !argument.quantity?.range && !argument.quantity?.comparator && fixedElapsedStartUnit(argument.quantity?.unit);
 }
 
+function retainsPositiveSiteOwner(context: HpsgClauseContext | undefined, action: AdviceFrame,
+  methodRange: TextRange): boolean {
+  if (!context) return false;
+  for (const owner of actionValencesEndingAtHead(context, methodRange.end)) {
+    const signed = owner.frame, directive = intrinsicActionDirective(signed);
+    if (signed.polarity !== AdvicePolarity.Negate || !directive?.explicit ||
+        directive.head.start !== methodRange.start || signed.span.start >= action.span.start ||
+        signed.span.end < action.span.end) continue;
+    // The positive head is an inner reading of the actual signed source.
+    // Its adjunction cannot claim Time outside that native dependency.
+    return false;
+  }
+  return true;
+}
+
 function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
-  target: HpsgInstructionWithholdingDaughter["target"], context: HpsgClauseContext | undefined): boolean {
+  target: HpsgInstructionWithholdingDaughter["target"], context: HpsgClauseContext | undefined,
+  methodRange: TextRange | undefined): boolean {
   const { timeOfDay, when } = target;
-  let amount: TextRange | undefined, site: TextRange | undefined, positions: Set<string> | undefined;
+  // Exact Clock obligations already use the existing signed grammar.
+  // A new local Event can open only on the original affirmative owner.
+  let positive: boolean | undefined;
+  const affirmative = () => positive ??= !!methodRange && retainsPositiveSiteOwner(context, action, methodRange);
+  let amount: TextRange | undefined, site: TextRange | undefined, events: Set<string> | undefined, clocks: Set<string> | undefined;
   let timeStart = Infinity, timeEnd = -1;
   for (const argument of action.args) {
     const span = argument.span;
@@ -1788,8 +1808,9 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
       timeStart = Math.min(timeStart, span.start);
       timeEnd = span.end;
     } else if (argument.role === AdviceArgumentRole.Time && argument.normalized &&
-        (timeOfDay?.length || when?.length) && (!argument.relation || argument.relation === AdviceRelation.On) &&
-        span.start >= timeEnd && (positions ??= new Set<string>([...(timeOfDay ?? []), ...(when ?? [])])).has(argument.normalized)) {
+        (!argument.relation || argument.relation === AdviceRelation.On) && span.start >= timeEnd &&
+        (timeOfDay?.length && (clocks ??= new Set(timeOfDay)).has(argument.normalized) ||
+          when?.length && (events ??= new Set(when)).has(argument.normalized) && affirmative())) {
       // This Time is already selected by the same Action. Keep the
       // complete unresolved extent; do not transfer its value to Site.
       timeStart = Math.min(timeStart, span.start);
@@ -1807,6 +1828,7 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
   const at = exactSourceTokenIndex(context.tokens, "ends", argumentEnd) + 1;
   if (at <= 0) return false;
   if (timeEnd < 0) return registeredElapsedStartEndAt(context, at) === action.span.end;
+  if (!affirmative()) return false;
   // A selected Event may leave a course suffix outside its argument.
   // Retain this exact outstanding headed duration on the same Action;
   // the original timing and course daughters must still discharge it.
@@ -2015,7 +2037,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           !!(head.schedule?.duration || head.schedule?.administrationDuration || head.schedule?.administrationDurationRange),
           !!method.durationValence, !!hold.target.site)) continue;
       if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
-          !!hold.target.dose, hold.target, context)) continue;
+          !!hold.target.dose, hold.target, context, method.sourceRange)) continue;
       if (method.durationValence && !head.dose && !hold.target.dose &&
           (!action.args.length || pendingDimensionalDuration(sign, context, action, end))) continue;
       if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
