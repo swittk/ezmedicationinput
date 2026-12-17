@@ -42,10 +42,10 @@ function civilInterval(sign: HpsgSign): boolean {
       !!s.valence.temporal?.durations?.some(d => d.kind === "relative-interval" && d.relation === AdviceRelation.After));
 }
 
-function explicitLinks(context: HpsgClauseContext, starts: Lexicon, parallel: boolean): HpsgSign[] | undefined {
+function explicitLinks(context: HpsgClauseContext, starts: Lexicon, parallel: boolean, from: number): HpsgSign[] | undefined {
   const { limit } = context;
   const links: HpsgSign[] = [];
-  for (let start = 1; start < limit - 1; start++) {
+  for (let start = from + 1; start < limit - 1; start++) {
     for (const { sign } of starts[start] ?? []) {
       const relation = sign?.synsem.cont.instructionRelationMarkers;
       if (sign?.type !== "connector-sign" || openScope(sign)) continue;
@@ -580,7 +580,7 @@ function conflictingTarget(starts: Lexicon, parts: PhaseExtent[], limit: number)
  * chart. Cross the explicit sequence boundary with the actual local readings;
  * a joint maximum in each independent interval also permits a direct product. */
 export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon,
-  utterance?: Production, adjacent?: Production) {
+  utterance?: Production, adjacent?: Production, scopeStart = 0) {
   // An implicit Then alone cannot own a phase. The following
   // signed interval must close on its own measured recipient and
   // survive the actual sequence rule before narrowing the domain.
@@ -590,10 +590,10 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   // A complete single recipient is the zero-link case of the same
   // ordered product. It still has to own every original typed daughter.
   const single = !continuation && !context.clinicalCache.explicitConjunction;
-  if (single && (!utterance || !adjacent || !starts[0]?.some(({ sign }) =>
+  if (single && (!utterance || !adjacent || !starts[scopeStart]?.some(({ sign }) =>
       sign?.synsem.head.method?.headClass === "administration"))) return;
   const parallel = !single && !continuation;
-  const selectedLinks = single ? [] : explicitLinks(context, starts, parallel);
+  const selectedLinks = single ? [] : explicitLinks(context, starts, parallel, scopeStart);
   if (!selectedLinks) return;
   const links = selectedLinks;
   const parts: PhaseExtent[] = [], localEnd: number[] = [], markedEnd: number[] = [];
@@ -826,7 +826,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   }
   let opening: ReturnType<typeof openingPositions>;
   for (let i = 0; i <= links.length; i++) {
-    const previous = links[i - 1], start = previous?.span.end ?? 0, end = links[i]?.span.start ?? context.limit;
+    const previous = links[i - 1], start = previous?.span.end ?? scopeStart, end = links[i]?.span.start ?? context.limit;
     const dated = alternativesAt !== undefined && i >= alternativesAt;
     // Only a vacuous native marker can precede the first choice
     // head. It still has to combine with its own complete operand.
@@ -1045,6 +1045,9 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     tail.reference.span.end === tail.end && !tail.exception && !tail.indicated &&
     parts.every(part => part === tail || !part.alternatives && part.bounds.length && closedPointPhase(part));
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
+  // A caller requesting a source-local proved product cannot reuse this
+  // reader's wider span restrictions for the enclosing clause.
+  if (scopeStart && !pointOnly) return;
   if (alternativesAt !== undefined && (!pointOnly || localChoice || counted)) return;
   // Each alternative or administration can close its own temporal
   // coordination before it participates in any higher-scope relation.

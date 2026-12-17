@@ -12626,10 +12626,11 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
   } });
 }
 
-/** A hard authored boundary can separate independently grounded
- * medication scopes. The original chart still composes their complete
- * operands. This certificate excludes only interior cross-scope ports. */
-function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBoundaries) {
+/** A hard authored boundary separates scopes only when the actual
+ * source has no reference, guard, or selected governor crossing it. */
+function groundedSentenceBoundaries(
+  context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean
+): number[] | undefined {
   const { limit, tokens } = context;
   const boundaries: number[] = [];
   for (let i = 1; i + 1 < limit; i++) {
@@ -12654,6 +12655,31 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
       for (const { sign: recipient } of starts[sign.span.end] ?? [])
         if (recipient?.type === "site-sign" && recipient.synsem.valence.site?.coding && recipient.span.end <= end)
           anchored = true;
+    }
+    // A split lexical head is enough to attempt a full local proof, not
+    // to restrict the surrounding chart before that proof has succeeded.
+    if (!anchored && proveSplitHead) for (const { sign: method } of starts[start] ?? []) {
+      if (!method || method.span.end >= end || method.synsem.head.method?.headClass !== "administration" ||
+          method.synsem.head.method.doseReference) continue;
+      const frames = method.synsem.valence.instructionActions;
+      if (frames?.length !== 1 || frames[0].polarity || frames[0].modality) continue;
+      const owner = selectedActionOrigin(frames[0]);
+      for (const { sign: amount } of starts[method.span.end] ?? []) {
+        const dose = amount?.synsem.head.dose, binding = dose?.actionBinding;
+        if (!amount || amount.span.end > end || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
+            dose.attachmentClass === "procedure" || !binding || binding.preparation ||
+            selectedActionOrigin(binding.administration ?? binding.frame) !== owner) continue;
+        // A lexical Method need not already contain its Amount. The
+        // binding and the native daughter must both establish the
+        // same source owner before this sentence can close locally.
+        const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
+        const selected = measured?.synsem.head.dose?.actionBinding;
+        const governor = selected?.administration ?? selected?.frame;
+        if (governor && selected && selected.argument === binding.argument &&
+            selectedActionOrigin(governor) === owner && measured?.synsem.head.method &&
+            selectedActionOwnsMethod(governor, measured.synsem.head.method)) { anchored = true; break; }
+      }
+      if (anchored) break;
     }
     if (!anchored) return;
     for (let i = start; i < end; i++) {
@@ -12680,6 +12706,38 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
     }
     if (covered !== end) return;
   }
+  return boundaries;
+}
+
+/** Complete all independently grounded operands through their own
+ * native rules; do not use a partial local proof to narrow the chart. */
+function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const boundaries = groundedSentenceBoundaries(context, starts, true);
+  if (!boundaries) return;
+  const { limit } = context;
+  const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
+  let start = 0;
+  for (let i = 0; i <= boundaries.length; i++) {
+    const end = boundaries[i] ?? limit;
+    const local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
+    if (!local || local.span.start !== start || local.span.end !== end ||
+        local.consumedTokenIndices.length !== end - start) return;
+    groups.push(local);
+    if (i < boundaries.length) markers.push(starts[end]![0].sign!);
+    start = end + 1;
+  }
+  return joinIndependentOperands(groups, (left, i, right) => {
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, markers[i - 1], right);
+    return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
+  });
+}
+
+/** The original chart still composes complete native operands. Exclude
+ * only interior ports of the already lexically grounded sentence scopes. */
+function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const boundaries = groundedSentenceBoundaries(context, starts, false);
+  if (!boundaries) return;
+  const { limit } = context;
   const localEnd = new Int32Array(limit + 1);
   const suffix = new Uint8Array(limit + 1);
   const splits: number[][] = [];
@@ -12705,10 +12763,11 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   nativeDependencyCut(context, grammar, starts) {
-    if (canPlanNativeUnification(context.deps) && nativeProductions(grammar))
+    if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
       return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??
         groundedSentenceCoverage(context, starts);
+    }
   },
 
   daughterFactors(context, starts, partition) {
@@ -13055,6 +13114,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (native && !partial && canPlanNativeUnification(context.deps)) {
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
       if (paired) return paired;
+    }
+    if (native && !partial && context.clinicalCache.explicitPhaseSequence) {
+      const product = composeGroundedSentences(context, starts);
+      if (product) return product;
     }
     let phaseRead = false, knownPhases: ReturnType<typeof measuredPhaseDomains>;
     // A complete set of measured commands can contain a smaller
