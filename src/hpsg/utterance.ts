@@ -27593,6 +27593,12 @@ export function utteranceCurrentQuery(
           if (left.stage === "scalar-members" && right.stage === "pending-scoped-scalars")
             return right.body;
         }
+        // Two authored Amounts cannot form this one-member view: the first is
+        // detached and the second is already signed inside the right daughter.
+        if (end === context.limit && left.stage === "detached-amount" && right.stage === "scalar-source" &&
+            right.receiving?.kind === "scalar-administration" && right.receiving.doseRange &&
+            left.doseRange.end <= right.receiving.doseRange.start)
+          return undefined;
         // MUST_REMOVE_BEFORE_033_MERGE: other member refinements, mixed
         // member placement and receiving rank still have unrepresented
         // dependencies. This current relation does not certify them.
