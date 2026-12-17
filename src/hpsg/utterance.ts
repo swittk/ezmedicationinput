@@ -24412,6 +24412,14 @@ function signedGovernorUsesAlternativeScope(context: HpsgClauseContext, start: n
 function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
   if (input.stage === "closed-directive-pair") return !!input.hasAmountSource && !input.outerPending && !input.trailingAlternative;
   if (scalarAmountRead(input)) return true;
+  // An already selected independent Amount remains an original member
+  // after its Site or Route closes. Those observations use their own
+  // receiving view and do not mask the existing Dose slot.
+  if (input.stage === "scalar-source" && input.source.kind === "scalar-unification" &&
+      input.source.members <= 1 && input.source.scopeOwner && !input.source.directiveScope &&
+      !input.source.signedNegative && !input.source.preparationBinding && !input.source.amountOwner &&
+      input.source.pendingStart === undefined && input.source.pendingEnd === undefined &&
+      !!(input.source.traits & SIGN_TRAIT_BITS.dose)) return true;
   if (input.stage === "scalar-members") return input.hasAmountSource && (!("multiple" in input) || input.multiple);
   // A real positive Method can have a latent withholding port without
   // selecting any negative directive. Its actual Amount is still available
