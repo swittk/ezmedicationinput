@@ -1306,7 +1306,7 @@ function sameMeasuredInstructionBody(instruction: HpsgSign, method: HpsgSign,
 }
 
 function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number,
-  unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[]) {
+  unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[], allowSingle = false) {
   const { limit } = context;
   const members: Administration[] = [];
   let selectedMedium = false, markedAmount = false;
@@ -2019,7 +2019,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   // trailing need or one crossing an explicit sequence can have wider scope.
   if (indicated && (begin || mixed || at !== limit || relation === "sequence" ||
       members.some(m => !m.prn?.synsem.valence.instructionCondition || !m.owner || openArgument(m)))) return;
-  if (!relation) return;
+  if (!relation && (!allowSingle || members.length !== 1)) return;
   // A single measured head keeps its existing argument competition.
   if (sharedAmount && !members.some((m, i) => i && m.daughters.some(d => d.synsem.head.dose?.unit))) return;
   const elided = mixed && members.some(m => m.antecedent);
@@ -2704,7 +2704,41 @@ export function measuredConsequent(
  * needs publishing. Otherwise the same boundaries admit competing local
  * derivations and the selected utterance must still own every argument.
  * Implicit links are determined by the actual juxtaposition production. */
-export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters, unify?: HpsgPhraseRule<HpsgClauseContext>) {
+/** The singleton uses the same selected native daughter proof as
+ * separately measured commands. An owned relative Event cannot be
+ * downgraded to text just because there is no outer coordinator. */
+function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
+  unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
+  member: Administration, end: number): HpsgSign | undefined {
+  if (!atClauseEnd(starts, end, context.limit)) return;
+  const source = member.time, events = source?.synsem.cont.eventSelections;
+  const schedule = source?.synsem.head.schedule?.activityTiming;
+  const owner = member.owner;
+  if (!owner || owner.polarity || owner.modality || member.prn || member.instruction || member.postposed ||
+      !schedule || schedule.length !== 1 || events?.length !== 1 || events[0].daughters.length !== 1 ||
+      !events[0].daughters[0].nominal.temporalActivity || events[0].daughters[0].unresolved) return;
+  let sign: HpsgSign | undefined;
+  for (const daughter of member.daughters) {
+    sign = sign ? registeredNativeDaughter(unify, context, sign, daughter) : daughter;
+    if (!sign) return;
+  }
+  if (!sign || sign.warnings?.length || sign.span.start || sign.span.end !== end ||
+      sign.consumedTokenIndices.length !== end) return;
+  const amount = sign.synsem.head.dose?.actionBinding;
+  const realized = sign.synsem.head.schedule?.activityTiming;
+  if (!amount || amount.preparation || selectedActionOrigin(amount.frame) !== owner ||
+      !realized || !equalStructuredValues(realized, schedule)) return;
+  if (end < context.limit) {
+    const stop = sole(starts[end], terminalDelimiter);
+    if (!stop) return;
+    sign = registeredNativeDaughter(utterance, context, sign, stop);
+  }
+  return sign?.consumedTokenIndices.length === context.limit ? sign : undefined;
+}
+
+export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters,
+  unify?: HpsgPhraseRule<HpsgClauseContext>,
+  completeSingle?: { utterance: HpsgPhraseRule<HpsgClauseContext>; receive(sign: HpsgSign): void }) {
   const { limit, tokens } = context;
   // The first independently measured Action need not start the clause.
   // Locate the Method by its Amount's actual frame. No prefix reading
@@ -2743,7 +2777,12 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   }
   if (!starts[begin]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
   if (unify && begin && siteMeasureEntrance(starts, 0)?.span.end === begin) begin = intro = 0;
-  const lexical = lexicalArguments(context, starts, begin, unify);
+  const selection = lexicalArguments(context, starts, begin, unify, undefined, !!completeSingle && !begin);
+  if (selection && !selection.relation && unify && completeSingle && !begin && selection.members.length === 1) {
+    const closed = closedMeasuredActivity(context, starts, unify, completeSingle.utterance, selection.members[0], selection.end);
+    if (closed) { completeSingle.receive(closed); return; }
+  }
+  const lexical = selection?.relation ? selection : undefined;
   const measured = lexical ? undefined : measuredArguments(context, starts, begin);
   const closed = lexical ?? (!measured && unify ? selectedPatientArguments(context, starts, begin) : undefined);
   const projection = closed ?? measured;

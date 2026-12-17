@@ -13292,7 +13292,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const restricted = measuredProhibitions(context, starts);
         if (restricted) return restricted;
       }
-      const coordinated = coordinatedDaughterDomains(context, starts, UNIFY_ADJACENT);
+      let singleton: HpsgSign | undefined;
+      const coordinated = coordinatedDaughterDomains(context, starts, UNIFY_ADJACENT, partial ? undefined : {
+        utterance: UTTERANCE_RULE,
+        receive: sign => { singleton = sign; }
+      });
+      if (singleton) return singleton;
       if (coordinated) {
         if (partial) return coordinated.adjacent ? undefined : coordinated;
         const proof = coordinated.complete(UNIFY_ADJACENT, UTTERANCE_RULE);

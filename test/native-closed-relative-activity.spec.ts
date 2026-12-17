@@ -109,3 +109,30 @@ it.each([
     else expect(local?.clocks).toEqual(["21:00:00"]);
   }
 });
+
+it.each([
+  ["Take 1 tablet before exercise", "exercise", "256235009"],
+  ["Take 1 tablet before physiotherapy", "physiotherapy", "physiotherapy"],
+  ["Take 1 tablet before physiotherapy daily", "physiotherapy", "physiotherapy"],
+  ["Take 1 tablet daily before physiotherapy", "physiotherapy", "physiotherapy"],
+] as const)("binds the registered Activity to the same standalone dose: %s", (input, text, code) => {
+  const parsed = parseSig(input, { instructionConceptMap: {
+    physiotherapy: { role: "activity", display: "physiotherapy",
+      coding: { system: "https://example.test/procedures", code: "physiotherapy" } },
+  } });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const source of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(source));
+    const members = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0]?.quantity).toEqual(expect.objectContaining({ value: 1, unit: "tab" }));
+    expect(members[0].schedule?.recurrence?.activityTiming).toEqual([
+      expect.objectContaining({ relation: "before", activity: expect.objectContaining({ text,
+        coding: expect.objectContaining({ code }) }) }),
+    ]);
+    expect(nextDueDoses(wire, {
+      from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } },
+    })).toEqual([]);
+  }
+});

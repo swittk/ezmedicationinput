@@ -2358,6 +2358,9 @@ function hasPreparedUseTrigger(schedule: HpsgScheduleFeature | undefined): boole
   return Boolean(schedule && (schedule.when?.some(event => event !== EventTiming.Immediate) ||
     schedule.timeOfDay?.length || schedule.activityTiming?.length || schedule.frequency !== undefined ||
     schedule.period !== undefined || schedule.calendarEvents?.length || schedule.dayOfWeek?.length ||
+    // The closed Course is an outer bound, not the time to consume a
+    // preparation. Immediate remains local to this selected consumer.
+    schedule.duration !== undefined && schedule.durationUnit !== undefined ||
     schedule.eventWindow));
 }
 /** Return the actual local Immediate argument selected by a prepared consumer. */
