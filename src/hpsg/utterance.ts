@@ -1970,12 +1970,28 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
   return true;
 }
 
+/** A non-dosing follow-up retains its selected recipient and directive. */
+function closedRecipientAdvice(sign: HpsgSign, offset = 0): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
+  if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
+      !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
+      !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, []) ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
+  const action = actions[0];
+  return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
+    isFollowUpAction(action) && action.span.start === sign.tokens[offset]?.sourceStart &&
+    action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
+    selectedDirectiveClosure(sign).closed;
+}
+
 function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): {
   type: HpsgSign["type"]; rule: string; boundary?: boolean;
 } | undefined {
   const implicit = slot !== AdjunctSlot.Conjunction;
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
+  if (adjacent && right.type !== "utterance-adjunct-phrase" && closedRecipientAdvice(right))
+    return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
   if (!implicit && !overtAdjunctOperand(right)) return;
   // An alternative marker can first take its punctuation while still
   // waiting for the antecedent. In particular, withholding advice has no
@@ -18106,7 +18122,8 @@ function extendCore(
           : adjunct.synsem.valence.temporal?.independentCadence && !adjacent.valence.prn && !adjunct.synsem.valence.prn))) return;
   // A closed advice scope has an authored Action and predicate of its
   // own. It does not distribute that Action across preceding dose phases.
-  const localAdvice = headSide === "left" && locallyOwnedScopedAdvice(adjunct);
+  const localAdvice = headSide === "left" && (locallyOwnedScopedAdvice(adjunct) ||
+    closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0));
   const distribute = !localAdvice && (earlier !== undefined || preparation || markedAnatomy || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
   // The pending conjunct retains its actual Clock while the shared head and
@@ -23779,6 +23796,10 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   if (sign.type !== "utterance-adjunct-phrase" ||
       sign.construction?.kind !== "head-marker" || sign.construction.leftType !== "connector-sign" ||
       head.dose || head.method || !selectedDirectiveClosure(sign).closed) return;
+  if (closedRecipientAdvice(sign, 1)) {
+    const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
+    return { ...bound, independentAdvice: true, key: bound.key + ":advice" };
+  }
   const authoredScope = closedAuthoredAdministrationAdjunct(sign);
   if (authoredScope) {
     const read = markedDirectiveBound(2 * sign.tokens.length + 4);
