@@ -9,7 +9,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -21546,6 +21546,8 @@ interface ScalarEmptyMarkerRead {
 }
 interface ScalarAdministrationReceivingRead {
   readonly kind: "scalar-administration";
+  /** A measured-reference follow-up keeps its dependent Action and Amount. */
+  readonly followUp?: true;
   /** The existing head-marker construction retained a leading coordinator. */
   readonly incoming?: ScalarCoordinationReceivingRead["marker"];
   readonly outgoing?: ScalarCoordinationReceivingRead["marker"];
@@ -21657,7 +21659,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
   start: number, end: number): ScalarAdministrationReceivingRead {
   const range = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
   const cadence = read.boundCadence, prn = read.boundPrn, course = read.boundCourse, dose = read.doseRange;
-  const juxtaposition = !!dose && (read.timed ||
+  const juxtaposition = !read.followUp && !!dose && (read.timed ||
     !!read.bound && (!!cadence && dose.end <= cadence.start && cadence.end <= range.end ||
       !!prn && dose.end <= prn.start && prn.end <= range.end)) ||
     indicatedBareAmountRange(read.indicationRange, dose, range,
@@ -21666,10 +21668,11 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
         ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.OpenOccurrence |
         ScalarModifierDimension.StatedCount))) ||
     !!(read.unmeasured && read.constraints.juxtaposition);
-  const right = (read.right & ~(UtteranceRole.ClockRecipient | UtteranceRole.TreatmentIndex)) |
-    (read.hasClock ? 0 : UtteranceRole.ClockRecipient) |
-    (read.independentPhaseOrigin ? UtteranceRole.TreatmentIndex : 0);
-  const constraints = read.constraints.juxtaposition === juxtaposition ? read.constraints
+  const right = read.followUp ? read.right :
+    (read.right & ~(UtteranceRole.ClockRecipient | UtteranceRole.TreatmentIndex)) |
+      (read.hasClock ? 0 : UtteranceRole.ClockRecipient) |
+      (read.independentPhaseOrigin ? UtteranceRole.TreatmentIndex : 0);
+  const constraints = read.followUp || read.constraints.juxtaposition === juxtaposition ? read.constraints
     : { ...read.constraints, juxtaposition };
   const key = [read.dimensions, Number(read.timed), Number(read.hasClock), Number(!!read.unmeasured), read.doseRange?.start,
     read.doseRange?.end, Number(read.indicationEligible), Number(read.guarded),
@@ -21689,6 +21692,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
     (read.selectedCourseOrigin ? "|course-origin:" + read.selectedCourseOrigin.start + ":" + read.selectedCourseOrigin.end : "") +
     (read.boundCourseResult ? "|course-result:" + read.boundCourseResult.start + ":" + read.boundCourseResult.end : "") +
+    (read.followUp ? "|follow-up" : "") +
     (read.bound ? "|selected-dose:" + (cadence?.start ?? "") + ":" + (cadence?.end ?? "") + ":" + (prn?.start ?? "") + ":" + (prn?.end ?? "") + ":" + (course?.start ?? "") + ":" + (course?.end ?? "") + ":" + (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.eventChoiceRange?.start ?? "") + ":" + (read.eventChoiceRange?.end ?? "") + ":" + (read.activityRange?.start ?? "") + ":" + (read.activityRange?.end ?? "") + ":" +
       (read.boundOccurrenceRange?.start ?? "") + ":" + (read.boundOccurrenceRange?.end ?? "") + ":" +
@@ -22056,6 +22060,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   bound?: true): ScalarAdministrationReceivingRead | undefined {
   const dose = sign.synsem.head.dose;
   const amount = doseSource(sign);
+  const followUp = dose?.attachmentClass === "procedure" && !!measuredFollowUpAction(sign);
   const durationOwned = !!sign.synsem.head.method?.durationValence &&
     (sign.synsem.head.schedule?.administrationDuration !== undefined ||
       sign.synsem.head.schedule?.administrationDurationRange !== undefined);
@@ -22064,13 +22069,24 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     sign.synsem.head.method?.headClass === "administration" && !sign.synsem.head.method.doseReference &&
     !!sign.synsem.head.schedule?.sourceRanges?.some(range => methodEnd <= range.start && range.end <= amount.start);
   const owned = !!dose?.actionBinding || !!dose?.clinicalQuantity || durationOwned || methodOwned;
-  if (!dose || (bound ? !owned : !!dose.actionBinding) || dose.attachmentClass === "procedure" ||
-      !bound && !scalarReceiverShape(sign, true, guarded)) return;
+  if (!dose || (bound ? !owned : !!dose.actionBinding) || dose.attachmentClass === "procedure" && !followUp ||
+      !bound && !followUp && !scalarReceiverShape(sign, true, guarded)) return;
   const relation = utteranceDaughterRelation(context);
   const left = relation.left(sign), right = relation.right(sign);
   if (typeof left !== "number" || typeof right !== "number") return;
   const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
   const constraints = actual.nativeConstraints;
+  if (followUp) {
+    if (!constraints?.terminalBody || constraints.connective || constraints.terminal) return;
+    return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound: true,
+      followUp: true, doseRange: doseSource(sign), literalAmount: fixedScalarDose(dose),
+      directiveClosed: selectedDirectiveClosure(sign).closed,
+      guarded, indicationEligible: false, dimensions: scalarModifierDimensions(sign),
+      timed: independentlyTimed(sign), hasClock: false, left, right,
+      constraints: { ...constraints, administration: false, juxtaposition: false, acceptsMarker: 0,
+        adjunct: false, terminal: false, terminalBody: true, frontedPendingRight: 0 } },
+      sign.span.start, sign.span.end);
+  }
   if (!constraints?.administration || !constraints.terminalBody || constraints.connective ||
       constraints.adjunct || constraints.terminal || constraints.frontedPendingRight || constraints.acceptsMarker !== 8) return;
   const mark = sign.synsem.cont.coordinationMarker;

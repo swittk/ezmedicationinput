@@ -37,7 +37,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
@@ -4037,13 +4037,17 @@ export function scopeInstructionCondition(
   const rows = scopedInstruction(condition, target, instructionActions,
     canPlanNativeUnification(context) ? scoped : undefined);
   const scopes = mergeScopeLists(existingScopes, [scoped], sameScopedAdministration);
+  const localFollowUpTarget = measuredReferenceFollowUpTarget(target, condition.frames);
   return {
-    head: outside ? { ...outside.head, schedule: outerSchedule } : administrationCadence ? { schedule } : {},
+    head: outside ? { ...outside.head, schedule: outerSchedule } : administrationCadence ? { schedule } :
+      localFollowUpTarget ? target.head : {},
     valence: {
       ...outside?.valence,
       instructionCondition: undefined,
       instructionConditionAntecedents: conditionAntecedents,
       instructionActions: allActions,
+      ...(localFollowUpTarget ? { instructionAmounts: target.valence.instructionAmounts,
+        instructionReferences: target.valence.instructionReferences } : {}),
       // Scope retains the target's authored head identity for later actual
       // coordination, including its polarity and nominal selection obligations.
       instructionDirectives: mergeInstructionDirectives(outside?.valence.instructionDirectives,

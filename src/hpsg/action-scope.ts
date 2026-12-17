@@ -12,7 +12,7 @@ import { closedCadenceNominalEnd, hasCadenceOrLimit } from "./rules/timing-rules
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { getMedicationInstructionConcept, isMedicationOccurrenceCondition, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { getMedicationInstructionConcept, isMedicationOccurrenceCondition, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isFirstAdministrationReference, isPreparedProductUse } from "../instruction-concept-terminology";
 import { hasDayOfWeekMeaning, hasEventTimingMeaning, hasTimingAbbreviationMeaning, hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { actionMatchAt } from "../instruction-action-parser";
@@ -2620,6 +2620,23 @@ export function conditionTargetIsAdministration(
         schedule.when?.length || schedule.activityTiming?.length));
 }
 
+/** A measured-reference follow-up keeps its dependent administration Action
+ * and Amount. Its own closed predicate scopes that Action locally instead of
+ * turning the preceding administration into a PRN or guarded dose. */
+export function measuredReferenceFollowUpTarget(
+  target: HpsgSynsem, frames: readonly AdviceFrame[]
+): boolean {
+  if (frames.length !== 1 || target.head.method) return false;
+  const frame = frames[0], dose = target.head.dose, binding = dose?.actionBinding;
+  return !!dose && dose.attachmentClass === "procedure" && !!binding && !binding.preparation &&
+    selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame) &&
+    isMeasuredFollowUpAdministration(frame) && frame.args.indexOf(binding.argument) >= 0 &&
+    !!target.valence.instructionReferences?.some(reference =>
+      reference.argument.quantity !== undefined && isFirstAdministrationReference(reference.argument) &&
+      selectedActionOrigin(reference.frame) === selectedActionOrigin(frame) &&
+      frame.args.indexOf(reference.argument) >= 0);
+}
+
 /** A complete unframed consequent can be lexical, or own a separate
  * timing suffix. Require actual coverage without a second semantic
  * owner. Neither shape supplies an omitted medication head. */
@@ -3239,6 +3256,7 @@ export function selectedInstructionCondition(
   // procedure cannot make that amount part of its own postfix condition.
   const administration = !opaqueTarget && conditionTargetIsAdministration(
     targetSign.synsem, frames, daughter.sourceEnd <= first.sourceStart, daughter);
+  const localFollowUp = !administration && measuredReferenceFollowUpTarget(targetSign.synsem, frames);
   const sequencedConsequent = daughter.sourceEnd <= first.sourceStart &&
     selectedGuardedSequence(targetSign, frames, daughter, sourceTokens, options);
   if (binding && !administration && !sequencedConsequent && !sharedProhibitionAmount(targetSign.synsem, frames)) {
@@ -3277,7 +3295,7 @@ export function selectedInstructionCondition(
   // A PRN nominal reading closes only an administration target. The complete
   // procedural predicate daughter retains an instruction condition's own
   // complements, including a duration after a recognized symptom or aspect.
-  if (!administration && unguardedIndication(daughter)) {
+  if (!administration && !localFollowUp && unguardedIndication(daughter)) {
     // A complete coded symptom can end before an independent recurrence
     // on a repeat or prohibition. A bare duration still belongs to the
     // predicate. The actual cadence sign must unify with the same action.

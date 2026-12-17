@@ -3,7 +3,7 @@ import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { framesStartingAt, selectedActionValenceAt } from "./procedural-context";
 import { closedAdviceAmount, implicitCoordinationDelimiter } from "./action-scope";
-import { isElapsedRepeatReference, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS } from "../relation-terminology";
@@ -1871,9 +1871,34 @@ function hasSelectedElapsedOwner(context: HpsgClauseContext, point: NativeElapse
   return false;
 }
 
+/** A closed measured-reference follow-up attaches its Amount to one dependent
+ * Action. It may take a local clinical scope without becoming an executable
+ * administration of its own. */
+export function measuredFollowUpAction(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const dose = head.dose, actions = valence.instructionActions, directives = valence.instructionDirectives;
+  const amounts = valence.instructionAmounts, references = valence.instructionReferences, binding = dose?.actionBinding;
+  if (!dose || dose.attachmentClass !== "procedure" || head.method || head.route || head.schedule ||
+      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructionAmounts", "instructionReferences"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      actions?.length !== 1 || directives?.length !== 1 || amounts?.length !== 1 || references?.length !== 1 ||
+      amounts[0].dose !== dose || !binding?.argument) return;
+  const action = actions[0], reference = references[0];
+  if (!isMeasuredFollowUpAdministration(action) || action.predicate.semanticClass !== "administration" ||
+      action.modality ||
+      selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(action) ||
+      selectedActionOrigin(binding.frame) !== selectedActionOrigin(action) ||
+      action.args.indexOf(binding.argument) < 0 ||
+      selectedActionOrigin(reference.frame) !== selectedActionOrigin(action) ||
+      reference.argument.quantity === undefined || !isFirstAdministrationReference(reference.argument) ||
+      action.args.indexOf(reference.argument) < 0) return;
+  return action;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const markedAdjunctType = markedRepeatIndication(sign);
+  const measuredFollowUp = measuredFollowUpAction(sign);
   if (!guarded && context?.clinicalCache.immediateSuccessors && sign.type === "schedule-sign" &&
       !head.dose && !head.method && !head.route && !valence.site && !valence.prn &&
       !valence.instructionActions?.length && !cont.condition && !cont.coordinationMarker && !nonlocal) {
@@ -1916,12 +1941,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
         ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
-        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(unmeasuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem) ? ["relativeInterval"] : [])]) ||
+      : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(unmeasuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem) ? ["relativeInterval"] : []), ...(measuredFollowUp ? ["instructionReferences"] : [])]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
-      head.dose?.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" && !objectRoute ||
+      head.dose?.attachmentClass === "procedure" && !measuredFollowUp || head.route?.attachmentClass === "procedure" && !objectRoute ||
       head.schedule?.attachmentClass === "procedure" && !unownedActivity ||
       valence.prn?.conditional ||
       sign.type === "utterance-adjunct-phrase" && !markedAdjunctType) return;
@@ -1940,7 +1965,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let action: AdviceFrame | undefined;
   if (prepared) action = prepared;
   else if (actions?.length) {
-    if (actions.length !== 1 || !method || !selectedActionOwnsMethod(actions[0], method) ||
+    if (actions.length !== 1 || (measuredFollowUp ? actions[0] !== measuredFollowUp : !method || !selectedActionOwnsMethod(actions[0], method)) ||
         directives?.length !== 1 || selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(actions[0]) ||
         actions[0].polarity === AdvicePolarity.Negate || actions[0].modality ||
         valence.instructionCoordinations?.length) return;
