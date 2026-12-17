@@ -1450,6 +1450,9 @@ export function applyThaiLocaleLexicon(
     // clock, bedtime or other time phrase keeps its own reading.
     if (token.lower === "เวลา" && dot && symptomSurfaceState(dot.lower) === 2)
       token.canonical = "when";
+    // Colloquial "ข้าว" is the meal directly after a meal relation only.
+    if (token.lower === "ข้าว" && /^(?:ก่อน|หลัง|พร้อม)$/.test(normalized[end - 1]?.lower ?? ""))
+      token.canonical = canonicalLocaleLexeme("อาหาร");
     normalized[end++] = token;
   }
   normalized.length = end;
