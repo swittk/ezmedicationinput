@@ -3,7 +3,9 @@ import { importCanonicalCourse, parseSig } from "../src";
 
 it.each([
   { warning: "ห้ามเขย่าขวด", lemma: "shake" },
+  { warning: "ห้ามเขย่าขวด.", lemma: "shake" },
   { warning: "do not blot the dropper", lemma: "clinic-blot" },
+  { warning: "do not blot the dropper.", lemma: "clinic-blot" },
 ])("retains a phase's own safety instruction through parallel continuation: $warning", ({ warning, lemma }) => {
   const parsed = parseSig("1 drop OS QID x7d then BID; 1 drop OD QID x1mo then daily, " + warning, {
     instructionActionMap: { blot: { code: "clinic-blot", semanticClass: "procedure", display: "Blot", procedural: true } }

@@ -23311,8 +23311,8 @@ function retainsPhaseWithLocalAdvice(active: HpsgActiveConstraint | undefined, b
   return state?.kind === "utterance" && state.members === 1 && state.pending?.kind === "sequence" &&
     !state.pending.condition && body.link.start === state.pending.sourceRange.start &&
     body.link.end === state.pending.sourceRange.end &&
-    (adjunct.stage === "marked-directive-observation" && !adjunct.selectedPosition && !adjunct.signedTarget ||
-      adjunct.stage === "terminal-directive-observation" && adjunct.followUp === true &&
+    ((adjunct.stage === "marked-directive-observation" || adjunct.stage === "terminal-directive-observation") &&
+      adjunct.independentAdvice || adjunct.stage === "terminal-directive-observation" && adjunct.followUp === true &&
         !adjunct.outerPending && !adjunct.precedingAmount && !adjunct.selectedAdministration);
 }
 
@@ -23419,6 +23419,7 @@ interface OpenDirectivePrefix {
 
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly stage: "terminal-directive-observation";
+  readonly independentAdvice?: true;
   readonly selectedAdministration?: ScalarAdministrationReceivingRead;
   readonly localProcedureActivity?: true;
   readonly positiveProcedure?: true;
@@ -23517,6 +23518,7 @@ function postposedLimitObservation(sign: HpsgSign): PostposedLimitObservation | 
 
 interface MarkedDirectiveObservation extends HpsgActiveConstraint {
   readonly stage: "marked-directive-observation";
+  readonly independentAdvice?: true;
   readonly featureBound: number;
   readonly selectedPosition?: true;
   readonly signedTarget?: true;
@@ -23539,6 +23541,19 @@ function closedAuthoredAdministrationAdjunct(sign: HpsgSign): TextRange | undefi
       span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return span;
 }
 
+/** An independent caution has no placed medication, administration
+ * time, or anatomical target for the dosage scheduler to bind. */
+function independentSafetyAdvice(action: AdviceFrame): boolean {
+  return action.force === AdviceForce.Warning &&
+    action.predicate.semanticClass !== "administration" &&
+    action.predicate.semanticClass !== "withhold-administration" &&
+    (action.polarity === AdvicePolarity.Negate && !action.modality ||
+      !action.polarity && (action.predicate.semanticClass === "avoidance" ||
+        !!action.modality && action.predicate.semanticClass === "effect")) &&
+    !action.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
+      arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Site);
+}
+
 function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
   if (sign.type !== "utterance-adjunct-phrase" ||
@@ -23554,21 +23569,15 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   const action = actions[0];
   if (!cont.scopeClosed) {
     const withholding = valence.instructionWithholding;
-    const warning = !withholding?.length && action.force === AdviceForce.Warning &&
-      (action.polarity === AdvicePolarity.Negate && !action.modality ||
-        !action.polarity && (action.predicate.semanticClass === "avoidance" ||
-          !!action.modality && action.predicate.semanticClass === "effect")) &&
-      (!action.args.length || action.predicate.semanticClass !== "administration" &&
-        action.predicate.semanticClass !== "withhold-administration" &&
-        !action.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
-          arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Site));
+    const warning = !withholding?.length && independentSafetyAdvice(action);
     if (actions.length !== 1 || !warning && (withholding?.length !== 1 || withholding[0].requiresNegation ||
         selectedActionOrigin(withholding[0].frame) !== selectedActionOrigin(action)) ||
         action.span.start !== sign.tokens[1]?.sourceStart ||
         action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
         valence.instructionCondition || valence.instructionConditionAntecedents?.length) return;
-    return markedDirectiveBound(2 * sign.tokens.length + 4, undefined,
+    const read = markedDirectiveBound(2 * sign.tokens.length + 4, undefined,
       !warning && action.polarity === AdvicePolarity.Negate ? true : undefined);
+    return warning ? { ...read, independentAdvice: true, key: read.key + ":advice" } : read;
   }
   if (valence.instructionConditionAntecedents?.length !== 1 ||
       !valence.instructionConditionAntecedents[0].clinicalCondition) return;
@@ -23628,6 +23637,10 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
     {
       const bound = terminalDirectiveBound(2 * sign.tokens.length + 4, undefined, undefined,
         localTerminalAlternative(sign) ? "local" : undefined, isFollowUpAction(action) ? true : undefined);
+      if (!head.method && !head.route && !head.schedule && !valence.instructionWithholding?.length &&
+          !valence.instructionCondition && !valence.instructionConditionAntecedents?.length &&
+          !cont.scopeClosed && independentSafetyAdvice(action))
+        return { ...bound, independentAdvice: true, key: bound.key + ":advice" };
       return context && closedFrontedProcedure(sign, context)
         ? { ...bound, positiveProcedure: true, key: bound.key + ":procedure" } : bound;
     }
@@ -24567,6 +24580,9 @@ function scalarMemberTransport(state: UtteranceConstraint,
     // the independent phase link or replace the group's Amount source.
     // Original adjunct composition still checks donor Method compatibility.
     return "retain";
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
+      right.stage === "terminal-directive-observation" && right.independentAdvice && !right.outerPending)
+    return "retain"; // The original ancillary row has no medication slot.
   if (closed && state.members === 2 && left.stage === "scalar-members" && left.hasAmountSource &&
       (right.stage === "scope-predicate" && !right.source.marked ||
        right.stage === "terminal-directive-observation" && right.directiveAlternative === "local")) return "retain";
@@ -26149,8 +26165,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return terminalDirectiveBound(left.source.features + right.featureBound, undefined, undefined, "bound");
 
   if (left.stage === "marked-directive-observation" && right.stage === "implicit-delimiter" &&
-      !state.pending && end === context.limit)
-    return terminalDirectiveBound(left.featureBound, undefined, undefined, undefined, undefined, left.signedTarget);
+      !state.pending && end === context.limit) {
+    const read = terminalDirectiveBound(left.featureBound, undefined, undefined, undefined, undefined, left.signedTarget);
+    return left.independentAdvice ? { ...read, independentAdvice: true, key: read.key + ":advice" } : read;
+  }
   if (!state.pending && left.stage === "instruction-text" && right.stage === "terminal-directive-observation")
     return terminalDirectiveBound(left.featureBound + right.featureBound);
   if (!state.pending && left.stage === "detached-amount" &&
