@@ -25114,6 +25114,19 @@ function scalarMemberTransport(state: UtteranceConstraint,
 
 /** A local measured Condition can select one Amount, not combine two
  * separately authored Amount owners in the scalar receiving interface. */
+/** A measured guard cannot reduce another Action's selected Amount to
+ * an adjunct of its own Dose, even when both literal amounts agree. */
+function crossesBoundAmountOwnership(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  if (left.stage !== "detached-amount" || !left.ownerRange ||
+      right.stage !== "scalar-source" || !right.source.measuredClinicalScope ||
+      right.receiving?.kind !== "scalar-administration" || !right.receiving.bound ||
+      !right.receiving.doseRange || left.ownerRange.end > right.receiving.doseRange.start) return false;
+  const state = active as UtteranceConstraint | undefined;
+  return state?.kind === "utterance" && !state.pending && state.members === 1;
+}
+
 function incompatibleScalarAmounts(source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
   if (!source) return false;
@@ -27223,7 +27236,8 @@ export function utteranceCurrentQuery(
             left.outgoingProcedureScopeLink.end <= context.tokens[split].sourceStart) return undefined;
 
         if (crossesOpenProcedureScope(active, left, right) ||
-            rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
+            rejectsNewMemberForProcedureActivity(active, left, right) ||
+            crossesBoundAmountOwnership(active, left, right)) return undefined;
         const phase = repeatPhaseObservation(active, left, right);
         if (phase) return phase;
         const transported = transportUnmeasuredTime<UtterancePendingTimeQuery>(context, active, left, right, start, split, end);
@@ -27444,7 +27458,8 @@ export function utteranceCurrentQuery(
             left.outgoingProcedureScopeLink.end <= context.tokens[split].sourceStart) return undefined;
 
         if (crossesOpenProcedureScope(active, left, right) ||
-            rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
+            rejectsNewMemberForProcedureActivity(active, left, right) ||
+            crossesBoundAmountOwnership(active, left, right)) return undefined;
         const phase = repeatPhaseObservation(active, left, right);
         if (phase) return phase;
         const transported = transportUnmeasuredTime<UtterancePendingTimeCurrent>(context, active, left, right, start, split, end);

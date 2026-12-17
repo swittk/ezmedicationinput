@@ -1239,6 +1239,29 @@ describe("conditional observation quantities never become medication doses", () 
     expect(getDosageCondition(rows[1])).toMatchObject({ kind: "text", text: condition });
   });
 
+  it.each([
+    "body weight increases by 2 kg in 3 days",
+    "creatinine rises by 0.3 mg/dL in 48 hours"
+  ])("keeps a measurement window inside its registered predicate: %s", condition => {
+    const parsed = parsePublicSig("Take 1 tablet in the morning; if " + condition + ", take 2 extra tablets at noon.");
+    for (const output of [parsed.meta.canonical.course, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const input = JSON.parse(JSON.stringify(output));
+      const [standing, additional] = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(standing.predicate).toBeUndefined();
+      expect(additional.predicate).toMatchObject({ kind: "text", text: condition });
+      expect(additional.amounts[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(additional.schedule?.recurrence).toMatchObject({ anchors: ["NOON"] });
+      const day = "2026-11-02";
+      const options = { orderedAt: day + "T00:00:00+07:00", from: day + "T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", eventClock: { MORN: "08:00", NOON: "12:00" }, limit: 4 };
+      const sameDay = (enabled: boolean) => nextDueDoses(input, {
+        ...options, evaluateCondition: () => enabled
+      }).filter(time => time.startsWith(day)).map(time => time.slice(11, 16));
+      expect(sameDay(false)).toEqual(["08:00"]);
+      expect(sameDay(true)).toEqual(["08:00", "12:00"]);
+    }
+  });
+
   it("still interprets a real quantified medication instruction rather than banning mass units", () => {
     const parsed = parsePublicSig("Take 2 g daily for 3 days.");
     expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 2, unit: "g" });

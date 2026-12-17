@@ -2867,6 +2867,26 @@ export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: nu
   return false;
 }
 
+/** An elapsed measure inside a registered fronted predicate observes
+ * the condition, not the administration that follows its delimiter. */
+export function predicateOwnsElapsedWindow(context: HpsgClauseContext, start: number, end: number): boolean {
+  const delimiter = context.tokens[end];
+  if (!delimiter || conditionDelimiterSourceStart(delimiter) !== delimiter.sourceStart ||
+      !context.tokens[end + 1] || !actionMatchAt(context.tokens, end + 1, context.options)) return false;
+  const head = precedingMeasurementHead(context, start);
+  if (head < 0) return false;
+  const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
+  for (const sign of intrinsicConditionCandidatesAt(context, head)) {
+    const guard = sign.synsem.valence.instructionCondition, predicate = guard?.predicate?.span;
+    if (guard?.clinicalGuard && predicate && predicate.start < first && predicate.end === last &&
+        guard.sourceEnd === last) {
+      const form = guard.clinicalCondition;
+      if (form?.kind === "measurement" || form?.kind === "text") return true;
+    }
+  }
+  return false;
+}
+
 /** The registered measurement owns the interior of its source phrase.
  * A complete scalar Action cannot adopt just that interior as a sibling
  * qualifier, even when a marker was grouped with the comparator tail. */

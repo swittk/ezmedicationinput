@@ -1,3 +1,4 @@
+import { predicateOwnsElapsedWindow } from "../constructions";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { hardConditionDelimiter } from "../condition-source";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
@@ -2370,6 +2371,7 @@ export function relativeAdministrationIntervalSign(
       consumedTokenIndices
     };
   }
+  if (hasLeadingRelation && !treatmentOrigin && predicateOwnsElapsedWindow(context, start, duration.end)) return;
   const minutes = fixedIntervalMinutes(duration.value, duration.unit);
   const civilMonth = duration.unit === FhirPeriodUnit.Month && Number.isInteger(duration.value) && duration.value > 0;
   if (minutes === undefined && !civilMonth) return undefined;
