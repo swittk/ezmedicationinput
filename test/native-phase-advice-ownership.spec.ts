@@ -28,3 +28,26 @@ it.each([
     }
   }
 });
+
+it("retains independently authored treatment phases across sentence boundaries", () => {
+  const parsed = parseSig("1 drop OS QID x7d then BID; 1 drop OD QID x1mo then daily, do not touch dropper tip. " +
+    "2 drops OS QID x7d then BID; 2 drops OD QID x1mo then daily, do not shake bottle.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+    expect(stages.map(s => s.start?.displacement && [s.start.displacement.value, s.start.displacement.unit]))
+      .toEqual([undefined, [7, "d"], [1, "mo"]]);
+    for (let i = 0; i < stages.length; i++) {
+      const administrations = stages[i].administrations;
+      expect(administrations.map(d => [
+        d.target?.text ?? d.site?.text, d.amounts?.[0].quantity?.value, d.schedule?.recurrence?.frequency,
+        d.syntax?.instructionGraph?.actions?.[0]?.predicate.lemma
+      ])).toEqual([
+        ["left eye", 1, i ? 2 : 4, undefined],
+        ["right eye", 1, i === 2 ? 1 : 4, "touch"],
+        ["left eye", 2, i ? 2 : 4, undefined],
+        ["right eye", 2, i === 2 ? 1 : 4, "shake"]
+      ]);
+    }
+  }
+});

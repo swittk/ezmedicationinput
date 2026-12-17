@@ -23439,7 +23439,7 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly followUp?: true;
   readonly signedTarget?: true;
   readonly precedingTime?: TextRange;
-  readonly precedingTiming?: { readonly range: TextRange; readonly dimensions: number };
+  readonly precedingTiming?: { readonly range: TextRange; readonly dimensions: number; readonly phaseRead?: ScalarModifierReceivingRead };
   readonly precedingAmount?: DetachedAmountObservation;
   readonly signedMemberMarker?: ScalarCoordinationReceivingRead["marker"];
   readonly followingPredicate?: ScopePredicateConstraint;
@@ -24581,7 +24581,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
     // Original adjunct composition still checks donor Method compatibility.
     return "retain";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
-      right.stage === "terminal-directive-observation" && right.independentAdvice && !right.outerPending)
+      right.stage === "terminal-directive-observation" && right.independentAdvice && !right.precedingTiming &&
+      !right.precedingAmount && !right.outerPending)
     return "retain"; // The original ancillary row has no medication slot.
   if (closed && state.members === 2 && left.stage === "scalar-members" && left.hasAmountSource &&
       (right.stage === "scope-predicate" && !right.source.marked ||
@@ -25071,12 +25072,15 @@ function retainSignedMember(observation: TerminalDirectiveObservation, featureBo
   const trailing = observation.trailingAlternative, alternativeEnd = observation.alternativeEnd;
   const outerPending = observation.outerPending;
   return { ...value, precedingTime, precedingTiming: timing, scopedTail: observation.scopedTail, outerPending,
+    independentAdvice: observation.independentAdvice,
     positiveProcedure: observation.positiveProcedure, frontedProcedure: observation.frontedProcedure,
     selectedAdministration: observation.selectedAdministration,
     signedMemberMarker: marker, precedingAmount: observation.precedingAmount,
     alternativeAmount: amount, alternativeEnd, trailingAlternative: trailing,
     key: value.key + timeKey + markerKey + (observation.precedingAmount ? ":" + observation.precedingAmount.key : "") +
-      (timing ? ":timing:" + timing.dimensions + ":" + timing.range.start + ":" + timing.range.end : "") +
+      (observation.independentAdvice ? ":advice" : "") +
+      (timing ? ":timing:" + timing.dimensions + ":" + timing.range.start + ":" + timing.range.end +
+        (timing.phaseRead ? ":" + timing.phaseRead.key : "") : "") +
       (amount ? ":amount:" + amount.start + ":" + amount.end + ":" + (alternativeEnd ?? "") : "") +
       (trailing ? ":trailing:" + trailing.key : "") + (observation.scopedTail ? ":scoped-tail" : "") +
       (observation.positiveProcedure ? ":procedure" : "") + (observation.frontedProcedure ? ":fronted-procedure" : "") +
@@ -26203,7 +26207,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       // The original closed timing prefix still belongs to the preceding
       // medication recipient, not to the independently signed adjunct.
       const precedingTiming = { range: { start: first.start, end: prior?.range.end ?? last.end },
-        dimensions: observed | (prior?.dimensions ?? 0) };
+        dimensions: observed | (prior?.dimensions ?? 0),
+        phaseRead: !prior && right.independentAdvice && !right.precedingAmount && !right.outerPending ? modifier : undefined };
       return retainSignedMember({ ...right, precedingTiming }, left.source.features + right.featureBound + 4,
         right.precedingTime, right.signedMemberMarker);
     }
@@ -26753,12 +26758,14 @@ export function utteranceCurrentQuery(
             carriesDelimitedTime(active, left.stage === "implicit-delimiter" ? left.end : context.tokens[split - 1].sourceEnd,
               right.marker.receiving?.marker)) return right;
         if (left.stage === "sequence-marker" && (right.stage === "bound-amount-owner" || right.stage === "scalar-source" ||
-            right.stage === "terminal-directive-observation" && right.selectedAdministration && !right.outerPending) &&
+            right.stage === "terminal-directive-observation" && !right.outerPending &&
+              (right.selectedAdministration || right.precedingTiming?.phaseRead)) &&
             isConstructedUtterance(active)) {
           const state = active as UtteranceConstraint;
           const body = openMeasuredPhase(state.pending, state.members,
             right.stage === "bound-amount-owner" ? right.read :
-              right.stage === "terminal-directive-observation" ? right.selectedAdministration : right.receiving);
+              right.stage === "terminal-directive-observation"
+                ? right.selectedAdministration ?? right.precedingTiming?.phaseRead : right.receiving);
           if (body) return openMeasuredPhaseQuery(body);
         }
         if (left.stage === "open-measured-phase" && retainsPhaseWithLocalAdvice(active, left, right))
@@ -26966,12 +26973,14 @@ export function utteranceCurrentQuery(
             carriesDelimitedTime(active, left.stage === "implicit-delimiter" ? left.end : left.pending.sourceRange.end,
               right.marker.receiving.marker)) return right;
         if (left.stage === "sequence-marker" && (right.stage === "bound-amount-owner" || right.stage === "scalar-source" ||
-            right.stage === "terminal-directive-observation" && right.selectedAdministration && !right.outerPending) &&
+            right.stage === "terminal-directive-observation" && !right.outerPending &&
+              (right.selectedAdministration || right.precedingTiming?.phaseRead)) &&
             isConstructedUtterance(active)) {
           const state = active as UtteranceConstraint;
           const body = openMeasuredPhase(state.pending, state.members,
             right.stage === "bound-amount-owner" ? right.read :
-              right.stage === "terminal-directive-observation" ? right.selectedAdministration : right.receiving);
+              right.stage === "terminal-directive-observation"
+                ? right.selectedAdministration ?? right.precedingTiming?.phaseRead : right.receiving);
           if (body) return body;
         }
         if (left.stage === "open-measured-phase" && retainsPhaseWithLocalAdvice(active, left, right))

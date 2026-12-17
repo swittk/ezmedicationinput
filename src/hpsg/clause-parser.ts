@@ -132,6 +132,7 @@ import {
 import { relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../relation-terminology";
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
+import { isSentenceBoundaryChar } from "../lexer/surface";
 import { containingRanges } from "./source-ranges";
 import { WithholdingSources } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
@@ -12625,11 +12626,71 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
   } });
 }
 
+/** A hard authored boundary can separate independently grounded
+ * medication scopes. The original chart still composes their complete
+ * operands. This certificate excludes only interior cross-scope ports. */
+function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit, tokens } = context;
+  const boundaries: number[] = [];
+  for (let i = 1; i + 1 < limit; i++) {
+    const token = tokens[i];
+    if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1 ||
+        !isSentenceBoundaryChar(context.state.input, token.sourceStart)) continue;
+    const row = starts[i], link = row?.length === 1 ? row[0].sign : undefined;
+    if (!link || link.span.end !== i + 1 || !terminalDelimiter(link)) return;
+    boundaries.push(i);
+  }
+  if (!boundaries.length) return;
+  for (let k = 0; k <= boundaries.length; k++) {
+    const start = k ? boundaries[k - 1] + 1 : 0, end = boundaries[k] ?? limit;
+    let anchored = false, covered = start;
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign) continue;
+      const { dose, method } = sign.synsem.head;
+      if (!dose?.unit || dose.defaulted || dose.attachmentClass === "procedure" || dose.unresolvedAmount) continue;
+      const owner = dose.actionBinding?.administration ?? dose.actionBinding?.frame;
+      if (owner?.polarity || owner?.modality || sign.span.end > end) continue;
+      if (owner && method && selectedActionOwnsMethod(owner, method)) anchored = true;
+      for (const { sign: recipient } of starts[sign.span.end] ?? [])
+        if (recipient?.type === "site-sign" && recipient.synsem.valence.site?.coding && recipient.span.end <= end)
+          anchored = true;
+    }
+    if (!anchored) return;
+    for (let i = start; i < end; i++) {
+      if (i > covered) return;
+      for (const { sign } of starts[i] ?? []) {
+        if (!sign) continue;
+        const { head, valence, cont, nonlocal } = sign.synsem;
+        if (sign.span.end > end || head.method?.doseReference || head.schedule?.timingReference ||
+            valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
+            cont.regimenAdjustment || valence.instructionWithholding?.length ||
+            valence.instructionCondition?.clinicalGuard ||
+            valence.temporal?.continuingOnset) return;
+        covered = Math.max(covered, sign.span.end);
+      }
+    }
+    if (covered !== end) return;
+  }
+  const startsScope = new Uint8Array(limit + 1), endsScope = new Uint8Array(limit + 1);
+  const localEnd = new Int32Array(limit + 1);
+  startsScope[0] = endsScope[limit] = 1;
+  let start = 0;
+  for (const end of boundaries) {
+    startsScope[end] = startsScope[end + 1] = endsScope[end] = endsScope[end + 1] = 1;
+    localEnd.fill(end + 1, start, end + 1);
+    start = end + 1;
+  }
+  localEnd.fill(limit, start);
+  const admits = (start: number, end: number) => end <= localEnd[start] || !!startsScope[start] && !!endsScope[end];
+  return Object.assign(admits, { sealed: { admits, end: (start: number) => startsScope[start] ? limit : localEnd[start] } });
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar))
       return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
-        guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts);
+        guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??
+        groundedSentenceCoverage(context, starts);
   },
 
   daughterFactors(context, starts, partition) {
