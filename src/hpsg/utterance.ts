@@ -1995,7 +1995,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const implicit = slot !== AdjunctSlot.Conjunction;
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
-  if (adjacent && right.type !== "utterance-adjunct-phrase" && closedRecipientAdvice(right))
+  if (slot === AdjunctSlot.Independent && adjacent && right.type !== "utterance-adjunct-phrase" &&
+      closedRecipientAdvice(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
   if (!implicit && !overtAdjunctOperand(right)) return;
