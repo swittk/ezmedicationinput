@@ -23658,6 +23658,7 @@ interface UtteranceScopePredicateCurrent {
 }
 
 interface InstructionTextObservation extends HpsgActiveConstraint {
+  readonly independentAuthoredScope?: true;
   readonly stage: "instruction-text";
   readonly featureBound: number;
   readonly courseEnd?: TextRange;
@@ -23684,6 +23685,7 @@ interface ClosedProceduralConjunct extends HpsgActiveConstraint {
 }
 
 interface ClosedDirectivePair extends HpsgActiveConstraint {
+  readonly independentAuthoredScope?: true;
   readonly stage: "closed-directive-pair";
   readonly localProcedureSeries?: true;
   readonly hasAmountSource?: true;
@@ -23716,6 +23718,7 @@ interface OpenDirectivePrefix {
 }
 
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
+  readonly independentAuthoredScope?: true;
   readonly stage: "terminal-directive-observation";
   readonly independentAdvice?: true;
   readonly selectedAdministration?: ScalarAdministrationReceivingRead;
@@ -26137,13 +26140,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // is retained until the actual consequent closes against it.
     return ("key" in left ? scalarMembersQuery(true, true, undefined, left.hasIndependentLink, right)
       : { ...left, trailingAlternative: right }) as P;
-  if (!state.pending && state.members === 1 && right.stage === "instruction-text" && right.separatedText &&
+  if (!state.pending && state.members === 1 && right.stage === "instruction-text" && right.independentAuthoredScope && right.separatedText &&
       left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
       left.receiving.bound && left.receiving.directiveClosed && !left.receiving.guarded &&
       left.receiving.doseRange && left.receiving.doseRange.end <= right.separatedText.start) {
     const selectedAdministration = left.receiving;
     const receipt = terminalDirectiveBound(left.source.features + right.featureBound);
-    return { ...receipt, selectedAdministration,
+    return { ...receipt, selectedAdministration, independentAuthoredScope: true,
       key: receipt.key + ":administration:" + selectedAdministration.key };
   }
   if (right.stage === "instruction-text" && right.separatedText &&
@@ -26225,7 +26228,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       !(right.receiving.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence)))
     return retainSignedMember(left, left.featureBound + right.source.features + 4,
       left.precedingTime, left.signedMemberMarker);
-  if (right.stage === "closed-directive-pair" && right.hasAmountSource && !right.outerPending &&
+  if (right.stage === "closed-directive-pair" && right.independentAuthoredScope && right.hasAmountSource && !right.outerPending &&
       !right.trailingAlternative && state.members === (right.memberCount ?? 2) &&
       state.pending?.kind === "independent" && state.pending.implicit && !state.pending.condition &&
       (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
@@ -26234,7 +26237,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { ...right, outerPending, key: right.key + ":outer:" +
       outerPending.sourceRange.start + ":" + outerPending.sourceRange.end };
   }
-  if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
+  if (!state.pending && left.stage === "closed-directive-pair" && left.independentAuthoredScope && left.hasAmountSource &&
       !left.outerPending && !left.trailingAlternative && state.members === (left.memberCount ?? 2) &&
       right.stage === "implicit-delimiter" && end === context.limit) return left;
 
@@ -26253,7 +26256,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       context.tokens[split].sourceStart <= right.selectedAdministration.doseRange.start &&
       !right.selectedAdministration.guarded && (!right.outerPending || right.outerPending.kind === "independent" &&
         right.outerPending.implicit && !right.outerPending.condition);
-    if (prior && next) {
+    const hasAuthoredScope =
+      (left.stage === "terminal-directive-observation" || left.stage === "closed-directive-pair") && left.independentAuthoredScope ||
+      (right.stage === "terminal-directive-observation" || right.stage === "closed-directive-pair") && right.independentAuthoredScope;
+    if (hasAuthoredScope && prior && next) {
       const tail = right.stage === "pending-scalars" ? right.measured?.body.receiving :
         right.stage === "terminal-directive-observation" ? right.selectedAdministration : undefined;
       const boundary = right.stage === "pending-scalars" && right.marker.stage === "implicit-then-marker"
@@ -26263,7 +26269,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
           link: boundary.sourceRange, occupied: tail.dimensions,
           courseOrigin: tail.selectedCourseOrigin, courseRange: tail.boundCourse }) :
           right.stage === "closed-directive-pair" ? right.lastMeasuredPhase && openMeasuredPhaseQuery(right.lastMeasuredPhase) : undefined;
-      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+      return { stage: "closed-directive-pair", hasAmountSource: true, independentAuthoredScope: true, memberCount: state.members,
         lastMeasuredPhase: phase, key: "closed-directive-pair:independent-measured:" + state.members + ":" + (phase?.key ?? "") };
     }
   }
@@ -26493,13 +26499,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (state.pending?.kind === "independent" && state.pending.implicit && !state.pending.condition &&
       left.stage === "closed-directive-pair" && left.hasAmountSource && left.outerPending &&
       equalStructuredValues(state.pending, left.outerPending) && !left.trailingAlternative && !left.alternativeTail &&
-      state.members === (left.memberCount ?? 2) && right.stage === "instruction-text" && right.separatedText &&
+      state.members === (left.memberCount ?? 2) && right.stage === "instruction-text" && right.independentAuthoredScope && right.separatedText &&
       context.tokens[split - 1].sourceEnd <= right.separatedText.start &&
       isSentenceBoundaryChar(context.state.input, context.tokens[split].sourceStart)) {
     // The leading original link remains pending; plain authored text on
     // the final member cannot discharge it or define another Dose.
-    return left.orderedProcedureEnd === undefined ? left :
-      { ...left, orderedProcedureEnd: undefined, key: left.key + ":procedure-ended" };
+    return left.independentAuthoredScope && left.orderedProcedureEnd === undefined ? left :
+      { ...left, independentAuthoredScope: true, orderedProcedureEnd: undefined, key: left.key + ":local-authored-scope" };
   }
   if (!state.pending && left.stage === "closed-directive-pair" && !left.outerPending &&
       !left.trailingAlternative && !left.alternativeTail && state.members === (left.memberCount ?? 2) &&
@@ -26507,8 +26513,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       context.tokens[split - 1].sourceEnd <= right.separatedText.start) {
     // The adjacent independent prose is retained on the original edge.
     // It cannot extend the closed ordered Procedure or donate a new member.
-    return { ...left, orderedProcedureEnd: undefined, key: "closed-directive-pair:text:" +
-      state.members + ":" + Number(!!left.hasAmountSource) };
+    const independentAuthoredScope = left.independentAuthoredScope || right.independentAuthoredScope;
+    return { ...left, independentAuthoredScope, orderedProcedureEnd: undefined, key: "closed-directive-pair:text:" +
+      state.members + ":" + Number(!!left.hasAmountSource) + (independentAuthoredScope ? ":local-authored-scope" : "") };
   }
   if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
       !left.outerPending && !left.trailingAlternative && !left.alternativeTail &&
@@ -27459,8 +27466,12 @@ export function utteranceCurrentQuery(
         const ranges = valence.instructions[0].evidence?.[0]?.spans;
         const range = ranges?.length === 1 && ranges[0];
         const separatedText = separatedInstructionText(sign);
-        if (separatedText) return { stage: "instruction-text",
-          key: "separated-instruction-text:" + separatedText.start + ":" + separatedText.end, featureBound: 1, separatedText };
+        if (separatedText) {
+          const independentAuthoredScope = postposedAuthoredText(sign) ? true : undefined;
+          return { stage: "instruction-text", independentAuthoredScope,
+            key: "separated-instruction-text:" + separatedText.start + ":" + separatedText.end +
+              (independentAuthoredScope ? ":local-authored-scope" : ""), featureBound: 1, separatedText };
+        }
         if (sign.type === "instruction-sign") {
           const evidence = range && range.start === first.sourceStart &&
             range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd ? range : undefined;
