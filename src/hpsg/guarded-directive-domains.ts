@@ -33,7 +33,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, relativeAdministrationIntervalSign, weekdayNominalAt } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1822,6 +1822,35 @@ function retainsPositiveSiteOwner(context: HpsgClauseContext | undefined, action
   return true;
 }
 
+const governedScalarClockRule = timeOfDayRule();
+const governedScalarClocks = new WeakMap<HpsgClauseContext, Map<number, readonly HpsgSign[]>>();
+
+/** Only a complete registered Clock and its optional finite Course can
+ * occupy an unrecorded suffix of the selected measured recipient. */
+function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, end: number): boolean {
+  const courseEndsAt = (start: number) => {
+    if (start >= context.limit) return false;
+    const duration = durationNominalAt(context.tokens, start, context.limit)?.synsem.valence.temporal?.durations;
+    return duration?.length === 1 && duration[0].kind === "duration" &&
+      duration[0].relation === AdviceRelation.For && duration[0].sourceRange.end === end;
+  };
+  if (at >= context.limit) return false;
+  if (courseEndsAt(at)) return true;
+  let cache = governedScalarClocks.get(context);
+  if (!cache) governedScalarClocks.set(context, cache = new Map());
+  let clocks = cache.get(at);
+  if (clocks === undefined) cache.set(at, clocks = governedScalarClockRule.match(context, at));
+  for (const clock of clocks) {
+    const schedule = clock.synsem.head.schedule, positions = clock.synsem.valence.temporal?.clocks;
+    if (clock.span.start !== at || clock.warnings?.length || schedule?.timeOfDay?.length !== 1 ||
+        schedule.when?.length || positions?.length !== 1 || positions[0].owner ||
+        clock.synsem.cont.coordinationMarker) continue;
+    const finish = context.tokens[clock.span.end - 1].sourceEnd;
+    if (finish === end || finish < end && courseEndsAt(clock.span.end)) return true;
+  }
+  return false;
+}
+
 function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
   target: HpsgInstructionWithholdingDaughter["target"], context: HpsgClauseContext | undefined,
   methodRange: TextRange | undefined): boolean {
@@ -1864,7 +1893,8 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
   if (!context || argumentEnd >= action.span.end) return false;
   const at = exactSourceTokenIndex(context.tokens, "ends", argumentEnd) + 1;
   if (at <= 0) return false;
-  if (timeEnd < 0) return registeredElapsedStartEndAt(context, at) === action.span.end;
+  if (timeEnd < 0) return registeredElapsedStartEndAt(context, at) === action.span.end ||
+    expectsAmount && affirmative() && boundedRecipientTimingSuffix(context, at, action.span.end);
   if (!affirmative()) return false;
   // A selected Event may leave a course suffix outside its argument.
   // Retain this exact outstanding headed duration on the same Action;
@@ -2134,6 +2164,22 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
         if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
         pending = argument;
+      }
+      // A governed recipient can exhaust the frame's authored arguments
+      // before its ordinary Clock/Course daughters have combined. Both
+      // original readings remain on the same Action until they do.
+      if (!pending && !guarded && context && binding && !binding.preparation && hold.target.dose &&
+          valence.site?.coding?.code && valence.site.locativeGovernor && method.sourceRange) {
+        let ownedSite = false;
+        for (const arg of action.args) {
+          if (arg.role !== AdviceArgumentRole.Site || arg.coding?.code !== valence.site.coding.code ||
+              arg.coding.system !== valence.site.coding.system ||
+              arg.span?.end !== valence.site.range?.end || arg.relation !== valence.site.locativeGovernor) continue;
+          ownedSite = true;
+          break;
+        }
+        if (ownedSite && retainsPositiveSiteOwner(context, action, method.sourceRange) &&
+            boundedRecipientTimingSuffix(context, sign.span.end, action.span.end)) continue;
       }
       // An Action's source extent also covers adjuncts that are not its
       // valence arguments. Once its actual Amount is bound, a longer

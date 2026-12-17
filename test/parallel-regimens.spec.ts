@@ -7236,3 +7236,73 @@ describe("selected inherited Activity final segment", () => {
     }
   });
 });
+
+describe("authored boundaries on a governed dose changing to as-needed use", () => {
+  const orderedAt = "2027-01-04T00:00:00Z";
+  const options = { orderedAt, from: orderedAt, timeZone: "UTC", durationValue: 7,
+    durationUnit: FhirPeriodUnit.Day, limit: 9 };
+  const views = (source: string) => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const c = parsed.meta.canonical.course!, f = projectCanonicalCourse(c);
+    return [c, f.fhir, f.fhirNext].map(value => JSON.parse(JSON.stringify(value)));
+  };
+
+  it("keeps the measured Site through a finite switch and its own later allowance", () => {
+    const source = "Instill 1 drop in the left eye at 08:00 for 2 days then up to once daily as needed for pain.";
+    for (const input of views(source)) {
+      const [fixed, asNeeded] = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(fixed.amounts[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(asNeeded.amounts[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(fixed.target?.coding?.[0].code).toBe("1290031003");
+      expect(asNeeded.target?.coding?.[0].code).toBe("1290031003");
+      expect(fixed.asNeeded).toBeFalsy();
+      expect(asNeeded.asNeeded).toBe(true);
+      expect(asNeeded.schedule?.recurrence?.occurrenceCap).toMatchObject({ max: 1, period: 1 });
+      expect(nextDueDoses(input, options)).toEqual([
+        "2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"
+      ]);
+    }
+  });
+
+  it.each(["Take 2 tablets every morning then as needed for pain.",
+    "Instill 1 drop in the left eye at 08:00 then as needed for pain."])(
+    "retains both intentions without inventing an executable switch: %s", source => {
+      for (const input of views(source)) {
+        const [fixed, asNeeded] = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(fixed.phaseEnd?.anchor).toBe("unresolved");
+        expect(fixed.amounts[0].quantity).toBeDefined();
+        expect(asNeeded.amounts[0].quantity).toBeDefined();
+        expect(asNeeded.asNeeded).toBe(true);
+        expect(() => nextDueDoses(input, options))
+          .toThrowError(expect.objectContaining({ code: "phase-boundary-unresolved" }));
+        expect(() => calculateTotalUnits({ dosage: input, ...options }))
+          .toThrowError(expect.objectContaining({ code: "phase-boundary-unresolved" }));
+      }
+    });
+});
+
+it("does not swallow a timed dose or its next measured phase into the condition", () => {
+  const input = "Take 1 tablet only if dizzy at 07:00 for 2 days then 3 tablets at 22:00 for 3 days. " +
+    "Apply 1 drop to the left eye at 07:00 for 2 days then as needed for pain.";
+  const parsed = parseSig(input);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const course = parsed.meta.canonical.course!, wires = projectCanonicalCourse(course);
+  for (const source of [course, wires.fhir, wires.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(source));
+    const members = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts[0].quantity?.value)).toEqual([1, 3, 1, 1]);
+    expect(members[0].predicate).toMatchObject({ kind: "state", name: "dizzy" });
+    expect(members[1].predicate).toBeUndefined();
+    expect(members[3].asNeeded).toBe(true);
+    const base = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", durationUnit: FhirPeriodUnit.Day, durationValue: 7, limit: 15 };
+    const eligible = nextDueDosesDetailed(wire, { ...base, evaluateCondition: () => true });
+    const ineligible = nextDueDosesDetailed(wire, { ...base, evaluateCondition: () => false });
+    expect(eligible.filter(dose => dose.administration.amounts[0].quantity?.unit === "tab").map(dose => dose.time))
+      .toEqual(["2027-01-04T07:00:00+00:00", "2027-01-05T07:00:00+00:00",
+        "2027-01-06T22:00:00+00:00", "2027-01-07T22:00:00+00:00", "2027-01-08T22:00:00+00:00"]);
+    expect(ineligible.filter(dose => dose.administration.amounts[0].quantity?.unit === "tab").map(dose => dose.time))
+      .toEqual(["2027-01-06T22:00:00+00:00", "2027-01-07T22:00:00+00:00", "2027-01-08T22:00:00+00:00"]);
+  }
+});

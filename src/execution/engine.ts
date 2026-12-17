@@ -3211,6 +3211,9 @@ function treatmentRelativeInstant(
   timeZone: string,
   sourceClock?: TreatmentWallClock
 ): Date {
+  if (relative.anchor === "unresolved")
+    throw new MedicationQuantityCalculationError("phase-boundary-unresolved",
+      "The phase boundary must be specified before scheduling or calculating this course.");
   const dayStart = relative.anchor === "treatment-day-start";
   const knownAnchor = relative.anchor === "treatment-start" || dayStart;
   const duration = relative.displacement;

@@ -32,7 +32,7 @@ import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, selectedCo
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { framesStartingAt } from "./procedural-context";
 import { argumentFromConceptDefinition, medicationInstructionConceptSurfaceState, registeredConceptSurfaceState, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, sequenceConnectorEnd, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
@@ -2651,13 +2651,39 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   const ends = new Set<number>();
   const head: IntrinsicConditionHead = { ...marker, start, lexicon };
   let independentMaxima: IndependentMaximumBounds | undefined;
-  let signedConsequentEnd: number | undefined;
+  let signedConsequentEnd: number | undefined, measuredConsequentEnd: number | undefined;
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
   for (let cursor = start + 1; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
     if (token.sourceStart < markerEnd) continue;
+    // A registered state followed by a complete Clock and finite Course
+    // can be the predicate of a timed measured Action. An opaque state
+    // candidate cannot attest to that attachment; keep the native daughters
+    // separate and let the original selected Action resolve their owner.
+    if (cursor > start + 1 && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(token))) {
+      const clock = parseClockAt(context.tokens, cursor + 1, context.limit);
+      const next = clock && cursor + 1 + clock.tokens.length;
+      const course = next && durationNominalAt(context.tokens, next, context.limit)?.synsem.valence.temporal?.durations;
+      if (course && course.length === 1 && course[0].kind === "duration" && course[0].relation === AdviceRelation.For) {
+        const predicate = intrinsicConditionSign(context, head, context.tokens[cursor - 1].sourceEnd, "known",
+          undefined, independentMaxima);
+        const condition = predicate?.synsem.valence.instructionCondition;
+        if (predicate && condition?.clinicalGuard && condition.clinicalCondition?.kind === "state" &&
+            condition.clinicalCondition.finding) {
+          signs.push(predicate);
+          const courseLast = tokenBoundaryAtOrAfter(context.tokens, "sourceEnd", course[0].sourceRange.end, next);
+          const afterLink = sequenceConnectorEnd(context.tokens, courseLast + 1);
+          const dose = afterLink !== undefined && medicationAmountAt(context, afterLink);
+          if (dose && dose.end < context.limit) {
+            const clockAt = dose.end + Number(CLOCK_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[dose.end])));
+            const later = parseClockAt(context.tokens, clockAt, context.limit);
+            if (later) measuredConsequentEnd ??= context.tokens[clockAt + later.tokens.length - 1].sourceEnd;
+          }
+        }
+      }
+    }
     // A complete prospective duration licenses an intrinsic predicate extent.
     // Its selected main-chart daughter still owns the course and its scope;
     // a lookback window or unresolved predicate cannot supply this boundary.
@@ -2779,10 +2805,12 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   // Keep their intrinsic extents; the selected predicate and action daughters
   // determine whether they form a grammatical mother.
   for (const end of ends) {
-    const sign = !independentMaxima && signedConsequentEnd === undefined && FRONTED_STATE.get(marker)?.end === end
+    const sign = !independentMaxima && signedConsequentEnd === undefined && measuredConsequentEnd === undefined &&
+        FRONTED_STATE.get(marker)?.end === end
       ? frontedState(context, marker, head, end)
       : intrinsicConditionSign(context, head, end,
-      signedConsequentEnd !== undefined && end >= signedConsequentEnd ? "known" : undefined,
+      signedConsequentEnd !== undefined && end >= signedConsequentEnd ||
+      measuredConsequentEnd !== undefined && end >= measuredConsequentEnd ? "known" : undefined,
       undefined, independentMaxima);
     const condition = sign?.synsem.valence.instructionCondition;
     if (sign && condition)

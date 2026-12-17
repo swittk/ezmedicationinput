@@ -15730,6 +15730,30 @@ function join(
       schedule: { ...schedule, sourceRanges: [...(schedule.sourceRanges ?? []), realized.span] } } : target.head });
   }
   const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
+  if (prnEllipsis && !successor.synsem.head.method) {
+    const earlier = predecessor.synsem, later = successor.synsem;
+    const schedule = earlier.head.schedule;
+    const course = selectedScalarCourseRange(earlier);
+    const count = selectedScalarCount(earlier);
+    const switchDay = civilPhaseIntervalDaughter(later);
+    // A bare Need cannot establish where a recurring preceding phase
+    // ends. The existing phase equation still covers an occurrence,
+    // authored finite course/count, or a qualified subsequent onset.
+    if (schedule && (hasRecurringTiming(schedule) || schedule.when?.length ||
+        schedule.timeOfDay?.length || schedule.dayOfWeek?.length) &&
+        (!course || isCourseStartOnly(schedule) || course.end > connective.sourceRange.start) &&
+        (!count || count.range.end > connective.sourceRange.start) &&
+        !switchDay && !later.valence.temporal?.independentPhaseOrigin &&
+        !immediateMeasuredAntecedent(earlier) && !earlier.cont.clinicalAdjunct?.courseEnd) {
+      const range = connective.sourceRange;
+      predecessor = changedMember(predecessor, { ...earlier, cont: { ...earlier.cont,
+        clinicalAdjunct: { ...earlier.cont.clinicalAdjunct,
+          courseEnd: { anchor: "unresolved", description: context.state.input.slice(range.start, range.end) },
+          localRanges: [...(earlier.cont.clinicalAdjunct?.localRanges ?? []), range],
+          evidence: [...(earlier.cont.clinicalAdjunct?.evidence ?? []),
+            { rule: "hpsg.phrase.utterance", kind: "course-boundary", ranges: [range] }] } } });
+    }
+  }
   const additionEllipsis = connective.kind === "sequence" && additionSequenceFragment(memberSigns.get(successor)!);
   const repeatChoice = connective.kind === "alternative" && !connective.implicit && !condition &&
     immediateMeasuredAntecedent(predecessor.synsem) && repeatChoiceOperand(memberSigns.get(successor)!);
@@ -23465,11 +23489,15 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
   dose: ScalarReceivingRead | undefined): OpenMeasuredPhase | undefined {
   if (!pending || members !== 1 || pending.kind !== "sequence" || pending.condition || pending.implicit || !dose)
     return;
-  if (dose.kind === "scalar-modifier" && !dose.coordinationMarker &&
-      dose.dimensions & (ScalarModifierDimension.Time | ScalarModifierDimension.Cadence) &&
-      observesPendingScalarTiming(dose))
-    return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions,
-      courseOrigin: dose.courseStartOnly ? dose.selectedCourseRange : undefined, courseRange: dose.selectedCourseRange };
+  if (dose.kind === "scalar-modifier" && !dose.coordinationMarker) {
+    const localIndication = dose.initialIndicationRange &&
+      pending.sourceRange.end <= dose.initialIndicationRange.start &&
+      !dose.leadingMarker;
+    if ((dose.dimensions & (ScalarModifierDimension.Time | ScalarModifierDimension.Cadence) || localIndication) &&
+        observesPendingScalarTiming(dose, !!localIndication))
+      return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions,
+        courseOrigin: dose.courseStartOnly ? dose.selectedCourseRange : undefined, courseRange: dose.selectedCourseRange };
+  }
   if (dose.kind === "scalar-administration" && dose.unmeasured && dose.directiveClosed &&
       !dose.bound && !dose.doseRange && !dose.guarded && !dose.incoming && !dose.outgoing &&
       !dose.unmeasuredObject && !dose.unmeasuredSite && !dose.requiredSite && !dose.requiredTime &&
