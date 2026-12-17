@@ -8261,6 +8261,9 @@ function measuredClockRestriction(target: MeasuredWindowTarget): boolean {
  * cannot be assigned by choosing one of the scheduled occurrences. */
 function requiresDueAllocation(one: CanonicalAdministration): boolean {
   const target = one.conditionTarget;
+  // A quantified Hold whose target only overlaps the selected dose cannot
+  // authorize the entire standing dose while that Hold is active.
+  if (target?.dose && target.condition) return true;
   // An unresolved prohibition against an explicit standing clock cannot
   // be treated as an unconditional administration or a permanent skip.
   if (target?.timeOfDay?.length && !target.condition &&
