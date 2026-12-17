@@ -24905,6 +24905,13 @@ function scheduledModifierContinuesMember(read: ScalarReceivingRead | undefined)
 /** This is an observation of the original Utterance edge, not a
  * second attachment or ranking decision. Exact selected Amount, Time,
  * Condition and order remain on their own retained sources. */
+function coordinatesBeforeDose(context: HpsgClauseContext, start: number, dose: TextRange | undefined): boolean {
+  if (!dose) return false;
+  for (let index = start; index < context.limit && context.tokens[index].sourceEnd <= dose.start; index++)
+    if (coordinationConnectorKind(normalizeTokenLower(context.tokens[index])) === "conjunction") return true;
+  return false;
+}
+
 function scalarMemberTransport(context: HpsgClauseContext, state: UtteranceConstraint,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number):
@@ -27598,6 +27605,12 @@ export function utteranceCurrentQuery(
         if (end === context.limit && left.stage === "detached-amount" && right.stage === "scalar-source" &&
             right.receiving?.kind === "scalar-administration" && right.receiving.doseRange &&
             left.doseRange.end <= right.receiving.doseRange.start)
+          return undefined;
+        // A leading word cannot refine one member when the right daughter
+        // already coordinates an earlier item with its own signed Amount.
+        if (end === context.limit && left.stage === "scalar-source" && left.receiving?.kind === "empty-marker" &&
+            right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" &&
+            coordinatesBeforeDose(context, split, right.receiving.doseRange))
           return undefined;
         // MUST_REMOVE_BEFORE_033_MERGE: other member refinements, mixed
         // member placement and receiving rank still have unrepresented
