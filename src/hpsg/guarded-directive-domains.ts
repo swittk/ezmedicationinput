@@ -3870,17 +3870,17 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // intermediate phrase open until the indication binds the cadence.
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Bare && b.repeatSlots & RepeatFields.Cadence &&
       !(b.repeatSlots & RepeatFields.Need)) return;
+  const sequence = a.kind === "procedure-sequence-marker" ? a : a.kind === "implicit-then-marker" &&
+    b.repeatSlots && (b.repeatSlots & RepeatFields.Need ||
+      b.repeatSlots & RepeatFields.OpenNominal && b.repeatSlots & RepeatFields.Cadence) ? a.sequence : undefined;
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Head &&
-      !(b.repeatSlots & (RepeatFields.Marked | RepeatFields.OpenAmount)) &&
-      (a.kind === "predicate-boundary" || b.repeatSlots & RepeatFields.Antecedent &&
-        (a.kind === "procedure-sequence-marker" && a.relation === AdviceRelation.Then || a.kind === "conjunction-marker" ||
-         a.kind === "implicit-then-marker" && a.sequence?.relation === AdviceRelation.Then &&
-         !!(b.repeatSlots & RepeatFields.Need || b.repeatSlots & RepeatFields.OpenNominal && b.repeatSlots & RepeatFields.Cadence)))) {
-    const width = a.kind === "procedure-sequence-marker" ? a.spanEnd - a.spanStart : a.sourceWidth;
-    return repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
+      !(b.repeatSlots & (RepeatFields.Marked | RepeatFields.OpenAmount))) {
+    const width = a.kind === "predicate-boundary" || a.kind === "conjunction-marker" && b.repeatSlots & RepeatFields.Antecedent
+      ? a.sourceWidth : sequence?.relation === AdviceRelation.Then && b.repeatSlots & RepeatFields.Antecedent
+        ? sequence.spanEnd - sequence.spanStart : undefined;
+    if (width !== undefined) return repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
       false, false, b.prn, false, b.clause, b.members, a.owned + b.owned, false, width + b.sourceWidth, false),
-      b.repeatSlots | RepeatFields.Marked |
-      (a.kind === "procedure-sequence-marker" || a.kind === "implicit-then-marker" ? RepeatFields.Sequence : 0));
+      b.repeatSlots | RepeatFields.Marked | (sequence ? RepeatFields.Sequence : 0));
   }
   if (a.kind !== "scalar-unification" && a.kind !== "guarded-scalar") return;
   if (a.elapsedDemand) {
