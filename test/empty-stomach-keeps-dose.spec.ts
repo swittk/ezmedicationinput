@@ -36,3 +36,14 @@ it.each([
   expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take on an empty stomach");
   expect(result.meta.leftoverText).toBeUndefined();
 });
+
+it.each([
+  ["Take 1 tablet on an empty stomach in the morning", ["MORN"]],
+  ["Take 1 tablet on an empty stomach at bedtime", ["HS"]],
+  ["Take 1 tablet on an empty stomach with water", undefined]
+])("keeps the dose of '%s' beside later wording", (source, when) => {
+  const result = parseSig(source);
+  expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(result.fhir[0].timing?.repeat?.when).toEqual(when);
+  expect(result.meta.leftoverText).toBeUndefined();
+});
