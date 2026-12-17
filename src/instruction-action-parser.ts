@@ -3948,6 +3948,20 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const args = parsedArgs(amountOnly ? undefined : measuredSite ?? object, finalManner, directSite);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
+  // An upper-bound measure directly introducing a directional Event
+  // ("within 30 minutes before breakfast") is that Event's offset, not
+  // an independent treatment Duration of the Action.
+  const eventBoundDuration = durationSpan && duration!.relation === AdviceRelation.Within && (() => {
+    const start = partIndexForAbsoluteSourceStart(parts, durationSpan.start, offset);
+    const measure = start !== undefined && start >= argumentStart
+      ? eventOffsetQuantityAt({ tokens: parts, options, limit: segmentEnd }, start) : undefined;
+    if (measure?.bound !== "maximum" || measure.minutes === undefined) return false;
+    const relation = actionArgumentRelation(key(parts[measure.next]));
+    // The relation must govern a registered Event: "7 days after opening"
+    // stays the Action's own limit.
+    return (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      !!eventTimingExpressionAt(parts, measure.next + 1);
+  })();
   // The quantified Event and its governed companion can precede
   // a separate course. Select the companion before closing on the
   // duration so neither the governor nor its target is lost.
@@ -3959,7 +3973,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         (relationTimes?.length || relation === AdviceRelation.With) &&
         typedLocalTimes.every(time => time.span && time.span.end <= offset + parts[relIndex].sourceStart)) {
       appendDefaultRelationArguments(c, args, relationTimes, measuredEventOffset, semanticEnd);
-      pushArgument(args, duration);
+      if (!eventBoundDuration) pushArgument(args, duration);
       return { args, semanticEnd };
     }
     if (duration && durationSpan.start > boundary && repeatCourse(duration) &&
@@ -3967,11 +3981,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           time.span?.end === offset + parts[relationTargetEnd - 1].sourceEnd))
       return { args, semanticEnd, trailingCourse: duration };
   }
-  if ((typedLocalTimes || directDuration) && duration && !measuredEventOffset &&
+  if (!eventBoundDuration && (typedLocalTimes || directDuration) && duration && !measuredEventOffset &&
       !(durationSpan && c.relationTimes?.some(time => time.role === AdviceArgumentRole.Time && time.span &&
         time.span.start <= durationSpan.start && durationSpan.end <= time.span.end))) pushArgument(args, duration);
-  else if (relationHasGrammarFeature(relation, "includeDuration") && duration) pushArgument(args, duration);
-  else if (relIndex >= 0 && !conditionalTail &&
+  else if (!eventBoundDuration && relationHasGrammarFeature(relation, "includeDuration") && duration) pushArgument(args, duration);
+  else if (!eventBoundDuration && relIndex >= 0 && !conditionalTail &&
       !typedLocalTimes?.some(time => time.span && time.span.start >= offset + parts[relIndex].sourceStart)) {
     const early = appendDefaultRelationArguments(c, args, relationTimes, measuredEventOffset, semanticEnd);
     if (early) return early;
