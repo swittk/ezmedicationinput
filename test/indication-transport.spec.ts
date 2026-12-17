@@ -62,3 +62,18 @@ it.each([
     expect(later.schedule?.recurrence?.anchors).toBeUndefined();
   }
 });
+
+it("keeps an unresolved earlier instruction separate from the complete subsequent phases", () => {
+  const source = "Take 2 capsules after exercise and before bed. Apply 1 mL to scalp at bedtime for 7 days then apply 2 mL daily.";
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toMatch(/2 capsules after exercise and before bed/);
+  for (const wire of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(wire));
+    const course = importCanonicalCourse(input);
+    expect(course.stages.map(stage => stage.administrations.map(member =>
+      member.amounts?.[0]?.quantity?.value))).toEqual([[1], [2]]);
+    expect(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toEqual(["HS"]);
+    expect(course.stages[0].administrations[0].schedule?.recurrence?.courseLength?.value).toBe(7);
+    expect(course.stages[1].administrations[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  }
+});

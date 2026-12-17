@@ -24597,7 +24597,7 @@ function scalarLocalTime(input: UtteranceCurrent | UtteranceCurrentConstraint): 
 /** One receiving projection for the already selected timing fields of a
  * measured or pending instruction. Values and evidence remain on the
  * registered source; only its finite occupied ports are transferred. */
-function pendingScalarTimingFields(read: ScalarModifierReceivingRead, localIndication: boolean): number {
+function pendingScalarTimingFields(read: ScalarModifierReceivingRead, localIndication = false): number {
   const frontier = read.timeFrontier;
   return (read.position?.day ? ScalarModifierDimension.Day : 0) |
     (frontier?.clock || frontier?.event || read.position?.time ? ScalarModifierDimension.Time : 0) |
@@ -25697,7 +25697,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
   if (!state.pending && state.members === 2 && left.stage === "bound-time-choice" &&
       right.stage === "implicit-delimiter" && end === context.limit) return left;
-  if (!state.pending && left.stage === "closed-directive-pair" && !left.outerPending &&
+  // A terminal delimiter keeps a composed body's matching exterior
+  // ownership receipt. It cannot supply or change the preceding member.
+  if (left.stage === "closed-directive-pair" &&
+      (left.outerPending ? equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
       state.members === (left.memberCount ?? 2) && right.stage === "implicit-delimiter" && end === context.limit)
     return left;
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
@@ -25975,6 +25978,20 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // A postposed actual date refines its selected member without
     // becoming another Amount or supplying another clock.
     return left;
+  if (left.stage === "closed-directive-pair" && left.lastMeasuredPhase?.dose &&
+      !left.trailingAlternative && !left.followingPredicate &&
+      (left.outerPending ? equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
+      state.members === (left.memberCount ?? 2) && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Cadence &&
+      !right.receiving.route && !right.receiving.procedureSchedule && !right.receiving.coordinationMarker &&
+      right.receiving.selectedCadenceRange &&
+      left.lastMeasuredPhase.dose.end <= right.receiving.selectedCadenceRange.start) {
+    // The original selected edge adds cadence to the final measured
+    // phase. Its separately retained exterior link is not a donor.
+    const retained = { ...left.lastMeasuredPhase, occupied: left.lastMeasuredPhase.occupied | ScalarModifierDimension.Cadence };
+    return { ...left, lastMeasuredPhase: retained, key: left.key + ":cadence:" +
+      right.receiving.selectedCadenceRange.start + ":" + right.receiving.selectedCadenceRange.end };
+  }
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
       left.lastMeasuredPhase && right.stage === "scalar-source" &&
       (right.receiving?.kind === "scalar-modifier" || right.receiving?.kind === "scalar-recipient") &&
@@ -26336,10 +26353,6 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // original named Object never becomes an Amount or its default.
     return { stage: "closed-directive-pair", hasClosedUndosedMethod: true, hasAmountSource: true,
       memberCount: state.members, key: "closed-undosed-members:2:amount" };
-  if (right.stage === "implicit-delimiter" && end === context.limit &&
-      left.stage === "closed-directive-pair" && (left.hasClosedUndosedMethod || left.orderedProcedureEnd !== undefined) &&
-      (left.outerPending ? equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
-      state.members === (left.memberCount ?? 2)) return left;
   if (state.members !== 1) return;
   if (!state.pending && left.stage === "scalar-source" && left.source.kind === "guarded-scalar" &&
       right.stage === "terminal-directive-observation" && right.leadingGuard && right.directiveAlternative === "local")
