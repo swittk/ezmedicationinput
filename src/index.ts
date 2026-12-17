@@ -1936,7 +1936,8 @@ function buildParseResult(
   for (const token of state.tokens) {
     if (state.consumed.has(token.index) || tokenUnderstoodByGraph(token)) {
       consumedTokens.push(token.original);
-    } else {
+      // The period which closes the whole input carries no unparsed content.
+    } else if (token.original !== "." || token !== state.tokens[state.tokens.length - 1]) {
       leftoverParts.push(token.sourceText || token.original);
     }
   }
