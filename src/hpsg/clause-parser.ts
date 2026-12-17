@@ -18103,6 +18103,10 @@ function independentActionBoundPayload(context: HpsgClauseContext,
   return operation;
 }
 
+function isVerbMealState(relation: AdviceRelation | undefined): boolean {
+  return relation === AdviceRelation.On || relation === AdviceRelation.Without;
+}
+
 export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   daughterPorts(context) {
     // Membership in an exterior source domain can distinguish signs
@@ -18250,8 +18254,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
          right.type === "schedule-sign" && (right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
          right.type === "event-complement-phrase" &&
            (!!left.synsem.head.schedule ||
-           // A verb and Amount also take a following "on ..." meal state.
-           scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation === AdviceRelation.On)) &&
+           // A verb and Amount also take a following "on" or "without" meal state.
+           isVerbMealState(scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
       if (!marked && !timed) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);

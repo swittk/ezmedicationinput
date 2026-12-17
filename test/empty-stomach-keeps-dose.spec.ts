@@ -47,3 +47,10 @@ it.each([
   expect(result.fhir[0].timing?.repeat?.when).toEqual(when);
   expect(result.meta.leftoverText).toBeUndefined();
 });
+
+it("records 'without food' as advice when a verb carries the dose", () => {
+  const result = parseSig("Take 1 tablet without food");
+  expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take without food");
+  expect(result.meta.leftoverText).toBeUndefined();
+});

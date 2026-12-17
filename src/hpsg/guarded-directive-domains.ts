@@ -1641,7 +1641,7 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
       instruction?.attachment !== "administration" ||
       instruction.frames?.length !== 1 ||
       // A verb's frame also names what its other daughters already selected.
-      instruction.frames[0].args.filter(value => !(arg.relation === AdviceRelation.On && value.span &&
+      instruction.frames[0].args.filter(value => !((arg.relation === AdviceRelation.On || arg.relation === AdviceRelation.Without) && value.span &&
         (value.span.end <= event.source.start || value.span.start >= event.source.end))).length !== 1) return;
   return event;
 }
