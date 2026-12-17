@@ -62,6 +62,7 @@ import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, 
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
+import { eventOffsetQuantityAt } from "./event-lexicon";
 import { admittedActivity, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
@@ -18097,13 +18098,21 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   restricted: {
     ...independentActionProduction(),
     nativePayload: independentActionBoundPayload,
-    // A per-dose marker introduces only its immediately adjacent Amount, and
-    // that marked Amount completes only the verb immediately before it.
+    // Two bounded adjacent joins. A per-dose marker introduces its Amount and
+    // that marked Amount completes the verb. A measured head takes its adjacent
+    // coordinated times, then one meal or event adjunct after them.
     seed(context, left, right, acceptMother) {
-      if (left.span.end !== right.span.start || !right.synsem.head.dose) return;
+      if (left.span.end !== right.span.start) return;
       const marker = left.type === "connector-sign" && left.tokens.length === 1 && right.type === "dose-sign"
         ? left.tokens[0] : left.type === "method-sign" && right.type === "head-marker-phrase" ? right.tokens[0] : undefined;
-      if (!marker || !isPerDoseMarker(normalizeTokenLower(marker))) return;
+      const marked = !!marker && !!right.synsem.head.dose && isPerDoseMarker(normalizeTokenLower(marker));
+      // A later dose Amount starts another order; its boundary stays open.
+      const end = right.tokens[right.tokens.length - 1].sourceEnd;
+      // A following minute offset still belongs to these times.
+      const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) && (right.type === "event-coordination-phrase" ||
+        right.type === "event-complement-phrase" && !!left.synsem.head.schedule) &&
+        !Array.from(context.clinicalCache.lexicalAmountEnd?.keys() ?? []).some(start => start >= end);
+      if (!marked && !timed) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },
     project(_context, producer, active) {
