@@ -16,3 +16,10 @@ describe("an empty-stomach state keeps the dose", () => {
     });
   }
 });
+
+it("keeps the dose beside 'without food'", () => {
+  const result = parseSig("1 tab without food");
+  expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(result.fhir[0].additionalInstruction?.map(value => value.text)).toContain("Take without food");
+  expect(result.items[0].meta.leftoverText).toBeUndefined();
+});

@@ -1624,7 +1624,11 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
   if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
       event.condition || event.initialActivity || event.daughters.length !== 1 ||
       event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
-      event.arguments?.length !== 1 || !arg || !isPositiveMealState(arg) ||
+      event.arguments?.length !== 1 || !arg || !(isPositiveMealState(arg) ||
+        // "without" a meal state is its own advice directly after the Amount.
+        arg.role === AdviceArgumentRole.MealState && !!arg.conceptId && arg.relation === AdviceRelation.Without &&
+        // Following wording may scope over it, so it must close the input.
+        context?.tokens[context.limit - 1]?.sourceEnd === event.source.end && followsDoseAmount(context, event.source.start)) ||
       // An "on" state needs its own governor; a bare nominal is a partial reading.
       arg.relation === AdviceRelation.On && !(arg.span && event.source.start < arg.span.start) ||
       arg.role !== AdviceArgumentRole.MealState && !followsDoseAmount(context, event.source.start) ||
