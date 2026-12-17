@@ -1118,7 +1118,10 @@ function argumentCoordinationMembers(parts: Lexeme[], start: number, endExclusiv
   let memberStart = start, connector = "";
   for (let index = start; index < endExclusive; index++) {
     const token = key(parts[index]);
-    if (token !== "," && !ACTION_COORDINATION_CONNECTORS.has(token)) continue;
+    // A compact list separator coordinates only two complete clocks.
+    if (token !== "," && !ACTION_COORDINATION_CONNECTORS.has(token) && !(isClockListSeparator(token) &&
+        parseClockAt(parts, memberStart, index)?.tokens.length === index - memberStart &&
+        parseClockAt(parts, index + 1, endExclusive))) continue;
     if (index > memberStart) members.push({ start: memberStart, end: index, connector });
     connector = token;
     memberStart = index + 1;
