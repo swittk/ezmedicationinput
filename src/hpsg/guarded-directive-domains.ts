@@ -3195,6 +3195,8 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   /** The existing lexical guard declares an executable clinical predicate. */
   readonly executable?: true;
   readonly occurrenceAdvice?: true;
+  /** The provider's predicate domain stays visible even on a competing PRN reading. */
+  readonly medicationOccurrence?: true;
   readonly marked?: true;
   readonly type: HpsgSign["type"];
   readonly traits: number;
@@ -3237,11 +3239,13 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const traits = signTraits(sign), sourceWidth = sign.tokens.length;
-  const occurrenceAdvice = clinical && !executable && isMedicationOccurrenceCondition(predicate.predicate);
+  const medicationOccurrence = isMedicationOccurrenceCondition(predicate.predicate);
+  const occurrenceAdvice = clinical && !executable && medicationOccurrence;
   const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable),
-    Number(occurrenceAdvice)].join("|");
+    Number(occurrenceAdvice), Number(medicationOccurrence)].join("|");
   return { kind: "scope-predicate", clinical: clinical ? true : undefined,
-    executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
+    executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined,
+    medicationOccurrence: medicationOccurrence ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
     owned, key, countFreeKey: key };
 }
 
@@ -4461,7 +4465,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // A selected local consequent delimiter can close either predicate
       // reading, without converting an indication into a restrictive guard.
       if (a.kind === "scope-predicate" && !a.marked && b.kind === "predicate-boundary" &&
-          (a.clinical || b.localDelimiter && hasSelectedConsequent(context, end))) {
+          (a.clinical || !a.medicationOccurrence && b.localDelimiter && hasSelectedConsequent(context, end))) {
         const mark = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
         const traits = a.traits | SIGN_TRAIT_BITS.marked;
