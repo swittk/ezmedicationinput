@@ -210,6 +210,64 @@ test("missing growth metadata and stale coverage entries fail the build gate", (
     coverageViolations.join("\n"));
 });
 
+test("name-only growth coverage fails when its executable case is missing, skipped, focused or unobserved", () => {
+  const program = nativeCombinationAuditProgram();
+  const specPath = resolve("test/native-combination-growth.spec.ts");
+  const spec = readFileSync(specPath, "utf8");
+
+  // The coverage array still names correlatedArmDelta, but no executable case calls its method.
+  const removedRun = spec.replaceAll(
+    "nativeCombinationStrategies.correlatedArmDelta.run(",
+    "nativeCombinationStrategies.singletonReceiverDelta.run(");
+  assert.notEqual(removedRun, spec);
+  const missingCase = nativeCombinationGrowthCoverageViolations(program, removedRun);
+  assert.ok(missingCase.includes("missing executable native combination growth case: correlatedArmDelta"),
+    missingCase.join("\n"));
+
+  // A skipped case never runs in CI even though its name remains in the array.
+  const skipped = spec.replace(
+    'it("scheduledPositionRelation keeps one typed receipt per authored connector"',
+    'it.skip("scheduledPositionRelation keeps one typed receipt per authored connector"');
+  assert.notEqual(skipped, spec);
+  const neverRuns = nativeCombinationGrowthCoverageViolations(program, skipped);
+  assert.ok(neverRuns.includes("missing executable native combination growth case: scheduledPositionRelation"),
+    neverRuns.join("\n"));
+
+  // Adding only a name to the coverage array cannot cover a newly registered strategy.
+  const grammarPath = resolve("src/hpsg/native-combination-registry.ts");
+  const original = readFileSync(grammarPath, "utf8").replace(
+    "export const nativeCombinationStrategies = {\n",
+    "export const nativeCombinationStrategies = {\n" +
+    "  nameOnlyTestStrategy: declareStrategy({ partners: \"x\", distinction: \"x\", sharing: \"x\", growth: \"One composition.\" }, () => {}),\n"
+  );
+  const namedSpec = spec.replace('"querySourceDelta"\n', '"nameOnlyTestStrategy",\n  "querySourceDelta"\n');
+  assert.notEqual(namedSpec, spec);
+  const nameOnly = nativeCombinationGrowthCoverageViolations(
+    nativeCombinationAuditProgram(new Map([[grammarPath, original]])), namedSpec);
+  assert.ok(nameOnly.includes("missing executable native combination growth case: nameOnlyTestStrategy"),
+    nameOnly.join("\n"));
+
+  // Focused and unobserved complete-output cases cannot certify CI-wide coverage.
+  const focused = spec.replace(
+    'it("receiverRoleDelta delivers each overlapping new pair once, including ambiguous multi-role rows"',
+    'it.only("receiverRoleDelta delivers each overlapping new pair once, including ambiguous multi-role rows"');
+  assert.notEqual(focused, spec);
+  const focusedViolations = nativeCombinationGrowthCoverageViolations(program, focused);
+  assert.ok(focusedViolations.some(value => value.includes("must not use focused (.only)")),
+    focusedViolations.join("\n"));
+  assert.ok(focusedViolations.includes("missing executable native combination growth case: receiverRoleDelta"),
+    focusedViolations.join("\n"));
+
+  const unobserved = spec.replaceAll(
+    "strategyAttempts(() => assertCompleteCourse(",
+    "strategyAttempts(() => assertIncompleteResult(");
+  assert.notEqual(unobserved, spec);
+  const unobservedViolations = nativeCombinationGrowthCoverageViolations(program, unobserved);
+  assert.ok(unobservedViolations.some(value =>
+    value.includes("must include an executable integration case that observes strategy method runs")),
+  unobservedViolations.join("\n"));
+});
+
 test("an uncovered strategy caller and a dynamic strategy access are flagged", () => {
   const grammarPath = resolve("src/hpsg/native-combination-registry.ts");
   const original = readFileSync(grammarPath, "utf8");

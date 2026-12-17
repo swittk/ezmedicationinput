@@ -219,9 +219,149 @@ export function nativeCombinationStrategyInventory(program) {
   };
 }
 
-/** Every declared strategy must have a direct growth case in the test spec.
- * A new registry strategy without an increasing-size test fails the build
- * gate instead of silently escaping measured coverage. */
+function growthLastFunction(call) {
+  for (let index = call.arguments.length - 1; index >= 0; index--) {
+    const argument = unwrapInventoryExpression(call.arguments[index]);
+    if (ts.isArrowFunction(argument) || ts.isFunctionExpression(argument)) return argument;
+  }
+}
+
+/** Classify an executed Vitest case or suite invocation. A bare `it`/`test`
+ * or an applied `.each` table is executable; `.skip`, `.todo`, `.fails`,
+ * conditional and `.only` invocations do not prove CI execution. */
+function growthCaseKind(call) {
+  let callee = call.expression, root, modifier;
+  if (ts.isCallExpression(callee)) {
+    const factory = unwrapInventoryExpression(callee.expression);
+    if (!ts.isPropertyAccessExpression(factory) || !ts.isIdentifier(factory.expression) ||
+        factory.name.text !== "each" && factory.name.text !== "for") return;
+    root = factory.expression.text;
+    modifier = "each";
+  } else if (ts.isIdentifier(callee)) {
+    root = callee.text;
+    modifier = "none";
+  } else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
+    root = callee.expression.text;
+    modifier = callee.name.text;
+  } else return;
+  if (root !== "it" && root !== "test" && root !== "describe" && root !== "suite") return;
+  return { suite: root === "describe" || root === "suite", modifier };
+}
+
+function growthDirectRun(call, registered) {
+  const callee = unwrapInventoryExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name) ||
+      callee.name.text !== "run") return;
+  const target = unwrapInventoryExpression(callee.expression);
+  if (ts.isPropertyAccessExpression(target) && ts.isIdentifier(target.expression) &&
+      target.expression.text === "nativeCombinationStrategies" && registered.has(target.name.text))
+    return target.name.text;
+  if (ts.isElementAccessExpression(target) && ts.isIdentifier(target.expression) &&
+      target.expression.text === "nativeCombinationStrategies" &&
+      ts.isStringLiteralLike(target.argumentExpression) &&
+      registered.has(target.argumentExpression.text)) return target.argumentExpression.text;
+}
+
+const growthWorkCounter = /(?:attempt(?:s|ed)?|retain(?:ed)?|visit(?:s|ed)?|calls?|totalAttempts|totalRetained)$/i;
+function growthReferencesWork(expression) {
+  let found = false;
+  function visit(node) {
+    if (found) return;
+    if (ts.isIdentifier(node) && growthWorkCounter.test(node.text)) { found = true; return; }
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name) &&
+        growthWorkCounter.test(node.name.text)) { found = true; return; }
+    if (ts.isStringLiteralLike(node) && growthWorkCounter.test(node.text)) { found = true; return; }
+    ts.forEachChild(node, visit);
+  }
+  visit(expression);
+  return found;
+}
+
+function growthScanFacts(node, registered) {
+  const direct = new Set(), called = new Set(), identifiers = new Set(), properties = new Set();
+  let expectCount = 0, workExpect = false, assignsRun = false;
+  function visit(current) {
+    if (ts.isIdentifier(current)) identifiers.add(current.text);
+    if (ts.isPropertyAccessExpression(current) && ts.isIdentifier(current.name)) properties.add(current.name.text);
+    if (ts.isBinaryExpression(current) &&
+        current.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        current.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      const left = unwrapInventoryExpression(current.left);
+      if (ts.isPropertyAccessExpression(left) && left.name.text === "run") assignsRun = true;
+      if (ts.isElementAccessExpression(left) && ts.isStringLiteralLike(left.argumentExpression) &&
+          left.argumentExpression.text === "run") assignsRun = true;
+    }
+    if (ts.isCallExpression(current)) {
+      const callee = unwrapInventoryExpression(current.expression);
+      if (ts.isIdentifier(callee)) called.add(callee.text);
+      else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name)) called.add(callee.name.text);
+      if (ts.isIdentifier(callee) && callee.text === "expect") {
+        expectCount++;
+        if (current.arguments.some(argument => growthReferencesWork(argument))) workExpect = true;
+      }
+      const name = growthDirectRun(current, registered);
+      if (name) direct.add(name);
+    }
+    ts.forEachChild(current, visit);
+  }
+  visit(node);
+  return { direct, called, identifiers, properties, expectCount, workExpect, assignsRun };
+}
+
+function growthExecutableCases(sourceFile) {
+  const executable = [];
+  let focused = 0;
+  function visit(node, active) {
+    if (ts.isCallExpression(node)) {
+      const kind = growthCaseKind(node);
+      if (kind) {
+        if (kind.modifier === "only") focused++;
+        const executed = active && (kind.modifier === "none" || kind.modifier === "each" ||
+          kind.modifier === "sequential" || kind.modifier === "concurrent");
+        if (kind.suite) {
+          const callback = growthLastFunction(node);
+          if (callback) visit(callback.body, executed);
+          return;
+        }
+        const callback = growthLastFunction(node);
+        if (callback && executed) executable.push(callback.body);
+        return;
+      }
+    }
+    ts.forEachChild(node, child => visit(child, active));
+  }
+  visit(sourceFile, true);
+  return { executable, focused };
+}
+
+function growthHelperFacts(sourceFile, registered) {
+  const helpers = new Map();
+  function record(name, node) {
+    const facts = growthScanFacts(node, registered);
+    facts.observes = facts.identifiers.has("nativeCombinationStrategies") &&
+      facts.identifiers.has("nativeCombinationGrowthCoverage") &&
+      facts.assignsRun && (facts.called.has("apply") || facts.called.has("call"));
+    facts.completeOutput = facts.called.has("parseSig") &&
+      facts.called.has("importCanonicalCourse") && facts.called.has("toFhirR5Dosages") &&
+      facts.identifiers.has("leftoverText") && facts.called.has("expect");
+    helpers.set(name, facts);
+  }
+  function visit(node) {
+    if (ts.isFunctionDeclaration(node) && node.name && node.body) record(node.name.text, node);
+    else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const init = unwrapInventoryExpression(node.initializer);
+      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) record(node.name.text, init);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+  return helpers;
+}
+
+/** Every declared strategy must have an executable growth case that calls
+ * its registered method and asserts work counts. The integration case must
+ * also observe the registered methods and assert complete canonical/R5 output.
+ * Coverage names alone never satisfy this gate. */
 export function nativeCombinationGrowthCoverageViolations(program, growthSourceText) {
   const inventory = nativeCombinationStrategyInventory(program);
   const violations = [...inventory.violations];
@@ -261,6 +401,39 @@ export function nativeCombinationGrowthCoverageViolations(program, growthSourceT
   }
   for (const name of inventory.names)
     if (!seen.has(name)) violations.push("missing native combination growth coverage: " + name);
+
+  const { executable, focused } = growthExecutableCases(source);
+  if (focused) violations.push("native combination growth spec must not use focused (.only) test or suite cases");
+  const helpers = growthHelperFacts(source, registered);
+  const directCases = new Map();
+  let observedCompleteWorkCase = false;
+  for (const body of executable) {
+    const facts = growthScanFacts(body, registered);
+    for (const name of facts.direct) {
+      let cases = directCases.get(name);
+      if (!cases) directCases.set(name, cases = []);
+      cases.push(facts);
+    }
+    if (facts.direct.size && !facts.expectCount)
+      violations.push("native combination growth case has strategy calls but no assertion: " +
+        [...facts.direct].sort().join(", "));
+    if (facts.expectCount && facts.workExpect) {
+      const observes = facts.assignsRun || [...facts.called].some(name => helpers.get(name)?.observes);
+      const complete = [...facts.called].some(name => helpers.get(name)?.completeOutput);
+      if (observes && complete) observedCompleteWorkCase = true;
+    }
+  }
+  for (const name of inventory.names) {
+    const cases = directCases.get(name) ?? [];
+    if (!cases.length) {
+      violations.push("missing executable native combination growth case: " + name);
+      continue;
+    }
+    if (!cases.some(facts => facts.expectCount && facts.workExpect))
+      violations.push("native combination growth case for " + name + " must assert observed work counts");
+  }
+  if (!observedCompleteWorkCase)
+    violations.push("native combination growth spec must include an executable integration case that observes strategy method runs and asserts work counts with complete canonical/R5 output");
   return violations;
 }
 
