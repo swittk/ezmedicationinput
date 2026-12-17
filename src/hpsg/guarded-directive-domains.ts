@@ -18,7 +18,7 @@ import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstrain
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
-import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirDayOfWeek, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
+import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 
 const FHIR_DAYS_OF_WEEK = new Set<string>([
@@ -1419,6 +1419,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly directCourseResult?: true;
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
+  /** Intrinsic Hold owns a named measured target without syntactic negation. */
+  readonly measuredWithholdTarget?: true;
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
@@ -2429,23 +2431,28 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     return { ...open, calendarHold: "open", key, countFreeKey: key };
   }
   if (dose) {
-    if (!dose.unit || dose.value === undefined || dose.range || dose.comparator || action.modality ||
+    if (!dose.unit || dose.comparator || action.modality ||
         selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
+    const sameSelectedQuantity = (quantity: AdviceArgument["quantity"]): boolean => {
+      if (!quantity || quantity.unit !== dose.unit || quantity.comparator) return false;
+      if (dose.range) return Number.isFinite(dose.range.low) && Number.isFinite(dose.range.high) &&
+        quantity.range?.low === dose.range.low && quantity.range?.high === dose.range.high;
+      return dose.value !== undefined && quantity.value === dose.value && !quantity.range;
+    };
     const nominal = action.args[0];
-    // A registered withholding head and its selected dose noun already
-    // supply this same receiving target. It needs neither a fabricated
-    // negative Action nor an executable administration Amount.
+    // A selected dose noun and a negative Action select the same typed
+    // Amount port whether it is a single value or an authored interval.
     const typedNominal = (sign.type === "instruction-sign" || sign.type === "head-complement-phrase") &&
       hold.frame.predicate.semanticClass === "withhold-administration" && !hold.adviceOnly &&
       !action.polarity && action.force === AdviceForce.Sequence && action.args.length === 1 &&
       (nominal?.role === AdviceArgumentRole.Object || nominal?.role === AdviceArgumentRole.Theme) &&
       (nominal.conceptId === "medication-dose" || nominal.conceptId === "product") &&
-      nominal.quantity?.value === dose.value && nominal.quantity.unit === dose.unit &&
-      !nominal.quantity.range && !nominal.quantity.comparator && nominal.span?.end === action.span.end;
-    const measuredNegative = sign.type === "instruction-sign" &&
-      action.polarity === AdvicePolarity.Negate && action.force === AdviceForce.Warning &&
-      action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity &&
-        arg.quantity.value === dose.value && arg.quantity.unit === dose.unit);
+      sameSelectedQuantity(nominal.quantity) && nominal.span?.end === action.span.end;
+    let measuredNegative = false;
+    if (sign.type === "instruction-sign" && action.polarity === AdvicePolarity.Negate &&
+        action.force === AdviceForce.Warning)
+      for (const arg of action.args)
+        if (arg.role === AdviceArgumentRole.Amount && sameSelectedQuantity(arg.quantity)) { measuredNegative = true; break; }
     if (!typedNominal && !measuredNegative) return;
   }
   const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
@@ -2469,6 +2476,10 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingEnd, "target", action.polarity === AdvicePolarity.Negate ? true : undefined);
   if (!dose) return target;
   if (pendingEnd !== undefined) return;
+  if (hold.frame.predicate.semanticClass === "withhold-administration" && !hold.adviceOnly && !action.polarity) {
+    const key = target.key + "|measured-withhold-target";
+    return { ...target, key, countFreeKey: key, measuredWithholdTarget: true, measuredProhibition: "bare" };
+  }
   const key = target.key + "|measured-prohibition";
   return { ...target, key, countFreeKey: key, measuredProhibition: "bare" };
 }
@@ -3033,6 +3044,10 @@ export function composeScopePredicateConstraint(
   // resulting current interface must retain the same position role.
   if (target.positionedTime) original = positionedCalendarSource(original);
   if (target.immediate) original = immediateSource(original);
+  if (directive && target.measuredWithholdTarget) {
+    const key = original.key + "|measured-withhold-target";
+    original = { ...original, key, countFreeKey: key, measuredWithholdTarget: true };
+  }
   if (directive && !leftPredicate && target.measuredProhibition) {
     const key = original.key + "|measured-prohibition:" + target.measuredProhibition;
     return guardedScalarDescriptor(retainRegisteredFollowUp(

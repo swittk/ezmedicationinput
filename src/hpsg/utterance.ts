@@ -23550,7 +23550,14 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
     (target.when?.length || target.timeOfDay?.length) ? true : undefined;
   const calendarAmount = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
     (target.quantifier === "both" || target.dose) && target.excludedWeekdays?.length ? true : undefined;
-  return markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned || calendarAmount);
+  const quantity = target?.dose;
+  // A complete selected nominal can defer its owner across an earlier
+  // different dose. It supplies a withholding target, not a local Time.
+  const measured = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
+    quantity?.unit && !quantity.comparator && (quantity.range
+      ? Number.isFinite(quantity.range.low) && Number.isFinite(quantity.range.high)
+      : Number.isFinite(quantity.value)) ? true : undefined;
+  return markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned || calendarAmount || measured);
 }
 
 function markedDirectiveBound(featureBound: number, selectedPosition?: true, signedTarget?: true): MarkedDirectiveObservation {
@@ -23610,7 +23617,8 @@ function terminalScopedProcedure(featureBound: number): TerminalDirectiveObserva
 interface DetachedAmountObservation extends HpsgActiveConstraint {
   readonly stage: "detached-amount";
   readonly doseRange: TextRange;
-  readonly literalAmount: number;
+  readonly literalAmount?: number;
+  readonly interval?: { low: number; high: number };
   readonly ownerRange?: TextRange;
 }
 
@@ -23624,11 +23632,21 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
       (binding.administration ?? binding.frame).span.start >= range.start ||
       !onlyDefinedFields(head, ["dose"]) || !onlyDefinedFields(valence, ["temporal"]) ||
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, [])) return;
-  const value = fixedScalarDose(dose);
-  if (value === undefined) return;
+  const value = fixedScalarDose(dose), quantity = binding.argument.quantity, interval = dose.range;
+  // The actual Amount can be a finite authored interval, not just a literal.
+  // Only the selected original Action can consume it; never choose an endpoint.
+  const intervalKey = value === undefined && interval && quantity?.range && dose.unit &&
+    dose.unit === quantity.unit && !dose.defaulted && !dose.unresolvedAmount &&
+    !dose.comparator && !dose.clinicalQuantity && !dose.divisionCount && !dose.occurrenceMaximum &&
+    Number.isFinite(interval.low) && Number.isFinite(interval.high) &&
+    interval.low === quantity.range.low && interval.high === quantity.range.high
+    ? "interval:" + interval.low + ":" + interval.high + ":" + dose.unit : undefined;
+  if (value === undefined && !intervalKey) return;
   const ownerRange = (binding.administration ?? binding.frame).span;
-  return { stage: "detached-amount", doseRange: range, literalAmount: value, ownerRange,
-    key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + value +
+  return { stage: "detached-amount", doseRange: range, literalAmount: value,
+    interval: intervalKey && interval?.low !== undefined && interval.high !== undefined
+      ? { low: interval.low, high: interval.high } : undefined, ownerRange,
+    key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? value) +
       ":" + ownerRange.start + ":" + ownerRange.end };
 }
 
@@ -24524,7 +24542,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
     const recipient = right.stage === "terminal-directive-observation" ? right.precedingAmount : scalarAmountRead(right);
     if (recipient?.literalAmount !== undefined && recipient.doseRange &&
         left.doseRange.end <= recipient.doseRange.start &&
-        left.literalAmount !== recipient.literalAmount) return "incompatible";
+        (left.interval ? recipient.literalAmount < left.interval.low || recipient.literalAmount > left.interval.high
+          : left.literalAmount !== undefined && left.literalAmount !== recipient.literalAmount)) return "incompatible";
   }
   if (terminal) {
     if (one && left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier" &&
@@ -25009,7 +25028,8 @@ function retainSignedMember(observation: TerminalDirectiveObservation, featureBo
 function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstraint): number | undefined {
   if (value.stage === "terminal-directive-observation" && value.signedTarget) return value.featureBound;
   if (value.stage === "scalar-source" && value.source.kind === "guarded-scalar" &&
-      !!value.source.directiveScope && value.source.signedNegative && value.source.pendingEnd === undefined)
+      !!value.source.directiveScope && (value.source.signedNegative || value.source.measuredWithholdTarget) &&
+      value.source.pendingEnd === undefined)
     return value.source.features;
 }
 
@@ -25766,7 +25786,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (left.stage === "conjunction-marker" && retainsPendingTimeMarker(active, left.receiving?.marker))
       return retainSignedMember(right, right.featureBound, right.precedingTime, left.receiving?.marker);
     if (!state.pending && left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier") {
-      const read = left.receiving, time = read.timeFrontier?.event, marker = read.coordinationMarker;
+      const read = left.receiving, marker = read.coordinationMarker;
+      const time = read.timeFrontier?.event ?? (read.independentClock ? read.timeFrontier?.clock : undefined);
       if (time && !read.procedureSchedule && !read.route &&
           !(read.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) &&
           pendingScalarTimingFields(read) === read.dimensions &&
