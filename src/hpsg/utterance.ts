@@ -48,6 +48,7 @@ import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
+import { buildDurationScheduleFeature } from "./timing-lexicon";
 import { elapsedDurationInUnit, occurrenceWindowOwns, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
@@ -16356,21 +16357,79 @@ function scheduleAdjunctBody(s: HpsgSynsem): boolean {
 function scheduleAdjunct(sign: HpsgSign): boolean {
   return scheduleAdjunctBody(sign.synsem) && closed(sign);
 }
-/** The selected continuation head and its actual Duration share a course.
- * The canonical action identity also admits caller-registered surface forms. */
+/** Extra complements a course continuation can carry without changing the
+ * selected course. A new Amount, Time or another Duration stays independent. */
+const COURSE_CONTINUATION_COMPLEMENTS = new Set<AdviceArgumentRole>([
+  AdviceArgumentRole.Activity, AdviceArgumentRole.Theme, AdviceArgumentRole.Object,
+  AdviceArgumentRole.MealState, AdviceArgumentRole.Substance, AdviceArgumentRole.Material
+]);
+/** One affirmative continuation Action has one selected course Duration.
+ * The same rule admits caller-registered surface forms by action identity. */
+function courseContinuationDuration(frame: AdviceFrame): {
+  argument: AdviceArgument; span: TextRange; quantity: NonNullable<AdviceArgument["quantity"]> & { unit: string };
+} | undefined {
+  if (frame.predicate.semanticClass !== "course" || frame.predicate.lemma !== "continue-treatment" ||
+      frame.modality || frame.polarity === AdvicePolarity.Negate) return undefined;
+  let duration: AdviceArgument | undefined;
+  for (const argument of frame.args) {
+    if (argument.role === AdviceArgumentRole.Duration) {
+      if (duration) return undefined;
+      duration = argument;
+    } else if (!COURSE_CONTINUATION_COMPLEMENTS.has(argument.role)) return undefined;
+  }
+  return duration?.span && duration.quantity && duration.quantity.unit !== undefined
+    ? { argument: duration, span: duration.span, quantity: { ...duration.quantity, unit: duration.quantity.unit } } : undefined;
+}
+/** The selected continuation head and its actual Duration share a course. */
 function continuationCourseAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem, schedule = s.head.schedule, actions = s.valence.instructionActions;
+  const selectedMarker = selectedLeadingImplicitThen(sign);
   if (s.head.method || s.head.dose || s.valence.site ||
       schedule?.duration === undefined || !schedule.durationUnit || actions?.length !== 1) return false;
   const frame = actions[0];
-  if (frame.predicate.lemma !== "continue-treatment" || frame.polarity === AdvicePolarity.Negate || frame.modality ||
-      frame.args.some(argument => argument.role !== AdviceArgumentRole.Duration) || !closed(sign)) return false;
+  const duration = courseContinuationDuration(frame);
+  if (!duration || !closed(sign, false, undefined, selectedMarker)) return false;
   const closure = selectedDirectiveClosure(sign);
   if (!closure.closed || !closure.heads.some(head => selectedActionOrigin(head.frame) === selectedActionOrigin(frame))) return false;
-  return frame.args.some(argument => argument.span && argument.quantity && argument.quantity.value === schedule.duration &&
-    argument.quantity.unit === schedule.durationUnit && s.valence.temporal?.durations?.some(duration =>
-      duration.kind === "duration" && duration.sourceRange.start <= argument.span!.start &&
-      argument.span!.end <= duration.sourceRange.end));
+  const quantity = duration.quantity;
+  const low = quantity.value ?? quantity.range?.low, high = quantity.range?.high;
+  return low !== undefined && low === schedule.duration && quantity.unit === (schedule.durationUnit as string) &&
+    (high === undefined ? schedule.durationMax === undefined : high === schedule.durationMax) &&
+    !!s.valence.temporal?.durations?.some(value => value.kind === "duration" &&
+      value.sourceRange.start <= duration.span.start && duration.span.end <= value.sourceRange.end);
+}
+/** A course continuation can carry the leading delimiter that links it to
+ * its preceding administration. That marker is discharged by this attachment. */
+function selectedLeadingImplicitThen(sign: HpsgSign): HpsgInstructionRelationMarker | undefined {
+  const markers = sign.synsem.cont.instructionRelationMarkers;
+  return markers?.length === 1 && markers[0].kind === AdviceRelation.Then && markers[0].implicit ? markers[0] : undefined;
+}
+/** A selected affirmative continuation whose Action carries the sole
+ * quantified Duration can supply that course to a preceding administration.
+ * The generated schedule is the same native feature a lexical Duration uses;
+ * the original Action keeps its authored argument. */
+function courseContinuationAdjunct(sign: HpsgSign): HpsgSign | undefined {
+  const s = sign.synsem, actions = s.valence.instructionActions;
+  const selectedMarker = selectedLeadingImplicitThen(sign);
+  if (s.head.method || s.head.dose || s.head.schedule || s.valence.site ||
+      actions?.length !== 1 || !closed(sign, false, undefined, selectedMarker)) return undefined;
+  const frame = actions[0];
+  const argument = courseContinuationDuration(frame);
+  if (!argument) return undefined;
+  const closure = selectedDirectiveClosure(sign);
+  if (!closure.closed || !closure.heads.some(head => selectedActionOrigin(head.frame) === selectedActionOrigin(frame))) return undefined;
+  const quantity = argument.quantity;
+  const low = quantity.value ?? quantity.range?.low, high = quantity.range?.high;
+  const schedule = buildDurationScheduleFeature(low, quantity.unit as FhirPeriodUnit, high);
+  if (!schedule) return undefined;
+  const synsem: HpsgSynsem = { ...s,
+    head: { ...s.head, schedule: { ...schedule, sourceRanges: [argument.span] } },
+    valence: { ...s.valence, temporal: { ...s.valence.temporal, durations: [{
+      kind: "duration", sourceRange: argument.span,
+      ...(argument.argument.relation ? { relation: argument.argument.relation } : {})
+    }] } } };
+  return { ...sign, synsem,
+    fs: { ...sign.fs, features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
 function negativeAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem;
@@ -27699,6 +27758,29 @@ function sharedEventPositions(
   ] }, context, left.span.start === 0 && right.span.end === context.limit);
 }
 
+/** A selected continuation course after a measured administration attaches
+ * to that course instead of opening a separate administration. */
+function continuationCourseJoin(
+  left: HpsgSign, right: HpsgSign, context: HpsgClauseContext,
+  acceptMother: HpsgMotherAcceptance | undefined, rule: string
+): HpsgSign | undefined {
+  if (left.synsem.cont.utterance?.pending || !(administration(left) || left.synsem.cont.utterance) ||
+      right.synsem.cont.utterance || right.synsem.valence.instructionCondition ||
+      right.synsem.cont.guard) return undefined;
+  const base = left.synsem.cont.utterance ?? utterance(left);
+  if (!base || base.pending || base.members.length !== 1 || base.members[0].choice) return undefined;
+  const adjunct = courseContinuationAdjunct(right);
+  if (!adjunct) return undefined;
+  const phrase: HpsgSign = left.synsem.cont.utterance ? left : {
+    ...left,
+    synsem: { ...left.synsem, cont: { ...left.synsem.cont, utterance: base } }
+  };
+  const value = extend(phrase, adjunct, "left", context, composeSharedAdjunct, acceptMother);
+  if (!value) return undefined;
+  const selected = composeUtteranceDaughters(value, context, left.span.start === 0 && right.span.end === context.limit);
+  return selected && makeMother(left, right, selected, context, rule, acceptMother);
+}
+
 /** Binary clause coordination and its adjuncts run inside the one main chart. */
 export function utterancePhraseRule(
   independentActions?: HpsgRestrictedProduction<HpsgClauseContext>
@@ -27788,6 +27870,8 @@ export function utterancePhraseRule(
     const alternatives = preparedDayAlternatives(left, right, context) ?? frontedClockAlternatives(left, right, context) ??
       sharedEventPositions(left, right, context);
     if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
+    const continuation = continuationCourseJoin(left, right, context, acceptMother, this.id);
+    if (continuation) return continuation;
     if ((left.synsem.cont.utterance || administration(left) || closedTerminalInstruction(left)) &&
         right.span.end === context.limit && terminalDelimiter(right)) {
       const value = utterance(left), members = closeTerminalSource(value.members, right, context);
