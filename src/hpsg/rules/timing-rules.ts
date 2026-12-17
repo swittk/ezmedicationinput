@@ -865,7 +865,7 @@ export function cadenceFirstFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> 
       ? [] : cadenceSigns(context.tokens, start, cadenceFirstFrequencyAt(context, start)));
 }
 
-export function singleOccurrencePhraseAt(context: HpsgClauseContext, start: number) {
+export function singleOccurrencePhraseAt(context: QuantityLexicalContext, start: number) {
   if (!quantityTokenAvailable(context, start)) return;
   const first = normalizeTokenLower(context.tokens[start]);
   for (const phrase of SINGLE_OCCURRENCE_PHRASES) {

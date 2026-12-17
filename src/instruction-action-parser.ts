@@ -27,7 +27,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { calendarDateSchedule, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { calendarDateSchedule, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -10190,6 +10190,7 @@ export function instructionActionLexicalCandidates(
         if (routeEnd !== undefined && routeEnd <= end &&
             (routeEnd === end || isExplicitPrnClauseLead(parts, routeEnd) ||
               cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, routeEnd) ||
+              singleOccurrencePhraseAt({ tokens: parts, options, limit: end }, routeEnd)?.length === end - routeEnd ||
               indicatedAdministrationEvent(parts, routeEnd, end, sourceText, options) ||
               relationHasGrammarFeature(actionArgumentRelation(key(parts[routeEnd])), "accompanimentComplement")) &&
             !resolveMedicationInstructionConcept(canonicalTokenRange(parts, index, routeEnd), options)) {
@@ -10235,7 +10236,8 @@ export function instructionActionLexicalCandidates(
       // A registered PRN or marked count remains its own lexical daughter.
       if (primaryAmount?.unit && primaryAmount.end === index &&
           (isExplicitPrnClauseLead(parts, index) ||
-           markedCountNominalAt({ tokens: parts, options, limit: end }, index))) {
+           markedCountNominalAt({ tokens: parts, options, limit: end }, index) ||
+           singleOccurrencePhraseAt({ tokens: parts, options, limit: end }, index)?.length === end - index)) {
         end = index;
         break;
       }

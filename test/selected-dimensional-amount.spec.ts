@@ -77,3 +77,21 @@ it("keeps a registered intervening Route separate from the dimensional Amount", 
     });
   }
 });
+
+it.each([
+  ["Give 0.1 mg/kg orally as a single dose", 0.1, "mg/kg"],
+  ["Give 0.2 mg/kg orally as one dose", 0.2, "mg/kg"],
+  ["Give 1 tablet orally as a single dose", 1, "tab"],
+] as const)("retains the original Method, Route, Amount and single occurrence: %s", (source, value, unit) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext].map(plain)) {
+    const { administrations } = importCanonicalCourse(wire).stages[0];
+    expect(administrations).toHaveLength(1);
+    const [dose] = administrations;
+    expect(dose.amounts?.[0].quantity).toMatchObject({ value, unit });
+    expect(dose.route?.coding?.[0].code).toBe("26643006");
+    expect(dose.method?.coding?.[0].code).toBe("738990001");
+    expect(dose.schedule?.recurrence?.count).toBe(1);
+  }
+});
