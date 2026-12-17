@@ -24738,6 +24738,12 @@ function scalarMemberTransport(state: UtteranceConstraint,
       right.stage === "terminal-directive-observation" && right.independentAdvice && !right.precedingTiming &&
       !right.precedingAmount && !right.outerPending)
     return "retain"; // The original ancillary row has no medication slot.
+  if (closed && left.stage === "terminal-directive-observation" && left.measuredGroup && !left.outerPending &&
+      right.stage === "pending-scalars" && right.hasAmountSource && !right.innerAlternative &&
+      right.marker.stage === "conjunction-marker")
+    // Every member of a natively measured coordination owns its Amount, so
+    // one more listed Amount extends that same group.
+    return "join";
   if (closed && state.members === 2 && left.stage === "scalar-members" && left.hasAmountSource &&
       (right.stage === "scope-predicate" && !right.source.marked ||
        right.stage === "terminal-directive-observation" && right.directiveAlternative === "local")) return "retain";
