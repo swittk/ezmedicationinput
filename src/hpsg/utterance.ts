@@ -21675,13 +21675,25 @@ interface ScalarRecipientReceivingRead {
 type ScalarReceivingRead = ScalarModifierReceivingRead | ScalarAdministrationReceivingRead |
   ScalarEmptyMarkerRead | ScalarScopeReceivingRead | ScalarCoordinationReceivingRead | ScalarRecipientReceivingRead | MarkedBoundModifierRead;
 
+function scalarIndicationRange(condition: HpsgInstructionConditionDaughter): TextRange | undefined {
+  const source = condition.prnReading?.sourceRange;
+  if (condition.prnReading?.conditional && source && condition.sourceStart === source.start &&
+      condition.sourceEnd === source.end) return source;
+}
+
+function standaloneNeedReading(condition: HpsgInstructionConditionDaughter): boolean {
+  return !condition.clinicalGuard && !condition.alternative &&
+    !condition.prnReading?.reasonText && needPredicate(condition);
+}
+
+function postposedStandaloneNeed(amount: TextRange | undefined, source: TextRange | undefined): true | undefined {
+  return amount && source && amount.end <= source.start ? true : undefined;
+}
+
 function scalarScopeReceivingRead(sign: HpsgSign): ScalarScopeReceivingRead {
   const condition = sign.synsem.valence.instructionCondition!;
-  const source = condition.prnReading?.sourceRange;
-  const indicationRange = condition.prnReading?.conditional && source &&
-    condition.sourceStart === source.start && condition.sourceEnd === source.end ? source : undefined;
-  const standaloneNeed = indicationRange && !condition.clinicalGuard &&
-    !condition.alternative && !condition.prnReading?.reasonText && needPredicate(condition) ? true : undefined;
+  const indicationRange = scalarIndicationRange(condition);
+  const standaloneNeed = indicationRange && standaloneNeedReading(condition) ? true : undefined;
   return { kind: "scope-predicate", indicationRange, standaloneNeed,
     key: "scope-indication:" + indicationRange?.start + ":" + indicationRange?.end +
       (standaloneNeed ? ":need" : "") };
@@ -22141,6 +22153,9 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined;
   const prn = indication ?? (bound && measuredAdministrationOwner(sign.synsem) && sign.synsem.valence.prn?.enabled &&
     !sign.synsem.valence.prn.conditional ? sign.synsem.valence.prn.sourceRange : undefined);
+  const antecedents = sign.synsem.valence.instructionConditionAntecedents;
+  const need = guarded && bound && antecedents?.length === 1 && standaloneNeedReading(antecedents[0])
+    ? scalarIndicationRange(antecedents[0]) : undefined;
   const events = sign.synsem.cont.eventSelections;
   const event = bound && events?.length === 1 && events[0];
   const eventChoiceRange = event && event.coordination === "disjunction" && event.representation === "schedule" &&
@@ -22170,7 +22185,8 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   const read = scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound, incoming, outgoing, literalAmount,
     lastDayStart: bound && sign.synsem.head.schedule?.dayOfWeek?.length && timing?.constraints?.length === 1
       ? timing.constraints[0].sourceRange.start : undefined,
-    boundCadence: cadence, boundPrn: prn,
+    boundCadence: cadence, boundPrn: need ?? prn,
+    boundStandaloneNeed: postposedStandaloneNeed(amount, need),
     localPrnOnly: context.clinicalCache.explicitPhaseSequence && prn && !sign.synsem.cont.clinicalAdjunct?.condition &&
       !sign.synsem.valence.instructionConditionAntecedents?.some(row => row.clinicalGuard || !row.prnReading?.enabled)
       ? true : undefined,
@@ -22515,8 +22531,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       localPrnOnly: context.clinicalCache.explicitPhaseSequence && source.prn && !administration.guarded
         ? true : administration.localPrnOnly,
       boundPrn: predicate.indicationRange ?? administration.boundPrn,
-      boundStandaloneNeed: !administration.guarded && predicate.standaloneNeed && amount && predicate.indicationRange &&
-        amount.end <= predicate.indicationRange.start ? true : undefined,
+      boundStandaloneNeed: administration.bound && !administration.guarded && predicate.standaloneNeed
+        ? postposedStandaloneNeed(amount, predicate.indicationRange) : undefined,
       dimensions: administration.dimensions | ScalarModifierDimension.Prn, indicationRange }, start, end);
   }
   if (source.type === "head-marker-phrase" && source.members === 1 && source.scopeOwner &&
