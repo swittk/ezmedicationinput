@@ -422,7 +422,7 @@ function frameTokens(context: HpsgClauseContext, frame: AdviceFrame): Token[] {
   return result;
 }
 
-/** A withholding instruction that opens its sentence and closes the authored
+/** A withholding instruction that stands alone or after a semicolon and closes the authored
  * input has no following constituent to receive a detached Time daughter.
  * Its local clock, weekday or interval stays on the selected instruction. */
 function terminalSentenceWithholding(context: HpsgClauseContext, frame: AdviceFrame): boolean {
@@ -430,7 +430,9 @@ function terminalSentenceWithholding(context: HpsgClauseContext, frame: AdviceFr
   const first = members[0], last = members[members.length - 1];
   if (!first || !last) return false;
   const preceding = first.index > 0 ? context.tokens[first.index - 1] : undefined;
-  if (preceding && !/^[.!?;]$/u.test(preceding.original)) return false;
+  if (preceding && preceding.original !== ";") return false;
+  // Coordinated Times or targets still distribute through detached daughters.
+  if (members.some(member => /^(?:and|และ)$/u.test(normalizeTokenLower(member)))) return false;
   for (let index = last.index + 1; index < context.limit; index++) {
     const token = context.tokens[index];
     if (!isPunctuation(normalizeTokenLower(token)) && !context.state.consumed.has(token.index)) return false;
