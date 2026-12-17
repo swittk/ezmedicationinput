@@ -1574,19 +1574,27 @@ function isRegisteredList(argument: AdviceFrame["args"][number]): boolean {
   return !!heads && heads.length > 1 && heads.every(part => part.coding);
 }
 
-/** A drink or vehicle is separate dose advice only directly after an authored
- * dose Amount. Elsewhere the administration or procedure already owns it. */
+/** The completed lexical census retains one canonical extent per start.
+ * Share its inverse endpoint lookup across all native companion reads. */
+const lexicalAmountEndpoints = new WeakMap<ReadonlyMap<number, number>, ReadonlySet<number>>();
+
 function followsDoseAmount(context: HpsgClauseContext | undefined, start: number): boolean {
-  if (!context) return false;
+  const amounts = context?.clinicalCache.lexicalAmountEnd;
+  if (!context || !amounts) return false;
   const at = exactSourceTokenIndex(context.tokens, "starts", start), previous = context.tokens[at - 1]?.sourceEnd;
-  for (const end of context.clinicalCache.lexicalAmountEnd?.values() ?? [])
-    if (end === previous) return true;
-  return false;
+  if (previous === undefined) return false;
+  let ends = lexicalAmountEndpoints.get(amounts);
+  if (!ends) {
+    const indexed = new Set<number>();
+    for (const end of amounts.values()) indexed.add(end);
+    lexicalAmountEndpoints.set(amounts, ends = indexed);
+  }
+  return ends.has(previous);
 }
 
 /** A registered qualified meal state is advice on the administration. It has
  * no Event timing of its own and keeps its authored instruction. */
-function scalarMealStateAdvice(synsem: HpsgSynsem,
+export function scalarMealStateAdvice(synsem: HpsgSynsem,
   context: HpsgClauseContext | undefined): HpsgEventSelection | undefined {
   const events = synsem.cont.eventSelections;
   if (events?.length !== 1) return;

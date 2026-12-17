@@ -9,7 +9,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -22310,7 +22310,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const division = !!head.dose?.divisionCount &&
     onlyDefinedFields(head.dose, ["divisionCount", "divisionInstruction"]);
   if (head.dose && !division) return scalarAdministrationRead(context, sign, source.kind === "guarded-scalar");
-  const activity = scalarActivityTime(sign.synsem), authoredTime = scalarAuthoredEventTime(sign.synsem);
+  const activity = scalarActivityTime(sign.synsem);
+  const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem, context);
   const openTime = activity ?? authoredTime;
   if (openTime && !openTime.owner && !openTime.administration && !head.method && !head.route &&
       !valence.instructionActions?.length && !cont.coordinationMarker) {
@@ -22321,7 +22322,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     if (!constraints?.adjunct || typeof left !== "number" || typeof right !== "number") return;
     // This Event's original timing waits for its selected recipient.
     // Keep the original admission flags; the bound constructor selects attachment.
-    return { kind: "scalar-modifier", dimensions: scalarModifierDimensions(sign),
+    const dimensions = scalarModifierDimensions(sign) | (authoredTime ? ScalarModifierDimension.AuthoredTime : 0);
+    return { kind: "scalar-modifier", dimensions,
       key: (activity ? "activity-time:" : "authored-time:") + openTime.source.start + ":" + openTime.source.end + ":" + left + ":" + right,
       timeFrontier: activity ? { activity: openTime.source } : { authoredTime: openTime.source }, immediateNeutral: false, cadenceNeutral: false,
       route: false, recurring: false, procedureSchedule: false, timed: false, hasClock: false,
@@ -24931,8 +24933,16 @@ function scalarMemberTransport(state: UtteranceConstraint,
       right.stage === "pending-time" && right.marker.stage === "conjunction-marker" &&
       !right.pendingRecipientMarker && !right.rawRecipient && !right.localSite &&
       scheduledModifierContinuesMember(right.body.receiving)) return "join";
-  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
-      right.stage === "scalar-source" && scheduledModifierContinuesMember(right.receiving)) return "join";
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource && right.stage === "scalar-source") {
+    const adjunct = right.receiving;
+    if (scheduledModifierContinuesMember(adjunct)) return "join";
+    if (left.hasIndependentLink && !left.trailingAlternative && adjunct?.kind === "scalar-modifier" &&
+        adjunct.dimensions === ScalarModifierDimension.AuthoredTime && adjunct.timeFrontier?.authoredTime &&
+        !adjunct.route && !adjunct.procedureSchedule && !adjunct.coordinationMarker)
+      // The original typed selection attaches non-executable Event advice
+      // to its local recipient. It adds neither a member nor a due time.
+      return "retain";
+  }
   if (closed && state.members === 2 && amount?.doseRange && !amount.bound && !amount.guarded &&
       !amount.incoming && !amount.outgoing && amount.ownedEventRange && !amount.hasClock &&
       amount.dimensions === ScalarModifierDimension.Time && right.stage === "pending-time" &&

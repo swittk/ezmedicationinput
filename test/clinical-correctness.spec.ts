@@ -646,6 +646,28 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.input).toBe("apply 1 daily");
   });
 
+  it.each([
+    ["Take 2 tablets at noon; take 1 tablet with snacks.", "snacks"],
+    ["Take 2 tablets at noon. Take 1 tablet with yogurt.", "yogurt"]
+  ] as const)("keeps a trailing non-scheduled companion on its own dose: %s", (text, companion) => {
+    const parsed = parseBatch(text);
+    expect(parsed.items.every(item => !item.meta.leftoverText)).toBe(true);
+    for (const wire of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(wire);
+      const members: CanonicalCourse["stages"][number]["administrations"][number][] = [];
+      for (const stage of course.stages) for (const member of stage.administrations) members.push(member);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+      expect(members[0].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+      expect(members[0].additionalInstructions?.some(value => value.text?.includes(companion)) ?? false).toBe(false);
+      expect(members[1].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members[1].schedule?.recurrence).toBeUndefined();
+      expect(members[1].additionalInstructions).toContainEqual(expect.objectContaining({ text: "Take with " + companion }));
+    }
+  });
+
   it("does not schedule a standalone Method from inside a prohibition", () => {
     const parsed = parseBatch("Swallow 2 tablets whole without chewing every morning");
     for (const wire of [parsed.meta.canonical.course!,
