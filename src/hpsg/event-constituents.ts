@@ -289,6 +289,20 @@ function governedMaterialNominal(
 /** WITHOUT licenses the advice lexicon's negative meal nominal, while a
  * positive event keeps its ordinary scheduling/material interpretation. This
  * headed construction retains the entire selected compound and caller entry. */
+/** When a registered negative MealState and a generic Substance share a
+ * surface, the meal-specific reading supplies the scalar meal port. The
+ * independent Substance remains a chart reading, and an explicit caller
+ * registration keeps its own selected role. */
+export function alternateNegativeMealNominal(context: HpsgClauseContext, nominal: HpsgEventNominal): boolean {
+  if (nominal.kind !== "substance" || callerSelectedNominal(context, nominal.start, nominal.end)) return false;
+  const timing = eventTimingExpressionAt(context.tokens, nominal.start, context.state.consumed, nominal.end);
+  if (!timing || nominal.start + timing.length !== nominal.end ||
+      !MEAL_TIMING_BY_RELATION.get("with")?.has(timing.timing)) return false;
+  const parts: string[] = [];
+  for (let i = nominal.start; i < nominal.end; i++) parts.push(normalizeTokenLower(context.tokens[i]));
+  return resolveAdviceNominalArgument(parts.join(" "))?.role === AdviceArgumentRole.MealState;
+}
+
 function governedEventNominal(
   context: HpsgClauseContext, nominal: HpsgEventNominal, relation: EventRelation | undefined
 ): HpsgEventNominal {

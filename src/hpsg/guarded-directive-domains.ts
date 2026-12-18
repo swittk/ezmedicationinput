@@ -29,7 +29,7 @@ import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } f
 import { administrationMeasure, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
-import type { HpsgEventSelection } from "./event-constituents";
+import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
@@ -1692,8 +1692,9 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
       event.arguments?.length !== 1 || !arg || !(isPositiveMealState(arg) ||
         // A registered Without meal daughter is administration advice.
         // Its selected native owner can have an intervening Route or Schedule.
-        arg.role === AdviceArgumentRole.MealState && !!arg.conceptId && arg.relation === AdviceRelation.Without &&
-        !!context) ||
+        (arg.role === AdviceArgumentRole.MealState || arg.role === AdviceArgumentRole.Substance && context &&
+          !alternateNegativeMealNominal(context, event.daughters[0].nominal)) &&
+        !!arg.conceptId && arg.relation === AdviceRelation.Without && !!context) ||
       // An "on" state needs its own governor; a bare nominal is a partial reading.
       arg.relation === AdviceRelation.On && !(arg.span && event.source.start < arg.span.start) ||
       arg.role !== AdviceArgumentRole.MealState && !followsDoseAmount(context, event.source.start) ||

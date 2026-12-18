@@ -130,3 +130,12 @@ it.each(["1 tab po bid without food", "Take 1 tablet by mouth twice daily withou
     expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take without food");
     expect(result.meta.leftoverText).toBeUndefined();
   });
+
+it.each([["1 tab without alcohol bid", "alcohol"], ["1 tab without milk bid", "milk"]])(
+  "keeps the dose beside the selected substance in '%s'", (source, substance) => {
+    const result = parseSig(source);
+    expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(result.fhir[0].timing?.repeat).toEqual({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take without " + substance);
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
