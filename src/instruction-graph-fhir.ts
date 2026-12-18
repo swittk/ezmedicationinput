@@ -506,7 +506,8 @@ export function buildInstructionGraphExtension(
       let index = -1;
       for (let i = 0; i < activeFields; i++) if (ownership[i].url === field.url) { index = i; break; }
       if (index >= 0) ownership[index] = { ...field, ...ownership[index] };
-      else if (field.url === "resolved" || field.url === "unresolvedFollowUpDose" || field.url === "administrationActionIndex" ||
+      else if (field.url === "resolved" || field.url === "unresolvedFollowUpDose" ||
+          field.url === "instructionOnly" || field.url === "administrationActionIndex" ||
           field.url === "doseActionIndex" || field.url === "doseArgumentIndex" || field.url === "dosePreparation" ||
           field.url === "clockDaypartArgumentIndex")
         ownership.push({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [field] });

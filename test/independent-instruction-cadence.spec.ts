@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig
+  buildInstructionGraphExtension, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseInstructionGraphExtension, parseSig
 } from "../src";
 
 const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
@@ -70,4 +70,12 @@ it("carries a provider's selected no-dose Action onto detached wires", () => {
     expect(nextDueDoses(dosage, query)).toHaveLength(6);
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
   }
+});
+
+it("does not promote original wire metadata to no-dose ownership", () => {
+  const input = parseSig("Take 1 tablet now, then monitor for bleeding every 6 hours for 3 days");
+  const graph = input.meta.canonical.course!.stages[0].administrations[1].syntax!.instructionGraph!;
+  graph.primaryOwnership = { sourceExtensions: [{ url: "instructionOnly", valueBoolean: true }] };
+  const wire = buildInstructionGraphExtension(graph)!;
+  expect(parseInstructionGraphExtension([wire])?.primaryOwnership?.instructionOnly).toBeUndefined();
 });
