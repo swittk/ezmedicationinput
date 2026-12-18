@@ -2738,14 +2738,14 @@ function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
 
 export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters,
   unify?: HpsgPhraseRule<HpsgClauseContext>,
-  completeSingle?: { utterance: HpsgPhraseRule<HpsgClauseContext>; receive(sign: HpsgSign): void }) {
+  completeSingle?: { utterance: HpsgPhraseRule<HpsgClauseContext>; receive(sign: HpsgSign): void }, scopeStart = 0) {
   const { limit, tokens } = context;
   // The first independently measured Action need not start the clause.
   // Locate the Method by its Amount's actual frame. No prefix reading
   // is chosen here, including the preceding connector and its governor.
-  let begin = 0, method = 0;
+  let begin = scopeStart, method = scopeStart;
   let governor: AdviceFrame | undefined;
-  search: for (let i = 0; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+  search: for (let i = scopeStart; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     const { head, valence } = sign.synsem;
     if (head.method && valence.instructionActions?.length === 1) {
@@ -2764,7 +2764,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   // A marker can also begin an instruction containing the Method
   // and its Amount. Both left edges compete inside the same operand.
   let intro = begin;
-  if (begin) for (let i = 0; i < begin; i++) {
+  if (begin > scopeStart) for (let i = scopeStart; i < begin; i++) {
     for (const { sign } of starts[i] ?? []) if (sign && sign.span.end > begin) {
       if (i !== begin - 1 || sign.type !== "instruction-sign" ||
           !starts[i]?.some(({ sign: marker }) => marker?.type === "connector-sign" && marker.span.end === begin) ||
@@ -2776,9 +2776,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
   }
   if (!starts[begin]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
-  if (unify && begin && siteMeasureEntrance(starts, 0)?.span.end === begin) begin = intro = 0;
-  const selection = lexicalArguments(context, starts, begin, unify, undefined, !!completeSingle && !begin);
-  if (selection && !selection.relation && unify && completeSingle && !begin && selection.members.length === 1) {
+  if (unify && begin > scopeStart && siteMeasureEntrance(starts, scopeStart)?.span.end === begin) begin = intro = scopeStart;
+  const selection = lexicalArguments(context, starts, begin, unify, undefined, !!completeSingle && begin === scopeStart);
+  if (selection && !selection.relation && unify && completeSingle && begin === scopeStart && selection.members.length === 1) {
     const closed = closedMeasuredActivity(context, starts, unify, completeSingle.utterance, selection.members[0], selection.end);
     if (closed) { completeSingle.receive(closed); return; }
   }
@@ -2823,8 +2823,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     (end === limit || starts[end]!.length === 1) &&
     (relation === "alternative" || relation === "coordination") && members.every(m => m.owner && m.time &&
       !m.prn && !m.antecedent && m.daughters.some(d => d.synsem.head.dose?.actionBinding));
-  const prefix = begin && measuredGroup ? scheduledProcedureScope(context, starts, begin) : undefined;
-  const incoming = begin && measuredGroup && starts[begin - 1]?.length === 1 ? starts[begin - 1]![0].sign : undefined;
+  const prefix = begin > scopeStart && measuredGroup ? scheduledProcedureScope(context, starts, begin) : undefined;
+  const incoming = begin > scopeStart && measuredGroup && starts[begin - 1]?.length === 1 ? starts[begin - 1]![0].sign : undefined;
   const boundary = incoming && incoming.span.end === begin && memberBoundary(incoming) === "independent" &&
     (prefix || members.some(m => m.accompaniment)) ? incoming : undefined;
   const bounds = withholdingBounds(context, starts, begin, end, terminalDelimiter);
@@ -3013,7 +3013,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   // Sharing one Amount does not open every other predicate. A measured
   // command with all its own daughters can supply a local operand. Keep
   // the final command open if a following qualifier can take wider scope.
-  const terminal = !!attachments && !begin && atClauseEnd(starts, end, limit);
+  const terminal = !!attachments && begin === scopeStart && atClauseEnd(starts, end, limit);
   // An omitted Amount keeps its antecedent live until the choice
   // closes. A following measured Action can still select its own
   // Course if every alternative supplies its own Clock and Calendar.
@@ -4406,7 +4406,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       starts.every((row, i) => !row || row.every(({ sign }) => sign && closedMeasurementDaughter(sign, !cells[i]))),
     provisional: undefined as (HpsgChartProvisional & { signs: HpsgSign[]; supplies: typeof supplies }) | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
-      if (patientActivities || !closed || attachments && begin) return;
+      if (patientActivities || !closed || attachments && begin !== scopeStart) return;
       // A separately measured group supplies its own Amounts and Times.
       // Its ranking terms are constant across readings of the closed
       // procedure. Rank that interval once, then retain every competition
@@ -4511,7 +4511,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       const course = courseAfterChoice();
       const operands: HpsgSign[] | undefined =
         independent || attachments || competing || delimited || scopedList || mixed && !members.some(m => m.antecedent) ? [] : undefined;
-      const admission = !course && !independent && (operands || begin || end < limit) ? admitLocal : undefined;
+      const admission = !course && !independent && (operands || begin > scopeStart || end < limit) ? admitLocal : undefined;
       const commands: HpsgSign[] | undefined = !operands && lexical && !begin && end < limit &&
         starts[end]?.some(row => row.sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "state") &&
         members.every((m, i) => !i || m.link === "coordination") ? [] : undefined;
@@ -4995,6 +4995,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         const whole = registeredNativeDaughter(utterance, context, root, starts[end]![0].sign!);
         return whole && this.owns(whole) ? whole : undefined;
       }
+      // A caller with a separately signed surrounding operand needs
+      // the actual interval sign, not a represented whole-clause root.
+      if (scopeStart && root && root.span.start === scopeStart && root.span.end === limit &&
+          root.consumedTokenIndices.length === limit - scopeStart) return root;
       if ((begin || end < limit) && root) {
         const previousProvisional = domain.provisional;
         domain.provisional = { signs: [root], closedInterval: true, supplies, discard() {

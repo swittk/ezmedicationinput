@@ -32504,7 +32504,7 @@ function scalarTimeCadence(starts: ScalarLexicon, at: number): HpsgSign | undefi
 /** A duration is closed only when every reading of its extent
  * supplies the same measure. A licensed Event offset stays in competition. */
 export function closedCourseDurationAt(context: HpsgClauseContext, starts: ScalarLexicon, at: number,
-  selection?: HpsgEventSelection, duration?: AdviceFrame["args"][number]): HpsgSign | undefined {
+  selection?: HpsgEventSelection, duration?: AdviceFrame["args"][number], fronted?: HpsgSign): HpsgSign | undefined {
   const rows = starts[at];
   if (!rows?.length) return;
   let schedule: HpsgSign | undefined;
@@ -32518,6 +32518,8 @@ export function closedCourseDurationAt(context: HpsgClauseContext, starts: Scala
   if (bounds?.length !== 1 || bounds[0].kind !== "duration" ||
       bounds[0].sourceRange.start !== context.tokens[at].sourceStart ||
       bounds[0].sourceRange.end !== context.tokens[limit - 1].sourceEnd) return;
+  if (fronted && (!implicitCoordinationDelimiter(fronted) || fronted.span.start !== limit ||
+      !frontedDuration(schedule.synsem, sourceRange(fronted).start))) return;
   const value = schedule.synsem.head.schedule!.duration;
   if (duration && (duration.span?.start !== bounds[0].sourceRange.start || duration.span.end !== bounds[0].sourceRange.end ||
       duration.quantity?.value !== value || duration.quantity?.unit !== schedule.synsem.head.schedule!.durationUnit)) return;
@@ -32531,7 +32533,7 @@ export function closedCourseDurationAt(context: HpsgClauseContext, starts: Scala
         !dose.comparator && dose.value === value && sign.span.end < limit) continue;
     // A signed Duration includes its governor. A shorter duration
     // denoting the same measure is already contained in that argument.
-    if (duration && i > at && sign.span.end === limit) {
+    if ((duration || fronted) && i > at && sign.span.end === limit) {
       if (openEventNoun(sign)) continue;
       const inner = sign.synsem.head.schedule;
       if (scalarFields(sign) === ScalarField.Duration && inner && inner.duration === value &&

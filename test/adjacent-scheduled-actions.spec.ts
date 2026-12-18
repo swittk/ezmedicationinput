@@ -126,3 +126,22 @@ it.each([
     expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 6, unit: "tab" });
   }
 });
+
+it("holds only the named position on its selected weekday", () => {
+  const p = parseSig("Take 1 tablet at bedtime and at noon on Tuesdays and Thursdays. Hold the bedtime dose on Tuesday");
+  expect(p.meta.leftoverText).toBeFalsy();
+  const start = "2027-01-04T00:00:00Z";
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 3,
+    eventClock: { NOON: "12:00", HS: "22:00" }, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(wire)) as typeof wire;
+    const rows = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+    const held = rows.find(row => row.schedule?.recurrence?.anchors?.includes(EventTiming["Before Sleep"]));
+    expect(held?.excludedWeekdays).toEqual(["tue"]);
+    expect(held?.schedule?.recurrence?.dayOfWeek).toEqual(["thu"]);
+    expect(nextDueDoses(input, query)).toEqual([
+      "2027-01-05T12:00:00+00:00", "2027-01-07T12:00:00+00:00", "2027-01-07T22:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 3, unit: "tab" });
+  }
+});

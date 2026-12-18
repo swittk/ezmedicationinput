@@ -226,3 +226,44 @@ it.each([
       }
     }
   });
+
+it.each([["fronted", " and "], ["fronted", " or "], ["following", " and "], ["following", " or "]] as const)(
+  "keeps the %s Course and named Hold local as measured positions grow across %s",
+  (placement, link) => {
+    const days = ["Monday", "Wednesday", "Friday", "Sunday", "Tuesday", "Thursday", "Saturday"];
+    const anchors = ["noon", "bedtime", "night"];
+    for (const length of [2, 4, 8, 16]) {
+      const rows = ["Take 2 tablets in the morning on Monday"];
+      for (let i = 0; i < length - 1; i++) {
+        const anchor = anchors[Math.floor(i / days.length)];
+        rows.push(`${i + 1} tablets at ${anchor} on ${days[i % days.length]}`);
+      }
+      const positions = rows.join(link);
+      const source = (placement === "fronted" ? "For 2 weeks, " + positions : positions + " for 2 weeks") +
+        ". Hold the morning dose if dizzy.";
+      const run = observeStrategyWork(() => parseSig(source, { locale: "en" }));
+      expect(run.result.meta.leftoverText).toBeFalsy();
+      // A single common bound and restriction must not run an open
+      // Cartesian search across the independently measured positions.
+      expect(run.totalAttempted).toBeLessThanOrEqual(20 * length);
+      const p = run.result;
+      for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+        const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+        expect(stages).toHaveLength(1);
+        const actual = stages[0].administrations;
+        expect(actual).toHaveLength(length);
+        const choices = new Set<string>();
+        for (let i = 0; i < actual.length; i++) {
+          const a = actual[i], recurrence = a.schedule?.recurrence;
+          expect(a.amounts?.[0]?.quantity?.value).toBe(i || 2);
+          expect(recurrence?.courseLength?.value).toBe(2);
+          expect(recurrence?.dayOfWeek).toEqual([(i ? days[(i - 1) % days.length] : days[0]).slice(0, 3).toLowerCase()]);
+          if (i) expect(a.predicate).toBeUndefined();
+          else expect(a.predicate?.kind).toBe("not");
+          if (link === " or ") choices.add(a.choice!.branchId);
+          else expect(a.choice).toBeUndefined();
+        }
+        expect(choices.size).toBe(link === " or " ? length : 0);
+      }
+    }
+  });

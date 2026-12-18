@@ -4660,9 +4660,88 @@ function measuredRecipients(context: HpsgClauseContext, starts: LexicalBoundarie
   return joinIndependentOperands(readings, attach);
 }
 
+/** A signed Course can govern the following interval through its actual
+ * implicit coordination delimiter. No Method Duration is present there. */
+function selectedFrontedCourse(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const leading = sole(starts[0], sign => sign.type === "schedule-sign" && !!sign.synsem.head.schedule?.duration);
+  if (!leading || leading.span.end >= context.limit) return;
+  const marker = sole(starts[leading.span.end], sign => sign.type === "connector-sign" && implicitCoordinationDelimiter(sign));
+  if (!marker) return;
+  for (const { sign } of starts[leading.span.end] ?? [])
+    if (!sign || sign.span.end !== marker.span.end || sign.warnings?.length ||
+        sign !== marker && sign.type !== "event-coordinator-sign") return;
+  const bound = closedCourseDurationAt(context, starts, 0, undefined, undefined, marker);
+  return bound && { bound, marker };
+}
+
+/** Bind a shared bound only after every local measured position has
+ * discharged its own Amount and Time. The original Utterance relation
+ * still has to attach this exact Course without changing any member. */
+function completeSelectedSharedCourse(context: HpsgClauseContext, starts: LexicalBoundaries,
+  limit = context.limit, fronted?: ReturnType<typeof selectedFrontedCourse>): HpsgSign | undefined {
+  const terminal = starts[limit - 1]?.find(({ sign }) => sign &&
+    sign.span.end === limit && terminalDelimiter(sign))?.sign;
+  const end = terminal?.span.start ?? limit;
+  const start = fronted?.marker.span.end ?? 0;
+  let bound = fronted?.bound;
+  if (!fronted) for (const { sign } of starts[0] ?? []) {
+    const method = sign?.synsem.head.method;
+    const actions = sign?.synsem.valence.instructionActions;
+    if (!method || actions?.length !== 1 || !selectedActionOwnsMethod(actions[0], method)) continue;
+    for (const argument of actions[0].args) {
+      if (argument.role !== AdviceArgumentRole.Duration || !argument.span ||
+          argument.span.end !== context.tokens[end - 1].sourceEnd) continue;
+      const extent = tokenSpanForSource(context, argument.span);
+      if (!extent || extent.end !== end) continue;
+      const course = closedCourseDurationAt({ ...context, limit: end }, starts, extent.start, undefined, argument);
+      if (!course || course.span.end !== end) continue;
+      if (bound && bound !== course) return;
+      bound = course;
+    }
+  }
+  if (!bound) return;
+  const local = { ...context, limit: fronted ? end : bound.span.start };
+  const first = coordinatedDaughterDomains(local, starts, UNIFY_ADJACENT, undefined, start);
+  const root = first?.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
+  const body = root?.synsem.cont.utterance;
+  if (!root || root.span.start !== start || root.span.end !== local.limit || root.warnings?.length ||
+      root.consumedTokenIndices.length !== root.span.end - start || !body || body.pending ||
+      body.kind !== "coordination" && body.kind !== "alternative" || body.members.length < 2) return;
+  const original = body.members[0].synsem.head, method = original.method;
+  if (!method || method.headClass !== "administration" || method.procedureHead || method.doseReference) return;
+  for (const { synsem } of body.members) {
+    const { head } = synsem;
+    if (!head.dose?.unit || head.dose.defaulted || head.dose.unresolvedAmount ||
+        head.method && head.method !== method || !head.schedule?.dayOfWeek?.length ||
+        !(head.schedule.when?.length || head.schedule.timeOfDay?.length) ||
+        head.schedule.duration !== undefined || synsem.valence.prn || synsem.cont.condition ||
+        synsem.nonlocal?.scopeRequirements?.length || synsem.valence.site) return;
+  }
+  const marked = fronted && registeredNativeDaughter(UTTERANCE_RULE, context, fronted.marker, root);
+  let selected = fronted ? marked && registeredNativeDaughter(UTTERANCE_RULE, context, bound, marked) :
+    registeredNativeDaughter(UTTERANCE_RULE, context, root, bound);
+  if (!selected) return;
+  if (terminal) selected = registeredNativeDaughter(UTTERANCE_RULE, context, selected, terminal);
+  const result = selected?.synsem.cont.utterance;
+  if (!selected || selected.span.end !== limit || selected.consumedTokenIndices.length !== limit ||
+      !result || result.pending || result.members.length !== body.members.length) return;
+  for (let i = 0; i < body.members.length; i++) {
+    const old = body.members[i], next = result.members[i], time = next.synsem.head.schedule;
+    if (!time || next.synsem.head.dose !== old.synsem.head.dose ||
+        time.duration !== bound.synsem.head.schedule?.duration ||
+        time.durationUnit !== bound.synsem.head.schedule?.durationUnit ||
+        !equalStructuredValues(time.when, old.synsem.head.schedule?.when) ||
+        !equalStructuredValues(time.timeOfDay, old.synsem.head.schedule?.timeOfDay) ||
+        !equalStructuredValues(time.dayOfWeek, old.synsem.head.schedule?.dayOfWeek) ||
+        !equalStructuredValues(next.choice, old.choice)) return;
+  }
+  return selected;
+}
+
 /** Test whether the actual terminal restriction consumes a complete
  * native measured program without changing any of its positions. */
-function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBoundaries): HpsgSign | undefined {
+function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBoundaries,
+  fronted?: ReturnType<typeof selectedFrontedCourse>): HpsgSign | undefined {
   const actual = sourceTerminalRestriction(context, starts, true);
   if (!actual?.boundary) return;
   const { after, boundary, cut, terminal, target, anatomy, rule: day } = actual;
@@ -4679,7 +4758,8 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     if (!day || !restriction || anatomy && actual.hold.args[1].span?.end !== context.tokens[restriction.span.start - 1]?.sourceEnd) return;
     recipient = measuredRecipients(context, starts, cut, !!anatomy);
   } else if (target?.length) {
-    const method = starts[0]?.length === 1 ? starts[0][0].sign : undefined;
+    const entry = fronted?.marker.span.end ?? 0;
+    const method = starts[entry]?.length === 1 ? starts[entry]![0].sign : undefined;
     const action = method?.synsem.valence.instructionActions?.[0];
     if (!method || method.synsem.head.method?.headClass !== "administration" || !action ||
         method.synsem.head.method.procedureHead || action.polarity || action.modality ||
@@ -4693,10 +4773,15 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
           sign.type !== "event-nominal-sign" && sign.type !== "event-modifier-sign" &&
           !(sign.type === "schedule-sign" && sign.synsem.head.schedule?.when?.every(t => target.indexOf(t) >= 0))) return;
     }
-    recipient = measuredSupport(context, starts, UNIFY_ADJACENT, method, action, cut);
-    const times = recipient?.synsem.head.schedule?.when;
-    if (!times || times.length < 2 || new Set(times).size !== times.length ||
-        times.filter(t => target.indexOf(t) >= 0).length !== 1) return;
+    recipient = completeSelectedSharedCourse(context, starts, cut, fronted) ??
+      measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT)?.product ??
+      measuredSupport(context, starts, UNIFY_ADJACENT, method, action, cut);
+    if (!recipient?.synsem.cont.utterance) {
+      if (entry) return;
+      const times = recipient?.synsem.head.schedule?.when;
+      if (!times || times.length < 2 || new Set(times).size !== times.length ||
+          times.filter(t => target.indexOf(t) >= 0).length !== 1) return;
+    }
   } else {
     if (!context.clinicalCache.explicitPhaseSequence || !actual.guard || actual.time) return;
     recipient = measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT)?.product;
@@ -4737,12 +4822,41 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
   const preservesPositions = (result: HpsgSign): boolean => {
     const course = result.synsem.cont.utterance;
     if (!course || course.pending) return false;
+    if (target && preceding && actual.guard?.clinicalCondition) {
+      if (course.members.length !== preceding.members.length ||
+          course.links.length !== preceding.links.length) return false;
+      let restricted = false, ownsAction = false;
+      const selection = new Set(target);
+      for (let i = 0; i < preceding.members.length; i++) {
+        const original = preceding.members[i], next = course.members[i];
+        const schedule = original.synsem.head.schedule, when = schedule?.when;
+        if (!when?.length || next.synsem.head.dose !== original.synsem.head.dose ||
+            !equalStructuredValues(next.synsem.head.schedule, schedule) ||
+            !equalStructuredValues(next.choice, original.choice) ||
+            next.phase !== original.phase || next.allowance !== original.allowance ||
+            next.sourceRange.start !== original.sourceRange.start) return false;
+        const addressed = when.some(point => selection.has(point));
+        if (addressed && !when.every(point => selection.has(point))) return false;
+        restricted ||= addressed;
+        const predicate = next.synsem.cont.clinicalAdjunct?.condition;
+        // The original warning Action can be retained on the complete
+        // group while its authored predicate selects only these positions.
+        ownsAction ||= !!next.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === actual.origin);
+        if (addressed
+          ? predicate?.kind !== "not" || !equalStructuredValues(predicate.condition, actual.guard.clinicalCondition)
+          : !equalStructuredValues(predicate, original.synsem.cont.clinicalAdjunct?.condition)) return false;
+      }
+      return restricted && ownsAction;
+    }
     // A single restriction selects just its matching position. The
     // other positions keep the Amount and the same coordinated Event.
     if (target) {
       const measured = prefix.synsem, times = measured.head.schedule?.when;
       const event = measured.cont.eventSelections?.[0];
       if (!times || !event) return false;
+      const authoredDays = measured.head.schedule?.dayOfWeek;
+      const removedDays = new Set(actual.weekdays);
+      const remainingDays = authoredDays?.filter(value => !removedDays.has(value));
       let i = 0;
       for (const member of course.members) {
         const { head, cont, valence } = member.synsem, local = head.schedule?.when;
@@ -4762,14 +4876,15 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
           }
           if (held !== !!cont.clinicalAdjunct?.excludedWeekdays?.length) return false;
           if (!held) {
-            if (head.schedule?.dayOfWeek?.length) return false;
+            if (!equalStructuredValues(head.schedule?.dayOfWeek, authoredDays)) return false;
             continue;
           }
-          const constraint = valence.temporal?.constraints?.[0];
-          if (!constraint?.owner || selectedActionOrigin(constraint.owner) !== actual.origin ||
-              constraint.sourceRange.start !== guardSign.tokens[0].sourceStart ||
-              constraint.sourceRange.end !== actual.hold.span.end ||
-              !equalStructuredValues(cont.clinicalAdjunct?.excludedWeekdays, actual.weekdays)) return false;
+          if (authoredDays && !equalStructuredValues(head.schedule?.dayOfWeek, remainingDays)) return false;
+          const restriction = valence.temporal?.constraints?.some(constraint => constraint.owner &&
+            selectedActionOrigin(constraint.owner) === actual.origin &&
+            constraint.sourceRange.start === guardSign.tokens[0].sourceStart &&
+            constraint.sourceRange.end === actual.hold.span.end);
+          if (!restriction || !equalStructuredValues(cont.clinicalAdjunct?.excludedWeekdays, actual.weekdays)) return false;
         }
       }
       return i === times.length;
@@ -13722,11 +13837,16 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   independentMembers(context, starts, grammar, partial) {
     const native = nativePhraseGrammar(context, grammar);
+    const frontedCourse = native && !partial ? selectedFrontedCourse(context, starts) : undefined;
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
       if (paired) return paired;
+      if (!context.clinicalCache.explicitPhaseSequence) {
+        const bounded = completeSelectedSharedCourse(context, starts, context.limit, frontedCourse);
+        if (bounded) return bounded;
+      }
     }
     if (native && !partial) {
       const product = composeGroundedSentences(context, starts) ??
@@ -13759,8 +13879,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const alternative = measuredRepeatDomains(context, starts);
         if (alternative) return alternative;
       }
-      if (!partial && (phaseRead || context.clinicalCache.explicitConjunction && starts[0]?.[0].sign?.synsem.head.method)) {
-        const restrictedMeasured = restrictedMeasuredProgram(context, starts);
+      if (!partial && (phaseRead || frontedCourse || starts[0]?.[0]?.sign?.synsem.head.method)) {
+        const restrictedMeasured = restrictedMeasuredProgram(context, starts, frontedCourse);
         if (restrictedMeasured) return restrictedMeasured;
       }
       if (knownPhases?.openLocalNeeds) return knownPhases;
