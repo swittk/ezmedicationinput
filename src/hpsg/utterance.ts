@@ -23838,6 +23838,16 @@ function refineMeasuredPhaseTiming(body: OpenMeasuredPhase, adjunct: ScalarRecei
       : adjunct.selectedCourseRange ?? body.courseRange };
 }
 
+/** Refine only the terminal member of a selected amount-less phase.
+ * The authored extent and Course port prevent this attachment from
+ * transferring time or limits across a closed phase boundary. */
+function refineOpenPhaseContinuation(phase: OpenMeasuredPhase, slot: ScalarReceivingRead | undefined,
+  start: number, end: number): OpenMeasuredPhase | undefined {
+  if (slot?.kind !== "scalar-modifier" || slot.dimensions !== ScalarModifierDimension.Course ||
+      slot.selectedCourseRange?.start !== start || slot.selectedCourseRange.end !== end) return;
+  return refineMeasuredPhaseTiming(phase, slot);
+}
+
 const phaseOperatorFrontier = new WeakMap<HpsgClauseContext, Int32Array>();
 /** An uncoded state can be an authored predicate. It cannot seal another
  * registered predicate/indication inside it as if that operator were a word. */
@@ -26801,6 +26811,22 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       (right.stage === "open-measured-phase" || right.stage === "pending-scalars" && right.hasAmountSource &&
        (right.marker.stage !== "conjunction-marker" || left.source.calendarHold === "closed")))
     return terminalDirectiveBound(left.source.features + 2 * width + 4);
+  if (!state.pending && left.stage === "closed-directive-pair" &&
+      !left.outerPending && !left.trailingAlternative && !left.alternativeTail && !left.followingPredicate &&
+      left.lastMeasuredPhase && !left.lastMeasuredPhase.dose &&
+      left.closedPhaseEnd === context.tokens[split - 1].sourceEnd) {
+    const memberCount = left.memberCount ?? 2;
+    const endOffset = context.tokens[end - 1].sourceEnd;
+    const next = right.stage === "open-measured-phase" && state.members === memberCount + 1 &&
+      left.closedPhaseEnd <= right.link.start && (left.lastMeasuredPhase.occupied & ScalarModifierDimension.Course)
+        ? right : right.stage === "scalar-source" && state.members === memberCount
+        ? refineOpenPhaseContinuation(left.lastMeasuredPhase, right.receiving, context.tokens[split].sourceStart, endOffset)
+        : undefined;
+    if (next) return { stage: "closed-directive-pair", memberCount: state.members,
+      hasAmountSource: left.hasAmountSource || (next.dose ? true : undefined),
+      closedPhaseEnd: endOffset, lastMeasuredPhase: next,
+      key: "closed-directive-pair:phase:" + state.members + ":" + endOffset + ":" + openMeasuredPhaseQuery(next).key };
+  }
   if (!state.pending && state.members > 1 && right.stage === "open-measured-phase" && !right.dose) {
     const owner = scalarAmountRead(left);
     const selected = owner?.doseRange && owner.doseRange.end <= right.link.start ||
@@ -26867,8 +26893,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       right.link.end <= right.dose.start;
     const unmeasured = read?.kind === "scalar-administration" && read.unmeasured &&
       read.directiveClosed && !read.doseRange && !read.guarded && !read.requiredSite && !read.requiredTime &&
-      !read.incoming && !read.outgoing && read.boundCourse && right.dose &&
-      read.boundCourse.end <= right.link.start && right.link.end <= right.dose.start;
+      !read.incoming && !read.outgoing && read.boundCourse && read.boundCourse.end <= right.link.start &&
+      (right.dose ? right.link.end <= right.dose.start : !!(right.occupied & ScalarModifierDimension.Cadence));
+    if (unmeasured && !right.dose) {
+      // A closed, scheduled administration can govern a later cadence without
+      // becoming an Amount donor. The selected sequence owns the original
+      // Method, Site and Course; no receiver may synthesize a quantity.
+      const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
+      return { stage: "closed-directive-pair", closedPhaseEnd, lastMeasuredPhase: right,
+        key: "closed-directive-pair:phase:" + closedPhaseEnd + ":" + openMeasuredPhaseQuery(right).key };
+    }
     // The native join already consumed the phase link. The closed first
     // member cannot supply or change the next Amount; its actual scope
     // stays on its own original edge.

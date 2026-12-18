@@ -1457,6 +1457,25 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       .toMatch(/วันละ 2 ครั้ง[\s\S]*วันละ(?: 1)?ครั้ง/u);
   });
 
+  it("keeps each finite phase of an amount-less topical regimen on the same site", () => {
+    const source = "Apply to rash BID for 7 days then QD for 7 days then QOD for 4 days";
+    const parsed = parseSig(source);
+    expectSourceBacked(source, parsed);
+    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.site?.text))
+      .toEqual(["rash", "rash", "rash"]);
+    const serialized = JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext;
+    expect(serialized.step).toHaveLength(3);
+    for (const rows of [JSON.parse(JSON.stringify(parsed.items.map(item => item.fhir))) as FhirDosage[],
+      toFhirR5Dosages(serialized)]) {
+      expect(rows.map(row => row.sequence)).toEqual([1, 2, 3]);
+      expect(rows.map(row => row.route?.text)).toEqual(["topical", "topical", "topical"]);
+      expect(rows.map(row => row.doseAndRate)).toEqual([undefined, undefined, undefined]);
+      expect(rows.map(row => repeat(row)?.period)).toEqual([1, 1, 2]);
+      expect(rows.map(row => repeat(row)?.frequency)).toEqual([2, 1, undefined]);
+      expect(rows.map(row => repeat(row)?.boundsDuration?.value)).toEqual([7, 7, 4]);
+    }
+  });
+
   it.each([
     ["รับประทาน 1 เม็ดตอนเช้า และ 2 เม็ดตอนเย็น", "tab", "by mouth", "Take"],
     ["ฉีด 5 ยูนิตใต้ผิวหนังก่อนอาหารเช้า และ 8 ยูนิตก่อนอาหารเย็น", "U", "subcutaneous", "Inject"]
