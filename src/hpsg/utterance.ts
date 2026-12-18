@@ -12231,6 +12231,12 @@ function composeUtteranceDaughters(
       // predecessor and one unqualified interval, even for a stated dose.
       const successor = value.members[link.to], repeat = selectedRepeatPoint(successor);
       const prior = value.members[link.from];
+      // The selected local recurrence can close after an early delimiter
+      // join. That reading still owes the same civil-origin equation as
+      // the bracket where the successor closed first; an independent
+      // occurrence cannot carry a selected recurring phase origin.
+      if (link.kind === "independent" && link.implicit &&
+          frontedCivilPhaseSelection(prior, successor, link)) return undefined;
       // A later temporal complement may only close after the measured
       // commands join. The same local obligation still holds then.
       if (!link.condition && link.implicit && link.kind === "coordination" && !prior.choice &&
@@ -14745,10 +14751,10 @@ function applyJoinRegimenAdjustment(
 /** The selected fronted civil interval begins this medication phase. A prior
  * measured administration supplies treatment origin; a standalone interval
  * remains unresolved. This proof uses the actual daughter and Amount extents. */
-function frontedCivilPhaseInterval(
+function frontedCivilPhaseSelection(
   prior: HpsgUtteranceMember, next: HpsgUtteranceMember,
   connective: NonNullable<HpsgUtterance["pending"]>
-): HpsgUtteranceMember | undefined {
+) {
   const schedule = next.synsem.head.schedule;
   if (!schedule?.relativeAdministrationInterval || connective.kind === "alternative" ||
       connective.condition || prior.choice || next.choice ||
@@ -14765,16 +14771,25 @@ function frontedCivilPhaseInterval(
           !(selected.daughter.relation === AdviceRelation.In && connective.kind === "sequence") ||
         selected.daughter.sourceRange.start !== next.sourceRange.start ||
         selected.daughter.sourceRange.end > amount.start) return undefined;
-    return bindCivilPhaseInterval(next, selected, "treatment-start");
+    return selected;
   }
   if (connective.kind === "coordination" && !connective.implicit ||
-      !recurringAmount(next.synsem, amount, next.sourceRange.end)) return undefined;
+      !recurringAmount(next.synsem, amount, next.sourceRange.end) || relativeDayOffset(schedule) === undefined) return undefined;
   // An explicit Method can already have discharged the open relativeInterval
   // valence. Its actual temporal daughter still identifies the selected extent.
-  const interval = next.synsem.valence.temporal?.durations?.find(value => value.kind === "relative-interval" &&
-    value.relation === AdviceRelation.After && value.sourceRange.start === next.sourceRange.start &&
-    value.sourceRange.end <= amount.start);
-  const onset = interval && bindCivilDayOnset(next.synsem, interval);
+  for (const value of next.synsem.valence.temporal?.durations ?? [])
+    if (value.kind === "relative-interval" && value.relation === AdviceRelation.After &&
+        value.sourceRange.start === next.sourceRange.start && value.sourceRange.end <= amount.start) return value;
+}
+
+function frontedCivilPhaseInterval(
+  prior: HpsgUtteranceMember, next: HpsgUtteranceMember,
+  connective: NonNullable<HpsgUtterance["pending"]>
+): HpsgUtteranceMember | undefined {
+  const selection = frontedCivilPhaseSelection(prior, next, connective);
+  if (!selection) return;
+  if ("interval" in selection) return bindCivilPhaseInterval(next, selection, "treatment-start");
+  const onset = bindCivilDayOnset(next.synsem, selection);
   return onset ? changedMember(next, onset) : undefined;
 }
 
@@ -22672,6 +22687,20 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
       (!nonlocal || onlyDefinedFields(nonlocal, [])))
     return scalarCoordinationReceiving(cont.coordinationMarker);
   if (!context) return;
+  if (source.kind === "scalar-unification" && source.frontedElapsed) {
+    const relativeStart = source.frontedElapsed.range;
+    const roles = utteranceDaughterRelation(context);
+    const left = roles.left(sign), right = roles.right(sign);
+    const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
+    const constraints = actual.nativeConstraints;
+    if (!constraints?.adjunct || !(constraints.frontedPendingRight & UtteranceRole.BeforeImplicitCoordination) ||
+        typeof left !== "number" || typeof right !== "number") return;
+    return scalarModifierReceivingAt(context, { kind: "scalar-modifier", key: "", relativeStart,
+      dimensions: ScalarModifierDimension.RelativeStart, immediateNeutral: true, cadenceNeutral: true,
+      route: false, recurring: false, procedureSchedule: false, timed: false, hasClock: false,
+      left, right, eventFragment: false, clockFragment: false, independentClock: false, bareEvent: false,
+      frontedCourse: false, constraints }, sign.span.start, sign.span.end);
+  }
   if (valence.site) return scalarRecipientReceivingRead(context, sign);
   // A count of divisions qualifies a quantity without supplying one.
   // It still carries the dose slot for an independent clock.
@@ -26798,11 +26827,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.receiving?.kind === "scalar-modifier" && !left.receiving.coordinationMarker &&
       !left.receiving.route && !left.receiving.procedureSchedule &&
       right.stage === "pending-scalars" && right.hasAmountSource && right.marker.stage === "conjunction-marker") {
-    const qualifier = left.receiving.civilPhase ??
+    const elapsed = left.source.kind === "scalar-unification" && left.source.frontedElapsed?.range;
+    const qualifier = elapsed || left.receiving.civilPhase ||
       (left.receiving.frontedCourse ? left.receiving.selectedCourseRange : undefined);
     const link = right.marker.receiving?.marker;
     if (qualifier && qualifier.start === context.tokens[start].sourceStart &&
-        qualifier.end === context.tokens[split - 1].sourceEnd && observesPendingScalarTiming(left.receiving) &&
+        qualifier.end === context.tokens[split - 1].sourceEnd &&
+        (elapsed ? left.receiving.dimensions === ScalarModifierDimension.RelativeStart : observesPendingScalarTiming(left.receiving)) &&
         link?.implicit && link.coordination === "conjunction" &&
         link.sourceRange?.start === context.tokens[split].sourceStart &&
         qualifier.end <= link.sourceRange.start) {
@@ -26812,6 +26843,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       const width = end - split + context.tokens[end - 1].sourceEnd - context.tokens[split].sourceStart;
       const bound = terminalDirectiveBound(left.source.features + 2 * width + 4);
       const measure = right.measured?.body.receiving;
+      if (elapsed) {
+        if (measure?.kind !== "scalar-administration" || !measure.doseRange || measure.guarded ||
+            measure.doseRange.start < link.sourceRange.end || measure.dimensions & ScalarModifierDimension.RelativeStart) return;
+        const selectedAdministration = scalarAdministrationReceiving(context, { ...measure,
+          dimensions: measure.dimensions | ScalarModifierDimension.RelativeStart }, start, end);
+        return { ...bound, selectedAdministration, key: bound.key + ":administration:" + selectedAdministration.key };
+      }
       if (measure?.kind !== "scalar-administration" || !measure.bound || measure.guarded ||
           !measure.doseRange || measure.doseRange.start < link.sourceRange.end || measure.boundCourse ||
           left.receiving.dimensions !== ScalarModifierDimension.Course) return bound;
@@ -29505,7 +29543,7 @@ export function utteranceCurrentQuery(
         // Site construction. It has no independent utterance role.
         if (source.type === "site-relative-clause" || source.administrationMeasure === "marked") return undefined;
         if (source.pendingProcedureActivityEnd !== undefined || source.amountOwner ||
-            source.elapsedDemand || source.elapsedPoint) return undefined;
+            source.elapsedDemand || source.elapsedPoint || source.frontedElapsed) return undefined;
         if (!query.receiving && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&
             (source.type === "head-marker-phrase" || source.type === "clause-sign")) {
           const boundary = context.tokens[end - 1].sourceEnd;

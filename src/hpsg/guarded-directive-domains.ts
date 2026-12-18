@@ -1474,6 +1474,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly repeatAlternative?: true;
   readonly repeatModifier?: number;
   readonly elapsedPoint?: NativeElapsedPoint;
+  readonly frontedElapsed?: NativeElapsedPoint;
   readonly elapsedDemand?: AdviceFrame["args"][number];
   readonly elapsedClosed?: true;
   readonly repeatSlots?: number;
@@ -2171,18 +2172,20 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const { head, valence, cont, nonlocal } = sign.synsem;
   const markedAdjunctType = markedRepeatIndication(sign);
   const measuredFollowUp = measuredFollowUpAction(sign);
-  if (!guarded && context?.clinicalCache.immediateSuccessors && sign.type === "schedule-sign" &&
+  if (!guarded && context && sign.type === "schedule-sign" &&
       !head.dose && !head.method && !head.route && !valence.site && !valence.prn &&
       !valence.instructionActions?.length && !cont.condition && !cont.coordinationMarker && !nonlocal) {
     const elapsedPoint = intrinsicElapsedPoint(sign.synsem);
-    if (elapsedPoint && hasSelectedElapsedOwner(context, elapsedPoint)) {
+    const repeat = elapsedPoint && context.clinicalCache.immediateSuccessors &&
+      hasSelectedElapsedOwner(context, elapsedPoint);
+    if (elapsedPoint) {
       const owned = scalarSourceOwned(sign);
       if (owned === undefined) return;
       const value = scalarConstraint(sign.type, signTraits(sign), false, true, false, false,
         cont.clauseKind, 0, owned, false, sign.tokens.length, false);
-      const key = value.key + "|elapsed-point|" + elapsedPoint.relation + "|" + elapsedPoint.measure.value +
+      const key = value.key + (repeat ? "|elapsed-point|" : "|fronted-elapsed|") + elapsedPoint.relation + "|" + elapsedPoint.measure.value +
         "|" + elapsedPoint.measure.unit + "|" + elapsedPoint.range.start + "|" + elapsedPoint.range.end;
-      return { ...value, elapsedPoint, key, countFreeKey: key };
+      return { ...value, ...(repeat ? { elapsedPoint } : { frontedElapsed: elapsedPoint }), key, countFreeKey: key };
     }
   }
   const calendarExclusion = localCalendarExclusion(cont.clinicalAdjunct);
