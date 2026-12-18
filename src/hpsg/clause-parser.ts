@@ -13090,7 +13090,23 @@ function groundedLocalInteriors(context: HpsgClauseContext, starts: LexicalBound
       latest.fill(end, start + 1, end);
       earliest.fill(start, start + 1, end);
       local = true;
-    } else open = true;
+    } else {
+      // An open recipient can still select a lexical scope or directive
+      // across the original boundary. Until that support is closed, the
+      // neighboring region's interior is an input to the same query.
+      for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+        if (!sign) continue;
+        const { head, valence, cont, nonlocal } = sign.synsem;
+        if (head.method?.doseReference || head.schedule?.timingReference ||
+            valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
+            cont.guard || cont.condition || valence.instructionCondition?.clinicalGuard) return;
+        for (const frame of valence.instructionActions ?? [])
+          if (frame.polarity || frame.modality) return;
+        for (const target of valence.instructionWithholding ?? [])
+          if (!target.requiresNegation) return;
+      }
+      open = true;
+    }
     start = mark?.span.end ?? limit;
   }
   if (!local || !open) return;
