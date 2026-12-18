@@ -230,11 +230,12 @@ export function bodySiteModifierNominalAt(
 interface BodySiteAliasIndex {
   normalized: Map<string, BodySiteDefinition>;
   firstConflict?: Map<string, BodySiteDefinition>;
-  suffixes?: BodySiteAliasSuffix;
+  suffixes?: BodySiteAliasNode;
+  prefixes?: BodySiteAliasNode;
 }
-interface BodySiteAliasSuffix {
+interface BodySiteAliasNode {
   terminal?: true;
-  next?: Map<string, BodySiteAliasSuffix>;
+  next?: Map<string, BodySiteAliasNode>;
 }
 
 const BODY_SITE_ALIAS_INDEXES = new WeakMap<Record<string, BodySiteDefinition>, BodySiteAliasIndex>();
@@ -262,6 +263,62 @@ function buildOrGetBodySiteAliasIndex(map: Record<string, BodySiteDefinition>): 
   return index;
 }
 
+function aliasTrie(index: BodySiteAliasIndex, backwards: boolean): BodySiteAliasNode {
+  const prior = backwards ? index.suffixes : index.prefixes;
+  if (prior) return prior;
+  const root: BodySiteAliasNode = {};
+  for (const alias of index.normalized.keys()) {
+    if (!alias) continue;
+    let edge = root;
+    for (let i = 0; i < alias.length; i++) {
+      const unit = alias[backwards ? alias.length - i - 1 : i];
+      const next = edge.next ??= new Map<string, BodySiteAliasNode>();
+      let part = next.get(unit);
+      if (!part) next.set(unit, part = {});
+      edge = part;
+    }
+    edge.terminal = true;
+  }
+  if (backwards) index.suffixes = root;
+  else index.prefixes = root;
+  return root;
+}
+
+/** Only complete registered source nominals are proposed. Other grammar
+ * roles remain available at their original token boundaries. */
+export function registeredBodySitePrefixes(
+  parts: readonly Token[], start: number, end: number, input: string,
+  map: Record<string, BodySiteDefinition>, admits: (token: Token) => boolean,
+  visit: (end: number) => void
+): void {
+  if (start >= end) return;
+  let node = aliasTrie(buildOrGetBodySiteAliasIndex(map), false);
+  let cursor = parts[start].sourceStart, seen = false, separator = false;
+  for (let i = start; i < end; i++) {
+    const token = parts[i];
+    if (!admits(token)) return;
+    while (cursor < token.sourceEnd) {
+      const unit = String.fromCodePoint(input.codePointAt(cursor)!);
+      cursor += unit.length;
+      if (isLoosePhraseSeparatorChar(unit)) { separator = seen; continue; }
+      if (separator) {
+        const next = node.next?.get(" ");
+        if (!next) return;
+        node = next;
+        separator = false;
+      }
+      const lowered = unit.toLowerCase();
+      for (let i = 0; i < lowered.length; i++) {
+        const next = node.next?.get(lowered[i]);
+        if (!next) return;
+        node = next;
+      }
+      seen = true;
+    }
+    if (node.terminal && !separator) visit(i + 1);
+  }
+}
+
 /** Visit exact registered nominal starts, nearest first, at an original
  * right boundary. An unrelated registration adds no traversal. The
  * caller still validates the normal typed nominal at every actual hit. */
@@ -271,21 +328,7 @@ export function registeredBodySiteSuffix(
 ): boolean {
   if (!map) return false;
   const index = buildOrGetBodySiteAliasIndex(map);
-  let node = index.suffixes;
-  if (!node) {
-    node = index.suffixes = {};
-    for (const alias of index.normalized.keys()) {
-      if (!alias) continue;
-      let tail: BodySiteAliasSuffix = node;
-      for (let i = alias.length - 1; i >= 0; i--) {
-        const next = tail.next ??= new Map<string, BodySiteAliasSuffix>();
-        let part = next.get(alias[i]);
-        if (!part) next.set(alias[i], part = {});
-        tail = part;
-      }
-      tail.terminal = true;
-    }
-  }
+  let node: BodySiteAliasNode | undefined = aliasTrie(index, true);
   if (start >= end) return false;
   let cursor = parts[end - 1].sourceEnd;
   let seen = false, separator = false;

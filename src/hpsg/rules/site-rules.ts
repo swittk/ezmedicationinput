@@ -15,7 +15,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition, type TextRange } from "../../types";
-import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -1231,7 +1231,18 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
   const sites = closedBareSite(context, start);
-  const first = context.tokens[start];
+  const first = context.tokens[start], map = context.options?.siteCodeMap;
+  if (map && first && quantityTokenAvailable(context, start)) {
+    registeredBodySitePrefixes(context.tokens, start, context.limit, context.state.input, map,
+      token => !context.state.consumed.has(token.index) && !/^[.;!?]$/u.test(token.lower),
+      end => {
+        for (const existing of sites) if (existing.span.end === end) return;
+        const tokens = context.tokens.slice(start, end);
+        const synsem = registeredArticleSiteSynsem(context, tokens);
+        if (synsem) sites.push(lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.bare", tokens,
+          synsem, siteTokenIndices: tokens.map(token => token.index), score: 8 + tokens.length }));
+      });
+  }
   if (sites.length || !first || !start || !pairedSide) return sites;
   // The lexical lookahead used by generic advice must see the same open
   // complement. Only the selected measured site can discharge it.

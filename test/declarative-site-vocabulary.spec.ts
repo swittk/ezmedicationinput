@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatSig, getInstructionActionLocaleAdapter, parseSig, registerInstructionActionLocaleAdapter } from "../src";
+import { formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig, registerInstructionActionLocaleAdapter } from "../src";
 import { AdviceArgumentRole } from "../src/types";
 import { parseClauseSign } from "../src/parser";
 
@@ -93,4 +93,24 @@ it("retains declared Site identity with a registered anatomical formatter", () =
         expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain(label);
     }
   } finally { registerInstructionActionLocaleAdapter(stock); }
+});
+
+it("preserves exact registered Site names that contain another lexical role", () => {
+  const left = "left anterior upper ocular access port", right = "right ocular port";
+  const l = { system: "urn:clinic:custom-site", code: "L", display: left };
+  const r = { system: "urn:clinic:custom-site", code: "R", display: right };
+  const source = "Instill 1 drop in " + left + " and 2 drops in " + right +
+    " every 4 hours max 3 doses daily. Take 1 tablet daily.";
+  const result = parseSig(source, { locale, siteCodeMap: {
+    "clinic-left": { coding: l, aliases: [left] }, "clinic-right": { coding: r, aliases: [right] }
+  } });
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const form of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    const doses = importCanonicalCourse(form).stages.flatMap(stage => stage.administrations);
+    expect(doses.map(row => [row.amounts?.[0]?.quantity?.value, row.target?.coding?.[0]?.code]))
+      .toEqual([[1, "L"], [2, "R"], [1, undefined]]);
+    expect(doses[0].schedule?.recurrence).toMatchObject({ period: 4, periodUnit: "h",
+      occurrenceCap: { max: 3, period: 1, periodUnit: "d" } });
+  }
 });
