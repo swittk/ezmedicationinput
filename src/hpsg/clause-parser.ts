@@ -12711,6 +12711,53 @@ function witnessedLocalInstructionSuffix(context: HpsgClauseContext, starts: Lex
   return true;
 }
 
+/** A locally measured Action can supply the sentence anchor without
+ * exposing a separate Method. This is only a source witness: every
+ * original lexical daughter still has to fit the independent scope. */
+function ownedSentenceMeasure(sign: HpsgSign, start: number, end: number): boolean {
+  const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
+  const amount = binding?.argument;
+  const owner = binding?.administration ?? binding?.frame;
+  if (head.method?.headClass || binding?.preparation !== "amount" || !owner ||
+      selectedActionOrigin(owner) !== selectedActionOrigin(binding.frame) ||
+      owner.span.start !== start || owner.span.end > end || owner.polarity || owner.modality ||
+      amount?.role !== AdviceArgumentRole.Amount || !amount.span || amount.span.start < start || amount.span.end > end ||
+      valence.instructionDirectives?.length !== 1 ||
+      selectedActionOrigin(valence.instructionDirectives[0].frame) !== selectedActionOrigin(owner)) return false;
+  for (const argument of owner.args)
+    if (argument.role === AdviceArgumentRole.Duration && argument.quantity && argument.span &&
+        amount.span.end <= argument.span.start && argument.span.end <= end) return true;
+  return false;
+}
+
+/** Witness the original marked procedure as a complete local suffix.
+ * The marker remains on its actual daughter; it cannot precede another
+ * sentence's Action. A final sentence delimiter is checked separately. */
+function witnessedOrderedInstructionSuffix(context: HpsgClauseContext, starts: LexicalBoundaries,
+  from: number, end: number): number | undefined {
+  const link = alignedSequenceLink(starts, from);
+  const relation = link?.synsem.cont.instructionRelationMarkers?.[0];
+  if (!link || relation?.kind !== AdviceRelation.Then || relation.implicit || link.span.end >= end) return;
+  let through: number | undefined;
+  for (const { sign } of starts[link.span.end] ?? []) {
+    if (!sign || sign.warnings?.length) continue;
+    const bodyEnd = sign.span.end;
+    if (bodyEnd !== end && !(bodyEnd + 1 === end && end === context.limit &&
+        starts[bodyEnd]?.some(({ sign }) => sign?.span.end === end && terminalDelimiter(sign)))) continue;
+    const { head, valence, cont } = sign.synsem;
+    if (head.method || head.dose || head.schedule || valence.prn || cont.condition || cont.guard) continue;
+    const closure = selectedDirectiveClosure(sign);
+    if (!closure.closed || closure.heads.length !== 1 ||
+        closure.heads[0].frame.polarity || closure.heads[0].frame.modality) continue;
+    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, link, sign);
+    if (marked?.span.end !== bodyEnd ||
+        !equalStructuredValues(marked.synsem.cont.instructionRelationMarkers?.[0], relation)) continue;
+    if (through !== undefined && through !== bodyEnd) return;
+    through = bodyEnd;
+  }
+  return through;
+}
+
 /** A hard authored boundary separates scopes only when the actual
  * source has no reference, guard, or selected governor crossing it. */
 function groundedSentenceBoundaries(
@@ -12733,7 +12780,8 @@ function groundedSentenceBoundaries(
       if (!dose?.unit || dose.defaulted || dose.attachmentClass === "procedure" || dose.unresolvedAmount) continue;
       const owner = dose.actionBinding?.administration ?? dose.actionBinding?.frame;
       if (owner?.polarity || owner?.modality || sign.span.end > end) continue;
-      if (owner && method && selectedActionOwnsMethod(owner, method)) anchored = true;
+      if (owner && method && selectedActionOwnsMethod(owner, method) ||
+          requireIndependentSupport && ownedSentenceMeasure(sign, sourceStart, sourceEnd)) anchored = true;
       for (const { sign: recipient } of starts[sign.span.end] ?? [])
         if (recipient?.type === "site-sign" && recipient.synsem.valence.site?.coding && recipient.span.end <= end)
           anchored = true;
@@ -12766,6 +12814,10 @@ function groundedSentenceBoundaries(
     if (!anchored) return;
     for (let i = start; i < end; i++) {
       if (i > covered || requireIndependentSupport && i > witnessed) return;
+      if (requireIndependentSupport && i === witnessed) {
+        const through = witnessedOrderedInstructionSuffix(context, starts, i, end);
+        if (through !== undefined) witnessed = through;
+      }
       if (selectedMarks && requireIndependentSupport && i === witnessed &&
           witnessedLocalInstructionSuffix(context, starts, i, end)) {
         localInstructionStart = i;
