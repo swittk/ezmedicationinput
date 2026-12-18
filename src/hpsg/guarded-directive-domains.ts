@@ -5194,12 +5194,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const key = marked.key + "|alternative";
         return { ...marked, key, countFreeKey: key, repeatAlternative: true };
       }
-      const coordination = composeSignedAlternative(a, b) ?? composeDirectiveCoordination(a, b);
+      const signed = composeSignedAlternative(a, b);
+      if (signed) return signed;
+      // An open signed operand cannot discharge an alternative boundary
+      // by pairing with that marker alone. Its original signed governor
+      // supplies the polarity and closes the participant before another
+      // list item can be added.
+      if (a.kind === "scalar-unification" && b.kind === "scalar-unification" &&
+          (a.signedAlternative === "connector" && (b.signedAlternative === "action" || b.signedAlternative === "peer") ||
+           b.signedAlternative === "connector" && (a.signedAlternative === "action" || a.signedAlternative === "peer"))) return;
+      const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
-      // This Action has its original marked negative owner to its left.
-      // A connector alone cannot materialize its dependent complement.
-      if (b.kind === "scalar-unification" && b.signedAlternative === "action" &&
-          a.kind === "scalar-unification" && a.signedAlternative === "connector") return;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
 
       if (a.kind === "predicate-boundary" &&

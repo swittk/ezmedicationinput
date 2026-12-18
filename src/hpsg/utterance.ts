@@ -24609,7 +24609,13 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
   if (sign.type !== "utterance-adjunct-phrase" ||
       sign.construction?.kind !== "head-marker" || sign.construction.leftType !== "connector-sign" ||
-      head.dose || head.method || !selectedDirectiveClosure(sign).closed) return;
+      head.dose || !selectedDirectiveClosure(sign).closed) return;
+  // A negative coordination may retain the lexical Method selected by
+  // its leading Action. The established signed links, not the absence
+  // of a Method, certify the whole unmeasured adjunct.
+  if (!cont.scopeClosed && sharedProhibition(sign))
+    return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
+  if (head.method) return;
   if (closedRecipientAdvice(sign, 1)) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
     return { ...bound, independentAdvice: true, key: bound.key + ":advice" };
@@ -24623,7 +24629,6 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   if (!actions?.length) return;
   const action = actions[0];
   if (!cont.scopeClosed) {
-    if (sharedProhibition(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
     const withholding = valence.instructionWithholding;
     const warning = !withholding?.length && independentSafetyAdvice(action);
     if (actions.length !== 1 || !warning && (withholding?.length !== 1 || withholding[0].requiresNegation ||
@@ -24977,7 +24982,7 @@ function amountUnitCannotOwnSite(context: HpsgClauseContext, active: HpsgActiveC
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
-      (!(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+      (!!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
           (source.calendarHold === "attached" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "scalar-unification" && source.members === 1 &&
@@ -25138,6 +25143,11 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
       return { stage: "scalar-source", source: scalar, receiving: reading, memberRead: procedureMemberRead(sign.synsem) };
     }
   }
+  if (scalar && (scalar.signedAlternative === "governor" || scalar.signedAlternative === "action" ||
+      scalar.signedAlternative === "peer"))
+    // This native signed directive supplies its local role without
+    // claiming an independent administration or a medication amount.
+    return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
   const actions = sign.synsem.valence.instructionActions, method = sign.synsem.head.method;
   if (!scalar ||
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
@@ -29854,7 +29864,8 @@ export function utteranceCurrentQuery(
         const source = query.source;
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
-        if (source.type === "site-relative-clause" || source.administrationMeasure === "marked") return undefined;
+        if (source.type === "site-relative-clause" || source.administrationMeasure === "marked" ||
+            source.signedAlternative === "marked") return undefined;
         if (source.pendingProcedureActivityEnd !== undefined || source.amountOwner ||
             source.elapsedDemand || source.elapsedPoint || source.frontedElapsed) return undefined;
         if (!query.receiving && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&
