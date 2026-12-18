@@ -16,7 +16,7 @@ import { RepeatFields, directCourseResultRange, closedLiteralActionObject, close
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, type SelectedSiteOwnerView } from "./action-binding";
+import { applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -24653,8 +24653,7 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
   const directObjectEnd = measuredNominal ? undefined : selectedDoseObjectEnd(owner, binding.argument);
   let precedingSite: TextRange | undefined;
   if (!measuredNominal && directObjectEnd === undefined) for (const arg of owner.args) {
-    if (arg.role !== AdviceArgumentRole.Site || !arg.coding?.code || !arg.span ||
-        arg.span.end > range.start) continue;
+    if (!typedMeasuredSiteArgument(arg) || !arg.span || arg.span.end > range.start) continue;
     if (precedingSite) { precedingSite = undefined; break; }
     precedingSite = arg.span;
   }

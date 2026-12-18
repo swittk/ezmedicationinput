@@ -195,3 +195,34 @@ it("factors repeated governed provider aliases without extra work for unrelated 
     }
   }
 });
+
+it.each([
+  ["en", "Apply to moob and goob 1 g at 08:00", ["M", "G"], "g"],
+  ["th", "หยอดตาขวาและตาซ้าย ครั้งละ 1 หยด เวลา 08:00", ["1290032005", "1290031003"], "drop"]
+] as const)("admits the same local coordinated nominal before a measured Amount in %s",
+  (locale, instruction, targets, unit) => {
+    const siteCodeMap = {
+      moob: { coding: { system: "urn:scope-study:site", code: "M" } },
+      goob: { coding: { system: "urn:scope-study:site", code: "G" } }
+    };
+    let prior = 0;
+    for (const n of [2, 4, 8]) {
+      const source = Array<string>(n).fill(instruction).join("; ");
+      const run = observeStrategyWork(() => parseSig(source, { locale, siteCodeMap }));
+      expect(run.result.meta.leftoverText).toBeFalsy();
+      expect(run.totalAttempted).toBeGreaterThan(0);
+      if (prior) expect(run.totalAttempted).toBeLessThanOrEqual(prior * 3);
+      prior = run.totalAttempted;
+      const p = run.result;
+      for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+        const form = JSON.parse(JSON.stringify(wire)) as typeof wire;
+        let i = 0;
+        for (const stage of importCanonicalCourse(form).stages) for (const dose of stage.administrations) {
+          expect(dose.target?.coding?.[0]?.code).toBe(targets[i++ % targets.length]);
+          expect(dose.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit });
+          expect(dose.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        }
+        expect(i).toBe(targets.length * n);
+      }
+    }
+  });

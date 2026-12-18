@@ -52,7 +52,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { publishSelectedActionOccurrences, refineSelectedAction, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionPredecessor, selectedActionDescendsFrom, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -138,7 +138,7 @@ import { isSentenceBoundaryChar } from "../lexer/surface";
 import { containingRanges } from "./source-ranges";
 import { WithholdingSources } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
-import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
+import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
   completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule,
@@ -12792,6 +12792,71 @@ function groundedSentenceBoundaries(
   return boundaries;
 }
 
+/** Native Method and Amount can be nonadjacent when the original Action
+ * owns a completely resolved nominal between them. Leave the nominal's
+ * actual daughters to the chart; this only proves the local scope. */
+function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): { end: number; amount: number; conjunctions: ReadonlySet<number> } | undefined {
+  methods: for (const { sign: method } of starts[start] ?? []) {
+    const head = method?.synsem.head.method, frames = method?.synsem.valence.instructionActions;
+    if (!method || !head || head.headClass !== "administration" || head.doseReference ||
+        frames?.length !== 1 || frames[0].polarity || frames[0].modality) continue;
+    const frame = frames[0];
+    let nominal: AdviceArgument | undefined, measure: TextRange | undefined;
+    for (const argument of frame.args) {
+      if (typedMeasuredSiteArgument(argument) && argument.components?.length && argument.span) {
+        if (nominal) continue methods;
+        nominal = argument;
+      }
+      if (argument.role === AdviceArgumentRole.Amount && argument.quantity?.unit && argument.span) {
+        if (measure) continue methods;
+        measure = argument.span;
+      }
+    }
+    if (!nominal?.span || !measure || nominal.span.end > measure.start) continue;
+    const n = tokenSpanForSource(context, nominal.span), m = tokenSpanForSource(context, measure);
+    if (!n || !m || n.start < method.span.end || m.end > end ||
+        m.start !== n.end && (m.start !== n.end + 1 ||
+          !isPerDoseMarker(normalizeTokenLower(context.tokens[n.end])))) continue;
+    // Observe the same registered nominal and marker signs in source
+    // order. Competing lexical extents must be resolved in the parent chart.
+    let cursor = n.start;
+    const conjunctions = new Set<number>();
+    for (const component of nominal.components!) {
+      let next: number | undefined;
+      for (const { sign: daughter } of starts[cursor] ?? []) {
+        if (!daughter || daughter.span.end > n.end) continue;
+        const coding = daughter.synsem.valence.site?.coding;
+        const marker = daughter.synsem.cont.coordinationMarker;
+        if (component.role === "head"
+          ? daughter.type !== "site-sign" || !coding || coding.code !== component.coding?.code ||
+            coding.system !== component.coding?.system
+          : daughter.type !== "connector-sign" || marker?.coordination !== "conjunction" ||
+            marker.implicit || marker.sourceRange?.start !== context.tokens[cursor].sourceStart ||
+            marker.sourceRange.end !== context.tokens[daughter.span.end - 1].sourceEnd) continue;
+        if (next !== undefined && next !== daughter.span.end) continue methods;
+        next = daughter.span.end;
+      }
+      if (next === undefined) continue methods;
+      if (component.role !== "head") conjunctions.add(cursor);
+      cursor = next;
+    }
+    if (cursor !== n.end) continue;
+    const governor = selectedActionOrigin(frame);
+    let amount: HpsgSign | undefined;
+    for (const { sign: candidate } of starts[m.start] ?? []) {
+      if (!candidate || candidate.span.end !== m.end || selectedAmountGovernor(candidate) !== governor) continue;
+      if (amount && !equalStructuredValues(amount.synsem, candidate.synsem)) continue methods;
+      amount = candidate;
+    }
+    if (!amount) continue;
+    const measured = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, method, amount);
+    const binding = measured?.synsem.head.dose?.actionBinding;
+    if (binding && !binding.preparation && binding.argument === amount.synsem.head.dose?.actionBinding?.argument)
+      return { end: n.end, amount: m.start, conjunctions };
+  }
+}
+
 /** Certify exact local source incidence without assuming any surrounding
  * section is closed. The caller decides which exterior dependencies can
  * remain on the current native boundary. */
@@ -12841,7 +12906,9 @@ function groundedSentenceRegion(
     }
     if (anchored) break;
   }
-  if (!anchored) return false;
+  const measuredNominal = !anchored && proveSplitHead && requireIndependentSupport
+    ? localMeasuredNominal(context, starts, start, end) : undefined;
+  if (!anchored && !measuredNominal) return false;
   for (let i = start; i < end; i++) {
     if (i > covered || requireIndependentSupport && i > witnessed) return false;
     if (requireIndependentSupport && i === witnessed) {
@@ -12947,11 +13014,18 @@ function groundedSentenceRegion(
           }
         }
       }
+      if (!localConjunction && measuredNominal && marker?.coordination === "conjunction" &&
+          !marker.implicit && i === witnessed && measuredNominal.conjunctions.has(i)) {
+        localConjunction = true;
+        observeConjunction?.();
+      }
+      const introduction = measuredNominal && i === measuredNominal.end && i === witnessed &&
+        sign.span.end === measuredNominal.amount && isPerDoseMarker(normalizeTokenLower(tokens[i]));
       if (!valence.patientInstruction && !valence.opaqueInstruction &&
           (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
            connective || cont.coordinationMarker?.implicit || localConjunction ||
-           terminalDelimiter(sign) || postposedAuthoredText(sign, context)))
+           introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context)))
         witnessed = Math.max(witnessed, sign.span.end);
     }
   }

@@ -3564,6 +3564,26 @@ function measuredDirectSite(c: ActionArgumentParseContext, start: number, end: n
   }
   if (site?.role === AdviceArgumentRole.Site && site.coding?.code)
     return { ...site, span: rangeFor(parts, low, high, offset) };
+  let startOfTarget = low, components: NonNullable<AdviceArgument["components"]> | undefined;
+  for (let at = low; at < high; at++) {
+    const coordination = coordinationConnectorKind(key(parts[at]));
+    if (coordination === "unknown") continue;
+    if (coordination !== "conjunction" || at === startOfTarget) return;
+    const target = codingFromSite(sourceFor(parts, startOfTarget, at, input), options);
+    if (!target?.coding?.code) return;
+    (components ??= []).push({ role: "head", text: target.text, coding: target.coding },
+      { role: "qualifier", text: parts[at].original });
+    startOfTarget = at + 1;
+  }
+  if (!components || startOfTarget === high) return;
+  const tail = codingFromSite(sourceFor(parts, startOfTarget, high, input), options);
+  if (!tail?.coding?.code) return;
+  components.push({ role: "head", text: tail.text, coding: tail.coding });
+  const text = trimSemanticText(sourceFor(parts, low, high, input));
+  // The measured Method owns the bounded nominal, not its embedded Amount.
+  // The native Site coordination still owns target selection and allocation.
+  return { role: AdviceArgumentRole.Site, text, normalized: text,
+    span: rangeFor(parts, low, high, offset), components };
 }
 
 function appendDefaultRelationArguments(

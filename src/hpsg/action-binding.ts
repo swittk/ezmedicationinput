@@ -6192,3 +6192,18 @@ export function ownsDeclaredAccompaniment(s: HpsgSynsem, other: HpsgSynsem): boo
   return after?.length === 1 && before?.length === 1 && before[0].end === after[0].end &&
     before[0].start >= b[0].source.end && before[0].start < a[0].source.end && a[0].source.end <= after[0].start;
 }
+
+/** A fully resolved anatomical nominal can precede its Action's Amount.
+ * A coordinated Site resolves each head; it cannot use one pooled code. */
+export function typedMeasuredSiteArgument(argument: AdviceArgument): boolean {
+  if (argument.role !== AdviceArgumentRole.Site) return false;
+  if (argument.coding?.code) return true;
+  const parts = argument.components;
+  if (!parts || parts.length < 3 || parts.length % 2 === 0) return false;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (i % 2 ? part.role !== "qualifier" || coordinationConnectorKind(part.text) !== "conjunction"
+      : part.role !== "head" || !part.coding?.code) return false;
+  }
+  return true;
+}
