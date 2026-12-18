@@ -609,3 +609,30 @@ it.each([2, 4, 8, 16])("inherits the current chosen Event positions after %i bou
     }
   }
 });
+
+describe("An explicit occurrence count on a referenced schedule", () => {
+  it.each([
+    ["at 08:00 and 20:00", [["08:00", "20:00", "08:00"]]],
+    ["at breakfast and dinner", [["08:00", "18:00", "08:00"]]],
+    ["30 minutes before breakfast and dinner", [["07:30", "17:30", "07:30"]]],
+    ["30 minutes before or 1 hour after breakfast and dinner",
+      [["07:30", "17:30", "07:30"], ["09:00", "19:00", "09:00"]]]
+  ] as const)("counts across the selected positions %s", (timing, expected) => {
+    const source = "Take 1 tablet " + timing + " for 7 days, then take 3 tablets at the same times for 3 doses";
+    for (const dosage of views(source)) {
+      const course = importCanonicalCourse(dosage);
+      expect(course.stages).toHaveLength(2);
+      const first = course.stages[0].administrations;
+      expect(first).toHaveLength(expected.length);
+      for (let i = 0; i < first.length; i++) {
+        const choice = first[i].choice;
+        const q = { ...options, from: "2027-01-08T00:00:00Z", durationValue: 7, limit: 8,
+          alternativeChoices: choice ? { [choice.groupId]: choice.branchId } : undefined };
+        const doses = nextDueDosesDetailed(dosage, q);
+        expect(doses.map(dose => dose.time.slice(11, 16))).toEqual(expected[i]);
+        expect(doses.map(dose => dose.administration.amounts?.[0]?.quantity?.value)).toEqual([3, 3, 3]);
+        expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(9);
+      }
+    }
+  });
+});

@@ -496,6 +496,11 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
   const ranges = part.amount?.synsem.valence.temporal?.doseRanges;
   if (synsem.cont.utterance || synsem.cont.coordinationMarker || synsem.nonlocal?.scopeRequirements?.length ||
       !schedule && (part.timings.length || part.bounds.length)) return false;
+  if (part.reference && part.allowance) {
+    const bound = part.allowance.synsem.head.schedule!;
+    if (!schedule || schedule.count !== bound.count || schedule.countMax !== bound.countMax ||
+        !ownsTime(part.allowance, synsem)) return false;
+  }
   if (!groupedAlternative && part.alternatives?.some(link => !synsem.cont.eventSelections?.some(event =>
       event.start < link.span.start && event.end > link.span.end))) return false;
   if (wanted) {
@@ -1087,7 +1092,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       i = end - 1;
     }
   }
-  const counted = parts.some(part => part.allowance);
+  // An explicit count can limit the selected reference without creating
+  // a second group of local Event constituents.
+  const counted = parts.some(part => part.allowance && !part.reference);
   if (counted && (dependent || multi || localChoice)) return;
   // A final bare reference has no competing local Time or Course.
   // Resolve it only against a closed measured predecessor. Keep the
@@ -1095,7 +1102,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // The reference supplies Time, not a Course. Admit a truly separate
   // finite bound only when its original daughter makes the tail complete.
   function selectReferenceBound(part: PhaseExtent): HpsgSign | undefined {
-    if (!part.reference || !part.bounds.length) return;
+    if (!part.reference) return;
+    if (part.allowance) return !part.bounds.length && part.allowance.span.start === part.reference.span.end
+      ? part.allowance : undefined;
+    if (!part.bounds.length) return;
     let selectedBound: HpsgSign | undefined;
     for (const bound of part.bounds) {
       if (bound.span.start !== part.reference.span.end) continue;
@@ -1146,7 +1156,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     (tail.method ? tail.method.span.start === tail.start && tail.method.span.end === tail.amount.span.start
       : !tail.amount.synsem.head.dose?.actionBinding && tail.amount.span.start === tail.start) &&
     (tail.amount.span.end === tail.reference.span.start || localReferenceOrigin) && tailReferenceComplete &&
-    (!tail.bounds.length || localReferenceBound) && !tail.exception && !tail.indicated &&
+    (!(tail.bounds.length || tail.allowance) || localReferenceBound) && !tail.exception && !tail.indicated &&
     parts.every(part => part === tail || part.bounds.length && (closedPointPhase(part) || !!part.replacement));
   const boundedReplacement = replacements && !parallel && !multi && !opening &&
     parts.every(part => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
@@ -2056,7 +2066,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       if (head ? head.span.end !== amount.span.start : !pointOnly && (!boundTailReference || part !== tail)) return;
       let measured = head ? registeredNativeDaughter(adjacent, context, head, amount) : amount;
       if (!measured) return;
-      if (part.allowance) {
+      if (part.allowance && !part.reference) {
         const grouped = countedPositions(part, measured, part.allowance, adjacent, utterance);
         if (!grouped || grouped.span.end !== part.end) return;
         operands.push(grouped);
@@ -2617,7 +2627,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
                 sign && sign.span.end === part.end && terminalDelimiter(sign)))) return false;
           const group = pos > first + 1 ? members.slice(first, pos) : undefined;
           const times = countedTimes.get(part);
-          if (part.allowance) {
+          if (part.allowance && !part.reference) {
             const expected = part.allowance.synsem.head.schedule!, binding = part.amount?.synsem.head.dose?.actionBinding;
             if (!group || times?.length !== group.length || !binding || !member.administrationGroup ||
                 !group.some(m => ownsTime(part.allowance!, m.synsem)) ||
