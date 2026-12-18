@@ -535,8 +535,44 @@ function indicatedLimit(sign: HpsgSign): boolean {
       (c.value.countMax !== undefined || !!c.value.occurrenceCap || !!c.value.maxDosePerPeriod)) && closed(sign);
 }
 
-function independentInstructionOperand(sign: HpsgSign): boolean {
-  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign) || closedLiteralInstructionOperand(sign)) return true;
+/** Delimiter publication extends the member's source, not its lexical
+ * valence. The exact original selected body remains the local carrier. */
+const terminalInstructionBodies = new WeakMap<HpsgSign, HpsgSign>();
+
+/** A complete ordinary procedural Action with its actual local arguments
+ * supplies a closed independent member, not a headless Time ellipsis. */
+function closedLocalProcedureBody(sign: HpsgSign, options?: ParseOptions): boolean {
+  sign = terminalInstructionBodies.get(sign) ?? sign;
+  const { head, valence, cont, nonlocal } = sign.synsem, frames = valence.instructionActions;
+  if (frames?.length !== 1 || head.method || head.dose || head.schedule || valence.site ||
+      valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length || cont.utterance ||
+      cont.clinicalAdjunct || cont.condition || cont.guard || sign.warnings?.length ||
+      valence.instructionWithholding?.some(item => !item.target.hasUnconsumedSource) ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  const action = frames[0], range = action.span;
+  const def = frameActionDefinition(action, options);
+  if (!def?.procedural || def.definesDose || def.primaryAdministrationHead ||
+      action.predicate.semanticClass === "withhold-administration" || action.force !== AdviceForce.Sequence ||
+      action.polarity || action.modality || !action.args.length ||
+      range.start !== sign.tokens[0]?.sourceStart || range.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd)
+    return false;
+  let localClock = false;
+  for (let i = 0; i < action.args.length; i++) {
+    const arg = action.args[i];
+    if (!arg.span || arg.span.start < range.start || arg.span.end > range.end ||
+        arg.role === AdviceArgumentRole.Amount || arg.medicationReferenceI18n || arg.administrationSiteReference)
+      return false;
+    if (arg.role === AdviceArgumentRole.Time && (arg.authoredPhrase && arg.normalized || isClockTimeArgument(arg)))
+      localClock = true;
+  }
+  return localClock;
+}
+
+function independentInstructionOperand(sign: HpsgSign, options?: ParseOptions): boolean {
+  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, options) ||
+      closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, options)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
   const action = valence.instructionActions?.[0], range = method?.sourceRange;
@@ -16071,8 +16107,11 @@ function join(
     (medication ? medication.attachmentClass !== "procedure" : predecessor.synsem.head.method?.headClass === "administration") &&
     procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation, context.options);
   const procedureOperand = procedureSign ?? successorSign;
+  const localTimedAdvice = !condition && connective.kind === "independent" && connective.implicit &&
+    closedLocalProcedureBody(procedureOperand, context.options);
   const closedProcedure = !connective.condition &&
-    (connective.kind === "independent" && connective.implicit && closedIndependentProcedure(procedureOperand) ||
+    (connective.kind === "independent" && connective.implicit &&
+      closedIndependentProcedure(procedureOperand, context.options) ||
      connective.kind === "coordination" && !connective.implicit && coordinatedDurationProcedure(procedureOperand, context.options));
   const timedLocalProcedure = procedureInPhase && !connective.implicit &&
     successor.synsem.valence.instructionActions?.length === 1 &&
@@ -16148,12 +16187,12 @@ function join(
       (!nextSite.routeHint || nextSite.routeHint === (recipientSource.head.route?.code ?? previousSite.routeHint ?? recipientSource.head.method.defaultRoute)) ||
       sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite, "ellipsis") &&
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
-  const localProcedure = procedureInPhase || connective.kind === "coordination" && !condition &&
+  const localProcedure = procedureInPhase || localTimedAdvice || connective.kind === "coordination" && !condition &&
     procedureSign && sequencedProcedureOperand(procedureSign, undefined, context.options);
   if (localProcedure && procedureSign && b.members.length === 1 && !b.adjuncts?.length &&
       predecessor === a.members[a.members.length - 1] && !predecessor.choice && !successor.choice &&
-      !successor.synsem.valence.instructionActions?.some(action =>
-        action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time))) {
+      (localTimedAdvice || !successor.synsem.valence.instructionActions?.some(action =>
+        action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time)))) {
     const amount = doseSource(predecessor.synsem), previous = memberSigns.get(predecessor);
     const procedureMeasure = previous && selectedRelation && ownedProcedureMeasure(previous);
     const localDose = amount && (measuredAdministrationOwner(predecessor.synsem) ||
@@ -19449,6 +19488,7 @@ function closeTerminalSource(
   const selected = source.synsem === prior.synsem
     ? selectedDaughter(context, source, terminal, "terminal-source", 0, attach) : attach();
   if (!selected) return undefined;
+  terminalInstructionBodies.set(selected, terminalInstructionBodies.get(source) ?? source);
   const daughters = prior.daughters && closeTerminalSource(prior.daughters, terminal, context);
   if (prior.daughters && !daughters) return undefined;
   const member: HpsgUtteranceMember = Object.assign({}, prior, {
@@ -24715,7 +24755,7 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   }
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
-  if (closedTerminalInstruction(sign) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
+  if (closedTerminalInstruction(sign) || closedLocalProcedureBody(sign, context?.options) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
       action.span.start === sign.tokens[0]?.sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
       onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) &&
@@ -30576,7 +30616,7 @@ export function utterancePhraseRule(
     }
     // The marker selects the actual Action. It cannot supply a Dose.
     const independentInstruction = connective?.implicit && connective.kind === "independent" &&
-      !connective.condition && independentInstructionOperand(right);
+      !connective.condition && independentInstructionOperand(right, context.options);
     if (connective && (independentInstruction || !connective.condition && scheduledNominalAction(right) || administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) ||

@@ -75,6 +75,32 @@ describe("Selected medication and physical interval complements", () => {
   });
 });
 
+describe("Closed physical Actions beyond a complete measured schedule", () => {
+  it.each([
+    ["hold the inhaler from 8 pm to 10 pm", "hold", "retain", "the inhaler", "from 8 pm to 10 pm"],
+    ["hold the syringe from 8 pm to 10 pm.", "hold", "retain", "the syringe", "from 8 pm to 10 pm"],
+    ["close the bottle at 9 pm", "close", "manipulate", "the bottle", "9 pm"],
+    ["check blood pressure at 9 pm.", "check", "observe", "blood pressure", "9 pm"]
+  ])("retains independent advice without taking a scheduled dose away: %s", (tail, lemma, kind, nominal, time) => {
+    const p = parseSig("Take 1 tablet at 8 am and 9 pm. " + tail);
+    expect(p.meta.leftoverText).toBeUndefined();
+    const measured = p.meta.canonical.clauses.filter(clause => !!clause.dose);
+    expect(measured.map(clause => clause.dose)).toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
+    expect(measured[0]?.schedule?.timeOfDay).toEqual(["08:00:00", "21:00:00"]);
+    const actions = p.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? []);
+    expect(actions).toEqual([expect.objectContaining({
+      predicate: expect.objectContaining({ lemma, semanticClass: kind }),
+      args: [expect.objectContaining({ text: nominal }), expect.objectContaining({ role: "time", text: time })]
+    })]);
+    for (const order of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+      const wire = JSON.parse(JSON.stringify(order));
+      expect(nextDueDoses(wire, query).slice(0, 2))
+        .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T21:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: wire })).toMatchObject({ totalUnits: 14, unit: "tab" });
+    }
+  });
+});
+
 describe("Direct clock restrictions on a standing dose", () => {
   it.each([
     "Take 1 tablet at 8 am and 9 pm. Do not take 8 pm to 10 pm.",
