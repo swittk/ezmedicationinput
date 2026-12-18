@@ -21619,6 +21619,7 @@ type UtteranceTimeMarkerCurrent = UtteranceConjunctionCurrent | UtteranceAlterna
 /** This view observes only the absence of non-scalar member features.
  * Exact Amounts, links and native source proofs stay in the original carrier. */
 interface UtteranceScalarsCurrent {
+  readonly firstDose?: TextRange;
   readonly stage: "scalar-members";
   readonly hasAmountSource: boolean;
   readonly hasIndependentLink?: true;
@@ -24220,6 +24221,7 @@ interface UtterancePendingQuery extends HpsgActiveConstraint {
 }
 
 interface UtteranceScalarsQuery extends HpsgActiveConstraint {
+  readonly firstDose?: TextRange;
   readonly stage: "scalar-members";
   readonly multiple: boolean;
   readonly hasAmountSource: boolean;
@@ -24832,14 +24834,15 @@ function scalarCurrentHasAmountSource(current: UtteranceAmountCurrent | Utteranc
 function scalarMembersQuery(multiple: boolean, hasAmountSource: boolean,
   receiving?: ScalarAdministrationReceivingRead, hasIndependentLink?: true,
   trailingAlternative?: ConditionalLinkObservation, tailBoundary?: TextRange,
-  amountProducer?: ScalarUnificationConstraint): UtteranceScalarsQuery {
+  amountProducer?: ScalarUnificationConstraint, firstDose?: TextRange): UtteranceScalarsQuery {
   return { stage: "scalar-members",
     key: "utterance-current-scalars:" + Number(multiple) + ":" + Number(hasAmountSource) +
       (receiving ? ":" + receiving.key : "") + (hasIndependentLink ? ":separate-link" : "") +
       (trailingAlternative ? ":" + trailingAlternative.key : "") +
       (tailBoundary ? ":tail:" + tailBoundary.start + ":" + tailBoundary.end : "") +
-      (amountProducer ? ":amount-producer:" + amountProducer.key : ""),
-    multiple, hasAmountSource, receiving, hasIndependentLink, trailingAlternative, tailBoundary, amountProducer };
+      (amountProducer ? ":amount-producer:" + amountProducer.key : "") +
+      (firstDose ? ":first-dose:" + firstDose.start + ":" + firstDose.end : ""),
+    multiple, hasAmountSource, receiving, hasIndependentLink, trailingAlternative, tailBoundary, amountProducer, firstDose };
 }
 
 function scalarGroupHasIndependentLink(left: UtteranceCurrent | UtteranceCurrentConstraint,
@@ -25106,6 +25109,17 @@ function coordinatesBeforeDose(context: HpsgClauseContext, start: number, dose: 
   return false;
 }
 
+function selectedGroupFirstDose(input: UtteranceCurrent | UtteranceCurrentConstraint): TextRange | undefined {
+  if (input.stage === "scalar-members") return input.firstDose;
+  if (input.stage === "scalar-amount" || input.stage === "scalar-source") {
+    const read = input.receiving;
+    if (read?.kind === "scalar-administration" && !read.guarded && !read.incoming && !read.outgoing)
+      return read.doseRange;
+  }
+  if (input.stage === "bound-amount-owner" && !input.read.guarded && !input.read.incoming && !input.read.outgoing)
+    return input.read.doseRange;
+}
+
 function scalarMemberTransport(context: HpsgClauseContext, state: UtteranceConstraint,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number):
@@ -25113,6 +25127,15 @@ function scalarMemberTransport(context: HpsgClauseContext, state: UtteranceConst
   const closed = !state.pending && state.members > 1;
   const one = !state.pending && state.members === 1;
   const terminal = end === context.limit;
+  if (closed && left.stage === "scalar-source" && left.source.members === 0 &&
+      left.receiving?.kind === "scalar-modifier" && left.receiving.independentPhaseOrigin &&
+      left.receiving.dimensions === ScalarModifierDimension.PhaseOrigin && !left.receiving.coordinationMarker &&
+      right.stage === "scalar-members" && right.hasIndependentLink && right.hasAmountSource &&
+      !right.trailingAlternative && right.firstDose && right.tailBoundary &&
+      context.tokens[split - 1].sourceEnd <= right.firstDose.start && right.firstDose.end <= right.tailBoundary.start)
+    // The already licensed fronted phase origin observes an actual first
+    // Amount before the independent link; original attachment owns the scope.
+    return "retain-right";
   if (closed && right.stage === "scalar-members" && right.hasAmountSource && right.hasIndependentLink &&
       !right.trailingAlternative && left.stage === "scalar-source" && !left.source.members) {
     const adjunct = left.receiving;
@@ -27559,7 +27582,8 @@ export function utteranceCurrentQuery(
         const hasAmountSource = scalarAmountSource(memberSigns.get(value.members[value.members.length - 1])!);
         if (!value.pending) return body ?? { stage: "scalar-members", hasAmountSource,
           hasIndependentLink: value.links.some(link => link.kind === "independent" || link.kind === "sequence") ? true : undefined,
-          tailBoundary: independentScalarBoundary(value.links[value.links.length - 1]) };
+          tailBoundary: independentScalarBoundary(value.links[value.links.length - 1]),
+          firstDose: doseSource(memberSigns.get(value.members[0])!) };
         const connector = connectiveSigns.get(value.pending);
         const marker = connector && currentConjunctionMarker(connector);
         if (marker && equalStructuredValues(value.pending, marker.pending) &&
@@ -27687,7 +27711,8 @@ export function utteranceCurrentQuery(
           current.stage === "scalar-members" ? current.hasIndependentLink : undefined,
           current.stage === "scalar-members" ? current.trailingAlternative : undefined,
           current.stage === "scalar-members" ? current.tailBoundary : undefined,
-          current.stage === "scalar-amount" ? pendingMeasuredBody(current, context)?.source : undefined);
+          current.stage === "scalar-amount" ? pendingMeasuredBody(current, context)?.source : undefined,
+          current.stage === "scalar-members" ? current.firstDose : undefined);
       if (current.stage === "pending-scalars") {
         const value = pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery,
           current.hasAmountSource, current.innerAlternative, pendingMeasuredMemberQuery(current.measured)),
@@ -27872,7 +27897,7 @@ export function utteranceCurrentQuery(
             // Site would still need its own member.
             return pendingScalarsQuery(left, false);
           const members = scalarMemberTransport(context, active as UtteranceConstraint, left, right, split, end);
-          if (members === "join") return scalarMembersQuery(true, true, undefined, scalarGroupHasIndependentLink(left, right), undefined, scalarGroupTailBoundary(right));
+          if (members === "join") return scalarMembersQuery(true, true, undefined, scalarGroupHasIndependentLink(left, right), undefined, scalarGroupTailBoundary(right), undefined, selectedGroupFirstDose(left));
           if (members === "retain") return left;
           if (members === "retain-right") return right;
           if (members === "incompatible") return undefined;
@@ -28127,7 +28152,7 @@ export function utteranceCurrentQuery(
           }
           const members = scalarMemberTransport(context, active as UtteranceConstraint, left, right, split, end);
           if (members === "join") return { stage: "scalar-members", hasAmountSource: true,
-            hasIndependentLink: scalarGroupHasIndependentLink(left, right), tailBoundary: scalarGroupTailBoundary(right) };
+            hasIndependentLink: scalarGroupHasIndependentLink(left, right), tailBoundary: scalarGroupTailBoundary(right), firstDose: selectedGroupFirstDose(left) };
           if (members === "retain") return left;
           if (members === "retain-right") return right;
           if (members === "incompatible") return undefined;
