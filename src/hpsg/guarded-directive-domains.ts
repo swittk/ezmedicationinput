@@ -1486,6 +1486,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Intrinsic Hold owns a named measured target without syntactic negation. */
   readonly measuredWithholdTarget?: true;
   readonly positionedWithholdTarget?: true;
+  readonly pendingWithholdClock?: true;
   readonly unboundWithholdTarget?: true;
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
@@ -2940,8 +2941,15 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const typedCalendar = selectsHoldCalendar(sign);
   const time = action.args[bare ? 0 : typedCalendar ? action.args.length - 1 : 1];
   const targeted = bare || (!dose || !!sign.span.start) && typedCalendar;
-  if ((dose && !sign.span.start || targeted) &&
-      action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
+  // A local Clock on an explicitly measured restriction is still an
+  // unfilled port of that same directive beside a prior administration.
+  // The leading-token shortcut cannot establish its scope.
+  const clockTarget = !!dose && !hold.adviceOnly && !!hold.target.timeOfDay?.length;
+
+  const directed = action.force === AdviceForce.Sequence && !action.polarity ||
+    clockTarget && action.force === AdviceForce.Warning &&
+      (!action.polarity || action.polarity === AdvicePolarity.Negate);
+  if ((dose && !sign.span.start || clockTarget || targeted) && directed && !action.modality &&
       (bare || typedCalendar || sign.type === "head-complement-phrase" && action.args.length === 2 &&
         action.args[0].role === AdviceArgumentRole.Object &&
         action.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) &&
@@ -2952,8 +2960,9 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, time.span.end, "target");
     if (targeted) return calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? time.span.start : undefined);
-    const key = open.key + "|calendar-hold";
-    return { ...open, calendarHold: "open", key, countFreeKey: key };
+    const key = open.key + (clockTarget ? "|withholding-clock" : "|calendar-hold");
+    return { ...open, calendarHold: "open", pendingWithholdClock: clockTarget ? true : undefined,
+      key, countFreeKey: key };
   }
   if (dose) {
     if (!dose.unit || dose.comparator || action.modality ||
@@ -3362,11 +3371,24 @@ function composeScalarConstraintFields(
     return procedureActivityExtent(value, left.pendingProcedureActivityEnd);
   }
   if (left.calendarHold === "open" || left.calendarHold === "targeted" || left.calendarHold === "marked") {
+
     if (left.pendingEnd !== sourceEnd || right.members || !right.schedule || right.route || right.prn ||
         right.cycle || right.type !== "head-marker-phrase" && right.type !== "schedule-sign" && right.type !== "clause-sign") return;
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
-    const held = scalarConstraint(schema.motherType, (left.traits & ~SIGN_TRAIT_BITS.marked) | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["clinical-adjunct"],
+    const traits = (left.traits & ~SIGN_TRAIT_BITS.marked) | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS.adjunct;
+    if (left.pendingWithholdClock) {
+      if (!right.positionedTime || right.type !== "schedule-sign") return;
+      // The local Clock closes an actual withholding directive, not a
+      // clinical exclusion until an administration selects this target.
+      const selected = scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
+        1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
+        undefined, undefined, "target");
+      const key = selected.key + "|selected-withhold-clock";
+      return { ...selected, measuredWithholdTarget: true, measuredProhibition: "time",
+        positionedWithholdTarget: true, key, countFreeKey: key };
+    }
+    const held = scalarConstraint(schema.motherType, traits | SIGN_TRAIT_BITS["clinical-adjunct"],
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target");
     if (left.calendarHold === "targeted") return calendarState(held, "dated");

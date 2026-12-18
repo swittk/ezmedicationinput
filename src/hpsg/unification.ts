@@ -7049,6 +7049,36 @@ function unifyClinicalAdjunctsAndCoordination(
       }
     }
   }
+  // A proved local clock on a measured restriction is an argument
+  // of that directive. Its actual clock remains in temporal valence
+  // and the withholding target; an independent schedule would give
+  // the terminal restriction a second, incorrect receiving role.
+  if (!dose && !method && schedule?.attachmentClass === "procedure" &&
+      schedule.timeOfDay?.length === 1 && clocks?.length === 1 &&
+      instructionActions?.length === 1 && instructionWithholding?.length === 1) {
+    const clock = clocks[0], member = instructionWithholding[0], action = instructionActions[0];
+    if (clock.selectedScope === "procedure" && clock.owner && clock.values.length === 1 &&
+        clock.values[0] === schedule.timeOfDay[0] && member.target.timeOfDay?.length === 1 &&
+        member.target.timeOfDay[0] === clock.values[0] && member.target.dose &&
+        !member.target.hasUnconsumedSource && !member.requiresNegation && !member.adviceOnly &&
+        selectedActionOrigin(clock.owner) === selectedActionOrigin(action) &&
+        selectedActionOrigin(member.frame) === selectedActionOrigin(action) &&
+        clock.arguments?.length === 1) {
+      const time = clock.arguments[0];
+      // A selected relation can rebase the clock and Action argument
+      // independently. The same typed source extent and semantic value
+      // still denote one original daughter of the same Action.
+      let observed = false;
+      for (const argument of action.args) {
+        if (argument.role !== AdviceArgumentRole.Time || !argument.span || !time.span ||
+            argument.span.start !== time.span.start || argument.span.end !== time.span.end ||
+            !equalStructuredValues(argument, time)) continue;
+        if (observed) { observed = false; break; }
+        observed = true;
+      }
+      if (observed) schedule = undefined;
+    }
+  }
   const calendarWithholding = selectedWithholdingCalendar(instructionWithholding, constraints, instructionActions, dose);
   if (calendarWithholding?.adjunct) {
     clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);

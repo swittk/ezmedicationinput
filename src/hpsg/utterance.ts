@@ -15994,6 +15994,36 @@ function join(
       }
     }
   }
+  // A closed measured withholding target is not a second administration.
+  // Its implicit delimiter belongs to the same native adjunct equation
+  // that compares an actual medication and retains unresolved Clock scope.
+  if (eventEllipsis && connective.kind === "independent" && connective.implicit && !condition && connector &&
+      b.members.length === 1 && !b.adjuncts?.length && !predecessor.choice && !successor.choice &&
+      !successor.synsem.head.dose && !successor.synsem.head.method &&
+      successor.synsem.valence.instructionActions?.length === 1 &&
+      successor.synsem.valence.instructionWithholding?.length === 1 && closedWithholding(latestSuccessorSign)) {
+    const hold = successor.synsem.valence.instructionWithholding[0], dose = predecessor.synsem.head.dose;
+    const original = memberSigns.get(predecessor);
+    if (original && dose?.actionBinding && hold.target.dose && !hold.adviceOnly &&
+        !hold.requiresNegation && !hold.target.hasUnconsumedSource &&
+        sameScalarTargetDose(hold.target.dose, dose) === true &&
+        selectedActionOrigin(hold.frame) === selectedActionOrigin(successor.synsem.valence.instructionActions[0]) &&
+        hold.frame.span.start === latestSuccessorSign.tokens[0]?.sourceStart &&
+        hold.frame.span.end <= sourceRange(latestSuccessorSign).end) {
+      const head = memberWithSynsem(original, predecessor.synsem);
+      const marked = selectedDaughter(context, connector, latestSuccessorSign, "terminal-source", 0, () =>
+        clauseMother(connector, latestSuccessorSign, latestSuccessorSign.synsem, "hpsg.cx.utterance.marked-procedure-complement"));
+      const attached = marked && composeSharedAdjunct(head, marked, context);
+      const target = attached?.synsem.cont.clinicalAdjunct?.conditionTarget;
+      if (attached && target?.allocationUnresolved && target.sourceActionRanges?.length === 1 &&
+          target.sourceActionRanges[0].start === hold.frame.span.start &&
+          target.sourceActionRanges[0].end === hold.frame.span.end && attached.synsem.head.dose === dose) {
+        const members = a.members.slice();
+        members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
+        return { ...a, members };
+      }
+    }
+  }
   if (eventEllipsis && !boundRepeat && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !localIndicationAlternative && !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   // A new numbered period delimits the scope of its course and
@@ -26482,10 +26512,14 @@ function retainSignedMember(observation: TerminalDirectiveObservation, featureBo
  * inferred schedule. The receiving rule still owns every clinical choice. */
 function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstraint): number | undefined {
   if (value.stage === "terminal-directive-observation" && value.signedTarget) return value.featureBound;
-  if (value.stage === "scalar-source" && value.source.kind === "guarded-scalar" &&
-      !!value.source.directiveScope && (value.source.signedNegative || value.source.measuredWithholdTarget || value.source.positionedWithholdTarget) &&
-      value.source.pendingEnd === undefined)
-    return value.source.features;
+  if (value.stage === "scalar-source") {
+    const source = value.source;
+    if (!source.directiveScope || source.pendingEnd !== undefined) return;
+    if (source.positionedWithholdTarget && source.measuredWithholdTarget && source.measuredProhibition === "time" ||
+        source.kind === "guarded-scalar" &&
+          (source.signedNegative || source.measuredWithholdTarget || source.positionedWithholdTarget))
+      return source.features;
+  }
 }
 
 function localTerminalReceipt(source: UtteranceCurrent | UtteranceCurrentConstraint,

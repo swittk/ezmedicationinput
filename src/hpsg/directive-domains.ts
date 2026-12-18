@@ -2233,7 +2233,13 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     // The final calendar position may take the terminal delimiter
     // either before or after the recipient shares its arguments.
     admitsStaged(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
-      return admits(start, end, observe) && (!terminal || end < limit || start === 0 ||
+      // The actual final directive can close its own registered delimiter
+      // before an exterior Action joins it. Interior prefixes remain fenced.
+      const incoming = receiver.link?.span;
+      const localTerminal = (start === last.start ||
+        incoming?.start === start && incoming.end === last.start) &&
+        last.link?.span.start === last.end && last.link.span.end === end && end === limit;
+      return admits(start, end, observe) && (!terminal || end < limit || start === 0 || localTerminal ||
         terminalReceiver !== undefined && !!calendar && start >= calendar.members[calendar.members.length - 2].end);
     },
     unrestricted(start: number, end: number): boolean {
