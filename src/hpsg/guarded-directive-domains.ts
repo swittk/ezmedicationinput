@@ -1488,6 +1488,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly positionedWithholdTarget?: true;
   readonly pendingWithholdClock?: true;
   readonly unboundWithholdTarget?: true;
+  readonly activityDay?: "operand" | "selected";
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
@@ -2794,8 +2795,36 @@ function governedActivityOperand(sign: HpsgSign): ScalarUnificationConstraint | 
   return { ...value, governedActivity: { stage: "operand", actions }, key, countFreeKey: key };
 }
 
+/** Typed calendar eligibility supplied by an actual Day adjunct. Neither
+ * the grammar registration nor the predicate value is reconstructed here. */
+function activityDayConditionRange(sign: HpsgSign): TextRange | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem, calendar = cont.clinicalAdjunct;
+  if (sign.type !== "clinical-adjunct-sign" || !calendar?.calendarDayCondition ||
+      !onlyProcedureFields(calendar, ["condition", "calendarDayCondition", "localRanges", "evidence"]) ||
+      !equalStructuredValues(calendar.calendarDayCondition, calendar.condition) ||
+      calendar.localRanges.length !== 1 || !onlyProcedureFields(head, []) ||
+      !onlyProcedureFields(valence, []) || !onlyProcedureFields(cont, ["clauseKind", "clinicalAdjunct"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+  const range = calendar.localRanges[0];
+  return range.start === sign.tokens[0].sourceStart && range.end === sign.tokens[sign.tokens.length - 1].sourceEnd
+    ? range : undefined;
+}
+
+function activityDaySource(value: ScalarUnificationConstraint, activityDay: NonNullable<ScalarUnificationConstraint["activityDay"]>) {
+  const key = value.key + "|activity-day:" + activityDay;
+  return { ...value, activityDay, features: value.features + 1, key, countFreeKey: key };
+}
+
+function activityDayOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  if (!activityDayConditionRange(sign)) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return activityDaySource(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    sign.synsem.cont.clauseKind, 0, owned, false, sign.tokens.length, false), "operand");
+}
+
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
-  const result = readScalarConstraint(sign, false, context) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
+  const result = readScalarConstraint(sign, false, context) ?? activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
   return result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
@@ -3440,6 +3469,17 @@ function composeScalarConstraintFields(
   const members = left.members || right.members;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
   if (!selected) return;
+  // A native Schedule may carry its eligibility before the Amount/Method
+  // closes. This is one selected dependency, not a new day or dose.
+  const activityDay = right.activityDay === "operand";
+  const selectedDay = right.activityDay === "selected";
+  if (left.activityDay === "operand" ||
+      (activityDay || selectedDay) && (left.signedNegative || left.pendingEnd !== undefined ||
+        left.preparationBinding || selected.construction.operation !== "unify" ||
+        selected.construction.headSide === "right" ||
+        activityDay && (!left.schedule || !left.scopeOwner ||
+          left.members > 1 || left.members === 1 && !(left.traits & SIGN_TRAIT_BITS.dose)) ||
+        selectedDay && (right.members !== 0 || !right.schedule))) return;
   if (left.closedInstructionAdjunct || right.closedInstructionAdjunct &&
       (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
         left.pendingEnd !== undefined || !(left.traits & SIGN_TRAIT_BITS.dose) ||
@@ -3529,6 +3569,7 @@ function composeScalarConstraintFields(
     !earlier && !supply ? later : undefined;
   if (!members && open?.compoundEventEnd) return withBoundedEventMeasure(result, open);
   if (exclusion || carryExclusion) return calendarExclusionSource(result);
+  if (activityDay || selectedDay || left.activityDay === "selected") return activityDaySource(result, "selected");
   // A composed Schedule retains each independent temporal feature. Its
   // derived clause type must not hide the count and cadence from a consumer.
   if (!members && left.repeatModifier && right.repeatModifier &&

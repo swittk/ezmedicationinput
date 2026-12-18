@@ -22904,7 +22904,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
 
   // Preserve the actual head's receiving dependencies; the excluded Calendar
   // remains on the unifier's native payload, not an independent time choice.
-  if (source.calendarExclusion && !right) {
+  if ((source.calendarExclusion || source.activityDay === "selected") && !right) {
     if (left?.kind === "scalar-modifier") return scalarModifierReceivingAt(context, left, start, end);
     if (left?.kind === "scalar-administration") return scalarAdministrationReceiving(context, left, start, end);
   }
