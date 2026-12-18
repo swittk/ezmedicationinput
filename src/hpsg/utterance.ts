@@ -26867,6 +26867,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     !left.source.marker && right.stage === "closed-directive-pair" && (right.outerPending?.kind === "coordination" || right.outerPending?.kind === "independent") &&
       right.outerPending.implicit && left.source.sourceEnd <= right.outerPending.sourceRange.start) ||
     left.stage === "scalar-source" && (left.source.selectedProcedureSite === "closed" ||
+      left.source.localProcedureActivity === "bound" ||
       left.source.selectedProcedureSite === "pending" && right.stage === "closed-directive-pair" &&
       right.frontedActivitySite && left.source.pendingStart === right.frontedActivitySite.start &&
       left.source.pendingEnd === right.frontedActivitySite.end) ||
@@ -27459,6 +27460,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       read.directiveClosed && !read.doseRange && !read.guarded && !read.requiredSite && !read.requiredTime &&
       !read.incoming && !read.outgoing && read.boundCourse && read.boundCourse.end <= right.link.start &&
       (right.dose ? right.link.end <= right.dose.start : !!(right.occupied & ScalarModifierDimension.Cadence));
+    if (read?.kind === "scalar-administration" && read.unmeasured && read.directiveClosed &&
+        (read.unmeasuredSite || read.unmeasuredObject) && !read.doseRange && !read.guarded &&
+        !read.requiredSite && !read.requiredTime && !read.incoming && !read.outgoing && right.dose &&
+        context.tokens[split - 1].sourceEnd <= right.link.start && right.link.end <= right.dose.start) {
+      // Neither the preceding target nor the source chronology gives
+      // the later procedure's measure to the undosed Action.
+      return { stage: "closed-directive-pair", memberCount: state.members,
+        key: "closed-directive-pair:unmeasured-recipient:" + read.key + ":" + openMeasuredPhaseQuery(right).key };
+    }
     if (unmeasured && !right.dose) {
       // A closed, scheduled administration can govern a later cadence without
       // becoming an Amount donor. The selected sequence owns the original
