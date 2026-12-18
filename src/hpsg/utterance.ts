@@ -23942,6 +23942,8 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly outerPending?: HpsgUtterance["pending"];
   /** Other independently linked members stay in the original carrier. */
   readonly memberCount?: number;
+  readonly firstSelectedAdministration?: ScalarAdministrationReceivingRead;
+  readonly lastSelectedAdministration?: ScalarAdministrationReceivingRead;
 }
 /** A one-member Utterance may receive an authored guard after its
  * directive closes. Keep the actual bound without selecting its scope
@@ -26119,6 +26121,23 @@ function localProcedureContinuation(link: NonNullable<HpsgUtterance["pending"]>)
   return !link.condition && (link.kind === "sequence" || link.kind === "independent" && !!link.implicit);
 }
 
+/** The retained recipient owns an outstanding local Clock at an exact
+ * source extent. Observing that same Clock closes only this recipient,
+ * whether the original native source is still single or already grouped. */
+function closeRetainedAdministrationClock(context: HpsgClauseContext,
+  read: ScalarAdministrationReceivingRead, modifier: ScalarReceivingRead | undefined,
+  start: number, split: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  if (modifier?.kind !== "scalar-modifier" || modifier.dimensions !== ScalarModifierDimension.Time ||
+      !modifier.independentClock || modifier.coordinationMarker || modifier.route || modifier.procedureSchedule ||
+      read.hasClock || read.guarded || !read.doseRange) return;
+  const clock = modifier.timeFrontier?.clock;
+  if (!clock || read.openDirectiveEnd !== clock.end || read.doseRange.end > clock.start ||
+      context.tokens[split].sourceStart > clock.start || clock.end !== context.tokens[end - 1].sourceEnd) return;
+  return scalarAdministrationReceiving(context, { ...read, clockRange: clock, hasClock: true, timed: true,
+    dimensions: read.dimensions | ScalarModifierDimension.Time, openDirectiveEnd: undefined, directiveClosed: true
+  }, start, end);
+}
+
 function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrentConstraint>(
   context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: P, right: P, start: number, split: number, end: number
@@ -26325,7 +26344,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       // delimiter for this one measured recipient. It did not fill the
       // outer phase origin; that depends on a legitimate predecessor.
       const width = end - split + context.tokens[end - 1].sourceEnd - context.tokens[split].sourceStart;
-      return terminalDirectiveBound(left.source.features + 2 * width + 4);
+      const bound = terminalDirectiveBound(left.source.features + 2 * width + 4);
+      const measure = right.measured?.body.receiving;
+      if (measure?.kind !== "scalar-administration" || !measure.bound || measure.guarded ||
+          !measure.doseRange || measure.doseRange.start < link.sourceRange.end || measure.boundCourse ||
+          left.receiving.dimensions !== ScalarModifierDimension.Course) return bound;
+      const selectedAdministration = scalarAdministrationReceiving(context, { ...measure,
+        dimensions: measure.dimensions | ScalarModifierDimension.Course,
+        boundCourse: qualifier, selectedCourseOrigin: left.receiving.courseStartOnly ? qualifier : undefined
+      }, start, end);
+      return { ...bound, selectedAdministration, key: bound.key + ":administration:" + selectedAdministration.key };
     }
   }
 
@@ -26510,6 +26538,44 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       right.stage === "terminal-directive-observation" && right.outerPending?.kind === "sequence" &&
       equalStructuredValues(state.pending, right.outerPending))
     return right;
+  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.directiveClosed &&
+      left.receiving.doseRange && !left.receiving.guarded && !left.source.directiveScope &&
+      right.stage === "terminal-directive-observation" && right.selectedAdministration?.doseRange &&
+      (right.outerPending?.kind === "independent" || right.outerPending?.kind === "sequence") &&
+      !right.outerPending.condition && !right.selectedAdministration.guarded &&
+      left.receiving.doseRange.end <= right.outerPending.sourceRange.start &&
+      right.outerPending.sourceRange.end <= right.selectedAdministration.doseRange.start) {
+    const first = left.receiving, last = right.selectedAdministration;
+    return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+      firstSelectedAdministration: first, lastSelectedAdministration: last,
+      key: "closed-directive-pair:recipients:" + first.key + ":" + last.key };
+  }
+  if (!state.pending && left.stage === "closed-directive-pair" && !left.outerPending && !left.trailingAlternative &&
+      left.lastSelectedAdministration && state.members === (left.memberCount ?? 2)) {
+    const read = left.lastSelectedAdministration;
+    if (right.stage === "implicit-delimiter" && end === context.limit && read.directiveClosed) return left;
+    const last = right.stage === "scalar-source" &&
+      closeRetainedAdministrationClock(context, read, right.receiving, start, split, end);
+    if (last) {
+      return { ...left, lastSelectedAdministration: last,
+        key: "closed-directive-pair:recipients:" + (left.firstSelectedAdministration?.key ?? "") + ":" + last.key };
+    }
+  }
+  if (!state.pending && right.stage === "closed-directive-pair" && !right.outerPending &&
+      right.firstSelectedAdministration && state.members === (right.memberCount ?? 2) &&
+      left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier") {
+    const first = right.firstSelectedAdministration, modifier = left.receiving, course = modifier.selectedCourseRange;
+    if (course && !modifier.coordinationMarker && !modifier.route && !modifier.procedureSchedule &&
+        modifier.dimensions === ScalarModifierDimension.Course && first.doseRange && !first.boundCourse &&
+        course.start === context.tokens[start].sourceStart && course.end <= first.doseRange.start) {
+      const next = scalarAdministrationReceiving(context, { ...first, boundCourse: course,
+        dimensions: first.dimensions | ScalarModifierDimension.Course, selectedCourseOrigin: modifier.courseStartOnly ? course : undefined
+      }, start, split);
+      return { ...right, firstSelectedAdministration: next,
+        key: "closed-directive-pair:recipients:" + next.key + ":" + (right.lastSelectedAdministration?.key ?? "") };
+    }
+  }
   if (!state.pending && state.members === 2 && left.stage === "scalar-source" && scalarMemberSeries(left) &&
       right.stage === "terminal-directive-observation" &&
       (right.outerPending?.kind === "independent" || right.outerPending?.kind === "sequence") &&
@@ -27754,6 +27820,18 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (!prefix.amount && left.stage === "detached-amount")
       return terminalDirectiveBound(right.featureBound + 2 * (split - start +
         left.doseRange.end - left.doseRange.start), undefined, { ...prefix, amount: left });
+  }
+  if (state.members === 1 && left.stage === "terminal-directive-observation" && left.selectedAdministration &&
+      (left.outerPending ? equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
+      right.stage === "implicit-delimiter" && end === context.limit && left.selectedAdministration.directiveClosed)
+    return left;
+  if (state.members === 1 && left.stage === "terminal-directive-observation" && left.selectedAdministration &&
+      (left.outerPending ? equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier") {
+    const selectedAdministration = closeRetainedAdministrationClock(context, left.selectedAdministration,
+      right.receiving, start, split, end);
+    if (selectedAdministration)
+      return retainSignedMember({ ...left, selectedAdministration }, left.featureBound + right.source.features);
   }
   if (left.stage === "terminal-directive-observation" && right.stage === "scalar-source" && scalarLocalTime(right) &&
       (!state.pending || left.leadingGuard && equalStructuredValues(state.pending, left.leadingGuard.pending)))
