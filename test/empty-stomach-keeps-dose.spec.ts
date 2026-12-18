@@ -67,3 +67,13 @@ it.each([
   expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take on an empty stomach");
   expect(result.meta.leftoverText).toBeUndefined();
 });
+
+describe("without food after a cadence", () => {
+  it("keeps the dose, cadence and advice", () => {
+    const [item] = parseSig("Take 1 tablet twice daily without food").items;
+    expect(item?.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(item?.fhir.timing?.repeat?.frequency).toBe(2);
+    expect(item?.fhir.timing?.repeat?.when).toBeUndefined();
+    expect(item?.fhir.additionalInstruction?.map(a => a.text)).toContain("Take without food");
+  });
+});

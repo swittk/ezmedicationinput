@@ -63,6 +63,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
+import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
@@ -18342,7 +18343,7 @@ function companionFollows(context: HpsgClauseContext, next: number): boolean {
   const start = context.tokens[next]?.sourceStart;
   if (start !== undefined) for (const frame of framesStartingAt(context, 0))
     for (const argument of frame.args)
-      if (argument.role === AdviceArgumentRole.MealState && argument.relation === AdviceRelation.On &&
+      if (argument.role === AdviceArgumentRole.MealState && isVerbMealState(argument.relation) &&
           argument.span && argument.span.start >= start &&
           !frame.args.some(other => other !== argument && other.span && other.span.start >= start &&
             other.span.start < argument.span!.start)) return true;
@@ -18350,6 +18351,7 @@ function companionFollows(context: HpsgClauseContext, next: number): boolean {
     const token = context.tokens[i];
     if (!token || /^[.;,]$/u.test(token.original)) return false;
     if (mealRelationFromToken(normalizeTokenLower(token)) === "with") return true;
+    if (resolveAdviceRelationSurface(normalizeTokenLower(token)) === AdviceRelation.Without) return true;
   }
   return false;
 }
