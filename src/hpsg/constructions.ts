@@ -82,7 +82,9 @@ export const SIGN_TRAIT_BITS = {
   "site-relative-marker": 1 << 18,
   "site-predicate": 1 << 19,
   "site-relative": 1 << 20,
-  "site-location": 1 << 22
+  "site-location": 1 << 22,
+  "closed-action-site": 1 << 23,
+  "local-cadence-indication": 1 << 24
 } as const;
 type SignTrait = keyof typeof SIGN_TRAIT_BITS;
 
@@ -143,6 +145,21 @@ export function signTraits(sign: HpsgConstructionInput, selectedCondition = fals
         (site.coding?.code || site.spatialRelation?.targetCoding?.code))
       traits |= SIGN_TRAIT_BITS["site-location"];
   }
+  // Closed, non-dosing Action owners accept a bare local qualifier through
+  // their own head; a free Site is not an owner.
+  if (!head.dose && !head.method && site?.actionOwner && actions?.length === 1 &&
+      actions[0] === site.actionOwner && !!site.coding?.code && site.attachmentClass === "procedure" &&
+      !actions[0].polarity && !actions[0].modality && !cont.condition && !cont.coordinationMarker &&
+      actions[0].span.start === first.sourceStart && actions[0].span.end <= last.sourceEnd)
+    traits |= SIGN_TRAIT_BITS["closed-action-site"];
+  const recurrence = head.schedule && valence.temporal?.independentCadence && !valence.prn &&
+    !head.schedule?.timeOfDay?.length && !head.schedule?.when?.length &&
+    valence.temporal.recurrenceRanges?.length === 1;
+  const indication = !head.schedule && valence.prn?.enabled && !valence.prn.conditional && !valence.prn.reasonText;
+  if ((recurrence || indication) && !head.dose && !head.method && !head.route && !site && !actions?.length &&
+      !cont.coordinationMarker && !cont.condition && !valence.instructionCondition &&
+      (sign.type === "schedule-sign" || sign.type === "prn-sign"))
+    traits |= SIGN_TRAIT_BITS["local-cadence-indication"];
   if (head.schedule || valence.prn || valence.instructions?.length || sign.type === "adjustment-sign")
     traits |= SIGN_TRAIT_BITS["adjunct"];
   if (cont.clinicalAdjunct) {
@@ -253,6 +270,15 @@ const CONSTRUCTION_SCHEMAS: readonly ConstructionSchema[] = [
     symmetric: true,
     headFrom: "left",
     forbidLeft: ["condition"],
+    forbidRight: ["condition"]
+  },
+  {
+    motherType: "head-adjunct-phrase",
+    kind: "head-adjunct",
+    left: ["closed-action-site"],
+    right: ["local-cadence-indication"],
+    headFrom: "left",
+    forbidLeft: ["condition", "administration-head"],
     forbidRight: ["condition"]
   },
   {
