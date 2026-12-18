@@ -926,7 +926,9 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
   const activity = selection.arguments?.length === 1 && selection.arguments[0].role === AdviceArgumentRole.Activity
     ? selection.arguments[0] : undefined;
   if (activity && daughters.length === 1 && !first.quantity && !first.nominal.action &&
-      !first.nominal.temporalActivity && (first.relation === "before" || first.relation === "after")) {
+      !first.nominal.temporalActivity && activity.relation === first.relation &&
+      independentActivityMaximumAfter(context, activity.relation, first.nominal.start, first.nominal.end) &&
+      (first.relation === "before" || first.relation === "after")) {
     const labels = getAdviceRelationRealizations(first.relation as AdviceRelation);
     const i18n: Record<string, string> = {};
     for (const language in labels)
