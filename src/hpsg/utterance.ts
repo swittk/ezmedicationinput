@@ -25982,7 +25982,7 @@ function retainSignedMember(observation: TerminalDirectiveObservation, featureBo
 function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstraint): number | undefined {
   if (value.stage === "terminal-directive-observation" && value.signedTarget) return value.featureBound;
   if (value.stage === "scalar-source" && value.source.kind === "guarded-scalar" &&
-      !!value.source.directiveScope && (value.source.signedNegative || value.source.measuredWithholdTarget) &&
+      !!value.source.directiveScope && (value.source.signedNegative || value.source.measuredWithholdTarget || value.source.positionedWithholdTarget) &&
       value.source.pendingEnd === undefined)
     return value.source.features;
 }

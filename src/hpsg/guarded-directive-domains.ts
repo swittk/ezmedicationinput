@@ -1459,6 +1459,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly signedNegative?: true;
   /** Intrinsic Hold owns a named measured target without syntactic negation. */
   readonly measuredWithholdTarget?: true;
+  readonly positionedWithholdTarget?: true;
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
@@ -2839,7 +2840,9 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   if (pendingEnd === undefined ? !closure.closed : closure.heads.length !== 1) return;
   const target = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingEnd, "target", action.polarity === AdvicePolarity.Negate ? true : undefined);
-  if (!dose) return target;
+  if (!dose) return withPositionedWithhold(target, pendingEnd === undefined &&
+    !hold.adviceOnly && !hold.requiresNegation && !action.modality &&
+    !!(hold.target.when?.length || hold.target.timeOfDay?.length));
   if (pendingEnd !== undefined) return;
   if (hold.frame.predicate.semanticClass === "withhold-administration" && !hold.adviceOnly && !action.polarity) {
     const key = target.key + "|measured-withhold-target";
@@ -3008,6 +3011,14 @@ function scopedProcedureConjunction(a: IndependentActionInput, b: IndependentAct
     retainIndependentAdvice(withDirectiveCoordination(value, "coordinated"), true)));
 }
 
+/** Carry the existence of a selected Position, never a target allocation.
+ * The original condition and recipient stay on the native value edges. */
+function withPositionedWithhold<T extends ScalarUnificationConstraint>(value: T, positioned: boolean): T {
+  if (!positioned || value.positionedWithholdTarget) return value;
+  const key = value.key + "|positioned-withhold";
+  return { ...value, key, countFreeKey: key, positionedWithholdTarget: true };
+}
+
 function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
   const markerFirst = a.kind === "conjunction-marker", markerLast = b.kind === "conjunction-marker";
   const first = a.kind === "scalar-unification" ? a : undefined;
@@ -3028,7 +3039,8 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
       source.directiveScope, source.signedNegative);
     return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(
-      withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary"), !!source.followUp),
+      withPositionedWithhold(withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary"),
+        !!source.positionedWithholdTarget), !!source.followUp),
       !!source.independentAdvice), !!source.declaredSafetyScope);
   }
   if (!first || !second) return;
@@ -3046,12 +3058,12 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     (value === marked ? SIGN_TRAIT_BITS["marked-action"] : 0);
   const schema = selectSchema(traits(first), traits(second), undefined, undefined, false);
   if (schema?.construction.operation !== "coordinate-actions") return;
-  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(withDirectiveCoordination(scalarConstraint(schema.motherType,
+  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(withPositionedWithhold(withDirectiveCoordination(scalarConstraint(schema.motherType,
     (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
     target.route, target.schedule, false, false, target.clause, first.members + second.members,
     first.owned + second.owned, !independent, first.sourceWidth + second.sourceWidth, false,
     undefined, undefined, independent ? undefined : "target", target.signedNegative),
-  "coordinated"), !!(first.followUp || second.followUp)), independent),
+  "coordinated"), !independent && !!target.positionedWithholdTarget), !!(first.followUp || second.followUp)), independent),
     !!(first.declaredSafetyScope || second.declaredSafetyScope));
 }
 
@@ -3507,6 +3519,7 @@ export function composeScopePredicateConstraint(
   // resulting current interface must retain the same position role.
   if (target.positionedTime) original = positionedCalendarSource(original);
   if (target.immediate) original = immediateSource(original);
+  if (directive) original = withPositionedWithhold(original, !!target.positionedWithholdTarget);
   if (directive && target.measuredWithholdTarget) {
     const key = original.key + "|measured-withhold-target";
     original = { ...original, key, countFreeKey: key, measuredWithholdTarget: true };
