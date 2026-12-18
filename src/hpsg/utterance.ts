@@ -26056,6 +26056,25 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
       left.body.receiving?.kind === "scalar-modifier" && left.body.receiving.position?.day &&
       retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
   if (left.stage === "pending-time" && right.stage === "scalar-source" &&
+      right.source.kind === "scalar-unification" && right.source.calendarExclusion && !right.source.members &&
+      !right.source.pendingEnd && left.body.receiving?.kind === "scalar-modifier" &&
+      retainsPendingTimeMarker(active, left.marker.receiving?.marker)) {
+    const read = left.body.receiving, time = read.timeFrontier?.event ?? read.timeFrontier?.clock;
+    if (time && time.end <= context.tokens[split].sourceStart) {
+      if (right.source.type === "clinical-adjunct-sign" && !right.receiving) return left;
+      const suffix = right.receiving;
+      if (suffix?.kind === "scalar-modifier" && suffix.dimensions === ScalarModifierDimension.Course &&
+          suffix.selectedCourseRange && !read.selectedCourseRange && !suffix.coordinationMarker &&
+          !suffix.route && !suffix.procedureSchedule && time.end <= suffix.selectedCourseRange.start) {
+        const receiving = scalarModifierReceivingAt(context, { ...read, dimensions: read.dimensions | suffix.dimensions,
+          selectedCourseRange: suffix.selectedCourseRange }, left.memberStart, end);
+        const base = left.body;
+        const body = ("key" in base ? scalarSourceQuery(base.source, base.memberFields, receiving) : {...base, receiving}) as T["body"];
+        return { ...left, body };
+      }
+    }
+  }
+  if (left.stage === "pending-time" && right.stage === "scalar-source" &&
       (right.source.calendarHold === "selected" || right.source.calendarHold === "dated" ||
        right.source.calendarHold === "conditioned") &&
       left.body.receiving?.kind === "scalar-modifier" && left.body.receiving.position?.day &&
