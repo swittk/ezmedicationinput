@@ -14,6 +14,7 @@
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { completeClockOptions } from "../instruction-graph-fhir";
 import { inheritedFrameTimeRelation } from "../instruction-graph-ownership";
+import { getMedicationInstructionAction, MEDICATION_INSTRUCTION_ACTION_SYSTEM } from "../instruction-action-terminology";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { isCadenceArgument } from "../timing-coding";
 import { relationHasSemanticClass } from "../relation-terminology";
@@ -40,6 +41,23 @@ import type {
   EventTiming as TimingEvent,
   FhirDayOfWeek as Weekday,
 } from "../types";
+
+/** A known independent instruction graph is not an unmeasured
+ * administration. Only original registered non-dose Actions prove it. */
+export function isUnscheduledProcedure(member: CanonicalAdministration,
+  graph = member.syntax?.instructionGraph): boolean {
+  if (member.amounts?.length || member.carrierVolume || member.method || member.route ||
+      member.schedule?.recurrence || member.schedule?.explicitEvents?.length || member.unresolvedFollowUpDose ||
+      graph?.primaryAdministrationSpan || !graph?.actions.length) return false;
+  for (const frame of graph.actions) {
+    const definition = getMedicationInstructionAction(frame.predicate.lemma);
+    if (!definition?.procedural || definition.definesDose || definition.primaryAdministrationHead ||
+        definition.administrationMethod || definition.semanticClass !== frame.predicate.semanticClass ||
+        !frame.predicate.codings?.some(coding => coding.system === MEDICATION_INSTRUCTION_ACTION_SYSTEM &&
+          coding.code === definition.code)) return false;
+  }
+  return true;
+}
 
 /** A follow-up cadence or course can outlast the primary administration,
  * including when the repeated task consumes no medication. Only a

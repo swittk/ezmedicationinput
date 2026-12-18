@@ -49,7 +49,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, timedRepeatFollowUp, primaryRoundLimits, canonicalChoiceSelected, acceptsIndependentOnset, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, timedRepeatFollowUp, primaryRoundLimits, isUnscheduledProcedure, canonicalChoiceSelected, acceptsIndependentOnset, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -1010,11 +1010,11 @@ function baseAdministration(
   // A scheduled procedure can own clock limits without a dose amount.
   // Execution reads its typed graph without rebuilding syntax from text.
   const graph = output.syntax?.instructionGraph ??
-    (!sourceContext && hasInstructionGraph && (amounts?.length || schedule)
+    (!sourceContext && hasInstructionGraph && (amounts?.length || schedule || !output.method && !output.route)
       ? parseInstructionGraphExtension(raw.extension) : undefined);
-  // Retain the selected graph only for a primary clock limit or
-  // a timed procedure that can delay a subsequent stage.
-  if (!sourceContext && graph && (primaryRoundLimits(graph) ||
+  // Numerical readers need this original typed graph for local limits,
+  // follow-up timing, or a known independent procedure with no dose.
+  if (!sourceContext && graph && (primaryRoundLimits(graph) || isUnscheduledProcedure(output, graph) ||
       graph.primaryOwnership?.unresolvedFollowUpDose === undefined && timedRepeatFollowUp(graph))) {
     output.syntax = createEmptyCanonicalClause(raw.text ?? "");
     output.syntax.instructionGraph = graph;

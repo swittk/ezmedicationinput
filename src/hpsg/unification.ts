@@ -4262,7 +4262,7 @@ function procedureObjectHead(frame: AdviceFrame): boolean {
 
 // A head that also accepts an Amount stays open while bare. A dose
 // or administration license still requires the independent owner proof.
-function independentProcedureNominal(frame: AdviceFrame, options?: ParseOptions, withTime = false): boolean {
+export function independentProcedureNominal(frame: AdviceFrame, options?: ParseOptions, withTime = false): boolean {
   if (frame.force !== AdviceForce.Sequence || frame.modality || frame.polarity) return false;
   // The same ownership applies to a procedural Object with a
   // licensed local Duration. It cannot donate part of its cadence.

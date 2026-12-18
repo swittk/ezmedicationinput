@@ -804,8 +804,10 @@
       "aliases": [
         "observe",
         "monitor",
+        "watch",
         "สังเกตอาการ"
       ],
+      "directiveOnlyAliases": ["watch"],
       "procedural": true,
       "argumentParser": "object-duration",
       "realizer": "object-duration"

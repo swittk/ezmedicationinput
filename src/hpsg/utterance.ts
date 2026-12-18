@@ -55,7 +55,7 @@ import { buildDurationScheduleFeature } from "./timing-lexicon";
 import { elapsedDurationInUnit, occurrenceWindowOwns, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
@@ -16074,7 +16074,11 @@ function join(
   const closedProcedure = !connective.condition &&
     (connective.kind === "independent" && connective.implicit && closedIndependentProcedure(procedureOperand) ||
      connective.kind === "coordination" && !connective.implicit && coordinatedDurationProcedure(procedureOperand, context.options));
-  const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) && !independentLimit &&
+  const timedLocalProcedure = procedureInPhase && !connective.implicit &&
+    successor.synsem.valence.instructionActions?.every(action => action.args.some(arg =>
+      isCadenceArgument(arg) || arg.role === AdviceArgumentRole.Duration && !!arg.quantity));
+  const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
+    !timedLocalProcedure && !independentLimit &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative
@@ -16144,7 +16148,7 @@ function join(
       sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite, "ellipsis") &&
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
   const localProcedure = procedureInPhase || connective.kind === "coordination" && !condition &&
-    procedureSign && sequencedProcedureOperand(procedureSign);
+    procedureSign && sequencedProcedureOperand(procedureSign, undefined, context.options);
   if (localProcedure && procedureSign && b.members.length === 1 && !b.adjuncts?.length &&
       predecessor === a.members[a.members.length - 1] && !predecessor.choice && !successor.choice &&
       !successor.synsem.valence.instructionActions?.some(action =>
@@ -19525,6 +19529,16 @@ function sequencedProcedureOperand(sign: HpsgSign,
   if (actions.some(a => a.force !== AdviceForce.Sequence || a.polarity || a.modality ||
       a.args.some(arg => arg.role === AdviceArgumentRole.Amount))) return false;
   if (!selectedDirectiveClosure(sign).closed) return false;
+  // A cadence selected as the Action's Time is just as local as an
+  // intrinsic Duration. The sequence must not require the procedure
+  // to publish a prescription schedule to become its own operand.
+  if (!site && !s.head.method && actions.length === 1) {
+    const action = actions[0], source = sourceRange(sign);
+    if (independentProcedureNominal(action, options, true) && action.span.end === source.end &&
+        (selectedRelation ? selectedRelation.sourceRange.end <= action.span.start : action.span.start === source.start) &&
+        action.args.length && action.args.every(arg => arg.span && action.span.start <= arg.span.start &&
+          arg.span.start < arg.span.end && arg.span.end <= action.span.end)) return true;
+  }
   if (!site) return selectedRelation !== undefined &&
     (!!durationProcedure(s) || actions.every(frame => {
       const expected = frameActionDefinition(frame, options);
@@ -19628,7 +19642,7 @@ function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, conte
     (coordinatedDurationProcedure(sign, options) ? UtteranceRole.ExplicitProcedureConjunction : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ||
       localTerminalAlternative(sign) ? 2 : 0) |
-    (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign, context) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || closedBarePhaseEvent(sign) || sequencedProcedureOperand(sign) ? 4 : 0);
+    (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign, context) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || closedBarePhaseEvent(sign) || sequencedProcedureOperand(sign, undefined, options) ? 4 : 0);
 }
 /** An open marker selects its own modifier domain. In particular an
  * alternative has a left operand but no position for a fronted modifier.
@@ -30550,7 +30564,7 @@ export function utterancePhraseRule(
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
           alternativeTiming(right) || connective.condition && localTerminalAlternative(right) ||
           !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||
-        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right, context) || elapsedRepeatPoint(right) || additionSequenceFragment(right) || !connective.implicit && !connective.condition && closedBarePhaseEvent(right) || !connective.implicit && !connective.condition && sequencedProcedureOperand(right)) ||
+        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right, context) || elapsedRepeatPoint(right) || additionSequenceFragment(right) || !connective.implicit && !connective.condition && closedBarePhaseEvent(right) || !connective.implicit && !connective.condition && sequencedProcedureOperand(right, undefined, context.options)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
       // An independent or sequential daughter lies outside this consequent.

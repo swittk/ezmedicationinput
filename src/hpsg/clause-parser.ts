@@ -13171,6 +13171,115 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   });
 }
 
+/** An independent directive can select its lexical cadence through the
+ * same native recipient as a measured Method, without opening a medication
+ * schedule. Keep the complete source and actual selected Action. */
+function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number): HpsgSign | undefined {
+  let result: HpsgSign | undefined;
+  const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  function candidate(sign: HpsgSign, owner: AdviceFrame): boolean {
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    const action = valence.instructionActions?.[0];
+    if (!action || valence.instructionActions?.length !== 1 || selectedActionOrigin(action) !== owner ||
+        sign.span.start !== start || sign.span.end !== end || sign.consumedTokenIndices.length !== end - start ||
+        action.span.end !== context.tokens[end - 1].sourceEnd || sign.warnings?.length || head.dose ||
+        head.method || head.schedule || valence.prn || valence.instructionCondition || cont.utterance ||
+        nonlocal?.scopeRequirements?.length || !selectedDirectiveClosure(sign).closed) return true;
+    if (result && !equalStructuredValues(result.synsem, sign.synsem)) return false;
+    if (!result || result.score < sign.score) result = sign;
+    return true;
+  }
+  for (const { sign } of starts[start] ?? []) {
+    const action = sign?.synsem.valence.instructionActions?.[0];
+    if (!sign || !action || sign.span.end > end || !selectsFinalArgument(sign) ||
+        action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+        sign.synsem.valence.instructionReferences?.length || sign.synsem.valence.instructionCondition ||
+        sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.guard) continue;
+    const definition = frameActionDefinition(action, context.options);
+    if (!definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod) continue;
+    const owner = selectedActionOrigin(action);
+    if (sign.span.end === end) {
+      if (!candidate(sign, owner)) return;
+      continue;
+    }
+    for (const { sign: cadence } of plan(sign, starts[sign.span.end])) {
+      if (cadence.span.end > end || !cadence.synsem.valence.temporal?.independentCadence ||
+          !cadence.synsem.head.schedule?.period || cadence.warnings?.length) continue;
+      if (cadence.span.end === end) {
+        const combined = plan.combine(sign, cadence);
+        if (combined && !candidate(combined, owner)) return;
+        continue;
+      }
+      for (const { sign: bound } of plan(cadence, starts[cadence.span.end])) {
+        if (bound.span.end !== end || !bound.synsem.head.schedule?.duration ||
+            bound.synsem.valence.temporal?.durations?.[0]?.relation !== AdviceRelation.For) continue;
+        const timing = plan.combine(cadence, bound);
+        const combined = timing && plan.combine(sign, timing);
+        if (combined && !candidate(combined, owner)) return;
+      }
+    }
+  }
+  return result;
+}
+
+/** Only a proved independent interval separates two measured operands.
+ * Use the original source-ordered Then production without making the
+ * directive's own Time a scheduling position in either neighbor. */
+function closedMixedDirectiveSequence(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit } = context;
+  const last = starts[limit - 1]?.find(({ sign }) => sign?.span.end === limit && terminalDelimiter(sign))?.sign;
+  const end = last?.span.start ?? limit;
+  const cuts: HpsgSign[] = [];
+  let start = 0;
+  if (context.clinicalCache.explicitPhaseSequence) for (let at = 1; at < end; at++) {
+    const edge = alignedSequenceLink(starts, at);
+    if (!edge || edge.span.end >= end || edge.synsem.cont.instructionRelationMarkers![0].implicit) continue;
+    const preceding = cuts[cuts.length - 1];
+    if (preceding?.span.end === edge.span.end && preceding.span.start < edge.span.start) continue;
+    cuts.push(edge);
+  }
+  const operands: (HpsgSign | undefined)[] = [], directives: HpsgSign[] = [];
+  for (let i = 0; i <= cuts.length; i++) {
+    const stop = cuts[i]?.span.start ?? end;
+    const local = { ...context, limit: stop };
+    const directive = closedIndependentDirective(local, starts, start, stop);
+    if (directive) directives.push(directive);
+    operands.push(directive);
+    start = cuts[i]?.span.end ?? end;
+  }
+  if (!directives.length) return;
+  if (!cuts.length) return last ? registeredNativeDaughter(UTTERANCE_RULE, context, directives[0], last) : directives[0];
+  start = 0;
+  for (let i = 0; i < operands.length; i++) {
+    const stop = cuts[i]?.span.start ?? end;
+    if (!operands[i]) {
+      const local = { ...context, limit: stop,
+        clinicalCache: { ...context.clinicalCache, explicitPhaseSequence: undefined } };
+      const recipient = measuredPhaseDomains(local, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start)?.product;
+      if (!recipient || recipient.span.start !== start || recipient.span.end !== stop ||
+          recipient.consumedTokenIndices.length !== stop - start || !recipient.synsem.head.dose) return;
+      operands[i] = recipient;
+    }
+    start = cuts[i]?.span.end ?? end;
+  }
+  let root = joinIndependentOperands(operands as HpsgSign[], (left, index, right) => {
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, cuts[index - 1], right);
+    return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
+  });
+  if (root && last) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  const members = root?.synsem.cont.utterance?.members;
+  if (!root || !members || root.consumedTokenIndices.length !== limit) return;
+  const retained = new Map<AdviceFrame, HpsgSynsem>();
+  for (const member of members) for (const action of member.synsem.valence.instructionActions ?? [])
+    retained.set(action, member.synsem);
+  for (const directive of directives) {
+    const selected = retained.get(directive.synsem.valence.instructionActions![0]);
+    if (!selected || selected.head.schedule || selected.head.dose) return;
+  }
+  return root;
+}
+
 /** Close an authored independent sentence in its original local grammar.
  * A measured preparation may contribute Material and elapsed Duration;
  * those do not become a foreign receiving administration at a sentence edge. */
@@ -13841,6 +13950,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      const mixedDirective = closedMixedDirectiveSequence(context, starts);
+      if (mixedDirective) return mixedDirective;
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
       if (paired) return paired;
       if (!context.clinicalCache.explicitPhaseSequence) {
