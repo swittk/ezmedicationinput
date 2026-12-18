@@ -2040,6 +2040,60 @@ function indicatedTransfer(context: HpsgClauseContext, starts: Inventory,
 /** A proved preparer and consumer close their local transfer before
  * the next lexical program boundary. No earlier preparation can supply
  * the next consumer's Amount across that boundary. */
+/** An independently signed preparation can itself own the authored
+ * timing. The same qualifying daughters are used even when no consuming
+ * Method was written; this does not synthesize a consumer. */
+function locallyTimedPreparation(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  let selected: HpsgSign | undefined;
+  let plan: ProcedurePartners | undefined;
+  for (const { sign } of starts[0] ?? []) {
+    const sem = sign?.synsem, binding = sem?.head.dose?.actionBinding;
+    const frame = sem?.valence.instructionActions?.[0];
+    if (!sign || !binding?.preparation || binding.administration || !frame ||
+        sign.span.end >= context.limit || sign.warnings?.length || sem?.valence.instructionActions?.length !== 1 ||
+        frame !== binding.frame || frame.polarity || frame.modality ||
+        !binding.argument.span || binding.argument.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
+    let local = true;
+    let cadenceEnd = 0, cadenceCount: number | undefined;
+    for (let i = sign.span.end; local && i < context.limit; i++) for (const { sign: lexical } of starts[i] ?? []) {
+      const timing = lexical?.synsem.head.schedule, temporal = lexical?.synsem.valence.temporal;
+      if (lexical && timing?.frequency !== undefined && temporal?.independentCadence &&
+          lexical.span.end > cadenceEnd) {
+        cadenceEnd = lexical.span.end;
+        cadenceCount = timing.frequency;
+      }
+      const dose = lexical?.synsem.head.dose;
+      // A bare numeral inside the exact declared cadence is an alias
+      // for its count. A named or separately signed Dose is never local
+      // merely because its number happens to match that frequency.
+      const countAlias = lexical && dose && !dose.defaulted && !dose.actionBinding && !dose.unit && !dose.range &&
+        !dose.clinicalQuantity && !dose.comparator && !dose.unresolvedAmount &&
+        dose.value === cadenceCount && lexical.span.end < cadenceEnd;
+      if (!lexical || lexical.warnings?.length || lexical.synsem.nonlocal?.scopeRequirements?.length ||
+          dose && !countAlias || lexical.synsem.head.method ||
+          lexical.synsem.valence.instructionActions?.length || lexical.synsem.valence.instructionCondition ||
+          lexical.synsem.valence.instructionReferences?.length) { local = false; break; }
+    }
+    if (!local) continue;
+    const times: HpsgSign[] = [];
+    const complete = appendPreparedQualifiers(plan ??= orderedRightOperands(adjacent, context, "port"),
+      starts, sign, context.limit, times, undefined);
+    const actual = complete?.synsem.head.dose?.actionBinding;
+    if (!complete || complete.span.end !== context.limit || complete.consumedTokenIndices.length !== context.limit ||
+        !actual?.preparation || actual.administration || actual.argument !== binding.argument ||
+        selectedActionOrigin(actual.frame) !== selectedActionOrigin(frame) ||
+        complete.synsem.valence.instructionActions?.length !== 1 || !times.length) continue;
+    let provesTiming = true;
+    for (const time of times)
+      if (!ownsPreparedTiming(time, complete.synsem)) { provesTiming = false; break; }
+    if (!provesTiming) continue;
+    if (selected && !equalSynsemMeaning(selected.synsem, complete.synsem)) return;
+    if (!selected || complete.score > selected.score) selected = complete;
+  }
+  return selected;
+}
+
 export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined) {
@@ -2055,8 +2109,12 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     if (modified) return modified;
     const timing = preparedTimingDomains(context, starts, initial);
     if (timing) return timing;
-  } else if (!starts[0]?.some(d => d.sign?.synsem.head.method?.headClass === "administration") ||
-      !prepareInstructionCandidates(context).actions.some(action => action.dose?.actionBinding?.preparation)) return;
+  } else {
+    const local = locallyTimedPreparation(context, starts, adjacent);
+    if (local) return local;
+    if (!starts[0]?.some(d => d.sign?.synsem.head.method?.headClass === "administration") ||
+        !prepareInstructionCandidates(context).actions.some(action => action.dose?.actionBinding?.preparation)) return;
+  }
   let hasTransfer = false;
   const operands: HpsgSign[] = [], links: HpsgSign[] = [];
   const receipts: { start: number; end: number; measured?: HpsgSign;
