@@ -483,7 +483,8 @@ function ownsTime(sign: HpsgSign, reading: HpsgSynsem): boolean {
 }
 
 function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSynsem, parallel = false,
-    group?: readonly HpsgUtteranceMember[], groupedAlternative = false, sharedReferenceAllowance = false): boolean {
+    group?: readonly HpsgUtteranceMember[], groupedAlternative = false, sharedReferenceAllowance = false,
+    openReference?: HpsgSign): boolean {
   const governor = group?.[0].synsem ?? synsem;
   if (part.modifier) {
     const guard = part.modifier.synsem.valence.instructionConditionAntecedents?.[0];
@@ -504,7 +505,8 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
     if (actual.excludedPosition) {
       const timing = synsem.head.schedule;
       if (actual.excludedPosition !== expected.excludedPosition || timing?.timingReference &&
-          (!part.reference || !blocksTimeInheritance(synsem) || timing.when?.length || timing.timeOfDay?.length)) return false;
+          (!part.reference || openReference !== part.reference && !blocksTimeInheritance(synsem) ||
+            timing.when?.length || timing.timeOfDay?.length)) return false;
     }
   }
   const { dose, schedule } = synsem.head, wanted = part.amount?.synsem.head.dose;
@@ -1172,8 +1174,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     (tail.method ? tail.method.span.start === tail.start && tail.method.span.end === tail.amount.span.start
       : !tail.amount.synsem.head.dose?.actionBinding && tail.amount.span.start === tail.start) &&
     (tail.amount.span.end <= tail.reference.span.start || localReferenceOrigin) &&
-    (tailReferenceComplete || tail.timings.length > 1) &&
-    (!(tail.bounds.length || tail.allowance) || localReferenceBound) && !tail.exception && !tail.indicated &&
+    (tailReferenceComplete || tail.timings.length > 1 || !!tail.exception) &&
+    (!(tail.bounds.length || tail.allowance) || localReferenceBound) && !tail.indicated &&
     parts.every(part => part === tail || part.bounds.length && (closedPointPhase(part) || !!part.replacement));
   const boundedReplacement = replacements && !parallel && !multi && !opening &&
     parts.every(part => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
@@ -2131,7 +2133,13 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           };
           if (at === time.span.start) referring = offer(time);
           else if (localReferenceBound?.span.start === at && part === tail) referring = offer(localReferenceBound);
-          else {
+          else if (part.exception?.span.start === at) {
+            const actual = part.exception, evidence = actual.synsem.cont.clinicalAdjunct!.evidence[0];
+            const selected = plan.combine(referring, actual);
+            if (selected?.span.end !== actual.span.end ||
+                !selected.synsem.cont.clinicalAdjunct?.evidence.includes(evidence)) return;
+            referring = selected;
+          } else {
             const row = starts[at];
             let selected: HpsgSign | undefined;
             for (const { sign: right } of plan(referring, row)) {
@@ -2151,7 +2159,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           }
           if (!referring) return;
         }
-        if (!referring || !phaseReading(part, referring.synsem)) return;
+        // This local daughter must still owe its original reference
+        // while the exception waits for the selected preceding positions.
+        if (!referring || !phaseReading(part, referring.synsem, undefined, false, undefined, false, false, time)) return;
         finalDelimiter = referring.span.end === part.end ? undefined : starts[referring.span.end]?.find(({ sign }) =>
           sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
         if (referring.span.end !== part.end && !finalDelimiter) return;
