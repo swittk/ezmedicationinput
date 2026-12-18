@@ -65,3 +65,30 @@ it("keeps a scheduled dose before an undelimited Thai warning", () => {
     expect(member.syntax!.instructionGraph!.actions.map(a => a.predicate.lemma)).toEqual(["crush", "chew"]);
   }
 });
+
+it.each([
+  ["If dizzy, do not crush or chew.", "en", false],
+  ["If dizzy, do not crush or chew for 30 minutes.", "en", true],
+  ["ถ้าเวียนหัว ห้ามบดหรือเคี้ยว.", "th", false]
+] as const)("keeps both negative alternatives under the original predicate: %s", (source, locale, duration) => {
+  const parsed = parseSig(source, { locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const stages = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages;
+    const members = stages.flatMap(stage => stage.administrations);
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(members.every(member => !member.amounts?.length)).toBe(true);
+    expect(graph.actions.map(frame => [frame.predicate.lemma, frame.polarity])).toEqual([
+      ["crush", "negate"], ["chew", "negate"]
+    ]);
+    const guards = graph.relations!.filter(edge => edge.kind === "if");
+    expect(guards).toHaveLength(2);
+    const crushGuard = guards.find(edge => edge.toActionIndex === 0);
+    const chewGuard = guards.find(edge => edge.toActionIndex === 1);
+    expect(crushGuard?.condition?.coding?.code).toBe("404640003");
+    expect(chewGuard?.condition).toEqual(crushGuard?.condition);
+    if (duration) expect(graph.actions[1].args).toContainEqual(
+      expect.objectContaining({ role: "duration", quantity: { value: 30, unit: "min" } })
+    );
+  }
+});

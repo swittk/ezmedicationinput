@@ -21356,6 +21356,8 @@ function projectIndependentActions(input: HpsgActiveConstraint, start: number): 
       nativeConstraints: { administration, juxtaposition: !!marker, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal, right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker ? UtteranceRole.Juxtaposition : 0) } };
   }
+  if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.signedAlternative === "closed-action")
+    return projectScalarReceiving(scalar, undefined, start);
   const program = input as ProcedureSequenceConstraint | ProcedureAtomConstraint;
   if (program.kind === "procedure-atom" && program.nonfinite ||
       program.kind === "procedure-sequence" && program.method.kind !== "absent-method" &&
@@ -23554,7 +23556,7 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | clause,
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
   }
-  if (source.directiveCoordination) {
+  if (source.directiveCoordination && source.signedAlternative !== "closed-action") {
     // The original unscoped coordinator and closed Action are adjunct
     // operands, not measured, independent or terminal members. The actual
     // marker remains only in their native source until coordination C.

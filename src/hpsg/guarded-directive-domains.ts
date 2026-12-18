@@ -1,7 +1,7 @@
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
-import { actionValencesEndingAtHead, framesStartingAt, selectedActionValenceAt } from "./procedural-context";
+import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt } from "./procedural-context";
 import { closedAdviceAmount, implicitCoordinationDelimiter } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
@@ -1445,7 +1445,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedInstructionAdjunct?: true;
   readonly attachedInstructionAdjunct?: true;
   readonly localArgument?: LocalArgumentPort;
-  readonly signedAlternative?: "governor" | "connector" | "marked";
+  readonly signedAlternative?: "governor" | "connector" | "marked" | "action" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly measuredRelativeActivity?: true;
@@ -2901,22 +2901,16 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   const next = context?.tokens[sign.span.end], peerStart = context?.tokens[sign.span.end + 1]?.sourceStart;
   if (!context || !next || peerStart === undefined ||
       coordinationConnectorKind(normalizeTokenLower(next)) !== "disjunction") return;
-  // Open only this typed port when its original source can supply a
-  // nonexplicit measured Action. A separately authored negative Action
-  // cannot discharge this port; it keeps its own declared coordination.
-  let measuredPeer = false;
+  // A source-authored implicit Action makes this port possible. The
+  // original construction still chooses and closes the actual peer.
+  let observed = false;
   for (const peer of framesStartingAt(context, peerStart)) {
-    const directive = intrinsicActionDirective(peer);
-    if (peer.span.start !== peerStart || !directive || directive.explicit || directive.dependent ||
-        directive.complementRelation || peer.polarity || peer.modality) continue;
-    for (const argument of peer.args)
-      if (argument.role === AdviceArgumentRole.Amount && argument.quantity && argument.span) {
-        measuredPeer = true;
-        break;
-      }
-    if (measuredPeer) break;
+    if (peer.span.start === peerStart && acceptsInheritedNegation(peer)) {
+      observed = true;
+      break;
+    }
   }
-  if (!measuredPeer) return;
+  if (!observed) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   const first = sign.tokens[0], last = sign.tokens[sign.tokens.length - 1];
@@ -2940,8 +2934,37 @@ function signedAlternativeScope(value: ScalarUnificationConstraint,
   const key = value.key + "|signed-alternative:" + role;
   return { ...value, key, countFreeKey: key, signedAlternative: role };
 }
+function acceptsInheritedNegation(frame: AdviceFrame): boolean {
+  const directive = intrinsicActionDirective(frame);
+  return !!directive && !directive.explicit && !directive.dependent && !directive.complementRelation &&
+    !frame.polarity && !frame.modality;
+}
+
+/** An unmeasured Action can receive the same signed coordination as a
+ * measured Action. It retains all its own selected Arguments. */
+function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  const prior = context?.tokens[sign.span.start - 1];
+  if (!context || !prior || coordinationConnectorKind(normalizeTokenLower(prior)) !== "disjunction") return;
+  const previous = context.tokens[sign.span.start - 2];
+  if (!previous || !actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
+    frame.polarity === AdvicePolarity.Negate && !frame.modality && intrinsicActionDirective(frame)?.explicit === true)) return;
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const frames = valence.instructionActions, heads = valence.instructionDirectives;
+  if (frames?.length !== 1 || heads?.length !== 1 || heads[0].explicit || heads[0].dependent ||
+      heads[0].complementRelation || heads[0].frame !== frames[0] || !acceptsInheritedNegation(frames[0]) ||
+      !onlyProcedureFields(head, ["method", "route"]) ||
+      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const owned = scalarSourceOwned(sign), frame = frames[0];
+  if (owned === undefined || frame.span.start !== sign.tokens[0].sourceStart ||
+      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), "action");
+}
+
 function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
-  return !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
+  return value.signedAlternative === "action" || !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
     !value.directiveScope && !value.preparationBinding && value.scopeOwner;
 }
 function composeSignedAlternative(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
@@ -2958,9 +2981,10 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   if (selected?.construction.operation !== "coordinate-actions") return;
   const traits = (a.traits | b.traits) & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose |
     SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS["method-specialization"]);
-  return withDirectiveCoordination(scalarConstraint(selected.motherType, traits,
+  const coordinated = withDirectiveCoordination(scalarConstraint(selected.motherType, traits,
     false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, true,
     a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "coordinated");
+  return b.signedAlternative === "action" ? signedAlternativeScope(coordinated, "closed-action") : coordinated;
 }
 
 function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
@@ -3472,7 +3496,7 @@ export function selectedLocalArgumentOperand(sign: HpsgSign): ScalarUnificationC
 }
 
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ?? closedInstructionOperand(sign);
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? unmeasuredProhibitionPeer(sign, context) ?? ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ?? closedInstructionOperand(sign);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
@@ -3556,7 +3580,10 @@ export function composeScopePredicateConstraint(
   // resulting current interface must retain the same position role.
   if (target.positionedTime) original = positionedCalendarSource(original);
   if (target.immediate) original = immediateSource(original);
-  if (directive) original = withPositionedWithhold(original, !!target.positionedWithholdTarget);
+  if (directive) {
+    original = withPositionedWithhold(original, !!target.positionedWithholdTarget);
+    if (target.signedAlternative === "closed-action") original = signedAlternativeScope(original, "closed-action");
+  }
   if (directive && target.measuredWithholdTarget) {
     const key = original.key + "|measured-withhold-target";
     original = { ...original, key, countFreeKey: key, measuredWithholdTarget: true };
@@ -4776,6 +4803,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const coordination = composeSignedAlternative(a, b) ?? composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
+      // This Action has its original marked negative owner to its left.
+      // A connector alone cannot materialize its dependent complement.
+      if (b.kind === "scalar-unification" && b.signedAlternative === "action" &&
+          a.kind === "scalar-unification" && a.signedAlternative === "connector") return;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
 
       if (a.kind === "predicate-boundary" &&
