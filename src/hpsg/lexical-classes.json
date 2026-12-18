@@ -1493,9 +1493,24 @@
   ],
   "openEndedCourseEndLeads": [
     "until",
-    "till"
+    "till",
+    "จน"
   ],
   "openEndedCourseEndConditions": [
+    {
+      "kind": "completion",
+      "nominals": ["finished", "gone", "supply-exhausted"],
+      "code": "421984009",
+      "display": "Until finished",
+      "i18n": {"en": "Until finished", "th": "ใช้จนหมด"}
+    },
+    {
+      "kind": "recovery",
+      "nominals": ["healed", "หาย"],
+      "code": null,
+      "display": "Until healed",
+      "i18n": {"en": "Until healed", "th": "ใช้ยาจนกว่าจะหาย"}
+    },
     {
       "kind": "next-event",
       "nominals": ["next-appointment"],

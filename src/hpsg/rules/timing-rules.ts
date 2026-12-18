@@ -4062,7 +4062,8 @@ function codedCourseStartCondition(context: HpsgClauseContext, start: number): H
 
 function codedCourseEndCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const lead = context.tokens[start];
-  if (!lead || !RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
+  if (!lead || !RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(lead)) &&
+      !OPEN_ENDED_COURSE_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
   // A dated bound has executable calendar semantics and owns this span.
   if (sourceRangeOverlapsContextDate(context, lead.sourceStart, lead.sourceStart + 1)) {
     return undefined;
@@ -4087,6 +4088,10 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
     for (const candidate of OPEN_ENDED_COURSE_END_CONDITIONS) {
       const atomic = Boolean(candidate.nominals && candidate.nominals.indexOf(left) >= 0) ||
         candidate.kind === 'event' && candidate.heads?.indexOf(left) !== -1;
+      // A bare participle names the end only when it closes its clause:
+      // "until finished eating" describes an activity, not the supply.
+      if ((candidate.kind === 'completion' || candidate.kind === 'recovery') && head &&
+          !/^[\p{P}]+$/u.test(head.original)) continue;
       const matches = atomic || (candidate.kind === 'next-event'
         ? candidate.modifiers?.indexOf(left) !== -1 && candidate.heads?.indexOf(right) !== -1
         : candidate.kind === 'state-change' && candidate.subjects?.indexOf(left) !== -1 &&
