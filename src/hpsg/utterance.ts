@@ -24397,6 +24397,37 @@ export type UtteranceCurrentConstraint = AnatomicalCalendarScopeObservation | Co
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
 
+/** A dual-use lexeme at the tail of a selected Amount is not a
+ * second Method selecting a Site inside the same original Action. */
+function amountUnitCannotOwnSite(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  start: number, split: number): boolean {
+  const source = active as ScalarUnificationConstraint | undefined;
+  if (source?.kind !== "scalar-unification" || source.type !== "head-complement-phrase" || source.members ||
+      start === 0 || split !== start + 1 || left.stage !== "scalar-source" ||
+      left.source.type !== "method-sign" || left.source.members || right.stage !== "scalar-source" ||
+      right.receiving?.kind !== "scalar-recipient" || !right.receiving.siteRange ||
+      right.receiving.coordinationMarker?.coordination === "disjunction") return false;
+  const token = context.tokens[start], recipient = right.receiving.siteRange;
+  const selected = coveringActionValences(context, token.sourceStart, token.sourceEnd);
+  let owns = false;
+  for (const action of selected) {
+    const frame = action.frame, amount = action.dose?.actionBinding?.argument.span;
+    if (frame.span.start >= token.sourceStart || action.attachmentClass !== "administration" ||
+        frame.polarity || frame.modality || !amount || amount.start >= token.sourceStart ||
+        amount.end !== token.sourceEnd || amount.end > recipient.start) return false;
+    let siteOwned = false;
+    for (const argument of frame.args) {
+      const range = argument.span;
+      if (argument.role === AdviceArgumentRole.Site && range && amount.end <= range.start &&
+          range.start <= recipient.start && recipient.end <= range.end) { siteOwned = true; break; }
+    }
+    if (!siteOwned) return false;
+    owns = true;
+  }
+  return owns;
+}
+
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
@@ -28319,6 +28350,7 @@ export function utteranceCurrentQuery(
           left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
         return { ...left, source: predicate,
           key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
+      if (amountUnitCannotOwnSite(context, active, left, right, start, split)) return undefined;
       if (cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right);
       const instruction = closedInstructionReceiving(context, scalar, left, right, start, end);
@@ -28554,6 +28586,7 @@ export function utteranceCurrentQuery(
       const anchor = producer === independentActions ? materialActivityAnchor(active) : undefined;
       if (anchor) return { stage: "scalar-source", source: anchor,
         memberRead: { fields: scalarProcedureFields(anchor, 0) } };
+      if (producer === independentActions && amountUnitCannotOwnSite(context, active, left, right, start, split)) return undefined;
       if (producer === independentActions && cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = producer === independentActions
         ? scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right) : undefined;
