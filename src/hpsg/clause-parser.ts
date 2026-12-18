@@ -12779,147 +12779,161 @@ function groundedSentenceBoundaries(
   context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean, requireIndependentSupport = false,
   selectedMarks?: readonly HpsgSign[], retainPhaseDependencies = false
 ): number[] | undefined {
-  const { limit, tokens } = context;
+  const { limit } = context;
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport);
   if (!marks) return;
   const boundaries: number[] = [];
   for (const mark of marks) boundaries.push(mark.span.start);
   for (let k = 0; k <= boundaries.length; k++) {
     const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
-    if (start >= end) return;
-    const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
-    let anchored = false, covered = start, witnessed = start, localInstructionStart = end;
-    for (const { sign } of starts[start] ?? []) {
-      if (!sign) continue;
-      const { dose, method } = sign.synsem.head;
-      if (!dose?.unit || dose.defaulted || dose.attachmentClass === "procedure" || dose.unresolvedAmount) continue;
-      const owner = dose.actionBinding?.administration ?? dose.actionBinding?.frame;
-      if (owner?.polarity || owner?.modality || sign.span.end > end) continue;
-      if (owner && method && selectedActionOwnsMethod(owner, method) ||
-          requireIndependentSupport && ownedSentenceMeasure(sign, sourceStart, sourceEnd)) anchored = true;
-      for (const { sign: recipient } of starts[sign.span.end] ?? [])
-        if (recipient?.type === "site-sign" && recipient.synsem.valence.site?.coding && recipient.span.end <= end)
-          anchored = true;
-    }
-    // A split lexical head is enough to attempt a full local proof, not
-    // to restrict the surrounding chart before that proof has succeeded.
-    if (!anchored && proveSplitHead) for (const { sign: method } of starts[start] ?? []) {
-      if (!method || method.span.end >= end || method.synsem.head.method?.headClass !== "administration" ||
-          method.synsem.head.method.doseReference) continue;
-      const frames = method.synsem.valence.instructionActions;
-      if (frames?.length !== 1 || frames[0].polarity || frames[0].modality) continue;
-      const owner = selectedActionOrigin(frames[0]);
-      for (const { sign: amount } of starts[method.span.end] ?? []) {
-        const dose = amount?.synsem.head.dose, binding = dose?.actionBinding;
-        if (!amount || amount.span.end > end || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
-            dose.attachmentClass === "procedure" || !binding || binding.preparation ||
-            selectedActionOrigin(binding.administration ?? binding.frame) !== owner) continue;
-        // A lexical Method need not already contain its Amount. The
-        // binding and the native daughter must both establish the
-        // same source owner before this sentence can close locally.
-        const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
-        const selected = measured?.synsem.head.dose?.actionBinding;
-        const governor = selected?.administration ?? selected?.frame;
-        if (governor && selected && selected.argument === binding.argument &&
-            selectedActionOrigin(governor) === owner && measured?.synsem.head.method &&
-            selectedActionOwnsMethod(governor, measured.synsem.head.method)) { anchored = true; break; }
-      }
-      if (anchored) break;
-    }
-    if (!anchored) return;
-    for (let i = start; i < end; i++) {
-      if (i > covered || requireIndependentSupport && i > witnessed) return;
-      if (requireIndependentSupport && i === witnessed) {
-        const through = witnessedOrderedInstructionSuffix(context, starts, i, end);
-        if (through !== undefined) witnessed = through;
-      }
-      if (selectedMarks && requireIndependentSupport && i === witnessed &&
-          witnessedLocalInstructionSuffix(context, starts, i, end)) {
-        localInstructionStart = i;
-        witnessed = end;
-      }
-      for (const { sign } of starts[i] ?? []) {
-        if (!sign) continue;
-        const { head, valence, cont, nonlocal } = sign.synsem;
-        const timing = head.schedule;
-        // Absolute dates and authored phase origins are ports of the
-        // parallel regimen, not closed local procedure qualifiers.
-        // Their track and anchor must be chosen before this cut.
-        if (retainPhaseDependencies && (timing?.boundsStart !== undefined || timing?.boundsEnd !== undefined ||
-            timing?.phaseStartReference || timing?.openEndedStart || timing?.treatmentStartOffsetDays !== undefined ||
-            valence.temporal?.periodHeader || valence.temporal?.dayOnset)) return;
-        if (sign.span.end > end || head.method?.doseReference || head.schedule?.timingReference ||
-            valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
-            cont.regimenAdjustment || !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
-            valence.temporal?.continuingOnset) return;
-        if (requireIndependentSupport) {
-          const condition = valence.instructionCondition;
-          if (condition && (condition.alternative || condition.symptomOnset || condition.antecedent ||
-              condition.sourceStart < sourceStart || condition.sourceEnd > sourceEnd)) return;
-          for (const frame of valence.instructionActions ?? []) {
-            if (frame.span.start < sourceStart || frame.span.end > sourceEnd) return;
-            for (const arg of frame.args)
-              if (arg.span && (arg.span.start < sourceStart || arg.span.end > sourceEnd)) return;
-          }
-        }
-        if (valence.instructionWithholding?.length) {
-          // A positive lexical Method advertises its possible signed
-          // reading. Only a selected sign or an original Action extent
-          // leaving this clause can constrain another grounded clause.
-          for (const target of valence.instructionWithholding) {
-            if (!target.requiresNegation || target.frame.polarity || target.frame.modality ||
-                target.frame.span.start < sourceStart || target.frame.span.end > sourceEnd) return;
-          }
-        }
-        covered = Math.max(covered, sign.span.end);
-        if (!requireIndependentSupport) continue;
-        // A registered daughter can attest to its actual original text.
-        // Opaque evidence alone cannot rule out a reference or discourse
-        // connector not yet attached to a different sentence.
-        const syntax = cont.eventSyntax;
-        // An alternative introduces an open choice owner, even when its
-        // clock/event word spans both lexical branches. This lexical
-        // certificate observes no bound choice, so leave the full
-        // native obligation visible until its scoped product is proved.
-        if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart ||
-            head.schedule?.eventAlternatives?.length ||
-            syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return;
-        let ownedEvent = !syntax;
-        if (syntax?.kind === "phrase" && syntax.selection.representation === "schedule") {
-          ownedEvent = true;
-          for (const daughter of syntax.selection.daughters)
-            if (daughter.nominal.kind === "opaque") { ownedEvent = false; break; }
-        }
-        if (syntax?.kind === "measure") {
-          let joined: HpsgSign | undefined;
-          for (const { sign: tail } of starts[sign.span.end] ?? []) {
-            if (!tail || tail.span.end > end || tail.synsem.cont.eventSyntax?.kind !== "phrase") continue;
-            const combined = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, tail);
-            const selected = combined?.synsem.cont.eventSyntax;
-            if (!combined || selected?.kind !== "phrase" || selected.selection.representation !== "schedule" ||
-                selected.selection.daughters.length !== 1 || !selected.selection.daughters[0].quantity ||
-                !selected.selection.daughters[0].nominal.event) continue;
-            if (joined && !equalStructuredValues(joined.synsem, combined.synsem)) return;
-            joined = combined;
-          }
-          if (joined) witnessed = Math.max(witnessed, joined.span.end);
-        }
-        let connective = !!cont.instructionRelationMarkers?.length;
-        for (const marker of cont.instructionRelationMarkers ?? [])
-          if (marker.kind !== AdviceRelation.Then) { connective = false; break; }
-        const localArgument = valence.instructionManners && selectedLocalArgumentOperand(sign)?.localArgument;
-        const witnessedArgument = localArgument?.mode === "operand" &&
-          sourceStart <= localArgument.owner.start && localArgument.owner.end <= sourceEnd;
-        if (!valence.patientInstruction && !valence.opaqueInstruction &&
-            (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument ||
-             valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
-             connective || cont.coordinationMarker?.implicit || terminalDelimiter(sign) || postposedAuthoredText(sign, context)))
-          witnessed = Math.max(witnessed, sign.span.end);
-      }
-    }
-    if (covered !== end || requireIndependentSupport && witnessed !== end) return;
+    if (!groundedSentenceRegion(context, starts, start, end, proveSplitHead, requireIndependentSupport,
+        !!selectedMarks, retainPhaseDependencies)) return;
   }
   return boundaries;
+}
+
+/** Certify exact local source incidence without assuming any surrounding
+ * section is closed. The caller decides which exterior dependencies can
+ * remain on the current native boundary. */
+function groundedSentenceRegion(
+  context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
+  proveSplitHead: boolean, requireIndependentSupport: boolean,
+  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean
+): boolean {
+  const { tokens } = context;
+  if (start >= end) return false;
+  const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
+  let anchored = false, covered = start, witnessed = start, localInstructionStart = end;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign) continue;
+    const { dose, method } = sign.synsem.head;
+    if (!dose?.unit || dose.defaulted || dose.attachmentClass === "procedure" || dose.unresolvedAmount) continue;
+    const owner = dose.actionBinding?.administration ?? dose.actionBinding?.frame;
+    if (owner?.polarity || owner?.modality || sign.span.end > end) continue;
+    if (owner && method && selectedActionOwnsMethod(owner, method) ||
+        requireIndependentSupport && ownedSentenceMeasure(sign, sourceStart, sourceEnd)) anchored = true;
+    for (const { sign: recipient } of starts[sign.span.end] ?? [])
+      if (recipient?.type === "site-sign" && recipient.synsem.valence.site?.coding && recipient.span.end <= end)
+        anchored = true;
+  }
+  // A split lexical head is enough to attempt a full local proof, not
+  // to restrict the surrounding chart before that proof has succeeded.
+  if (!anchored && proveSplitHead) for (const { sign: method } of starts[start] ?? []) {
+    if (!method || method.span.end >= end || method.synsem.head.method?.headClass !== "administration" ||
+        method.synsem.head.method.doseReference) continue;
+    const frames = method.synsem.valence.instructionActions;
+    if (frames?.length !== 1 || frames[0].polarity || frames[0].modality) continue;
+    const owner = selectedActionOrigin(frames[0]);
+    for (const { sign: amount } of starts[method.span.end] ?? []) {
+      const dose = amount?.synsem.head.dose, binding = dose?.actionBinding;
+      if (!amount || amount.span.end > end || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
+          dose.attachmentClass === "procedure" || !binding || binding.preparation ||
+          selectedActionOrigin(binding.administration ?? binding.frame) !== owner) continue;
+      // A lexical Method need not already contain its Amount. The
+      // binding and the native daughter must both establish the
+      // same source owner before this sentence can close locally.
+      const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
+      const selected = measured?.synsem.head.dose?.actionBinding;
+      const governor = selected?.administration ?? selected?.frame;
+      if (governor && selected && selected.argument === binding.argument &&
+          selectedActionOrigin(governor) === owner && measured?.synsem.head.method &&
+          selectedActionOwnsMethod(governor, measured.synsem.head.method)) { anchored = true; break; }
+    }
+    if (anchored) break;
+  }
+  if (!anchored) return false;
+  for (let i = start; i < end; i++) {
+    if (i > covered || requireIndependentSupport && i > witnessed) return false;
+    if (requireIndependentSupport && i === witnessed) {
+      const through = witnessedOrderedInstructionSuffix(context, starts, i, end);
+      if (through !== undefined) witnessed = through;
+    }
+    if (allowSelectedLocalInstruction && requireIndependentSupport && i === witnessed &&
+        witnessedLocalInstructionSuffix(context, starts, i, end)) {
+      localInstructionStart = i;
+      witnessed = end;
+    }
+    for (const { sign } of starts[i] ?? []) {
+      if (!sign) continue;
+      const { head, valence, cont, nonlocal } = sign.synsem;
+      const timing = head.schedule;
+      // Absolute dates and authored phase origins are ports of the
+      // parallel regimen, not closed local procedure qualifiers.
+      // Their track and anchor must be chosen before this cut.
+      if (retainPhaseDependencies && (timing?.boundsStart !== undefined || timing?.boundsEnd !== undefined ||
+          timing?.phaseStartReference || timing?.openEndedStart || timing?.treatmentStartOffsetDays !== undefined ||
+          valence.temporal?.periodHeader || valence.temporal?.dayOnset)) return false;
+      if (sign.span.end > end || head.method?.doseReference || head.schedule?.timingReference ||
+          valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
+          cont.regimenAdjustment || !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
+          valence.temporal?.continuingOnset) return false;
+      if (requireIndependentSupport) {
+        const condition = valence.instructionCondition;
+        if (condition && (condition.alternative || condition.symptomOnset || condition.antecedent ||
+            condition.sourceStart < sourceStart || condition.sourceEnd > sourceEnd)) return false;
+        for (const frame of valence.instructionActions ?? []) {
+          if (frame.span.start < sourceStart || frame.span.end > sourceEnd) return false;
+          for (const arg of frame.args)
+            if (arg.span && (arg.span.start < sourceStart || arg.span.end > sourceEnd)) return false;
+        }
+      }
+      if (valence.instructionWithholding?.length) {
+        // A positive lexical Method advertises its possible signed
+        // reading. Only a selected sign or an original Action extent
+        // leaving this clause can constrain another grounded clause.
+        for (const target of valence.instructionWithholding) {
+          if (!target.requiresNegation || target.frame.polarity || target.frame.modality ||
+              target.frame.span.start < sourceStart || target.frame.span.end > sourceEnd) return false;
+        }
+      }
+      covered = Math.max(covered, sign.span.end);
+      if (!requireIndependentSupport) continue;
+      // A registered daughter can attest to its actual original text.
+      // Opaque evidence alone cannot rule out a reference or discourse
+      // connector not yet attached to a different sentence.
+      const syntax = cont.eventSyntax;
+      // An alternative introduces an open choice owner, even when its
+      // clock/event word spans both lexical branches. This lexical
+      // certificate observes no bound choice, so leave the full
+      // native obligation visible until its scoped product is proved.
+      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart ||
+          head.schedule?.eventAlternatives?.length ||
+          syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return false;
+      let ownedEvent = !syntax;
+      if (syntax?.kind === "phrase" && syntax.selection.representation === "schedule") {
+        ownedEvent = true;
+        for (const daughter of syntax.selection.daughters)
+          if (daughter.nominal.kind === "opaque") { ownedEvent = false; break; }
+      }
+      if (syntax?.kind === "measure") {
+        let joined: HpsgSign | undefined;
+        for (const { sign: tail } of starts[sign.span.end] ?? []) {
+          if (!tail || tail.span.end > end || tail.synsem.cont.eventSyntax?.kind !== "phrase") continue;
+          const combined = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, tail);
+          const selected = combined?.synsem.cont.eventSyntax;
+          if (!combined || selected?.kind !== "phrase" || selected.selection.representation !== "schedule" ||
+              selected.selection.daughters.length !== 1 || !selected.selection.daughters[0].quantity ||
+              !selected.selection.daughters[0].nominal.event) continue;
+          if (joined && !equalStructuredValues(joined.synsem, combined.synsem)) return false;
+          joined = combined;
+        }
+        if (joined) witnessed = Math.max(witnessed, joined.span.end);
+      }
+      let connective = !!cont.instructionRelationMarkers?.length;
+      for (const marker of cont.instructionRelationMarkers ?? [])
+        if (marker.kind !== AdviceRelation.Then) { connective = false; break; }
+      const localArgument = valence.instructionManners && selectedLocalArgumentOperand(sign)?.localArgument;
+      const witnessedArgument = localArgument?.mode === "operand" &&
+        sourceStart <= localArgument.owner.start && localArgument.owner.end <= sourceEnd;
+      if (!valence.patientInstruction && !valence.opaqueInstruction &&
+          (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument ||
+           valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
+           connective || cont.coordinationMarker?.implicit || terminalDelimiter(sign) || postposedAuthoredText(sign, context)))
+        witnessed = Math.max(witnessed, sign.span.end);
+    }
+  }
+  if (covered !== end || requireIndependentSupport && witnessed !== end) return false;
+  return true;
 }
 
 /** Complete all independently grounded operands through their own
@@ -13061,6 +13075,29 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
   } });
 }
 
+/** For a mixed input, retain the full exterior relation and the open
+ * neighboring operands. A certified local region publishes its entire
+ * source boundary, never a dangling interior part at the exterior join. */
+function groundedLocalInteriors(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const marks = authoredSentenceDelimiters(context, starts, false, true, true);
+  if (!marks) return;
+  const { limit } = context, latest = new Int32Array(limit), earliest = new Int32Array(limit + 1);
+  latest.fill(limit);
+  let start = 0, local = false, open = false;
+  for (let i = 0; i <= marks.length; i++) {
+    const mark = marks[i], end = mark?.span.start ?? limit;
+    if (groundedSentenceRegion(context, starts, start, end, true, true, true, true)) {
+      latest.fill(end, start + 1, end);
+      earliest.fill(start, start + 1, end);
+      local = true;
+    } else open = true;
+    start = mark?.span.end ?? limit;
+  }
+  if (!local || !open) return;
+  const admits = (start: number, end: number) => end <= latest[start] && start >= earliest[end];
+  return Object.assign(admits, { sealed: { admits, end: (start: number) => latest[start] } });
+}
+
 /** A registered Then crossing a hard delimiter joins an already authored
  * phase to its predecessor. When all phase bodies prove the same native
  * source closure used by sentence partitioning, no other cross-boundary
@@ -13121,7 +13158,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
       return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??
-        groundedOrderedCoverage(context, starts) ?? groundedSentenceCoverage(context, starts);
+        groundedOrderedCoverage(context, starts) ?? groundedSentenceCoverage(context, starts) ??
+        groundedLocalInteriors(context, starts);
     }
   },
 
