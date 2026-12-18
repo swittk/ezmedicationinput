@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { importCanonicalCourse, parseSig } from "../src/index";
+
+const read = (input: string) => {
+  const result = parseSig(input), dosage = result.fhir[0];
+  return {
+    dose: dosage.doseAndRate?.[0]?.doseQuantity?.value,
+    frequency: dosage.timing?.repeat?.frequency,
+    advice: dosage.additionalInstruction?.map(item => item.text),
+    leftover: result.meta.leftoverText
+  };
+};
+
+describe("accompaniment keeps the cadence", () => {
+  it.each([
+    ["1 tab with food or milk bid", "Take with food or milk", 2],
+    ["1 tab with milk or food daily", "Take with milk or food", 1],
+    ["1 tab with applesauce or yogurt bid", "Take with applesauce or yogurt", 2],
+    ["1 tab with food and milk bid", "Take with food and milk", 2],
+    ["1 tab po with milk tid", "Take with milk", 3],
+    ["1 tab po with water tid", "Take with water", 3],
+    ["take 1 tab by mouth with milk three times a day", "Take with milk", 3],
+    ["1 tab po without milk tid", "Take without milk", 3]
+  ])("keeps dose, advice and frequency in %s", (input, advice, frequency) => {
+    expect(read(input)).toEqual({ dose: 1, frequency, advice: [advice], leftover: undefined });
+  });
+
+  it("keeps the route between the dose and its companion", () => {
+    expect(parseSig("1 tab po with milk tid").fhir[0].route?.text).toBe("by mouth");
+  });
+});
+
+it("uses the provider's Route extent without limiting its width", () => {
+  const route = "via the custom oral dosing pathway";
+  const result = parseSig("1 tab " + route + " with milk tid", { routeMap: { [route]: "26643006" } });
+  expect(result.meta.leftoverText).toBeFalsy();
+  expect(result.fhir[0].additionalInstruction?.map(a => a.text)).toEqual(["Take with milk"]);
+  for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    const row = stages[0].administrations[0];
+    expect(row.route?.coding?.[0]?.code).toBe("26643006");
+    expect(row.amounts?.[0]?.quantity?.value).toBe(1);
+    expect(row.schedule?.recurrence?.frequency).toBe(3);
+  }
+});
+it.each([
+  ["1 tab after meals with milk tid", "Take with milk", "PC", 3],
+  ["1 tab before meals with water bid", "Take with water", "AC", 2],
+  ["1 tab at bedtime with milk daily", "Take with milk", "HS", 1],
+  ["1 tab after meals with plenty of water tid", "Take with plenty of water", "PC", 3]
+])("keeps timing, drink and cadence in %s", (input, advice, when, frequency) => {
+  const result = parseSig(input), dosage = result.fhir[0];
+  expect(result.meta.leftoverText).toBeUndefined();
+  expect(dosage.additionalInstruction?.map(item => item.text)).toEqual([advice]);
+  expect(dosage.timing?.repeat).toMatchObject({ frequency, when: [when] });
+});

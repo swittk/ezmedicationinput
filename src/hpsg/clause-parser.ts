@@ -18736,12 +18736,13 @@ function carriesVerbAccompaniment(sign: HpsgSign): boolean {
   for (const event of sign.synsem.cont.eventSelections ?? []) {
     const args = event.arguments;
     if (event.kind === "complement" && args?.length === 1 &&
-        args[0].role === AdviceArgumentRole.MealState && isVerbMealState(args[0].relation)) return true;
+        (args[0].role === AdviceArgumentRole.MealState && isVerbMealState(args[0].relation) ||
+         args[0].role === AdviceArgumentRole.Substance && args[0].relation === AdviceRelation.With)) return true;
     if (event.kind !== "coordination" || event.representation !== "instruction" ||
         !args?.length || !event.daughters.length || event.condition || event.timing || event.owner &&
         (!sign.synsem.head.method || !selectedActionOwnsMethod(event.owner, sign.synsem.head.method))) continue;
     let exclusion = true;
-    for (const part of event.daughters) if (part.relation !== "without" || part.unresolved || part.quantity ||
+    for (const part of event.daughters) if (part.relation !== "without" && part.relation !== "with" || part.unresolved || part.quantity ||
         part.nominal.action || part.nominal.actionSynsem) { exclusion = false; break; }
     if (exclusion) return true;
   }

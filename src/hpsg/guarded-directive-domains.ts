@@ -1659,8 +1659,14 @@ function isPositiveMealState(argument: AdviceFrame["args"][number]): boolean {
 
 /** A listed companion qualifies when every listed head is registered. */
 function isRegisteredList(argument: AdviceFrame["args"][number]): boolean {
-  const heads = argument.components?.filter(part => part.role === "head");
-  return !!heads && heads.length > 1 && heads.every(part => part.coding);
+  if (!argument.components) return false;
+  let heads = 0;
+  for (const part of argument.components) {
+    if (part.role !== "head") continue;
+    if (!part.coding) return false;
+    heads++;
+  }
+  return heads > 1;
 }
 
 /** The completed lexical census retains one canonical extent per start.
@@ -1675,7 +1681,15 @@ function followsDoseAmount(context: HpsgClauseContext | undefined, start: number
   let ends = lexicalAmountEndpoints.get(amounts);
   if (!ends) {
     const indexed = new Set<number>();
-    for (const end of amounts.values()) indexed.add(end);
+    for (const end of amounts.values()) {
+      indexed.add(end);
+      const after = exactSourceTokenIndex(context.tokens, "ends", end) + 1;
+      if (!after) continue;
+      for (const route of context.clinicalCache.routeLookahead?.get(after) ?? []) {
+        if (route.span.start === after && route.synsem.head.route?.code &&
+            !route.warnings?.length) indexed.add(context.tokens[route.span.end - 1].sourceEnd);
+      }
+    }
     lexicalAmountEndpoints.set(amounts, ends = indexed);
   }
   return ends.has(previous);
@@ -1711,13 +1725,44 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
   return event;
 }
 
+/** A registered list can be advice on one Action without becoming a
+ * schedule alternative. Observe only the selected original Action argument. */
+function scalarOwnedAccompaniment(synsem: HpsgSynsem, owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
+  const events = synsem.cont.eventSelections;
+  if (!owner || events?.length !== 1) return;
+  const event = events[0], instruction = event.instruction;
+  const argument = event.arguments?.[0], frame = instruction?.frames?.[0];
+  if (event.kind !== "coordination" || !event.coordination || event.representation !== "instruction" ||
+      event.condition || event.timing || event.initialActivity || !event.owner ||
+      selectedActionOrigin(event.owner) !== selectedActionOrigin(owner) ||
+      instruction?.attachment !== "administration" || instruction.frames?.length !== 1 ||
+      !frame || frame.args.length !== 1 || frame.args[0] !== argument ||
+      !argument?.span || event.arguments?.length !== 1 || event.daughters.length < 2 ||
+      (argument.relation !== AdviceRelation.With && argument.relation !== AdviceRelation.Without) ||
+      !isRegisteredList(argument)) return;
+  let owned = false;
+  for (const arg of owner.args) {
+    if (arg.span?.start === argument.span.start && arg.span?.end === argument.span.end &&
+        arg.role === argument.role && arg.relation === argument.relation) { owned = true; break; }
+  }
+  if (!owned) return;
+  for (const daughter of event.daughters) {
+    const nominal = daughter.nominal;
+    const arg = nominal.argument;
+    if (daughter.relation !== argument.relation || daughter.unresolved || daughter.quantity ||
+        nominal.action || nominal.actionSynsem || !arg?.conceptId ||
+        (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.MealState &&
+          arg.role !== AdviceArgumentRole.Material)) return;
+  }
+  return event;
+}
+
 /** A completed schedule Event has no hidden Action constructor. Retain its
  * actual Event/source record in D; only the selected administration may own it. */
 function scalarScheduleEvents(synsem: HpsgSynsem, owner: AdviceFrame | undefined,
-  context: HpsgClauseContext | undefined): boolean {
+  authored: HpsgEventSelection | undefined): boolean {
   const events = synsem.cont.eventSelections, syntax = synsem.cont.eventSyntax;
   if (!events?.length) return !syntax;
-  const authored = scalarAuthoredEventTime(synsem) ?? scalarMealStateAdvice(synsem, context);
   if (!synsem.head.schedule && !authored || syntax && syntax.kind !== "phrase") return false;
   let selectedSyntax = !syntax;
   const activity = scalarActivityTime(synsem);
@@ -2539,7 +2584,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           selectedActionOrigin(original.frame) !== selectedActionOrigin(binding!.frame)) return;
     } else if (value.dose !== head.dose) return;
   }
-  if (!scalarScheduleEvents(sign.synsem, action, context)) return;
+  const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem, context);
+  const authoredAdvice = authoredTime ?? scalarOwnedAccompaniment(sign.synsem, action);
+  if (!scalarScheduleEvents(sign.synsem, action, authoredAdvice)) return;
   const site = valence.site, group = site?.coordination;
   const firstSource = sign.tokens[0].sourceStart, lastSource = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (group) {
@@ -2555,9 +2602,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // Clock/meal refinement can retain an authored row without adding an
   // Action. Such rows contribute rank while the existing head/owner proof
   // still excludes any row carrying another selected recipient.
-  const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem, context);
   for (const instruction of valence.instructions ?? [])
-    if (instruction.frames?.length && instruction !== authoredTime?.instruction &&
+    if (instruction.frames?.length && instruction !== authoredAdvice?.instruction &&
         !((unmeasuredManner || measuredManner) && valence.instructionManners!.some(manner => manner.instruction === instruction))) return;
   const scopeOwner = !action || action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution;
   if (guarded) {
