@@ -33,7 +33,7 @@ import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-c
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, markedCountNominalAt, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1758,12 +1758,12 @@ function scalarSourceOwned(sign: HpsgSign): number | undefined {
  * not another target or a licence to expose its half-built record. */
 function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
   expectsAmount: boolean, expectsTime: boolean, selectedCourse: boolean,
-  administrationDurationValence = false, expectsSite = false): boolean {
+  administrationDurationValence = false, expectsSite = false, context?: HpsgClauseContext): boolean {
   let amount: AdviceFrame["args"][number]["span"];
   let course: AdviceFrame["args"][number]["span"];
   let result: AdviceFrame["args"][number]["span"];
   let site: TextRange | undefined;
-  let firstTime = Infinity, lastTime = 0;
+  let firstTime = Infinity, lastTime = 0, lastAuthoredTime = 0;
   let authoredTime = false, explicitCourse = false;
   for (const argument of action.args) {
     const span = argument.span;
@@ -1775,7 +1775,10 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
       explicitCourse = argument.relation === AdviceRelation.For;
       continue;
     }
-    if (argument.role === AdviceArgumentRole.Time) authoredTime = true;
+    if (argument.role === AdviceArgumentRole.Time) {
+      authoredTime = true;
+      lastAuthoredTime = Math.max(lastAuthoredTime, span.end);
+    }
     if (span.end <= end) continue;
     if (span.start < end || span.end > action.span.end) return false;
     switch (argument.role) {
@@ -1811,6 +1814,18 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
       if (argument.role === AdviceArgumentRole.Time && span && span.start < site.end && site.start < span.end)
         return false;
     }
+  }
+  // A headed occurrence measure is a schedule adjunct, not a Duration
+  // argument of the lexical Action. Keep the selected Amount/Time owner
+  // open for its real Count daughter; do not set the count from the envelope.
+  if (!course && !result && context && expectsTime && lastAuthoredTime &&
+      lastAuthoredTime >= end && lastAuthoredTime < action.span.end &&
+      (bound || !!amount && amount.end <= firstTime)) {
+    const timeEnd = exactSourceTokenIndex(context.tokens, "ends", lastAuthoredTime);
+    if (timeEnd < 0) return false;
+    const count = markedCountNominalAt(context, timeEnd + 1);
+    return !!count?.headed && count.value !== undefined && !count.additional &&
+      context.tokens[count.end - 1]?.sourceEnd === action.span.end;
   }
   const extentEnd = result?.end ?? course?.end;
   return !!course && (explicitCourse || administrationDurationValence || authoredTime || selectedCourse) &&
@@ -2318,7 +2333,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (pendingMeasuredCourse(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
           expectsPendingTime,
           !!(head.schedule?.duration || head.schedule?.administrationDuration || head.schedule?.administrationDurationRange),
-          !!method.durationValence, !!hold.target.site)) continue;
+          !!method.durationValence, !!hold.target.site, !guarded && !action.polarity ? context : undefined)) continue;
       let groupedRecipient = !!hold.target.members?.length;
       for (const member of hold.target.members ?? []) {
         if (!member.site) { groupedRecipient = false; break; }
