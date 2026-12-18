@@ -15952,7 +15952,9 @@ function join(
       !successor.synsem.valence.instructionActions?.some(action =>
         action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time))) {
     const amount = doseSource(predecessor.synsem), previous = memberSigns.get(predecessor);
-    const localDose = amount && measuredAdministrationOwner(predecessor.synsem) &&
+    const procedureMeasure = previous && selectedRelation && ownedProcedureMeasure(previous);
+    const localDose = amount && (measuredAdministrationOwner(predecessor.synsem) ||
+      procedureMeasure && procedureMeasure.start === amount.start && procedureMeasure.end === amount.end) &&
       predecessor.sourceRange.start <= amount.start && amount.end <= predecessor.sourceRange.end;
     const inheritedCadence = amount && amount.end <= predecessor.sourceRange.start &&
       predecessor.synsem.head.schedule && hasScheduleKeys(predecessor.synsem.head.schedule, CADENCE);
@@ -19309,9 +19311,41 @@ function sequencedProcedureOperand(sign: HpsgSign,
   return !!owner && !!site.range && actions.some(a => selectedActionOrigin(a) === owner);
 }
 
+/** A closed, dose-defining Action may keep an intrinsic measured
+ * argument without having selected a separate consuming Method. Its own
+ * local duration is an Action argument, not an outer regimen bound. */
+function ownedProcedureMeasure(sign: HpsgSign): TextRange | undefined {
+  const { head, cont, valence } = sign.synsem;
+  const binding = head.dose?.actionBinding;
+  if (cont.utterance || cont.coordinationMarker || cont.condition || cont.guard ||
+      head.method || head.dose?.attachmentClass !== "administration" || binding?.preparation !== "amount" ||
+      binding.administration || binding.frame.polarity || binding.frame.modality || valence.instructionCondition ||
+      binding.argument.role !== AdviceArgumentRole.Amount || !binding.argument.span) return;
+  for (const argument of binding.frame.args) {
+    if (argument.role !== AdviceArgumentRole.Duration || argument.relation !== AdviceRelation.For ||
+        !argument.quantity || !argument.span || binding.argument.span.end > argument.span.start) continue;
+    const closure = selectedDirectiveClosure(sign);
+    if (closure.closed && closure.heads.length === 1 &&
+        selectedActionOrigin(closure.heads[0].frame) === selectedActionOrigin(binding.frame))
+      return binding.argument.span;
+    return;
+  }
+}
+
+interface OrderedMeasureObservation extends HpsgActiveConstraint {
+  readonly stage: "ordered-measure-owner";
+  readonly amount: TextRange;
+}
+function orderedMeasureObservation(sign: HpsgSign): OrderedMeasureObservation | undefined {
+  const amount = ownedProcedureMeasure(sign);
+  return amount && { stage: "ordered-measure-owner", amount, key: "ordered-measure:" + amount.start + ":" + amount.end };
+}
+
 function measuredProcedurePredecessor(sign: HpsgSign): boolean {
   const { head, cont } = sign.synsem, dose = head.dose;
-  if (cont.utterance || head.method?.headClass !== "administration" || !administration(sign)) return false;
+  if (cont.utterance || !administration(sign)) return false;
+  if (!head.method) return !!ownedProcedureMeasure(sign);
+  if (head.method.headClass !== "administration") return false;
   // "Apply daily" states no Amount. It can still precede an ordered procedure.
   if (!dose) return selectedDirectiveClosure(sign).closed;
   if (dose.actionBinding) return !dose.actionBinding.preparation;
@@ -24391,7 +24425,7 @@ function anatomicalCalendarScopeObservation(active: HpsgActiveConstraint | undef
     return { stage: "anatomical-calendar-scope", key: source.key };
 }
 
-export type UtteranceCurrent = AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = OrderedMeasureObservation | AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -24506,7 +24540,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = OrderedMeasureObservation | AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -26867,13 +26901,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const upper = right.source.marker.sourceStart;
     const read = left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration"
       ? left.receiving : undefined;
-    const measured = read?.bound && read.doseRange && read.doseRange.end <= upper;
+    const measured = read?.bound && read.directiveClosed && read.doseRange && read.doseRange.end <= upper ||
+      left.stage === "ordered-measure-owner" && left.amount.end <= upper;
     const unmeasured = read?.unmeasured && !read.doseRange && !read.guarded &&
       context.tokens[split - 1].sourceEnd <= upper;
     const prior = left.stage === "closed-directive-pair" && left.orderedProcedureEnd !== undefined &&
       left.orderedProcedureEnd <= upper && !left.outerPending &&
       (state.members === (left.memberCount ?? 2) || state.members === (left.memberCount ?? 2) + 1);
-    if (prior || state.members === 2 && read?.directiveClosed && (measured || unmeasured)) {
+    if (prior || state.members === 2 && (measured || read?.directiveClosed && unmeasured)) {
       const hasAmountSource = prior && left.stage === "closed-directive-pair" ? left.hasAmountSource : measured ? true : undefined;
       const orderedProcedureEnd = right.source.sourceEnd;
       return { stage: "closed-directive-pair", hasAmountSource, memberCount: state.members, orderedProcedureEnd,
@@ -28670,13 +28705,13 @@ export function utteranceCurrentQuery(
       if (fronted) return fronted;
       return postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
-        currentScalarSource(sign, context) ?? authoredEvent ?? detachedAmountObservation(sign) ??
+        currentScalarSource(sign, context) ?? orderedMeasureObservation(sign) ?? authoredEvent ?? detachedAmountObservation(sign) ??
         observedTerminalDirective(sign, context) ?? currentBoundAmountOwner(context, sign) ??
         (sign.synsem.valence.instructionActions?.length
           ? procedureProgramObservation(independentActions.classify(context, sign, 0)) ?? null : null);
     },
     classify(current): UtteranceCurrentConstraint {
-      if (current.stage === "anatomical-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
+      if (current.stage === "ordered-measure-owner" || current.stage === "anatomical-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
           current.stage === "procedure-program-observation" || current.stage === "measured-repeat") return current;
       if (current.stage === "measured-time-continuation" || current.stage === "positioned-measured-tail" || current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
