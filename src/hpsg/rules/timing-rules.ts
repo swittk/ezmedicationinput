@@ -3218,6 +3218,54 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
   return { end: valueIndex + (occurrence ? 2 : 1), headed, value };
 }
 
+/** The registered maximum reading used by both the lexical daughter
+ * and its outstanding recipient dependency. */
+function authoredOccurrenceMaximumAt(context: HpsgClauseContext, start: number,
+  lower = normalizeTokenLower(context.tokens[start]),
+  relation = resolveActionRelationSurface(lower, ["temporal"])) {
+  const at = relation === AdviceRelation.For ? courseOccurrenceBoundStart(context.tokens, start) : start;
+  const surface = at === start ? lower : context.tokens[at] && normalizeTokenLower(context.tokens[at]);
+  if (!surface || !(MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(surface) || context.tokens[at].distributivePeriod)) return;
+  const head = maximumCountLeadAt(context, at, surface);
+  const maximum = head && maximumOccurrenceAt(context, at, head);
+  if (maximum?.headStart === at) return maximum;
+}
+
+/** Reads only the source dependencies of executable occurrence adjuncts.
+ * Each occupied port can close once: exact/upper total or period cap.
+ * The actual Schedule sign remains the only producer of numeric values. */
+export function pendingOccurrenceExtent(context: HpsgClauseContext, first: number, extent: number): boolean {
+  let total = false, period = false, at = first;
+  for (let token = context.tokens[at]; token && token.sourceStart < extent; token = context.tokens[at]) {
+    // A list separator can connect two adjuncts; a sentence boundary
+    // cannot make the later cap part of this lexical Action.
+    if ((total || period) && token.kind === LexKind.Separator && LIST_SEPARATORS.has(normalizeTokenLower(token))) at++;
+    if (!quantityTokenAvailable(context, at) || context.clinicalCache.maximumRangeTokenIndices?.has(context.tokens[at].index))
+      return false;
+    const maximum = authoredOccurrenceMaximumAt(context, at);
+    let next: number;
+    if (maximum?.period) {
+      if (period || !executableOccurrencePeriod(maximum.period)) return false;
+      period = true;
+      next = maximum.headStart + maximum.tokens.length;
+    } else {
+      if (total) return false;
+      total = true;
+      if (maximum) next = maximum.headStart + maximum.tokens.length;
+      else {
+        const count = markedCountNominalAt(context, at);
+        if (!count?.headed || count.value === undefined || count.additional) return false;
+        next = count.end;
+      }
+    }
+    const end = context.tokens[next - 1]?.sourceEnd;
+    if (end === extent) return true;
+    if (end === undefined || end > extent) return false;
+    at = next;
+  }
+  return false;
+}
+
 export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.limit", (context, start) => {
     const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -3406,15 +3454,9 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     // The existing FOR relation selects a complete bounded occurrence count,
     // just as it selects an exact count below. Its marker cannot become PRN.
     // "for a maximum of 14 doses": the article belongs to the bound's lead.
-    const maximumStart = durationRelation === AdviceRelation.For ? courseOccurrenceBoundStart(context.tokens, start) : start;
-    const maximumLower = maximumStart === start ? lower : context.tokens[maximumStart] &&
-      normalizeTokenLower(context.tokens[maximumStart]);
-    const maximumHead = maximumLower && (MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(maximumLower) ||
-      context.tokens[maximumStart].distributivePeriod)
-      ? maximumCountLeadAt(context, maximumStart, maximumLower) : undefined;
-    const maximum = maximumHead ? maximumOccurrenceAt(context, maximumStart, maximumHead) : undefined;
-    if (maximum?.headStart === maximumStart) {
-      const { tokens: maximumTokens, count: countValue, period } = maximum;
+    const maximum = authoredOccurrenceMaximumAt(context, start, lower, durationRelation);
+    if (maximum) {
+      const { tokens: maximumTokens, headStart: maximumStart, count: countValue, period } = maximum;
       const matched = maximumStart === start ? maximumTokens
         : [...context.tokens.slice(start, maximumStart), ...maximumTokens];
       const sourceRange = rangeFromTokens(matched)!;

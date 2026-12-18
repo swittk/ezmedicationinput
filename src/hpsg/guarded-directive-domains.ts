@@ -33,7 +33,7 @@ import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-c
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, markedCountNominalAt, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1763,7 +1763,7 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
   let course: AdviceFrame["args"][number]["span"];
   let result: AdviceFrame["args"][number]["span"];
   let site: TextRange | undefined;
-  let firstTime = Infinity, lastTime = 0, lastAuthoredTime = 0;
+  let firstTime = Infinity, lastTime = 0, lastAuthoredTime = 0, authoredAmountEnd = 0;
   let authoredTime = false, explicitCourse = false;
   for (const argument of action.args) {
     const span = argument.span;
@@ -1779,6 +1779,7 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
       authoredTime = true;
       lastAuthoredTime = Math.max(lastAuthoredTime, span.end);
     }
+    if (argument.role === AdviceArgumentRole.Amount) authoredAmountEnd = span.end;
     if (span.end <= end) continue;
     if (span.start < end || span.end > action.span.end) return false;
     switch (argument.role) {
@@ -1815,17 +1816,16 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
         return false;
     }
   }
-  // A headed occurrence measure is a schedule adjunct, not a Duration
+  // An executable occurrence measure is a schedule adjunct, not a Duration
   // argument of the lexical Action. Keep the selected Amount/Time owner
   // open for its real Count daughter; do not set the count from the envelope.
-  if (!course && !result && context && expectsTime && lastAuthoredTime &&
-      lastAuthoredTime >= end && lastAuthoredTime < action.span.end &&
+  const authoredEnd = Math.max(lastAuthoredTime, authoredAmountEnd, site?.end ?? 0);
+  if (!course && !result && context && authoredAmountEnd &&
+      authoredEnd >= end && authoredEnd < action.span.end &&
       (bound || !!amount && amount.end <= firstTime)) {
-    const timeEnd = exactSourceTokenIndex(context.tokens, "ends", lastAuthoredTime);
-    if (timeEnd < 0) return false;
-    const count = markedCountNominalAt(context, timeEnd + 1);
-    return !!count?.headed && count.value !== undefined && !count.additional &&
-      context.tokens[count.end - 1]?.sourceEnd === action.span.end;
+    const selectedEnd = exactSourceTokenIndex(context.tokens, "ends", authoredEnd);
+    if (selectedEnd < 0) return false;
+    return pendingOccurrenceExtent(context, selectedEnd + 1, action.span.end);
   }
   const extentEnd = result?.end ?? course?.end;
   return !!course && (explicitCourse || administrationDurationValence || authoredTime || selectedCourse) &&
