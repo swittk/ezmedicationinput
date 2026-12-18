@@ -14,7 +14,7 @@ import { formatParseBatch, parseInstructionActions, importCanonicalCourse, proje
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { retainDraftSteps } from "../src/adapters/canonical-course";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation } from "../src/types";
-import { calculateTotalUnits, formatSig, lintSig, nextDueDoses, parseStrengthComponents, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays, setDosageExcludedWeekdays, toDosageDetails, toFhirR5Dosages, evaluateMedicationCondition, RouteCode } from "../src";
+import { calculateTotalUnits, formatSig, lintSig, nextDueDoses, nextDueDosesDetailed, parseStrengthComponents, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays, setDosageExcludedWeekdays, toDosageDetails, toFhirR5Dosages, evaluateMedicationCondition, RouteCode } from "../src";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { parseMedicationGuard } from "../src/medication-condition";
 import { setDosageCondition } from "../src";
@@ -1468,6 +1468,25 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       expect(rows.map(row => row.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([undefined, 2, 2]);
       expect(rows.map(row => row.route?.text)).toEqual(["topical", "topical", "topical"]);
       expect(rows.map(row => repeat(row)?.boundsDuration?.value)).toEqual([7, 7, 4]);
+    }
+  });
+
+  it.each(["another", "the next"])("retains each fronted phase duration with %s through export", connector => {
+    const parsed = parseSig("For 2 days take 1 tablet at 08:00. For " + connector +
+      " 2 to 3 days, take 2 tablets at 08:00.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const from = "2027-01-08T00:00:00Z";
+    for (const value of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhirNext), parsed.fhirNext]) {
+      const wire = JSON.parse(JSON.stringify(value));
+      const administrations = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(administrations.map(row => row.amounts[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(administrations.map(row => row.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["08:00:00"]]);
+      expect(administrations[0].schedule?.recurrence?.courseLength?.value).toBe(2);
+      const range = administrations[1].schedule?.recurrence?.courseLengthRange;
+      expect([range?.low?.value, range?.high?.value]).toEqual([2, 3]);
+      expect(nextDueDosesDetailed(wire, { from, orderedAt: from, timeZone: "UTC", limit: 3 })
+        .map(dose => [dose.time.slice(0, 16), dose.administration.amounts[0]?.quantity?.value]))
+        .toEqual([["2027-01-08T08:00", 1], ["2027-01-09T08:00", 1], ["2027-01-10T08:00", 2]]);
     }
   });
 
