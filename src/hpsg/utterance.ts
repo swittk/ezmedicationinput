@@ -29801,14 +29801,7 @@ export function utteranceCurrentQuery(
     },
     project(producer, active, queryInput, start, end, premises) {
       const query = queryInput as UtteranceCurrentConstraint;
-      if (producer === utteranceProduction && isConstructedUtterance(active) &&
-          end === context.limit && premises?.leftCurrent?.key === query.key) {
-        const left = premises.left as UtteranceConstraint, right = premises.right as UtteranceConstraint;
-        const state = active as UtteranceConstraint;
-        if (right.nativeConstraints?.terminal && left.members === state.members && left.pending === state.pending)
-          return { ...state, key: state.key + ":terminal:" + left.key,
-            featureBound: left.featureBound, nativeRoles: utteranceRoles(left) };
-      }
+
 
       if (producer === independentActions && query.stage === "instruction-text" &&
           query.courseEnd && scalarProcedureSource(active)?.courseResult)
@@ -29945,6 +29938,16 @@ export function utteranceCurrentQuery(
           const width = context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart;
           return { ...state, featureBound: 2 * (end - start + width) + Number(scalars.site) };
         }
+      }
+      // Preserve a source through punctuation only when no richer
+      // registered receiving observation already owns this interface.
+      if (producer === utteranceProduction && isConstructedUtterance(active) &&
+          end === context.limit && premises?.leftCurrent?.key === query.key) {
+        const left = premises.left as UtteranceConstraint, right = premises.right as UtteranceConstraint;
+        const state = active as UtteranceConstraint;
+        if (right.nativeConstraints?.terminal && left.members === state.members && left.pending === state.pending)
+          return { ...state, key: state.key + ":terminal:" + left.key,
+            featureBound: left.featureBound, nativeRoles: utteranceRoles(left) };
       }
       if (producer !== independentActions ||
           query.stage !== "independent-source" && query.stage !== "marked-source") return null;
