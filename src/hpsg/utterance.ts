@@ -21548,7 +21548,14 @@ interface UtteranceUnmeasuredTimePair {
   readonly rawRecipient?: TextRange;
   readonly bound: number;
 }
-type UtteranceTimeAttachment = UtterancePostposedTime | UtteranceUnmeasuredTime | UtteranceUnmeasuredTimePair | UtteranceRecipientMarker;
+interface UtteranceMeasuredTime {
+  readonly stage: "measured-time-continuation";
+  readonly receiving: ScalarAdministrationReceivingRead;
+  readonly extent: number;
+  readonly members: number;
+}
+type UtteranceTimeAttachment = UtterancePostposedTime | UtteranceUnmeasuredTime | UtteranceUnmeasuredTimePair |
+  UtteranceRecipientMarker | UtteranceMeasuredTime;
 type UtteranceTimeAttachmentQuery = UtteranceTimeAttachment & HpsgActiveConstraint;
 
 
@@ -21643,6 +21650,8 @@ function attachUnmeasuredSite(context: HpsgClauseContext, active: HpsgActiveCons
 function timeAttachmentQuery(time: UtteranceTimeAttachment): UtteranceTimeAttachmentQuery {
   if (time.stage === "recipient-marker" || time.stage === "recipient-predicate")
     return { ...time, key: time.stage + ":" + time.range.start + ":" + time.range.end };
+  if (time.stage === "measured-time-continuation")
+    return { ...time, key: time.stage + ":" + time.receiving.key + ":" + time.extent + ":" + time.members };
   if (time.stage === "unmeasured-time-pair") {
     const { antecedent, anchor, link, recipient, bound } = time;
     return { ...time, key: "unmeasured-time-pair:" +
@@ -26071,6 +26080,56 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
     right.receiving.coordinationMarker?.coordination === "conjunction" &&
     !right.receiving.coordinationMarker.implicit && right.receiving.timeFrontier?.event
       ? { stage: "postposed-time" as const, range: right.receiving.timeFrontier.event } : undefined;
+  const measured = left.stage === "measured-time-continuation" ? left.receiving :
+    left.stage === "scalar-source" ? left.receiving : undefined;
+  const extent = left.stage === "measured-time-continuation" ? left.extent :
+    measured?.kind === "scalar-administration" ? measured.openDirectiveEnd : undefined;
+  if (extent !== undefined && measured?.kind === "scalar-administration" && measured.bound &&
+      !measured.unmeasured && !measured.guarded && !measured.hasClock && measured.doseRange &&
+      measured.ownedEventRange && isConstructedUtterance(active)) {
+    const state = active as UtteranceConstraint;
+    const actualEnd = context.tokens[end - 1].sourceEnd;
+    const grouped = right.stage === "pending-time" && right.marker.stage === "conjunction-marker" &&
+      right.marker.receiving?.marker.sourceRange && right.body.receiving?.kind === "scalar-modifier" &&
+      right.body.receiving.dimensions === ScalarModifierDimension.Time && !right.body.receiving.coordinationMarker
+      ? right.body.receiving.timeFrontier?.event : undefined;
+    const members = grouped ? 2 : left.stage === "measured-time-continuation" ? left.members : 1;
+    if (!state.pending && state.members === members) {
+      const local = actualEnd <= extent && (grouped || (temporal?.instruction ? undefined : temporal?.range));
+      const modifier = left.stage === "measured-time-continuation" && right.stage === "scalar-source" &&
+        right.receiving?.kind === "scalar-modifier" && !right.receiving.coordinationMarker &&
+        !right.receiving.route && !right.receiving.procedureSchedule && right.receiving;
+      const course = modifier ? modifier.selectedCourseRange : undefined;
+      const cadence = modifier ? modifier.selectedCadenceRange ?? modifier.cadenceRange : undefined;
+      const priorEnd = Math.max(measured.ownedEventRange.end, measured.boundCourse?.end ?? 0, measured.boundCadence?.end ?? 0);
+      const qualifies = modifier && !!modifier.dimensions &&
+        !(modifier.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) &&
+        (!course || !measured.boundCourse && priorEnd <= course.start) &&
+        (!cadence || !measured.boundCadence && priorEnd <= cadence.start) &&
+        (!(modifier.dimensions & ScalarModifierDimension.Course) || !!course) &&
+        (!(modifier.dimensions & ScalarModifierDimension.Cadence) || !!cadence) &&
+        Math.max(course?.end ?? 0, cadence?.end ?? 0) === actualEnd &&
+        (measured.directiveClosed || actualEnd === extent);
+      if ((local && priorEnd <= local.start && local.end === actualEnd) || qualifies) {
+        const closed = !!measured.directiveClosed || actualEnd === extent;
+        const receiving = scalarAdministrationReceiving(context, { ...measured,
+          ownedEventRange: local ? { start: measured.ownedEventRange.start, end: local.end } : measured.ownedEventRange,
+          boundCourse: qualifies && course || measured.boundCourse,
+          boundCadence: qualifies && cadence || measured.boundCadence,
+          dimensions: measured.dimensions | (qualifies ? modifier.dimensions : ScalarModifierDimension.Time),
+          openDirectiveEnd: closed ? undefined : extent,
+          directiveClosed: closed
+        }, start, end);
+        return { stage: "measured-time-continuation", receiving, extent, members: state.members };
+      }
+    }
+  }
+
+  if (left.stage === "measured-time-continuation" && left.receiving.directiveClosed &&
+      right.stage === "implicit-delimiter" && end === context.limit && isConstructedUtterance(active)) {
+    const state = active as UtteranceConstraint;
+    if (!state.pending && state.members === left.members) return left;
+  }
   if (temporal && (left.stage === "scalar-source" || left.stage === "unmeasured-time" && !left.instruction)) {
     const read = left.receiving;
     if (read?.kind === "scalar-administration") {
@@ -28503,7 +28562,7 @@ export function utteranceCurrentQuery(
       if (current.stage === "anatomical-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
           current.stage === "procedure-program-observation" || current.stage === "measured-repeat") return current;
-      if (current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
+      if (current.stage === "measured-time-continuation" || current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
       if (current.stage === "implicit-delimiter")
         return { ...current, key: "utterance-current-delimiter:" + current.end };
       if (current.stage === "open-measured-phase") return openMeasuredPhaseQuery(current);
@@ -29184,6 +29243,8 @@ export function utteranceCurrentQuery(
               query.receiving.bound && query.receiving.directiveClosed && !!query.receiving.doseRange))
           return { ...state, featureBound: 2 * (end - start +
             context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart) };
+        if (!state.pending && query.stage === "measured-time-continuation" && state.members === query.members)
+          return state;
         if (!state.pending && (query.stage === "unmeasured-time" && state.members === 1 ||
             query.stage === "unmeasured-time-pair" && state.members === 2))
           return { ...state, featureBound: query.bound };
