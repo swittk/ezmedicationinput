@@ -21437,6 +21437,7 @@ function utteranceLiveAdmits(context: HpsgClauseContext, left: HpsgSign, right: 
   const cache = context.clinicalCache;
   observe?.(() => context.clinicalCache);
   observe?.(() => cache.crossesSelectedTime);
+  observe?.(() => cache.lexicalPredicateEnd);
   if (cache.crossesSelectedTime?.(left, right, observe) ||
       ownsPredicateNumericOperand(left, context) || ownsPredicateNumericOperand(right, context) ||
       predicateInteriorAction(context, left) || predicateInteriorAction(context, right)) return false;
@@ -21464,7 +21465,7 @@ function utteranceLiveAdmits(context: HpsgClauseContext, left: HpsgSign, right: 
 function unchangedUtteranceAdmission(context: HpsgClauseContext) {
   const cache = context.clinicalCache;
   const { crossesSelectedTime, measuredOpening, coveredTransfer, indicationSuccessor,
-    hasPendingCalendar, leftDependentFragments } = cache;
+    hasPendingCalendar, leftDependentFragments, lexicalPredicateEnd } = cache;
   const procedure = indicationSuccessor?.procedure, fragments = leftDependentFragments?.size;
   const sources: { row: readonly unknown[]; length: number }[] = [];
   for (const guard of [crossesSelectedTime, measuredOpening, coveredTransfer]) {
@@ -21477,7 +21478,7 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
         cache.measuredOpening !== measuredOpening || cache.coveredTransfer !== coveredTransfer ||
         cache.indicationSuccessor !== indicationSuccessor || indicationSuccessor?.procedure !== procedure ||
         cache.hasPendingCalendar !== hasPendingCalendar || cache.leftDependentFragments !== leftDependentFragments ||
-        leftDependentFragments?.size !== fragments) return false;
+        leftDependentFragments?.size !== fragments || cache.lexicalPredicateEnd !== lexicalPredicateEnd) return false;
     for (const source of sources) if (source.row.length !== source.length) return false;
     return true;
   };
@@ -22352,8 +22353,7 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
   if (!head.route && (head.schedule?.dayOfWeek?.length || head.schedule?.timeOfDay?.length || head.schedule?.when?.length) && !position) return;
   const relation = utteranceDaughterRelation(context);
   const left = relation.left(sign), right = relation.right(sign);
-  const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
-  const constraints = actual.nativeConstraints;
+  const constraints = (restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint | undefined)?.nativeConstraints;
   const acceptsMarker = 4 | (recurring ? 8 : 0);
   if (left !== UtteranceRole.BeforePhrase || right !== (UtteranceRole.AfterPhrase | acceptsMarker) ||
       !constraints?.adjunct || constraints.connective || constraints.administration || constraints.terminalBody ||
@@ -22491,8 +22491,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       ScalarModifierDimension.UnresolvedClock | (course ? ScalarModifierDimension.Course : 0))) return;
   const relation = utteranceDaughterRelation(context), timing = valence.temporal;
   const l = relation.left(sign), r = relation.right(sign);
-  const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
-  const constraints = actual.nativeConstraints;
+  const constraints = (restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint | undefined)?.nativeConstraints;
   if (typeof l !== "number" || typeof r !== "number" || !constraints || constraints.connective ||
       constraints.terminal) return;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
@@ -22558,8 +22557,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   const relation = utteranceDaughterRelation(context);
   const left = relation.left(sign), right = relation.right(sign);
   if (typeof left !== "number" || typeof right !== "number") return;
-  const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
-  const constraints = actual.nativeConstraints;
+  const constraints = (restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint | undefined)?.nativeConstraints;
   if (followUp) {
     if (!constraints?.terminalBody || constraints.connective || constraints.terminal) return;
     return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound: true,
@@ -22747,8 +22745,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     const relativeStart = source.frontedElapsed.range;
     const roles = utteranceDaughterRelation(context);
     const left = roles.left(sign), right = roles.right(sign);
-    const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
-    const constraints = actual.nativeConstraints;
+    const constraints = (restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint | undefined)?.nativeConstraints;
     if (!constraints?.adjunct || !(constraints.frontedPendingRight & UtteranceRole.BeforeImplicitCoordination) ||
         typeof left !== "number" || typeof right !== "number") return;
     return scalarModifierReceivingAt(context, { kind: "scalar-modifier", key: "", relativeStart,
@@ -22770,8 +22767,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
       !valence.instructionActions?.length && !cont.coordinationMarker) {
     const relation = utteranceDaughterRelation(context);
     const left = relation.left(sign), right = relation.right(sign);
-    const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
-    const constraints = actual.nativeConstraints;
+    const constraints = (restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint | undefined)?.nativeConstraints;
     if (!constraints?.adjunct || typeof left !== "number" || typeof right !== "number") return;
     // This Event's original timing waits for its selected recipient.
     // Keep the original admission flags; the bound constructor selects attachment.
@@ -22825,8 +22821,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const relation = utteranceDaughterRelation(context);
   const left = relation.left(sign), right = relation.right(sign);
   if (typeof left !== "number" || typeof right !== "number") return;
-  const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
-  const constraints = actual.nativeConstraints;
+  const constraints = (restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint | undefined)?.nativeConstraints;
   if (!constraints || constraints.connective || constraints.administration || constraints.terminalBody ||
       constraints.terminal || !constraints.adjunct) return;
   const timing = valence.temporal, ranges = timing?.recurrenceRanges;
