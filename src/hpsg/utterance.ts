@@ -4686,6 +4686,54 @@ function adjustedClockPositions(
     ...(added.length ? { added: { source, members: [...added, target] } } : {}) };
 }
 
+/** A PreviousTime on a new Amount refers to the chosen original Time
+ * domain, not just the last written row. Retain branch identity and
+ * original signed positions; do not flatten them or copy the prior dose. */
+function selectedTimeAlternativeAntecedent(members: readonly HpsgUtteranceMember[],
+  indices: readonly number[]): ContinuedEventChoice | undefined {
+  if (indices.length < 2) return;
+  const initial = members[indices[0]], group = initial.choice?.groupId;
+  const firstDose = initial.synsem.head.dose?.actionBinding;
+  if (!group || !firstDose?.argument || firstDose.preparation) return;
+  const owner = selectedActionOrigin(firstDose.administration ?? firstDose.frame);
+  const selected: HpsgUtteranceMember[] = [];
+  const branches = new Set<string>();
+  for (const index of indices) {
+    const member = members[index], choice = member.choice, synsem = member.synsem;
+    const schedule = synsem.head.schedule, dose = synsem.head.dose?.actionBinding;
+    if (!choice || choice.groupId !== group || choice.nested || !dose || dose.preparation ||
+        dose.argument !== firstDose.argument || owner !== selectedActionOrigin(dose.administration ?? dose.frame) ||
+        member.authored === false || synsem.cont.condition || synsem.valence.prn ||
+        !schedule || schedule.attachmentClass === "procedure" || schedule.unresolvedClock ||
+        schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
+        schedule.eventWindow || !schedule.when?.length && !schedule.timeOfDay?.length) return;
+    if ((schedule.when?.indexOf(EventTiming.Immediate) ?? -1) >= 0) return;
+    if (schedule.when?.length) {
+      const positions = new Set<EventTiming>();
+      for (const anchor of synsem.valence.temporal?.eventAnchors ?? [])
+        if (anchor.selectedScope === "administration") positions.add(anchor.event);
+      for (const event of synsem.cont.eventSelections ?? []) {
+        if (event.representation !== "schedule" || !event.owner || selectedActionOrigin(event.owner) !== owner ||
+            event.source.start < member.sourceRange.start || event.source.end > member.sourceRange.end) continue;
+        for (const anchor of event.timing?.anchors ?? [])
+          if (anchor.selectedScope !== "procedure") positions.add(anchor.event);
+      }
+      for (const event of schedule.when) if (!positions.has(event)) return;
+    }
+    if (schedule.timeOfDay?.length) {
+      const positions = new Set<string>();
+      for (const clock of synsem.valence.temporal?.clocks ?? [])
+        if (clock.selectedScope === "administration") for (const time of clock.values) positions.add(time);
+      for (const time of schedule.timeOfDay) if (!positions.has(time)) return;
+    }
+    branches.add(choice.branchId);
+    selected.push(member);
+  }
+  if (branches.size < 2) return;
+  return { source: { start: initial.sourceRange.start, end: selected[selected.length - 1].sourceRange.end },
+    members: selected };
+}
+
 /** Complete successor daughters select their local Time first. An explicit
  * PreviousTime or compatible omitted-Time cadence can then select the preceding
  * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
@@ -4733,8 +4781,10 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
     }
     // A previous reference can itself precede another reference. Its
     // actual projections carry the selected positions until refinement.
-    const alternatives = projected ?? replaced?.get(donor.phase);
     const recipients = phases.get(members[link.to].phase)!;
+    const alternatives = projected ?? replaced?.get(donor.phase) ??
+      (!link.condition && recipients.some(index => selectsPreviousTime(members[index].synsem))
+        ? selectedTimeAlternativeAntecedent(members, phases.get(donor.phase)!) : undefined);
     // A postposed weekday alternative selects the same measured
     // recipient. Its reference ranges over the two days independently
     // of the earlier choice of meal positions.
@@ -4781,8 +4831,7 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
           const selected = changedMember(position, synsem, undefined, position.phase, choice);
           return allowance ? selectAllowance(selected, next, allowance) : selected;
         });
-        if (projections.every(entry => entry.synsem.head.schedule?.when?.length ||
-            !entry.choice && entry.synsem.head.schedule?.timeOfDay?.length)) {
+        if (projections.every(entry => entry.synsem.head.schedule?.when?.length || entry.synsem.head.schedule?.timeOfDay?.length)) {
           const exception = next.synsem.cont.clinicalAdjunct?.excludedPosition;
           const remaining = exception && remainingDosePositions(next.synsem, projections);
           if (!exception || remaining) {

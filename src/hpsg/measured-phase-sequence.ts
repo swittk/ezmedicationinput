@@ -967,7 +967,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           part.need || part.alternatives || part.amounts.some(amount => amount.synsem.head.dose?.actionBinding))) return;
     }
   }
-  const localChoice = !dependent && parts.some(part => part.alternatives?.length);
+  const tailChoiceReference = parts.length > 1 && parts[parts.length - 1].reference &&
+    parts.every((part, i) => !part.replacement && (i === parts.length - 1 || !part.reference));
+  const localChoice = (!dependent || !!tailChoiceReference) && parts.some(part => part.alternatives?.length);
   if (dependent ? parts.some(p => !p.amount || !p.timings.length) :
       parts.some((p, i) => p.alternatives && !p.amounts && !closedPointPhase(p, i !== 0))) return;
   // Retain the native competition between a Time combined inside
@@ -1143,7 +1145,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       : !tail.amount.synsem.head.dose?.actionBinding && tail.amount.span.start === tail.start) &&
     (tail.amount.span.end === tail.reference.span.start || localReferenceOrigin) && tailReferenceComplete &&
     (!tail.bounds.length || localReferenceBound) && !tail.exception && !tail.indicated &&
-    parts.every(part => part === tail || !part.alternatives && part.bounds.length && closedPointPhase(part));
+    parts.every(part => part === tail || part.bounds.length && closedPointPhase(part));
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   // A caller requesting a source-local proved product cannot reuse this
   // reader's wider span restrictions for the enclosing clause.
