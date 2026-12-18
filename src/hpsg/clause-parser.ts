@@ -12640,14 +12640,20 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
 /** Discover authored separators from registered terminal signs. A hard
  * separator is not itself proof that a selected dependent cannot cross. */
 function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
-  includeTerminal = false, keepClosedDependents = false): HpsgSign[] | undefined {
+  includeTerminal = false, keepClosedDependents = false, includeClosedSequence = false): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
   for (let i = 1; i < stop; i++) {
     const token = tokens[i];
-    if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1 ||
-        !isSentenceBoundaryChar(context.state.input, token.sourceStart)) continue;
+    if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1) continue;
+    const sentence = isSentenceBoundaryChar(context.state.input, token.sourceStart);
     const row = starts[i];
+    if (!sentence && (!includeClosedSequence || !hardConditionDelimiter(token) ||
+        !row?.some(({ sign }) => {
+          const edges = sign?.synsem.cont.instructionRelationMarkers;
+          return sign?.span.end === i + 1 && edges?.length === 1 &&
+            edges[0].kind === AdviceRelation.Then && edges[0].implicit;
+        }))) continue;
     let link: HpsgSign | undefined, dependentEnd: number | undefined;
     for (const { sign } of row ?? []) {
       if (!sign) return;
@@ -13015,8 +13021,14 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
 /** The original chart still composes complete native operands. Exclude
  * only interior ports of the already lexically grounded sentence scopes. */
 function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const boundaries = groundedSentenceBoundaries(context, starts, false) ??
+  let boundaries = groundedSentenceBoundaries(context, starts, false) ??
     groundedSentenceBoundaries(context, starts, true, true);
+  if (!boundaries) {
+    // The registered implicit sequence can also delimit two closed roots.
+    // Demand exactly the existing per-root source proof before sealing it.
+    const marks = authoredSentenceDelimiters(context, starts, false, true, true);
+    if (marks) boundaries = groundedSentenceBoundaries(context, starts, true, true, marks);
+  }
   if (!boundaries) return;
   const { limit } = context;
   const localEnd = new Int32Array(limit + 1);
