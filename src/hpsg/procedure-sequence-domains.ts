@@ -19,11 +19,11 @@ import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, indepen
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
 import { selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
-import { frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import { selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
@@ -1127,8 +1127,42 @@ function ownsPreparedProcedure(sem: HpsgSynsem, receipt: PreparedProcedureReceip
   } else if (!assigned.administration || selectedActionOrigin(assigned.frame) !== preparer ||
       assigned.argument !== binding.argument || selectedActionOrigin(assigned.administration) !== consumer) return false;
   return !!(
-    receipt.times.every(time => ownsPreparedTiming(time, sem)) &&
+    receipt.times.every(time => ownsPreparedTiming(time, sem) || ownsPreparationImmediacy(time, sem, actions[1])) &&
     ownsSealedIndication(receipt.need, sem));
+}
+
+/** An authored Immediate can be relative to the preparation rather than
+ * a second recurrence. Require its actual selected recipient argument. */
+function ownsPreparationImmediacy(time: HpsgSign, reading: HpsgSynsem, consumer: AdviceFrame): boolean {
+  const schedule = time.synsem.head.schedule, actual = reading.head.schedule;
+  const source = schedule?.sourceRanges?.[0];
+  if (schedule?.when?.length !== 1 || schedule.when[0] !== EventTiming.Immediate ||
+      schedule.sourceRanges?.length !== 1 || !source || !actual) return false;
+  let positioned = !!actual.timeOfDay?.length;
+  if (!positioned) for (const event of actual.when ?? [])
+    if (event !== EventTiming.Immediate) { positioned = true; break; }
+  if (!positioned) return false;
+  for (const arg of consumer.args)
+    if (arg.role === AdviceArgumentRole.Time && arg.span?.start === source.start && arg.span.end === source.end &&
+        argumentEventTiming(arg) === EventTiming.Immediate) return true;
+  return false;
+}
+
+function preparedTimeOperand(sign: HpsgSign): boolean {
+  if (sign.type === "schedule-sign") return true;
+  const syntax = sign.synsem.cont.eventSyntax;
+  if (sign.type !== "event-complement-phrase" || syntax?.kind !== "phrase" ||
+      syntax.selection.representation !== "schedule") return false;
+  for (const daughter of syntax.selection.daughters)
+    if (daughter.nominal.kind === "opaque") return false;
+  return true;
+}
+
+function overtTimedConsumption(action: AdviceFrame): boolean {
+  if (action.predicate.semanticClass !== "ingest" || !action.args.length) return false;
+  for (const argument of action.args)
+    if (argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Duration) return false;
+  return true;
 }
 
 function ownsPreparedTiming(time: HpsgSign, reading: HpsgSynsem): boolean {
@@ -1151,7 +1185,7 @@ function appendPreparedQualifiers(plan: ProcedurePartners, starts: Inventory,
     // Only it and actual schedule daughters can extend the prepared head.
     for (const { sign } of plan(local, starts[local.span.end])) {
       const schedule = sign.synsem.head.schedule;
-      if (sign.span.end > end || sign !== need && (sign.type !== "schedule-sign" ||
+      if (sign.span.end > end || sign !== need && (!preparedTimeOperand(sign) ||
           !schedule?.sourceRanges?.length || schedule.timingReference || schedule.eventAlternatives?.length)) continue;
       const next = plan.combine(local, sign);
       if (!next || !(sign === need ? ownsSealedIndication(need, next.synsem) : ownsPreparedTiming(sign, next.synsem))) continue;
@@ -2029,6 +2063,12 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     owns(s: HpsgSynsem): boolean }[] = [];
   let qualifiers: ProcedurePartners | undefined;
   let leading = 0, trailing: HpsgSign | undefined;
+  // The same closed prepared recipient can stand alone or be one
+  // member of an independent sequence. Its Time/Need must use the
+  // same local owner proof in either position.
+  const single = initial && selectedMember(initial, context.limit, undefined);
+  if (single) return single.root;
+
   for (let at = 1; at <= context.limit; at++) {
     const row = at < context.limit ? starts[at] : undefined;
     const connector = row?.length === 1 ? row[0].sign : undefined;
@@ -2102,7 +2142,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
           amount.span.start !== sign.tokens[0].sourceStart || amount.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)
         return;
       measured = sign;
-    } else if (sequence && !implicitAmount) return;
+    } else if (sequence && !implicitAmount && !overtTimedConsumption(consumer)) return;
     const paths = head.span.end < at ? starts[head.span.end]?.filter(({sign}) => sign?.type === "route-sign" &&
       sign.span.end <= at && sign.synsem.head.route?.sourceRange) : undefined;
     const route = paths?.length === 1 ? paths[0].sign : undefined;
@@ -2110,6 +2150,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     const selectedRoute = route?.synsem.head.route ?? head.synsem.head.route;
     const suffixStart = route?.span.end ?? head.span.end;
     let need: HpsgSign | undefined;
+    let localClockLinks: Map<number, number> | undefined;
     for (let pos = leading; pos < at; pos++) for (const {sign} of starts[pos] ?? []) {
       if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
       if (sign.span.end > at) {
@@ -2124,6 +2165,18 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
         continue;
       }
       const {head: local, valence, cont} = sign.synsem;
+      if (pos >= suffixStart && local.schedule?.timeOfDay && valence.temporal?.coordinationRanges) {
+        for (const link of valence.temporal.coordinationRanges) {
+          if (link.coordination === "conjunction" && link.start >= sign.tokens[0].sourceStart &&
+              link.end <= sign.tokens[sign.tokens.length - 1].sourceEnd && link.end <= consumer.span.end)
+            (localClockLinks ??= new Map()).set(link.start, link.end);
+        }
+      }
+      const coordinator = cont.coordinationMarker;
+      if (sign.type === "connector-sign" && coordinator?.coordination === "conjunction" &&
+          coordinator.sourceRange && localClockLinks?.get(coordinator.sourceRange.start) === coordinator.sourceRange.end &&
+          onlyProcedureSourceFields(local, []) && onlyProcedureSourceFields(valence, []) &&
+          onlyProcedureSourceFields(cont, ["coordinationMarker"])) continue;
       const marker = edge.synsem.cont.instructionRelationMarkers?.[0];
       const nested = cont.instructionRelationMarkers?.[0];
       if (marker && nested && sign.type === "connector-sign" && cont.instructionRelationMarkers?.length === 1 &&
@@ -2150,7 +2203,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
         preparer.args.some(arg => arg.role === AdviceArgumentRole.Substance && arg.relation === AdviceRelation.In &&
           arg.span?.start === sign.tokens[0].sourceStart && arg.span.end >= sign.tokens[sign.tokens.length - 1].sourceEnd &&
           arg.quantity?.unit === local.dose!.unit && arg.quantity?.value === local.dose!.value);
-      if (local.schedule && (pos < suffixStart || sign.type !== "schedule-sign") ||
+      if (local.schedule && (pos < suffixStart || !preparedTimeOperand(sign)) ||
           local.dose?.unit && !localInstrument && !vehicle && sign !== measured && (!localAmount || localAmount.argument !== binding.argument ||
           selectedActionOrigin(localAmount.frame) !== preparer) ||
           valence.prn || valence.instructionCondition || valence.instructionReferences?.length ||
