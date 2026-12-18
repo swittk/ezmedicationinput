@@ -661,13 +661,16 @@ it("projects the exact original source I and never defaults a constructed row to
   const f = fixture(), q = view();
   const left = f.leaf(0, [0]), parent = f.join(left, f.leaf(1, [0]));
   parent.active = { key: "packed-cell" };
-  parent.edges[0].active = { key: "original-edge" };
-  q.query.project = (source, active, current, start, end) => {
+  const remaining = { left: parent.edges[0].left.active, right: parent.edges[0].right.active };
+  const edge = { ...parent.edges[0], active: { key: "original-edge" }, projectionInputs: remaining };
+  parent.edges[0] = edge;
+  q.query.project = (source, active, current, start, end, premises) => {
     expect(source).toBe(descriptor);
+    expect(premises).toBe(active === edge.active ? remaining : undefined);
     return { key: active.key + ":" + current.key + ":" + start + ":" + end };
   };
   const row = q.relation.rows(parent).rows[0];
-  expect(q.relation.project(row, parent.edges[0].active)).toEqual({ key: "original-edge:0:0:2" });
+  expect(q.relation.project(row, edge)).toEqual({ key: "original-edge:0:0:2" });
   expect(q.relation.project(row)).toBeNull();
   expect(q.relation.project(row, undefined)).toBeNull();
   const native = q.relation.rows(left).rows[0];

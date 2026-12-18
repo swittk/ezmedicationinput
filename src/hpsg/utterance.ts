@@ -26281,7 +26281,9 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
     if (qualifier.selectedCourseRange) selectedQualifierDimensions |= ScalarModifierDimension.Course;
     if (qualifier.selectedCadenceRange) selectedQualifierDimensions |= ScalarModifierDimension.Cadence;
     if (qualifier.occurrenceBoundRange) selectedQualifierDimensions |= ScalarModifierDimension.OccurrenceBound;
-    if (qualifier.statedCount) selectedQualifierDimensions |= ScalarModifierDimension.StatedCount;
+    // A stated number of doses closes the original shared occurrence
+    // allowance, not this individual pending Time. It must reach the
+    // native position/allowance join before its scope can be resolved.
     if (qualifier.dosePeriodMaxRange) selectedQualifierDimensions |= ScalarModifierDimension.DosePeriodMax;
     if (qualifier.doseAdminMaxRange) selectedQualifierDimensions |= ScalarModifierDimension.DoseAdminMax;
   }
