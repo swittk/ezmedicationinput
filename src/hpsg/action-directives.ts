@@ -1,6 +1,6 @@
 import { instructionRowsFromSources } from "./instruction-occurrences";
 import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, recordPhaseAppend, type SourceToken, type SourceVector } from "./source-history";
-import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
+import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { equalStructuredValues } from "../stable-structure";
 import { selectsWithholdingTime } from "./withholding-source";
 import { internalPreparationCadence, isCadenceArgument } from "./cadence-argument";
@@ -1787,6 +1787,39 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
 }
 
 
+interface OriginalTokenSpan {
+  readonly first: SourceToken;
+  readonly last: SourceToken;
+}
+const sourceTokenRows = new WeakMap<readonly SourceToken[], WeakMap<object, OriginalTokenSpan | false>>();
+const completeCoverageRows = new WeakMap<object, { start: number; end: number; complete: boolean }>();
+
+/** The registered sources already point at the original lexical array.
+ * Certify exact token identities and nonoverlapping ordinal order without
+ * forcing the token vectors of every retained prefix. */
+function originalTokenSpan(input: HpsgConditionInput, universe: readonly SourceToken[]): OriginalTokenSpan | undefined {
+  const { start, end } = input.span;
+  if (input.tokens.length !== end - start) return;
+  const coverage = conditionInputCoverage(input);
+  let complete = completeCoverageRows.get(coverage);
+  if (!complete || complete.start !== start || complete.end !== end) {
+    complete = { start, end, complete: completeConditionInput(input) };
+    completeCoverageRows.set(coverage, complete);
+  }
+  if (!complete.complete) return;
+  let rows = sourceTokenRows.get(universe);
+  if (!rows) sourceTokenRows.set(universe, rows = new WeakMap());
+  const merge = (left: OriginalTokenSpan | false, right: OriginalTokenSpan | false): OriginalTokenSpan | false =>
+    left && right && left.last.index + 1 === right.first.index && left.last.sourceEnd <= right.first.sourceStart
+      ? { first: left.first, last: right.last } : false;
+  const selected = foldPhaseRow(input.tokens, rows, (prior, token) => {
+    if (prior === false || universe[token.index] !== token || token.sourceStart >= token.sourceEnd) return false;
+    const span = { first: token, last: token };
+    return prior ? merge(prior, span) : span;
+  }, merge);
+  return selected && selected.first.index === start && selected.last.index + 1 === end ? selected : undefined;
+}
+
 function isConsumedSpan(
   span: TextRange | undefined,
   tokens: SourceVector<SourceToken>,
@@ -2031,10 +2064,40 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     }
   }
   if ((!coordinations?.length || !hasSharedNegate) && !references?.length) return completeSelectedDirectiveRows(synsem, sourceLocale, false, left.synsem, right.synsem);
-  const consumed = new Set<number>();
-  const coverage = new SourceCursor(new JoinedVector(conditionInputCoverage(left), conditionInputCoverage(right)));
-  for (let index = coverage.next(); index !== undefined; index = coverage.next()) consumed.add(index);
-  const tokens = new JoinedVector(left.tokens, right.tokens);
+  let ownsRange: ((range: TextRange) => boolean) | undefined;
+  const ownsSpan = (span: TextRange | undefined): boolean => {
+    if (!span) return false;
+    if (!ownsRange) {
+      const universe = context.sourceTokens;
+      const first = universe && originalTokenSpan(left, universe), last = universe && originalTokenSpan(right, universe);
+      if (first && last && first.last.index + 1 === last.first.index && first.last.sourceEnd <= last.first.sourceStart) {
+        const original = universe!, start = first.first.index, end = last.last.index + 1;
+        ownsRange = range => {
+          let lo = start, hi = end;
+          while (lo < hi) {
+            const mid = lo + Math.floor((hi - lo) / 2);
+            if (original[mid].sourceStart < range.start) lo = mid + 1;
+            else hi = mid;
+          }
+          if (lo === end || original[lo].sourceStart !== range.start) return false;
+          hi = end;
+          while (lo < hi) {
+            const mid = lo + Math.floor((hi - lo) / 2);
+            if (original[mid].sourceEnd < range.end) lo = mid + 1;
+            else hi = mid;
+          }
+          return lo < end && original[lo].sourceEnd === range.end;
+        };
+      } else {
+        const consumed = new Set<number>();
+        const coverage = new SourceCursor(new JoinedVector(conditionInputCoverage(left), conditionInputCoverage(right)));
+        for (let index = coverage.next(); index !== undefined; index = coverage.next()) consumed.add(index);
+        const tokens = new JoinedVector(left.tokens, right.tokens);
+        ownsRange = range => isConsumedSpan(range, tokens, consumed);
+      }
+    }
+    return ownsRange(span);
+  };
   // A selected medication nominal requires its own administration head. The
   // generic instruction and bare procedural head must retain the same pending
   // directive as the complete nominal alternative until that head is selected.
@@ -2043,7 +2106,7 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     const method = synsem.head.method;
     for (let i = 0; i < references.length; i++) {
       const reference = references[i];
-      if (!isConsumedSpan(reference.argument.span, tokens, consumed)) continue;
+      if (!ownsSpan(reference.argument.span)) continue;
       const requiredPolarity = method?.headClass === "administration" &&
         selectedActionOwnsMethod(reference.frame, method) ? undefined : AdvicePolarity.Negate;
       if (directives[reference.index].requiredPolarity === requiredPolarity) continue;
@@ -2123,7 +2186,7 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     const qualification: AdviceArgument[] = [];
     for (let j = 0; j < to.args.length; j++) {
       const argument = to.args[j];
-      if (!isConsumedSpan(argument.span, tokens, consumed) || directive.head.end > argument.span!.start || !temporalArgument(argument, to)) continue;
+      if (!ownsSpan(argument.span) || directive.head.end > argument.span!.start || !temporalArgument(argument, to)) continue;
       if (measured && isCadenceArgument(argument)) continue;
       // A recipient's own urgency stays local even when the
       // coordinated commands share a prohibition.
@@ -2138,7 +2201,7 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     let ownTemporal = false;
     for (let j = 0; j < from.args.length; j++) {
       const argument = from.args[j];
-      if (isConsumedSpan(argument.span, tokens, consumed) && temporalArgument(argument, from) &&
+      if (ownsSpan(argument.span) && temporalArgument(argument, from) &&
           (argument.span!.start >= selectedActionOrigin(from).span.start && argument.span!.end <= selectedActionOrigin(from).span.end ||
             // A selected recurrence may have extended the lexical frame
             // before the coordinator. It is already this occurrence's Time.
@@ -2222,7 +2285,7 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
             nominal.argument.span && nominal.argument.span.end > end) end = nominal.argument.span.end;
       }
       const range = { start: firstOrigin.span.start, end };
-      if (!isConsumedSpan(range, tokens, consumed)) continue;
+      if (!ownsSpan(range)) continue;
       // An Event row is a projection of this group only if this exact
       // daughter, including all arguments, is already on its selected head.
       const coveredEventRow = (row: CanonicalAdditionalInstructionExpr) => {
