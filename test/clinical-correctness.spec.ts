@@ -11942,7 +11942,7 @@ describe("registered administration predicates and nominal prohibitions", () => 
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       const member = members[0];
-      if (administration) expect(member.syntax?.leftovers ?? []).toHaveLength(0);
+      expect(member.syntax?.leftovers ?? []).toHaveLength(0);
       expect(member.amounts[0].quantity).toMatchObject({ value, unit });
       expect(member.asNeeded).not.toBe(true);
       expect(member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "swallow")).not.toBe(true);

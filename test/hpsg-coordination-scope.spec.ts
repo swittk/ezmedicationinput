@@ -1366,9 +1366,15 @@ describe('HPSG coordination cadence scope', () => {
     expect(parsed.items).toHaveLength(2);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 2]);
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.frequency)).toEqual([2, 2]);
-    expect(parsed.items[0].meta.canonical.clauses[0].evidence.some(item =>
-      item.rule === 'hpsg.cx.coordination.trailing-shared-cadence'
-    )).toBe(true);
+    const publicResult = parsePublicSig('หยอดตาซ้าย 1 หยด และ ตาขวา 2 หยด วันละ 2 ครั้ง', { locale: 'th' });
+    for (const input of [publicResult.meta.canonical.course!,
+      JSON.parse(JSON.stringify(publicResult.fhir)), JSON.parse(JSON.stringify(publicResult.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.target?.coding?.[0]?.code)).toEqual(['1290031003', '1290032005']);
+      expect(members.map(member => member.amounts[0].quantity)).toMatchObject([
+        { value: 1, unit: 'drop' }, { value: 2, unit: 'drop' }
+      ]);
+    }
   });
 
   it.each([

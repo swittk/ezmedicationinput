@@ -3968,6 +3968,27 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
        c.amount.span.start === offset + parts[argumentStart + 1].sourceStart));
   const measuredSite = !directSite && object && unresolvedObjectArgument(object)
     ? measuredDirectSite(c, argumentStart, objectEnd, true) : undefined;
+  if (!measuredSite && !directSite && !finalManner && !typedLocalTimes && c.amount?.span &&
+      c.polarity !== AdvicePolarity.Negate && object && unresolvedObjectArgument(object)) {
+    const boundary = partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, offset, argumentStart);
+    if (boundary !== undefined && boundary + 2 < objectEnd &&
+        coordinationConnectorKind(key(parts[boundary])) === "conjunction") {
+      const start = boundary + 1;
+      const wholeSite = registeredArgumentEnd(parts, start, objectEnd, input, options, AdviceArgumentRole.Site);
+      const next = wholeSite > start ? wholeSite : start + 1;
+      const siblingSite = argumentFromParts(parts, start, next, input, undefined, options);
+      const siblingAmount = siblingSite?.role === AdviceArgumentRole.Site && siblingSite.coding?.code
+        ? medicationAmountAt({ tokens: parts, options, limit: objectEnd }, next) : undefined;
+      const site = siblingAmount?.unit && siblingAmount.end > next
+        ? measuredDirectSite(c, argumentStart, boundary, true) : undefined;
+      if (site) {
+        // Two authored Site/Amount sets name separate recipients. Close
+        // the first lexical Action at its own Amount; the overt connector
+        // and second Site stay on the original coordination daughters.
+        return { args: [site], semanticEnd: boundary, ownsFrameRelation: true, tailRelationIndex: -1 };
+      }
+    }
+  }
   const args = parsedArgs(amountOnly ? undefined : measuredSite ?? object, finalManner, directSite);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
