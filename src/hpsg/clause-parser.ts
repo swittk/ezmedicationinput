@@ -13197,7 +13197,8 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
         sign.synsem.valence.instructionReferences?.length || sign.synsem.valence.instructionCondition ||
         sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.guard) continue;
     const definition = frameActionDefinition(action, context.options);
-    if (!definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod) continue;
+    if (definition?.semanticClass !== "observe" || !definition.procedural || definition.definesDose ||
+        definition.primaryAdministrationHead || definition.administrationMethod) continue;
     const owner = selectedActionOrigin(action);
     if (sign.span.end === end) {
       if (!candidate(sign, owner)) return;

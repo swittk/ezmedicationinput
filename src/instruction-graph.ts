@@ -1,3 +1,4 @@
+import { isCadenceArgument } from "./timing-coding";
 import { isClockTimeArgument } from "./hpsg/action-complements";
 import { completeClockWindowWording, hasRetainedClockOptions } from "./clock-option";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
@@ -1395,8 +1396,9 @@ function finalizeInstructionGraph(
     let instructionOnly = true;
     instructionOwnership: for (const action of graph.actions) {
       const definition = frameActionDefinition(action, options);
-      if (!definition?.procedural || definition.definesDose ||
-          definition.primaryAdministrationHead || definition.administrationMethod) {
+      if (definition?.semanticClass !== "observe" || !definition.procedural || definition.definesDose ||
+          definition.primaryAdministrationHead || definition.administrationMethod ||
+          action.polarity || action.modality || !action.args.some(isCadenceArgument)) {
         instructionOnly = false;
         break;
       }

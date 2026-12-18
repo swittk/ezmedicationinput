@@ -16075,8 +16075,9 @@ function join(
     (connective.kind === "independent" && connective.implicit && closedIndependentProcedure(procedureOperand) ||
      connective.kind === "coordination" && !connective.implicit && coordinatedDurationProcedure(procedureOperand, context.options));
   const timedLocalProcedure = procedureInPhase && !connective.implicit &&
-    successor.synsem.valence.instructionActions?.every(action => action.args.some(arg =>
-      isCadenceArgument(arg) || arg.role === AdviceArgumentRole.Duration && !!arg.quantity));
+    successor.synsem.valence.instructionActions?.length === 1 &&
+    successor.synsem.valence.instructionActions[0].predicate.semanticClass === "observe" &&
+    successor.synsem.valence.instructionActions[0].args.some(isCadenceArgument);
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
     !timedLocalProcedure && !independentLimit &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
@@ -19534,7 +19535,8 @@ function sequencedProcedureOperand(sign: HpsgSign,
   // to publish a prescription schedule to become its own operand.
   if (!site && !s.head.method && actions.length === 1) {
     const action = actions[0], source = sourceRange(sign);
-    if (independentProcedureNominal(action, options, true) && action.span.end === source.end &&
+    if (action.predicate.semanticClass === "observe" && independentProcedureNominal(action, options, true) &&
+        action.args.some(isCadenceArgument) && action.span.end === source.end &&
         (selectedRelation ? selectedRelation.sourceRange.end <= action.span.start : action.span.start === source.start) &&
         action.args.length && action.args.every(arg => arg.span && action.span.start <= arg.span.start &&
           arg.span.start < arg.span.end && arg.span.end <= action.span.end)) return true;
