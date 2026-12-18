@@ -2237,6 +2237,15 @@ export function boundedAuthoredActivity(context: HpsgClauseContext,
   return limit !== undefined && limit > start;
 }
 
+type AuthoredOccurrencePeriod = NonNullable<NonNullable<ReturnType<typeof maximumOccurrenceAt>>["period"]>;
+
+function executableOccurrencePeriod(period: AuthoredOccurrencePeriod) {
+  return !("daypart" in period) && !("administration" in period) &&
+    (!period.rolling || period.periodUnit === FhirPeriodUnit.Hour ||
+      period.periodUnit === FhirPeriodUnit.Minute || period.periodUnit === FhirPeriodUnit.Second)
+    ? period : undefined;
+}
+
 /** A maximum head selects its quantity and duration in the chart. */
 export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.maximum-bound-head", (context, start) => {
@@ -2253,12 +2262,13 @@ export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       return [authoredMaximumConstraint(context, matched, false, ranged.bound)];
     }
-    // Any selected terminal occurrence closes the count complement,
-    // whether its noun says doses or merely times. The open quantity
-    // governor cannot also receive that completed occurrence.
-    const bound = maximumConstituentAt(context, start, maximum);
-    if (bound?.kind === "occurrence" && !bound.period &&
-        start + bound.tokens.length === context.limit) return [];
+    // A complete executable occurrence period consumes this governor's
+    // whole count and denominator. The same lexical reading below owns
+    // that occurrence; a competing open head would let its prefix escape
+    // to an utterance while its authored period still belongs to it.
+    const bound = maximumOccurrenceAt(context, start, maximum);
+    if (bound && (bound.period ? executableOccurrencePeriod(bound.period) :
+        start + bound.tokens.length === context.limit)) return [];
     const tokens = context.tokens.slice(start, maximumCountValueIndex(context, maximum));
     return [lexicalSign({
       type: "instruction-sign", rule: "hpsg.lex.maximum-bound-head", tokens,
@@ -3410,9 +3420,8 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       const sourceRange = rangeFromTokens(matched)!;
       const argument: AdviceArgument = { role: AdviceArgumentRole.Time, authoredPhrase: true,
         text: context.state.input.slice(sourceRange.start, sourceRange.end), span: sourceRange };
-      if (period && ("daypart" in period || "administration" in period || period.rolling &&
-          period.periodUnit !== FhirPeriodUnit.Hour && period.periodUnit !== FhirPeriodUnit.Minute &&
-          period.periodUnit !== FhirPeriodUnit.Second)) {
+      const scheduledPeriod = period && executableOccurrencePeriod(period);
+      if (period && !scheduledPeriod) {
         // Elapsed-unit occurrence caps use the existing rolling ledger. Dayparts
         // and rolling civil periods remain complete authored instructions.
         const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
@@ -3421,7 +3430,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
           count: countValue, scope: "administration" in period ? "administration" : "period"
         })];
       }
-      if (period) {
+      if (scheduledPeriod) {
         signs.push(lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.occurrenceCap.maximum",
@@ -3432,13 +3441,13 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
                 sourceRanges: [sourceRange],
                 occurrenceCap: {
                   max: countValue,
-                  period: period.period,
-                  periodUnit: period.periodUnit
+                  period: scheduledPeriod.period,
+                  periodUnit: scheduledPeriod.periodUnit
                 }
               }
             },
             valence: { temporal: { constraints: [{ sourceRange, argument, occurrenceScope: maximum.occurrenceScope,
-              value: { occurrenceCap: { max: countValue, period: period.period, periodUnit: period.periodUnit } } }] } },
+              value: { occurrenceCap: { max: countValue, period: scheduledPeriod.period, periodUnit: scheduledPeriod.periodUnit } } }] } },
             cont: { clauseKind: "administration" }
           },
           score: 25 + matched.length
