@@ -378,12 +378,50 @@ function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions): boo
   return head.dose ? amountClosed && arguments_.has(localAmount!.argument) : hasSite;
 }
 
+/** A complete selected anatomical Action keeps its own local
+ * cadence/indication across an independent utterance boundary. */
+function closedLocalSiteQualifier(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, site = valence.site;
+  const actions = valence.instructionActions, owner = site?.actionOwner;
+  if (!owner || actions?.length !== 1 || actions[0] !== owner || !site?.coding?.code ||
+      site.attachmentClass !== "procedure" || site.destination || site.coordination ||
+      head.method || head.dose || head.route || cont.utterance || cont.condition || cont.guard ||
+      cont.clinicalAdjunct || cont.coordinationMarker || valence.instructionCondition ||
+      valence.instructionConditionAntecedents?.length || valence.instructionReferences?.length ||
+      owner.polarity || owner.modality || owner.span.start !== sign.tokens[0].sourceStart ||
+      !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  const ranges = valence.temporal?.recurrenceRanges, indications = valence.prn;
+  const cadence = head.schedule && valence.temporal?.independentCadence && ranges?.length === 1
+    ? ranges[0] : undefined;
+  const need = indications?.enabled && !indications.conditional && !indications.reasonText
+    ? indications.sourceRange : undefined;
+  if ((!cadence && !need) || head.schedule && !cadence || indications && !need) return false;
+  const siteArgument = owner.args[0];
+  if (siteArgument?.role !== AdviceArgumentRole.Site || !siteArgument.span ||
+      siteArgument.coding?.code !== site.coding.code || siteArgument.coding.system !== site.coding.system ||
+      siteArgument.span.end !== owner.span.end) return false;
+  let offset = 0, end = owner.span.end;
+  while (offset < sign.tokens.length && sign.tokens[offset].sourceEnd <= end) offset++;
+  if (cadence) {
+    if (sign.tokens[offset]?.sourceStart !== cadence.start) return false;
+    end = cadence.end;
+    while (offset < sign.tokens.length && sign.tokens[offset].sourceEnd <= end) offset++;
+    if (sign.tokens[offset - 1]?.sourceEnd !== end) return false;
+  }
+  if (need) {
+    if (sign.tokens[offset]?.sourceStart !== need.start) return false;
+    end = need.end;
+    while (offset < sign.tokens.length && sign.tokens[offset].sourceEnd <= end) offset++;
+  }
+  return offset === sign.tokens.length && end === sign.tokens[offset - 1]?.sourceEnd;
+}
+
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
   if (closedLiteralInstructionOperand(sign)) return true;
   if (scheduledNominalAction(sign) ||
       (link.kind === "independent" && link.implicit || link.kind === "sequence") &&
-        closedIndependentProcedure(sign, context.options)) return true;
+        (closedIndependentProcedure(sign, context.options) || closedLocalSiteQualifier(sign))) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
   if (sign.span.start !== 0) return false;
   if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
@@ -19454,7 +19492,7 @@ function closedAlternativeStop(sign: HpsgSign): boolean {
  * An implicit utterance boundary closes that sign with its daughter
  * bindings intact. It does not introduce an administration or a link. */
 function closedTerminalInstruction(sign: HpsgSign): boolean {
-  if (terminalInstruction(sign) || closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign)) return true;
+  if (terminalInstruction(sign) || closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign) || closedLocalSiteQualifier(sign)) return true;
   const { head, valence, cont } = sign.synsem;
   if (!head.dose && cont.scopeClosed && cont.clinicalAdjunct?.withholding &&
       valence.instructionConditionAntecedents?.length === 1 && valence.instructionActions?.length &&
@@ -19732,7 +19770,8 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
   if (frontedPendingCalendar(sign))
     slots |= UtteranceRole.BeforeCalendar | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
   if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
-  if (closedIndependentProcedure(sign)) slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
+  if (closedIndependentProcedure(sign) || closedLocalSiteQualifier(sign))
+    slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
   return slots;
 }
 /** Open Event syntax still needs its own head or nominal. It cannot
@@ -20151,7 +20190,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       if (!recipient) {
         if (closedTerminalInstruction(sign)) roles |= UtteranceRole.Terminal;
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
-        if (weekdayProcedure(sign) || independentInstructionBody(sign)) roles |= UtteranceRole.Following;
+        if (weekdayProcedure(sign) || independentInstructionBody(sign) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
         if (frontedMeasuredWarning(sign)) roles |= UtteranceRole.BeforeIndependent;
         if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
         // An open Method may still select an entire meal pattern.
@@ -24000,7 +24039,8 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
   }
-  if (source.localProcedureActivity === "bound" && source.localProcedureAnchor) {
+  if (source.localProcedureActivity === "bound" && source.localProcedureAnchor ||
+      source.selectedProcedureSite === "closed" && (source.schedule || source.prn)) {
     const mode = UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
     const accepts = 1 | 4 | UtteranceRole.ImplicitIndependent;
     return { key: "foreign-procedure-activity:" + source.key, members: 1, rankMode: 12,
