@@ -97,6 +97,21 @@ interface PhaseExtent {
   bounds: HpsgSign[];
 }
 
+const referenceQualifierFields: ReadonlySet<string> = new Set([
+  "frequency", "frequencyMax", "frequencyWithinDay", "period", "periodMax", "periodUnit", "timingCode",
+  "dayOfWeek", "dayOfMonth", "weekdayOrdinal", "calendarEvents", "repeatCycle", "cycleDayConstraint", "sourceRanges"
+]);
+function referenceQualifier(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const schedule = head.schedule;
+  if (!schedule?.sourceRanges?.length || head.dose || head.method || head.route ||
+      valence.site || valence.prn || valence.instructionActions?.length ||
+      cont.coordinationMarker || cont.clinicalAdjunct || cont.eventSelections?.length) return false;
+  for (const key in schedule) if (!referenceQualifierFields.has(key)) return false;
+  return schedule.frequency !== undefined || schedule.period !== undefined ||
+    !!schedule.dayOfWeek?.length || !!schedule.dayOfMonth?.length || !!schedule.calendarEvents?.length;
+}
+
 function calendarPosition(sign: HpsgSign): boolean {
   const schedule = sign.synsem.head.schedule;
   return !!(schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length);
@@ -1148,14 +1163,16 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return origin;
   }
   const localReferenceOrigin = selectReferenceOrigin(tail);
+  const qualifiers = tail.reference && tail.timings.every(time => time === tail.reference || referenceQualifier(time));
   const tailReferenceEnd = localReferenceBound?.span.end ?? tail.reference?.span.end;
   const tailReferenceComplete = tailReferenceEnd === tail.end || tailReferenceEnd !== undefined &&
     starts[tailReferenceEnd]?.some(({ sign }) => sign?.span.end === tail.end && terminalDelimiter(sign));
-  const boundTailReference = !parallel && !multi && !opening && tail.reference &&
-    tail.timings.length === 1 && tail.amount &&
+  const boundTailReference = !parallel && !multi && !opening && tail.reference && qualifiers &&
+    tail.amount &&
     (tail.method ? tail.method.span.start === tail.start && tail.method.span.end === tail.amount.span.start
       : !tail.amount.synsem.head.dose?.actionBinding && tail.amount.span.start === tail.start) &&
-    (tail.amount.span.end === tail.reference.span.start || localReferenceOrigin) && tailReferenceComplete &&
+    (tail.amount.span.end <= tail.reference.span.start || localReferenceOrigin) &&
+    (tailReferenceComplete || tail.timings.length > 1) &&
     (!(tail.bounds.length || tail.allowance) || localReferenceBound) && !tail.exception && !tail.indicated &&
     parts.every(part => part === tail || part.bounds.length && (closedPointPhase(part) || !!part.replacement));
   const boundedReplacement = replacements && !parallel && !multi && !opening &&
@@ -2099,10 +2116,41 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
               located.synsem.head.schedule?.phaseStartReference !== "treatment-day-start") return;
           measured = located;
         }
-        if (measured.span.end !== time.span.start) return;
-        let referring = registeredNativeDaughter(adjacent, context, measured, time);
-        if (referring && boundTailReference && part === tail && localReferenceBound)
-          referring = registeredNativeDaughter(adjacent, context, referring, localReferenceBound);
+        let referring: HpsgSign | undefined = measured;
+        const allowed = new Set(part.timings);
+        const plan = partners(adjacent);
+        let calendarEnd = 0;
+        for (const qualifier of part.timings)
+          if (calendarPosition(qualifier)) calendarEnd = Math.max(calendarEnd, qualifier.span.end);
+        while (referring.span.end < part.end) {
+          const at = referring.span.end;
+          const offer = (right: HpsgSign) => {
+            if (right.span.start !== at || right.span.end <= at || right.span.end > part.end) return;
+            const selected = plan.combine(referring!, right);
+            return selected?.span.end === right.span.end && ownsTime(right, selected.synsem) ? selected : undefined;
+          };
+          if (at === time.span.start) referring = offer(time);
+          else if (localReferenceBound?.span.start === at && part === tail) referring = offer(localReferenceBound);
+          else {
+            const row = starts[at];
+            let selected: HpsgSign | undefined;
+            for (const { sign: right } of plan(referring, row)) {
+              if (!allowed.has(right) || !referenceQualifier(right)) continue;
+              const candidate = offer(right);
+              if (!candidate) continue;
+              if (selected && (selected.span.end !== candidate.span.end ||
+                  !equalStructuredValues(selected.synsem, candidate.synsem))) return;
+              selected ??= candidate;
+            }
+            if (!selected && calendarEnd > at && row?.some(({ sign }) => isCalendarGovernor(sign?.synsem.cont.eventSyntax))) {
+              const calendar = governedCalendar(adjacent, allowed, at, calendarEnd);
+              if (calendar) selected = offer(calendar);
+            }
+            if (!selected && row?.some(({ sign }) => sign?.span.end === part.end && terminalDelimiter(sign))) break;
+            referring = selected;
+          }
+          if (!referring) return;
+        }
         if (!referring || !phaseReading(part, referring.synsem)) return;
         finalDelimiter = referring.span.end === part.end ? undefined : starts[referring.span.end]?.find(({ sign }) =>
           sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
