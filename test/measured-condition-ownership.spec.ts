@@ -46,3 +46,24 @@ it("preserves each authored occurrence even when the warnings have the same word
       .toEqual([[source.indexOf("hold")], [source.indexOf("hold", source.indexOf("hold") + 1)], [source.lastIndexOf("hold")]]);
   }
 });
+
+it.each([
+  ["Take 2.5 mL by mouth twice daily; hold if dizzy.", 2.5, "mL"],
+  ["Take 1 tablet by mouth twice daily; hold if dizzy.", 1, "tab"]
+] as const)("keeps the dose, route and cadence under a trailing hold: %s", (source, amount, unit) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      amounts: [{ quantity: { value: amount, unit } }],
+      route: { coding: [{ code: "26643006" }] },
+      schedule: { recurrence: { frequency: 2, period: 1, periodUnit: "d" } },
+      predicate: { kind: "not", condition: { kind: "state", name: "dizzy" } }
+    });
+    expect(rows[0].syntax?.instructionGraph?.relations).toMatchObject([
+      { kind: "if", targetBindingComplete: true, condition: { coding: { code: "404640003" } } }
+    ]);
+  }
+});

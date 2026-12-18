@@ -19911,6 +19911,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 
 interface NativeUtteranceConstraints {
   readonly dependentManner?: true;
+  readonly detachedRoute?: true;
   readonly postposedClosedProcedure?: true;
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
@@ -23634,8 +23635,9 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
   return { key: "foreign-" + read.kind + ":" + source.key + ":" + read.key,
     members: 1, rankMode: 12, actionCount: read.kind === "scalar-administration" && (read.bound || read.unmeasured) ? source.members : 0,
     featureBound: source.features, ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
-    nativeConstraints: read.constraints, nativeRoles: { left: read.left, right: read.right },
-    position, scalarTemporal: position ? true : undefined };
+    nativeConstraints: read.kind === "scalar-modifier" && read.route && !source.members
+      ? { ...read.constraints, detachedRoute: true } : read.constraints,
+    nativeRoles: { left: read.left, right: read.right }, position, scalarTemporal: position ? true : undefined };
 }
 
 interface UtteranceScalarSourceCurrent {
@@ -29159,6 +29161,18 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     }
     const left = leftInput as UtteranceConstraint, right = rightInput as UtteranceConstraint;
     const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
+    // A modifier immediately following its selected Amount cannot supply
+    // the independent recipient of a later complete member. It reaches
+    // that member only through the original measured Action.
+    if (!bc && ac && (ac.detachedRoute || a?.type === "route-sign") && _start > 0) {
+      const earlier = context.tokens[_start - 1].sourceEnd;
+      for (const owner of actionValencesEndingAtSource(context, earlier)) {
+        const amount = owner.dose?.actionBinding?.argument;
+        if (owner.attachmentClass === "administration" && amount?.role === AdviceArgumentRole.Amount &&
+            amount.span?.end === earlier && !owner.frame.polarity && !owner.frame.modality) return;
+      }
+    }
+
 
 
 
