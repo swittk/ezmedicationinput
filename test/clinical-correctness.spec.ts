@@ -9848,6 +9848,26 @@ describe("prepared dose temporal ownership", () => {
     }
   });
 
+  it("keeps the prepared amount and a later measured consumer amount on their own actions", () => {
+    const source = "Dissolve 2 tablets in water and drink 5 mL of the solution immediately twice daily";
+    const parsed = parseBatch(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = course.stages[0].administrations[0];
+      expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(row.schedule?.recurrence).toMatchObject({ frequency: 2, anchors: [EventTiming.Immediate] });
+      const actions = row.syntax?.instructionGraph?.actions;
+      expect(actions?.map(action => [action.predicate.lemma,
+        action.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity]))
+        .toEqual([["dissolve", { value: 2, unit: "tab" }], ["drink", { value: 5, unit: "mL" }]]);
+      expect(nextDueDoses(input, { ...timing, limit: 1 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 25, unit: "mL" });
+      expect(course.instruction).toBe(source);
+    }
+  });
+
   it("preserves a complete selected provider nominal over its contained Time token", () => {
     const frame = parseInstructionActions("Drink solution immediately", 0, { instructionConceptMap: {
       "solution immediately": { code: "selected-solution", role: AdviceArgumentRole.Substance,

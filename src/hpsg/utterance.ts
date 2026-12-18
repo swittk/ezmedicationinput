@@ -25213,6 +25213,20 @@ function markedPreparationReceiving(context: HpsgClauseContext, active: HpsgActi
   return markedBoundModifier(left.receiving, right.receiving.marker, start, context.tokens[split - 1].sourceEnd);
 }
 
+/** An admitted preparation/lexical consumer can still have its original
+ * recipient extent outstanding. That pair does not supply an exterior
+ * read until that recipient's registered arguments have closed. */
+function isOpenPreparedTransferObservation(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  const prepared = active as PreparedTransferConstraint | undefined;
+  return prepared?.kind === "prepared-transfer" && prepared.stage === "administration" &&
+    left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
+    right.stage === "scalar-source" && right.source.type === "method-sign" &&
+    (right.receiving?.kind === "scalar-administration" && !right.receiving.doseRange && !right.receiving.dimensions ||
+      !right.receiving && prepared.continuable && prepared.pendingEnd !== undefined &&
+      right.source.pendingEnd === prepared.pendingEnd && !right.source.schedule);
+}
+
 function scalarQueryInput(input: UtteranceCurrentConstraint): boolean {
   return input.stage === "scalar-source" || input.stage === "scope-predicate" ||
     input.stage === "conjunction-marker" || input.stage === "alternative-marker" || input.stage === "implicit-delimiter" ||
@@ -29327,14 +29341,7 @@ export function utteranceCurrentQuery(
         // other bracketings and source leftovers must stay available.
         return undefined;
       }
-      if ((active as UtteranceConstraint | { kind: string } | undefined)?.kind === "prepared-transfer" &&
-          left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
-          right.stage === "scalar-source" && right.source.type === "method-sign" &&
-          right.receiving?.kind === "scalar-administration" && !right.receiving.doseRange &&
-          !right.receiving.dimensions)
-        // A bare consumption predicate after the marked preparation is not a
-        // second transfer. The prepared consumer's own production owns it.
-        return undefined;
+      if (isOpenPreparedTransferObservation(active, left, right)) return undefined;
       if (producer !== independentActions) return null;
       const anchor = materialActivityAnchor(active);
       if (anchor) return scalarSourceQuery(anchor, scalarProcedureFields(anchor, 0));
@@ -29589,6 +29596,7 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && predicate.kind === "scope-predicate" && predicate.marked &&
           left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
         return { ...left, source: predicate };
+      if (producer === independentActions && isOpenPreparedTransferObservation(active, left, right)) return undefined;
       const anchor = producer === independentActions ? materialActivityAnchor(active) : undefined;
       if (anchor) return { stage: "scalar-source", source: anchor,
         memberRead: { fields: scalarProcedureFields(anchor, 0) } };
