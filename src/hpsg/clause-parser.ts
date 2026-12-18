@@ -7370,8 +7370,7 @@ function heldCourseBound(context: HpsgClauseContext, starts: LexicalBoundaries, 
  * and the later measured argument are both incident to that Action.
  * Close the actual selected slots before exposing either endpoint to
  * a different measured command. */
-function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const source = sole(starts[0], s => !!s.selectedScheduleDaughters?.length && !!s.synsem.head.dose?.actionBinding);
+function dischargeNominatedSchedules(context: HpsgClauseContext, starts: LexicalBoundaries, source: HpsgSign | undefined) {
   const binding = source?.synsem.head.dose?.actionBinding;
   if (!source || !binding?.preparation || binding.administration || !binding.argument.span ||
       source.warnings?.length || source.synsem.nonlocal?.scopeRequirements?.length) return;
@@ -7392,7 +7391,16 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
     if (!filled || filled.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
     local = filled;
   }
-  if (local.selectedScheduleDaughters?.length || local.consumedTokenIndices.length !== end) return;
+  if (local.selectedScheduleDaughters?.length || local.consumedTokenIndices.length !== end - source.span.start) return;
+  return { action, end, open, local, binding };
+}
+
+function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const source = sole(starts[0], s => !!s.selectedScheduleDaughters?.length && !!s.synsem.head.dose?.actionBinding);
+  const selected = dischargeNominatedSchedules(context, starts, source);
+  if (!selected) return;
+  const { action, end, open, binding } = selected;
+  let local = selected.local;
 
   // A series of schedule constituents closes under its own markers.
   // Only the next independent Action can request the exterior join.
@@ -12942,14 +12950,17 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
     const owners = new Set<AdviceFrame>();
     while (at < end) {
       let part: HpsgSign | undefined, owner: AdviceFrame | undefined;
-      for (const { sign } of starts[at] ?? []) {
-        if (!sign || sign.span.end > end || sign.warnings?.length) continue;
+      for (const { sign: lexical } of starts[at] ?? []) {
+        if (!lexical || lexical.span.end > end || lexical.warnings?.length) continue;
+        const filled = lexical.selectedScheduleDaughters?.length
+          ? dischargeNominatedSchedules(context, starts, lexical) : undefined;
+        const sign = filled?.local ?? lexical;
         const { head, valence, cont, nonlocal } = sign.synsem;
         const act = valence.instructionActions?.[0], binding = head.dose?.actionBinding;
         if (!act || valence.instructionActions?.length !== 1 || act.polarity || act.modality ||
             act.force !== AdviceForce.Sequence || !frameActionDefinition(act, context.options)?.procedural ||
             act.span.start !== tokens[at].sourceStart || act.span.end !== tokens[sign.span.end - 1].sourceEnd ||
-            sign.consumedTokenIndices.length !== sign.span.end - at || head.schedule || head.method?.doseReference ||
+            sign.consumedTokenIndices.length !== sign.span.end - at || head.schedule && !filled || head.method?.doseReference ||
             valence.instructionReferences?.length || valence.instructionCondition || valence.prn || valence.patientInstruction ||
             cont.utterance || cont.guard || cont.condition || cont.coordinationMarker ||
             nonlocal?.scopeRequirements?.length || !selectedDirectiveClosure(sign).closed ||
