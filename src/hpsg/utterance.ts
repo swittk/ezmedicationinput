@@ -21423,6 +21423,15 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
   };
 }
 
+/** A locally attached Action is not a second medication member.
+ * Only a closed measured parent owns the ordinary external phase port. */
+function attachedMeasuredMember(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return source.scopeOwner && !!(source.traits & SIGN_TRAIT_BITS.dose) &&
+    source.pendingEnd === undefined && !source.preparationBinding && !source.signedNegative &&
+    !!source.repeatSlots && !!(source.repeatSlots & RepeatFields.Attached) &&
+    !(source.repeatSlots & ~(RepeatFields.Attached | RepeatFields.Peer | RepeatFields.Sequence));
+}
+
 function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   const slots = source.repeatSlots;
   return !!source.elapsedClosed || slots === RepeatFields.Scheduled || !!(slots && slots & RepeatFields.ClosedInterval);
@@ -21433,10 +21442,13 @@ function projectIndependentActions(input: HpsgActiveConstraint, start: number): 
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
     const marker = selectedSuccessorTime(scalar) ? 8 : 0;
+    const closedMeasuredMember = attachedMeasuredMember(scalar);
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
       nativeConstraints: { administration, juxtaposition: !!marker, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
-      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal, right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker ? UtteranceRole.Juxtaposition : 0) } };
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal |
+        (closedMeasuredMember ? UtteranceRole.Pending : 0),
+        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker ? UtteranceRole.Juxtaposition : 0) } };
   }
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.signedAlternative === "closed-action")
     return projectScalarReceiving(scalar, undefined, start);
@@ -24126,9 +24138,20 @@ function measuredRepeatObservation(active: HpsgActiveConstraint | undefined): Me
   return { stage: "measured-repeat", source, key: "measured-repeat:" + source.key };
 }
 
-function repeatPhaseObservation(active: HpsgActiveConstraint | undefined,
-  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
+function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  split: number, end: number) {
   const state = active as UtteranceConstraint | undefined;
+  if (state?.kind === "utterance" && !state.pending && state.members === 2 &&
+      left.stage === "measured-repeat" && attachedMeasuredMember(left.source) &&
+      right.stage === "open-measured-phase" && right.dose &&
+      context.tokens[split - 1].sourceEnd <= right.link.start &&
+      context.tokens[split].sourceStart === right.link.start && right.link.end <= right.dose.start) {
+    const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
+    return { stage: "closed-directive-pair" as const, hasAmountSource: true as const, memberCount: 2,
+      closedPhaseEnd, lastMeasuredPhase: right,
+      key: "closed-directive-pair:phase:2:" + closedPhaseEnd + ":" + openMeasuredPhaseQuery(right).key };
+  }
   if (state?.kind !== "utterance" || right.stage !== "measured-repeat" ||
       !selectedSuccessorTime(right.source)) return;
   if (state.members === 1 && state.pending &&
@@ -28827,7 +28850,7 @@ export function utteranceCurrentQuery(
         if (crossesOpenProcedureScope(active, left, right) ||
             rejectsNewMemberForProcedureActivity(active, left, right) ||
             crossesBoundAmountOwnership(active, left, right)) return undefined;
-        const phase = repeatPhaseObservation(active, left, right);
+        const phase = repeatPhaseObservation(context, active, left, right, split, end);
         if (phase) return phase;
         const transported = transportUnmeasuredTime<UtterancePendingTimeQuery>(context, active, left, right, start, split, end);
         if (transported) return transported.stage === "pending-time"
@@ -29103,7 +29126,7 @@ export function utteranceCurrentQuery(
         if (crossesOpenProcedureScope(active, left, right) ||
             rejectsNewMemberForProcedureActivity(active, left, right) ||
             crossesBoundAmountOwnership(active, left, right)) return undefined;
-        const phase = repeatPhaseObservation(active, left, right);
+        const phase = repeatPhaseObservation(context, active, left, right, split, end);
         if (phase) return phase;
         const transported = transportUnmeasuredTime<UtterancePendingTimeCurrent>(context, active, left, right, start, split, end);
         if (transported) return transported;
