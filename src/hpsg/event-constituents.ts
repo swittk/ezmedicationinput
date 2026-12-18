@@ -17,13 +17,13 @@ import {
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { hasTimingAbbreviationMeaning, hasDayOfWeekMeaning, hasRouteMeaning, hasPrnMeaning } from "../lexer/meaning";
-import { EVENT_TIMING_TOKENS, WORD_FREQUENCIES } from "../maps";
+import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "../maps";
 import { normalizeUnit } from "../unit-lexicon";
 import { inferMedicationLocale } from "../locale-detection";
 import { actionMatchAt, administrationSiteHead, nativeDeclaredMaterial } from "../instruction-action-parser";
 import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, selectAdditionalInstructionFromFrames, resolveSelectedRelationAlternativeInstruction } from "../advice";
 import {
-  qualifiedMealStateNominalAt, eventTimingExpressionAt, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary,
+  qualifiedMealStateNominalAt, eventTimingExpressionAt, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary, isExplicitPrnClauseLead,
   type EventTimingExpression
 } from "../event-timing-expression";
 import {
@@ -31,7 +31,7 @@ import {
   resolveMedicationInstructionConcept, medicationInstructionConceptCodings, registeredConceptSurfaceState
 } from "../instruction-concept-terminology";
 import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
-import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature } from "../relation-terminology";
+import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, recordProcedureDependency, type HpsgClauseContext, type PendingActivity } from "./rule-context";
@@ -637,7 +637,7 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         { kind: "modifier", text: token.original, article }));
     const adviceRelation = resolveAdviceRelationSurface(lower);
     const relation = mealRelationFromToken(lower) ??
-      (adviceRelation === AdviceRelation.Without ? "without" : undefined);
+      (adviceRelation === AdviceRelation.Without || negatesMeal(context, start) ? "without" : undefined);
     if (relation || EVENT_PREPOSITIONS.has(lower) || relationHasGrammarFeature(adviceRelation, "activityFallback"))
       signs.push(eventLexeme(context, start, start + 1, "event-head-sign",
         { kind: "head", heads: [{ start, end: start + 1, ...(relation ? { relation } : { argumentRelation: resolveActionRelationSurface(lower) ?? adviceRelation }),
@@ -3679,6 +3679,22 @@ export function lexicalEventComplement(context: HpsgClauseContext, head: HpsgSig
 /** A bounded lexical lookahead may request all one-head/complement derivations.
  * It uses the same phrase rule and returns every candidate; it does not select
  * an owner or install an opaque range before the main chart resolves ambiguity. */
+/** A negative determiner directly before a meal word is a local "without" head.
+ * It is one more alternative, so an authored interval keeps its own reading. */
+function negatesMeal(context: HpsgClauseContext, start: number): boolean {
+  if (!quantityTokenAvailable(context, start + 1) || normalizeTokenLower(context.tokens[start]) !== "no" ||
+      EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start + 1])] !== EventTiming.Meal) return false;
+  // The meal word has to end its phrase: "no food restrictions" or "needed" name
+  // something else, and "after 8 pm" or "for 2 hours" limit eating instead.
+  const next = context.tokens[start + 2];
+  if (!next || /^[.;,]$/u.test(next.original)) return true;
+  const word = normalizeTokenLower(next);
+  if (TIMING_ABBREVIATIONS[word] || WORD_FREQUENCIES[word] || isExplicitPrnClauseLead(context.tokens, start + 2)) return true;
+  const relation = resolveAdviceRelationSurface(word);
+  return relation !== AdviceRelation.For && !relationHasSemanticClass(relation, "temporal") &&
+    (EVENT_PREPOSITIONS.has(word) || !!EVENT_TIMING_TOKENS[word]);
+}
+
 export function eventComplementCandidatesAt(
   context: HpsgClauseContext, start: number, selectedDurationEnd?: number, materialEnd?: number
 ): HpsgSign[] {

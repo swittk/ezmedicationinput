@@ -156,5 +156,30 @@ it.each(["1 tab no food bid", "1 tab no meals daily", "Take 1 tablet no food at 
     const result = parseSig(source);
     expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
     expect(result.fhir[0].timing?.repeat?.when ?? []).not.toContain("C");
-    expect(result.meta.leftoverText).toContain("no ");
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
+
+it.each([
+  ["1 tab no food bid", { frequency: 2, period: 1, periodUnit: "d" }, "Take without food"],
+  ["1 tab no meals daily", { frequency: 1, period: 1, periodUnit: "d" }, "Take without meals"],
+  ["Take 1 tablet no food at bedtime", { when: ["HS"] }, "Take without food"]
+])("reads a negated meal word in '%s' as taking without it", (source, repeat, advice) => {
+  const result = parseSig(source);
+  expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(result.fhir[0].timing?.repeat).toEqual(repeat);
+  expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain(advice);
+  expect(result.meta.leftoverText).toBeUndefined();
+});
+
+it.each(["1 tab, no food after 8 pm", "1 tab, no food for 2 hours"])("keeps '%s' as a limit on eating", source => {
+  const texts = parseSig(source).fhir[0].additionalInstruction?.map(item => item.text);
+  expect(texts?.[0]).toMatch(/^Avoid food (after|for) /);
+});
+
+it.each(["1 tab daily no food restrictions", "1 tab no food needed", "1 tab no food interactions"])(
+  "does not invent advice from '%s'", source => {
+    const result = parseSig(source);
+    expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(result.fhir[0].additionalInstruction).toBeUndefined();
+    expect(result.meta.leftoverText).toBe(source.slice("1 tab ".length).replace(/^daily /, ""));
   });
