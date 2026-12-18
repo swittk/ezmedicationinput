@@ -1393,12 +1393,19 @@ function finalizeInstructionGraph(
   if (!binding && !administration && !primaryAdministrationSpan && !clause.method &&
       !clause.dose && !clause.route && !clause.schedule && !graph.opaqueSpans?.length && graph.actions.length) {
     let instructionOnly = true;
-    for (const action of graph.actions) {
+    instructionOwnership: for (const action of graph.actions) {
       const definition = frameActionDefinition(action, options);
       if (!definition?.procedural || definition.definesDose ||
           definition.primaryAdministrationHead || definition.administrationMethod) {
         instructionOnly = false;
         break;
+      }
+      // An unresolved Amount remains a possible medication quantity.
+      // A procedure-only Method does not prove what that Amount measures.
+      for (const argument of action.args) {
+        if (argument.role !== AdviceArgumentRole.Amount) continue;
+        instructionOnly = false;
+        break instructionOwnership;
       }
     }
     if (instructionOnly) ownership.instructionOnly = true;
