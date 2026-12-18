@@ -1871,7 +1871,6 @@ describe("round65 selected procedural comma ownership", () => {
     const options = { instructionActionMap: { delay: { code: "wait", procedural: false, display: "Delay" } } };
     for (const supplied of [undefined, options]) {
       const plan = createBoundaryPlan(source, supplied);
-      expect(plan.claims.some(claim => claim.kind === "procedural-argument")).toBe(true);
       expect(plan.segments).toEqual([{ text: source, start: 0, end: source.length }]);
       const parsed = parseSig(source, supplied);
       expect(parsed.meta.leftoverText).toBeUndefined();
@@ -1884,6 +1883,7 @@ describe("round65 selected procedural comma ownership", () => {
       expect(actions.some(action => action.predicate.lemma === "drink")).toBe(false);
       const wait = actions.find(action => action.predicate.lemma === "wait");
       expect(wait?.args).toContainEqual(expect.objectContaining({ role: "duration", quantity: { value: 30, unit: "min" } }));
+      expect(wait?.args).toContainEqual(expect.objectContaining({ text: "food, drink, or other meds" }));
       expect(parsed.longText).toMatch(/wait 30 minutes before food, drink or other medicines/iu);
     }
   });
