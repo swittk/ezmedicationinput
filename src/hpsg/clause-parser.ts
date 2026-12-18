@@ -8,7 +8,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, selectedLocalArgumentOperand, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, selectedLocalArgumentOperand, closedInstructionEvent, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -63,7 +63,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { eventOffsetQuantityAt } from "./event-lexicon";
-import { admittedActivity, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalSubstanceClosure } from "./event-constituents";
+import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
@@ -12658,6 +12658,59 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
   return marks.length ? marks : undefined;
 }
 
+/** Prove a closed local Event suffix from its original headed complement
+ * and each actual tail operand. Only individual native daughters are
+ * materialized, never a sequence of increasingly large Event prefixes. */
+function witnessedLocalInstructionSuffix(context: HpsgClauseContext, starts: LexicalBoundaries,
+  from: number, end: number): boolean {
+  let first: ReturnType<typeof closedInstructionEvent>;
+  for (const { sign: head } of starts[from] ?? []) {
+    if (!head || head.span.end >= end || head.synsem.cont.eventSyntax?.kind !== "head") continue;
+    for (const { sign: nominal } of starts[head.span.end] ?? []) {
+      if (!nominal || nominal.span.end > end || nominal.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+      const phrase = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, head, nominal);
+      const observed = phrase && closedInstructionEvent(phrase);
+      if (!observed || observed.kind !== "complement" || observed.daughters.length !== 1) continue;
+      if (first && (first.end !== observed.end ||
+          !equalStructuredValues(first.arguments, observed.arguments))) return false;
+      first ??= observed;
+    }
+  }
+  if (!first || first.end >= end) return false;
+  const governor = first.daughters[0];
+  for (let at = first.end; at < end;) {
+    let last = -1, owner: AdviceFrame | undefined;
+    // A lexical connector may also witness comma plus the overt linker.
+    // The original Event rule consumes the punctuation on that edge.
+    const entrances = [at];
+    for (const { sign } of starts[at] ?? []) {
+      const marker = sign?.synsem.cont.coordinationMarker;
+      if (!sign || !marker || sign.span.end !== at + 2 || sign.tokens[0].original !== ",") continue;
+      entrances.push(at + 1);
+      break;
+    }
+    for (const start of entrances) for (const { sign: connector } of starts[start] ?? []) {
+      if (!connector || connector.span.end >= end || connector.synsem.cont.eventSyntax?.kind !== "connector") continue;
+      for (const { sign: member } of starts[connector.span.end] ?? []) {
+        if (!member || member.span.end > end) continue;
+        const action = member.synsem.valence.instructionActions?.[0];
+        if (!action || member.synsem.valence.instructionActions?.length !== 1 || action.polarity || action.modality ||
+            member.synsem.head.dose || member.synsem.head.schedule ||
+            intrinsicActionDirective(action)?.activityForm !== "nonfinite") continue;
+        const tail = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, connector, member);
+        const syntax = tail?.synsem.cont.eventSyntax;
+        if (!syntax || !witnessedLocalEventTail(governor, syntax)) continue;
+        const current = selectedActionOrigin(action);
+        if (owner && (owner !== current || last !== member.span.end)) return false;
+        owner = current; last = member.span.end;
+      }
+    }
+    if (!owner || last <= at) return false;
+    at = last;
+  }
+  return true;
+}
+
 /** A hard authored boundary separates scopes only when the actual
  * source has no reference, guard, or selected governor crossing it. */
 function groundedSentenceBoundaries(
@@ -12673,7 +12726,7 @@ function groundedSentenceBoundaries(
     const start = k ? marks[k - 1].span.end : 0, end = boundaries[k] ?? limit;
     if (start >= end) return;
     const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
-    let anchored = false, covered = start, witnessed = start;
+    let anchored = false, covered = start, witnessed = start, localInstructionStart = end;
     for (const { sign } of starts[start] ?? []) {
       if (!sign) continue;
       const { dose, method } = sign.synsem.head;
@@ -12713,6 +12766,11 @@ function groundedSentenceBoundaries(
     if (!anchored) return;
     for (let i = start; i < end; i++) {
       if (i > covered || requireIndependentSupport && i > witnessed) return;
+      if (selectedMarks && requireIndependentSupport && i === witnessed &&
+          witnessedLocalInstructionSuffix(context, starts, i, end)) {
+        localInstructionStart = i;
+        witnessed = end;
+      }
       for (const { sign } of starts[i] ?? []) {
         if (!sign) continue;
         const { head, valence, cont, nonlocal } = sign.synsem;
@@ -12749,7 +12807,7 @@ function groundedSentenceBoundaries(
         // clock/event word spans both lexical branches. This lexical
         // certificate observes no bound choice, so leave the full
         // native obligation visible until its scoped product is proved.
-        if (cont.coordinationMarker?.coordination === "disjunction" ||
+        if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart ||
             head.schedule?.eventAlternatives?.length ||
             syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return;
         let ownedEvent = !syntax;

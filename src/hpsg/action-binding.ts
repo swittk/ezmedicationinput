@@ -4,6 +4,7 @@ import { defaultSymptomForWording } from "../symptom-terminology";
 import { repeatAccompaniment, repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
 import { NativePortIndex, type NativeObservedPort } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
+import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { introducedAmountRange, selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
@@ -16,7 +17,7 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventT
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, coordinationConnectorKind, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
-import { argumentEventTiming, frameActionDefinition, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
+import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { registeredMethodFeature } from "./method-lexicon";
 import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, ParseOptions, TextRange } from "../types";
@@ -4337,6 +4338,91 @@ function locallyGovernedActivity(
     return CONNECTORS.has(lower) && ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts.length === 1 &&
       prefix.parts[0] === lower && !prefix.polarity && !prefix.modality && !prefix.complement);
   });
+}
+
+/** Project only Method content already entailed by the selected Action.
+ * Provider metadata and outstanding preparation/recipient ports remain live. */
+function redundantLocalActionMethod(action: AdviceFrame, method: HpsgMethodFeature): boolean {
+  if (!method.procedureHead || !method.sourceRange || method.defaultRoute || method.usesSiteRoute ||
+      method.productFormKey || method.lexicalHeadLength || method.sourceRanges || method.requiresPreparation ||
+      method.doseReference || method.durationValence || method.supportVerb || method.applicationVerb ||
+      method.verb !== action.sourceText || method.text && method.text !== action.predicate.display ||
+      !selectedActionOwnsMethod(action, method) ||
+      method.sourceRange.start !== action.span.start || method.sourceRange.end !== action.span.end) return false;
+  if (method.coding) {
+    let coded = false;
+    for (const coding of action.predicate.codings ?? []) {
+      if (codingEquivalent(coding, method.coding) && equalStructuredValues(coding, method.coding)) {
+        coded = true;
+        break;
+      }
+    }
+    if (!coded) return false;
+  }
+  return !method.textElement ||
+    equalStructuredValues(method.textElement, buildTranslationPrimitiveElement(action.predicate.i18n));
+}
+
+/** A selected instruction can still carry the original nonfinite Action
+ * proof. After its governor closes, a bare subordinate's duplicate
+ * executable Method projection is not one of its remaining arguments. */
+function closedInstructionEventDaughters(event: HpsgEventSelection): HpsgEventSelection["daughters"] {
+  if (event.representation !== "instruction" || event.timing || event.condition || event.initialActivity || event.administration)
+    return event.daughters;
+  let closed: HpsgEventSelection["daughters"][number][] | undefined;
+  for (let index = 0; index < event.daughters.length; index++) {
+    const daughter = event.daughters[index], { nominal } = daughter;
+    const source = nominal.actionSynsem, method = source?.head.method, action = nominal.action;
+    if (daughter.relation !== "without" || nominal.kind !== "activity" || !source || !method || !action || action.args.length || action.polarity || action.modality ||
+        source.valence.instructionActions?.length !== 1 || source.valence.instructionActions[0] !== action ||
+        intrinsicActionDirective(action)?.activityForm !== "nonfinite" || !redundantLocalActionMethod(action, method) ||
+        nominal.administrationRange || nominal.locations?.length || nominal.adjuncts?.length ||
+        source.nonlocal?.scopeRequirements?.length) continue;
+    let hasAnotherHead = false;
+    for (const key in source.head)
+      if (key !== "method" && source.head[key as keyof typeof source.head] !== undefined) { hasAnotherHead = true; break; }
+    if (hasAnotherHead) continue;
+    (closed ??= event.daughters.slice())[index] = {
+      ...daughter, nominal: { ...nominal, actionSynsem: { ...source, head: {} } }
+    };
+  }
+  return closed ?? event.daughters;
+}
+
+/** Intern a fully scoped local Event using the existing occurrence
+ * index. Closed argument values created by two native proofs of the
+ * same nonfinite Action are one value; lexical or externally bindable
+ * argument identities are still individually named. */
+export function closedInstructionEventSource(context: HpsgUnificationContext,
+  event: HpsgEventSelection): HpsgEventSelection {
+  if (event.representation !== "instruction" || event.timing || event.condition ||
+      event.initialActivity || event.administration || event.alternativeDaughters ||
+      event.immediateBase || event.owner || event.inheritedAdministration) return event;
+  let activity = false;
+  const owners: NativeObservedPort[] = [];
+  for (const daughter of event.daughters) {
+    const nominal = daughter.nominal, action = nominal.action, arg = nominal.argument;
+    if (daughter.relation !== "without" || daughter.quantity || daughter.unresolved || daughter.recurring || daughter.cadence ||
+        daughter.timing || daughter.immediateSource || nominal.temporalActivity || nominal.event || nominal.siteValence ||
+        nominal.locations?.length || nominal.adjuncts?.length || nominal.administrationRange ||
+        nominal.kind !== "activity" && nominal.kind !== "opaque") return event;
+    if (arg?.coding || arg?.codings?.length || arg?.conceptId || arg?.quantity)
+      owners.push({ kind: "nominal", origin: arg });
+    if (nominal.kind === "opaque") {
+      if (action || nominal.actionSynsem) return event;
+      continue;
+    }
+    if (!action || action.args.length || action.polarity || action.modality ||
+        intrinsicActionDirective(action)?.activityForm !== "nonfinite") return event;
+    activity = true;
+    owners.push({ kind: "nominal", origin: action });
+  }
+  if (!activity) return event;
+  const daughters = closedInstructionEventDaughters(event);
+  const body = daughters === event.daughters ? event : { ...event, daughters };
+  const table = refinementIndex(context);
+  const key = table.ports.intern([{ kind: "value", value: ["closed-local-instruction-source", body] }, ...owners]).id;
+  return table.events[key] ??= body;
 }
 
 /** An authored adjunct selects one exact head. Independent chart paths

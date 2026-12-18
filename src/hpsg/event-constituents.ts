@@ -6,7 +6,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import type { UtteranceCurrent, UtteranceCurrentConstraint } from "./utterance";
 import { closedCadenceNominalEnd, countFrequencyNominalAt, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
-import { opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
+import { closedInstructionEventSource, opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
 import { equalStructuredValues } from "../stable-structure";
 import {
@@ -1109,6 +1109,14 @@ function currentSelection(context: HpsgClauseContext, proposal: EventSelectionPr
         ...synsem.cont, eventSyntax: { kind: "phrase", selection: prior.selection }, eventSelections: [prior.selection]
       } };
     occurrences.set(material, { context, selection });
+  }
+  const selection = synsem.cont.eventSelections?.[0];
+  if (selection && canPlanNativeUnification(context.deps)) {
+    const closed = closedInstructionEventSource(context.deps, selection);
+    if (closed !== selection) return {
+      ...synsem, valence: closed.instruction ? { ...synsem.valence, instructions: [closed.instruction] } : synsem.valence,
+      cont: { ...synsem.cont, eventSyntax: { kind: "phrase", selection: closed }, eventSelections: [closed] }
+    };
   }
   return synsem;
 }
@@ -2463,6 +2471,27 @@ function combineEventNonHeadNominal(
       }
     }
     return undefined;
+}
+
+/** A bare, nonfinite Activity inherits the selected non-executable
+ * nominal governor. Observe the same local daughter equation without
+ * rebuilding the already verified prefix's Event/Instruction payload. */
+export function witnessedLocalEventTail(governor: HpsgEventComplement,
+  tail: HpsgEventSyntax): boolean {
+  if (tail.kind !== "tail" || tail.daughter.kind !== "nominal" ||
+      COMPACT_DAYPART_LIST_SEPARATORS.has(tail.connector) ||
+      governor.recurring || governor.quantity || governor.unresolved ||
+      selectedTiming(governor)) return false;
+  const next = tail.daughter.nominal, relation = governor.relation;
+  const action = completedActivityAction(next);
+  if (next.kind !== "activity" || next.temporalActivity || next.event ||
+      next.argument?.role !== AdviceArgumentRole.Activity || next.argument.quantity ||
+      next.adjuncts?.length || next.locations?.length || !action || intrinsicActionDirective(action)?.activityForm !== "nonfinite") return false;
+  if (coordinationConnectorKind(tail.connector) === "unknown" && relation !== "without") return false;
+  const inherits = relation === "without" ||
+    (relation === "before" || relation === "after") && governor.nominal.kind === "activity" &&
+      governor.nominal.argument?.role === AdviceArgumentRole.Activity;
+  return inherits && acceptsNominal({ ...governor, relation }, next);
 }
 
 function combineEventTail(

@@ -3369,9 +3369,9 @@ export function guardedScalarConstraint(sign: HpsgSign, context?: HpsgClauseCont
   return value && guardedScalarDescriptor(value);
 }
 
-/** Project the existing non-executable Event relation as a local
- * instruction adjunct, keeping its selected argument on the native source. */
-function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+/** Read the exact selected non-executable Event and its source even when
+ * its authored argument has not acquired a typed Activity role. */
+export function closedInstructionEvent(sign: HpsgSign): HpsgEventSelection | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const items = valence.instructions, event = cont.eventSelections?.[0], syntax = cont.eventSyntax;
   if (items?.length !== 1 || !event || cont.eventSelections?.length !== 1 || syntax?.kind !== "phrase" ||
@@ -3383,6 +3383,13 @@ function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint |
       event.initialActivity || event.start !== sign.span.start || event.end !== sign.span.end ||
       event.source.start !== sign.tokens[0].sourceStart ||
       event.source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  return event;
+}
+
+function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const event = closedInstructionEvent(sign);
+  if (!event) return;
+  const owned = scalarSourceOwned(sign)!;
   // A typed Activity can be observed as advice without guessing a
   // Time, calendar owner, or material from the rest of an opaque phrase.
   // Those other Event families stay on their respective typed ports.
@@ -3392,7 +3399,7 @@ function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint |
     if (daughter.nominal.kind === "activity" && daughter.nominal.action) activity = true;
   }
   if (!activity) return;
-  const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
+  const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind,
     0, owned, true, sign.tokens.length, false);
   const key = body.key + "|closed-instruction-adjunct";
   return { ...body, closedInstructionAdjunct: true, key, countFreeKey: key };

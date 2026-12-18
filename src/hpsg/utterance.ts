@@ -12,7 +12,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, directCourseResultRange, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { RepeatFields, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -21619,6 +21619,7 @@ type UtteranceTimeMarkerCurrent = UtteranceConjunctionCurrent | UtteranceAlterna
 /** This view observes only the absence of non-scalar member features.
  * Exact Amounts, links and native source proofs stay in the original carrier. */
 interface UtteranceScalarsCurrent {
+  readonly lastDose?: TextRange;
   readonly firstDose?: TextRange;
   readonly stage: "scalar-members";
   readonly hasAmountSource: boolean;
@@ -23724,6 +23725,8 @@ function retainsPhaseWithLocalAdvice(active: HpsgActiveConstraint | undefined, b
         !adjunct.outerPending && !adjunct.precedingAmount && !adjunct.selectedAdministration);
 }
 
+/** A typed local adjunct can refine the selected measured phase without
+ * adding a timing slot or moving the original predecessor link. */
 function observesLocalArgumentAt(context: HpsgClauseContext, boundary: TextRange, dose: TextRange,
   adjunct: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number): boolean {
   const port = adjunct.stage === "scalar-source" && adjunct.source.localArgument;
@@ -23731,6 +23734,17 @@ function observesLocalArgumentAt(context: HpsgClauseContext, boundary: TextRange
     port.owner.start <= dose.start && dose.end <= port.argument.start &&
     port.argument.start === context.tokens[split].sourceStart &&
     port.argument.end === context.tokens[end - 1].sourceEnd;
+}
+
+function observesMeasuredLocalAdjunct(context: HpsgClauseContext, phase: OpenMeasuredPhase,
+  adjunct: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number): boolean {
+  if (!phase.dose || phase.dose.end > context.tokens[split].sourceStart) return false;
+  if (adjunct.stage === "instruction-text" && adjunct.textEvidence)
+    return adjunct.textEvidence.start === context.tokens[split].sourceStart &&
+      adjunct.textEvidence.end === context.tokens[end - 1].sourceEnd;
+  if (adjunct.stage !== "scalar-source") return false;
+  if (adjunct.source.closedInstructionAdjunct) return true;
+  return observesLocalArgumentAt(context, phase.link, phase.dose, adjunct, split, end);
 }
 
 function retainsPhaseWithLocalObservation(context: HpsgClauseContext,
@@ -23741,7 +23755,7 @@ function retainsPhaseWithLocalObservation(context: HpsgClauseContext,
   return state?.kind === "utterance" && state.members === 1 && state.pending?.kind === "sequence" &&
     !state.pending.condition && phase.link.start === state.pending.sourceRange.start &&
     phase.link.end === state.pending.sourceRange.end &&
-    !!phase.dose && observesLocalArgumentAt(context, phase.link, phase.dose, adjunct, split, end);
+    observesMeasuredLocalAdjunct(context, phase, adjunct, split, end);
 }
 
 function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body: OpenMeasuredPhase,
@@ -24255,6 +24269,7 @@ interface UtterancePendingQuery extends HpsgActiveConstraint {
 }
 
 interface UtteranceScalarsQuery extends HpsgActiveConstraint {
+  readonly lastDose?: TextRange;
   readonly firstDose?: TextRange;
   readonly stage: "scalar-members";
   readonly multiple: boolean;
@@ -24882,15 +24897,16 @@ function scalarCurrentHasAmountSource(current: UtteranceAmountCurrent | Utteranc
 function scalarMembersQuery(multiple: boolean, hasAmountSource: boolean,
   receiving?: ScalarAdministrationReceivingRead, hasIndependentLink?: true,
   trailingAlternative?: ConditionalLinkObservation, tailBoundary?: TextRange,
-  amountProducer?: ScalarUnificationConstraint, firstDose?: TextRange): UtteranceScalarsQuery {
+  amountProducer?: ScalarUnificationConstraint, firstDose?: TextRange, lastDose?: TextRange): UtteranceScalarsQuery {
   return { stage: "scalar-members",
     key: "utterance-current-scalars:" + Number(multiple) + ":" + Number(hasAmountSource) +
       (receiving ? ":" + receiving.key : "") + (hasIndependentLink ? ":separate-link" : "") +
       (trailingAlternative ? ":" + trailingAlternative.key : "") +
       (tailBoundary ? ":tail:" + tailBoundary.start + ":" + tailBoundary.end : "") +
       (amountProducer ? ":amount-producer:" + amountProducer.key : "") +
-      (firstDose ? ":first-dose:" + firstDose.start + ":" + firstDose.end : ""),
-    multiple, hasAmountSource, receiving, hasIndependentLink, trailingAlternative, tailBoundary, amountProducer, firstDose };
+      (firstDose ? ":first-dose:" + firstDose.start + ":" + firstDose.end : "") +
+      (lastDose ? ":last-dose:" + lastDose.start + ":" + lastDose.end : ""),
+    multiple, hasAmountSource, receiving, hasIndependentLink, trailingAlternative, tailBoundary, amountProducer, firstDose, lastDose };
 }
 
 function scalarGroupHasIndependentLink(left: UtteranceCurrent | UtteranceCurrentConstraint,
@@ -24910,6 +24926,14 @@ function scalarGroupTailBoundary(right: UtteranceCurrent | UtteranceCurrentConst
   if (right.stage === "scalar-members") return right.tailBoundary;
   if (right.stage === "pending-scalars" && right.marker.stage !== "conjunction-marker")
     return independentScalarBoundary(right.marker.pending);
+}
+
+function scalarGroupLastDose(right: UtteranceCurrent | UtteranceCurrentConstraint): TextRange | undefined {
+  if (right.stage === "scalar-members") return right.lastDose;
+  if (right.stage !== "pending-scalars" || right.marker.stage === "conjunction-marker" ||
+      !independentScalarBoundary(right.marker.pending)) return;
+  const read = right.measured?.body.receiving;
+  return read?.kind === "scalar-administration" && !read.incoming && !read.outgoing ? read.doseRange : undefined;
 }
 
 function innerOtherwiseCannotBindSequence(left: UtteranceCurrent | UtteranceCurrentConstraint,
@@ -25308,6 +25332,9 @@ function scalarMemberTransport(context: HpsgClauseContext, state: UtteranceConst
         state.pending.sourceRange.end <= right.authoredInstruction.start))
     // An opaque, separately authored observation occupies no recipient
     // or scheduling port. Keep the original group's exact support.
+    return "retain";
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource && !left.trailingAlternative &&
+      left.tailBoundary && left.lastDose && observesLocalArgumentAt(context, left.tailBoundary, left.lastDose, right, split, end))
     return "retain";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource && right.stage === "scalar-source") {
     const adjunct = right.receiving;
@@ -25962,6 +25989,29 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.pending?.kind === "sequence" && !state.pending.condition &&
+      state.members > 1 && right.stage === "closed-directive-pair" && !right.outerPending &&
+      !right.trailingAlternative && !right.alternativeTail && right.hasAmountSource &&
+      right.closedPhaseEnd === context.tokens[end - 1].sourceEnd && right.lastMeasuredPhase?.dose &&
+      state.members === (right.memberCount ?? 2) && left.stage === "sequence-marker" &&
+      retainsScalarMemberMarker(state, left) && left.pending.sourceRange.end <= right.lastMeasuredPhase.link.start) {
+    // The outer Then applies to the intact right group. Keep it open
+    // without promoting any interior Phase, Activity, or Amount donor.
+    const outerPending = state.pending;
+    return { ...right, outerPending, key: right.key + ":outer-sequence:" +
+      outerPending.sourceRange.start + ":" + outerPending.sourceRange.end };
+  }
+  if (state.pending?.kind === "sequence" && !state.pending.condition &&
+      state.members > 1 && left.stage === "pending-scalars" && left.hasAmountSource &&
+      !left.innerAlternative && !left.outgoingCourse && retainsScalarMemberMarker(state, left.marker) &&
+      (right.stage === "scalar-source" && right.source.closedInstructionAdjunct ||
+       right.stage === "instruction-text" && right.textEvidence &&
+         right.textEvidence.start === context.tokens[split].sourceStart &&
+         right.textEvidence.end === context.tokens[end - 1].sourceEnd))
+    // A local instruction has no open timing or medication operand and
+    // therefore cannot remove the original group's incoming Then.
+    return left;
+
   if (left.stage === "closed-directive-pair" &&
       (left.outerPending ? left.outerPending.kind === "sequence" && !left.outerPending.condition &&
         equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
@@ -25969,7 +26019,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       state.members === (left.memberCount ?? 2) &&
       left.closedPhaseEnd === context.tokens[split - 1].sourceEnd && left.lastMeasuredPhase?.dose) {
     const phase = left.lastMeasuredPhase, joinEnd = context.tokens[end - 1].sourceEnd;
-    const local = observesLocalArgumentAt(context, phase.link, left.lastMeasuredPhase.dose, right, split, end);
+    const local = observesMeasuredLocalAdjunct(context, phase, right, split, end);
     const slot = right.stage === "scalar-source" ? right.receiving : undefined;
     // A compatible typed Clock can refine this final phase, never the
     // earlier member. This is the same receipt as a still-open phase.
@@ -25982,7 +26032,6 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       key: "closed-directive-pair:local:" + state.members + ":" + joinEnd + ":" + openMeasuredPhaseQuery(retained).key +
         (left.outerPending ? ":outer:" + left.outerPending.sourceRange.start + ":" + left.outerPending.sourceRange.end : "") };
   }
-
   if (!state.pending && state.members === 1 && left.stage === "scope-predicate" &&
       left.source.marked && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-administration") {
@@ -26483,6 +26532,25 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (!state.pending && left.stage === "closed-directive-pair" && left.independentAuthoredScope && left.hasAmountSource &&
       !left.outerPending && !left.trailingAlternative && state.members === (left.memberCount ?? 2) &&
       right.stage === "implicit-delimiter" && end === context.limit) return left;
+
+  if (!state.pending && right.stage === "closed-directive-pair" && right.outerPending?.kind === "sequence" &&
+      !right.outerPending.condition && !right.trailingAlternative && !right.alternativeTail &&
+      right.hasAmountSource && right.closedPhaseEnd === context.tokens[end - 1].sourceEnd &&
+      right.lastMeasuredPhase?.dose && right.outerPending.sourceRange.start === context.tokens[split].sourceStart) {
+    const initial = left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
+      left.receiving.bound && left.receiving.directiveClosed && !left.receiving.requiredSite &&
+      left.receiving.doseRange && left.receiving.doseRange.end <= right.outerPending.sourceRange.start;
+    const group = left.stage === "closed-directive-pair" && !left.outerPending &&
+      !left.trailingAlternative && !left.alternativeTail && left.hasAmountSource &&
+      left.closedPhaseEnd === context.tokens[split - 1].sourceEnd;
+    if ((initial ? 1 : group ? left.memberCount ?? 2 : 0) + (right.memberCount ?? 2) === state.members &&
+        (initial || group)) {
+      const { outerPending, ...closed }: ClosedDirectivePair = right;
+      return { ...closed, memberCount: state.members,
+        key: "closed-directive-pair:joined:" + state.members + ":" + right.closedPhaseEnd + ":" +
+          openMeasuredPhaseQuery(right.lastMeasuredPhase).key };
+    }
+  }
 
   if (!state.pending && state.members > 1) {
     const prior = left.stage === "terminal-directive-observation" && !left.outerPending && !left.leadingGuard &&
@@ -27652,7 +27720,8 @@ export function utteranceCurrentQuery(
         if (!value.pending) return body ?? { stage: "scalar-members", hasAmountSource,
           hasIndependentLink: value.links.some(link => link.kind === "independent" || link.kind === "sequence") ? true : undefined,
           tailBoundary: independentScalarBoundary(value.links[value.links.length - 1]),
-          firstDose: doseSource(memberSigns.get(value.members[0])!) };
+          firstDose: doseSource(memberSigns.get(value.members[0])!),
+          lastDose: doseSource(memberSigns.get(value.members[value.members.length - 1])!) };
         const connector = connectiveSigns.get(value.pending);
         const marker = connector && currentConjunctionMarker(connector);
         if (marker && equalStructuredValues(value.pending, marker.pending) &&
@@ -27748,9 +27817,14 @@ export function utteranceCurrentQuery(
         const repeat = measuredRepeatObservation(independentActions.classify(context, sign, 0));
         if (repeat) return repeat;
       }
+      const instructionEvent = closedInstructionEvent(sign);
+      const authoredEvent: InstructionTextObservation | undefined = instructionEvent ? {
+        stage: "instruction-text", textEvidence: instructionEvent.source, featureBound: 1,
+        key: "instruction-event:" + instructionEvent.source.start + ":" + instructionEvent.source.end
+      } : undefined;
       return postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
-        currentScalarSource(sign, context) ?? detachedAmountObservation(sign) ??
+        currentScalarSource(sign, context) ?? authoredEvent ?? detachedAmountObservation(sign) ??
         observedTerminalDirective(sign, context) ?? currentBoundAmountOwner(context, sign) ??
         (sign.synsem.valence.instructionActions?.length
           ? procedureProgramObservation(independentActions.classify(context, sign, 0)) ?? null : null);
@@ -27781,7 +27855,8 @@ export function utteranceCurrentQuery(
           current.stage === "scalar-members" ? current.trailingAlternative : undefined,
           current.stage === "scalar-members" ? current.tailBoundary : undefined,
           current.stage === "scalar-amount" ? pendingMeasuredBody(current, context)?.source : undefined,
-          current.stage === "scalar-members" ? current.firstDose : undefined);
+          current.stage === "scalar-members" ? current.firstDose : undefined,
+          current.stage === "scalar-members" ? current.lastDose : undefined);
       if (current.stage === "pending-scalars") {
         const value = pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery,
           current.hasAmountSource, current.innerAlternative, pendingMeasuredMemberQuery(current.measured)),
@@ -27966,7 +28041,7 @@ export function utteranceCurrentQuery(
             // Site would still need its own member.
             return pendingScalarsQuery(left, false);
           const members = scalarMemberTransport(context, active as UtteranceConstraint, left, right, split, end);
-          if (members === "join") return scalarMembersQuery(true, true, undefined, scalarGroupHasIndependentLink(left, right), undefined, scalarGroupTailBoundary(right), undefined, selectedGroupFirstDose(left));
+          if (members === "join") return scalarMembersQuery(true, true, undefined, scalarGroupHasIndependentLink(left, right), undefined, scalarGroupTailBoundary(right), undefined, selectedGroupFirstDose(left), scalarGroupLastDose(right));
           if (members === "retain") return left;
           if (members === "retain-right") return right;
           if (members === "incompatible") return undefined;
@@ -28223,7 +28298,7 @@ export function utteranceCurrentQuery(
           }
           const members = scalarMemberTransport(context, active as UtteranceConstraint, left, right, split, end);
           if (members === "join") return { stage: "scalar-members", hasAmountSource: true,
-            hasIndependentLink: scalarGroupHasIndependentLink(left, right), tailBoundary: scalarGroupTailBoundary(right), firstDose: selectedGroupFirstDose(left) };
+            hasIndependentLink: scalarGroupHasIndependentLink(left, right), tailBoundary: scalarGroupTailBoundary(right), firstDose: selectedGroupFirstDose(left), lastDose: scalarGroupLastDose(right) };
           if (members === "retain") return left;
           if (members === "retain-right") return right;
           if (members === "incompatible") return undefined;
