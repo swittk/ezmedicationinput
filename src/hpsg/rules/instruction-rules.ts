@@ -2606,16 +2606,9 @@ const ACTIVITY_DAY_HEADS = new Set(ACTIVITY_DAY_ADJUNCTS.dayTokens);
 const ACTIVITY_DAY_NEGATORS = new Set(ACTIVITY_DAY_ADJUNCTS.negativeNounTokens);
 const ACTIVITY_DAY_RELATIVE_TOKENS = new Set(ACTIVITY_DAY_ADJUNCTS.dayRelativeTokens);
 
-/** Compose ON/ONLY ON/EXCEPT with a registered activity and DAY noun.
- * The activity identifies the day domain, not a scheduled procedure occurrence.
- * Membership remains a caller-evaluated condition; no dates are guessed.
- * @param context Shared source, lexical registry and procedural ownership.
- * @param start Beginning of a declared day-adjunct frame.
- * @param withholdingComplement Licensed by a typed withholding head selecting this adjunct.
- */
-export function registeredActivityDayAt(
-  context: HpsgClauseContext, start: number, withholdingComplement?: true
-) {
+/** The two lexical families consume the same bounded nominal
+ * observation. Only the Calendar predicate rule publishes the sign. */
+export function registeredActivityDayNominalAt(context: HpsgClauseContext, start: number) {
   const first = context.tokens[start];
   if (!first) return undefined;
   const frames = ACTIVITY_DAY_FRAMES_BY_FIRST.get(normalizeTokenLower(first));
@@ -2650,35 +2643,52 @@ export function registeredActivityDayAt(
     }
     const members = tokensAvailable(context, start, cursor - start);
     if (!members) continue;
-    const range = rangeFromTokens(members);
-    if (!range) continue;
-    const subjectText = context.state.input.slice(context.tokens[subjectStart].sourceStart, range.end).trim();
-    // The noun prefix contributes logical polarity, not part of the positive
-    // day-domain predicate. Keep the full source span separately unchanged.
-    const positiveActivityStart = context.tokens[activityStart].sourceStart + prefixLength;
-    const dayHeadGap = dayHead &&
-      /\s/u.test(context.state.input.slice(dayHead.sourceEnd, positiveActivityStart)) ? " " : "";
-    const text = !negativeNoun ? subjectText : frame.dayFirst && dayHead
-      ? dayHead.original + dayHeadGap +
-        context.state.input.slice(positiveActivityStart, context.tokens[activityEnd - 1].sourceEnd)
-      : context.state.input.slice(positiveActivityStart, range.end).trim();
-    const membership = { kind: "text" as const, text };
-    return lexicalSign({
-      type: "clinical-adjunct-sign", rule: "hpsg.lex.condition.registeredActivityDay",
-      tokens: members,
-      synsem: { head: {}, valence: {}, cont: {
-        clauseKind: "administration",
-        clinicalAdjunct: {
-          condition: frame.exclude !== negativeNoun ? { kind: "not", condition: membership } : membership,
-          calendarDayCondition: frame.exclude !== negativeNoun ? { kind: "not", condition: membership } : membership,
-          localRanges: [range],
-          evidence: [{ rule: "hpsg.lex.condition.registeredActivityDay", kind: "condition", ranges: [range] }]
-        }
-      } },
-      score: 56 + members.length
-    });
+    return { members, subjectStart, activityStart, activityEnd, prefixLength, dayHead,
+      negativeNoun, exclude: frame.exclude };
   }
   return undefined;
+}
+
+/** Compose ON/ONLY ON/EXCEPT with a registered activity and DAY noun.
+ * The activity identifies the day domain, not a scheduled procedure occurrence.
+ * Membership remains a caller-evaluated condition; no dates are guessed.
+ * @param context Shared source, lexical registry and procedural ownership.
+ * @param start Beginning of a declared day-adjunct frame.
+ */
+export function registeredActivityDayAt(
+  context: HpsgClauseContext, start: number
+) {
+  const day = registeredActivityDayNominalAt(context, start);
+  if (!day) return;
+  const { members, subjectStart, activityStart, activityEnd, prefixLength, dayHead, negativeNoun, exclude } = day;
+  const range = rangeFromTokens(members);
+  if (!range) return;
+  const subjectText = context.state.input.slice(context.tokens[subjectStart].sourceStart, range.end).trim();
+  // The noun prefix contributes logical polarity, not part of the positive
+  // day-domain predicate. Keep the full source span separately unchanged.
+  const positiveActivityStart = context.tokens[activityStart].sourceStart + prefixLength;
+  const dayHeadGap = dayHead &&
+    /\s/u.test(context.state.input.slice(dayHead.sourceEnd, positiveActivityStart)) ? " " : "";
+  const text = !negativeNoun ? subjectText : dayHead
+    ? dayHead.original + dayHeadGap +
+      context.state.input.slice(positiveActivityStart, context.tokens[activityEnd - 1].sourceEnd)
+    : context.state.input.slice(positiveActivityStart, range.end).trim();
+  const membership = { kind: "text" as const, text };
+  const predicate = exclude !== negativeNoun ? { kind: "not" as const, condition: membership } : membership;
+  return lexicalSign({
+    type: "clinical-adjunct-sign", rule: "hpsg.lex.condition.registeredActivityDay",
+    tokens: members,
+    synsem: { head: {}, valence: {}, cont: {
+      clauseKind: "administration",
+      clinicalAdjunct: {
+        condition: predicate,
+        calendarDayCondition: predicate,
+        localRanges: [range],
+        evidence: [{ rule: "hpsg.lex.condition.registeredActivityDay", kind: "condition", ranges: [range] }]
+      }
+    } },
+    score: 56 + members.length
+  });
 }
 
 function administrationWindowInstructionAt(

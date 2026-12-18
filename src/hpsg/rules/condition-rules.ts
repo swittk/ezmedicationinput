@@ -1,3 +1,4 @@
+import { registeredActivityDayNominalAt } from "./instruction-rules";
 import { absorbsIndicationAndPredicate, indicationDoseAt, prnAt } from "./prn-rules";
 import { hasAdviceArgumentFacts } from "../../advice";
 import { canPlanNativeUnification } from "../native-unification-context";
@@ -10,7 +11,6 @@ import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeat
 import { inferMedicationLocale } from "../../locale-detection";
 import { incompleteClockRangeAt, medicationAmountAt } from "../quantity-lexicon";
 import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt, parseClockAt } from "../lexical-classes";
-import { registeredActivityDayAt } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
 import { lookupBodySiteDefinition, resolveBodySiteLexeme } from "../../body-site-grammar";
@@ -1435,11 +1435,10 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
         durationBoundary ?? clauseEnd, durationBoundary !== undefined,
         durationBoundary === undefined ? clauseBoundary : undefined);
       if (slot) return [slot];
-      // A registered activity DAY is a known calendar-domain predicate, even
-      // when no static dates were supplied. Reuse its typed lexical sign before
-      // falling back to source-only unknown-calendar preservation.
-      const activityDay = registeredActivityDayAt(context, start);
-      if (activityDay) return [activityDay];
+      // This registered lexical operand already has one producer. An
+      // unresolved exclusion must not publish a second occurrence of it
+      // or compete with its valid Calendar predicate.
+      if (registeredActivityDayNominalAt(context, start)) return [];
       // An actual conditional complement owns a resolved exception.
       // Keep genuine calendar alternatives, not a second unresolved
       // interpretation of that same complete lexical relation.
