@@ -24041,7 +24041,30 @@ interface ClosedProceduralConjunct extends HpsgActiveConstraint {
   readonly pending?: NonNullable<HpsgUtterance["pending"]>;
 }
 
+/** A lexical regimen operator selects the existing measured recipient.
+ * Its target is a typed Time, not a replacement Dose or a new member. */
+interface RegimenAdjustmentObservation extends HpsgActiveConstraint {
+  readonly stage: "regimen-adjustment";
+  readonly range: TextRange;
+}
+function regimenAdjustmentObservation(sign: HpsgSign): RegimenAdjustmentObservation | undefined {
+  if (sign.type !== "adjustment-sign" || sign.warnings?.length) return;
+  const { head, valence, cont, nonlocal } = sign.synsem, value = cont.regimenAdjustment;
+  if (!value || !onlyDefinedFields(cont, ["regimenAdjustment"]) ||
+      !onlyDefinedFields(head, ["schedule"]) || !onlyDefinedFields(valence, ["temporal"]) ||
+      !onlyDefinedFields(nonlocal, [])) return;
+  const schedule = head.schedule;
+  const clock = schedule?.timeOfDay?.length === 1 ? schedule.timeOfDay[0] : undefined;
+  const event = schedule?.when?.length === 1 ? schedule.when[0] : undefined;
+  if (value === "replace-target" ? !onlyDefinedFields(schedule, ["timeOfDay", "when", "sourceRanges"]) ||
+      !schedule || (clock ? 1 : 0) + (event ? 1 : 0) !== 1 : !!schedule) return;
+  const range = { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+  return { stage: "regimen-adjustment", range,
+    key: ["regimen-adjustment", value, range.start, range.end, clock, event].join(":") };
+}
+
 interface ClosedDirectivePair extends HpsgActiveConstraint {
+  readonly adjustment?: RegimenAdjustmentObservation;
   readonly independentAuthoredScope?: true;
   readonly stage: "closed-directive-pair";
   readonly localProcedureSeries?: true;
@@ -24448,7 +24471,7 @@ function anatomicalCalendarScopeObservation(active: HpsgActiveConstraint | undef
     return { stage: "anatomical-calendar-scope", key: source.key };
 }
 
-export type UtteranceCurrent = OrderedMeasureObservation | AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = RegimenAdjustmentObservation | OrderedMeasureObservation | AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -24563,7 +24586,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = OrderedMeasureObservation | AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = RegimenAdjustmentObservation | OrderedMeasureObservation | AnatomicalCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -26444,6 +26467,39 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | UtterancePositionedTail | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && left.stage === "regimen-adjustment") {
+    const read = right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration"
+      ? right.receiving : undefined;
+    if (state.members === 1 && read?.doseRange && !read.guarded && ownsScalarAmount(read) &&
+        !read.incoming && !read.outgoing && left.range.end <= read.doseRange.start &&
+        context.tokens[split - 1].sourceEnd === left.range.end) {
+      const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 1,
+        adjustment: left, closedPhaseEnd, firstSelectedAdministration: read, lastSelectedAdministration: read,
+        key: "closed-adjustment:" + left.key + ":" + read.key + ":" + closedPhaseEnd };
+    }
+  }
+  if (state.pending?.kind === "sequence" && !state.pending.condition &&
+      left.stage === "sequence-marker" && equalStructuredValues(left.pending, state.pending) &&
+      right.stage === "closed-directive-pair" && right.adjustment && !right.outerPending &&
+      right.adjustment.range.start === context.tokens[split].sourceStart &&
+      state.members === right.memberCount) {
+    return { ...right, outerPending: state.pending,
+      key: right.key + ":sequence:" + state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
+  }
+  if (!state.pending && right.stage === "closed-directive-pair" && right.adjustment &&
+      right.outerPending?.kind === "sequence" && !right.outerPending.condition &&
+      right.closedPhaseEnd === context.tokens[end - 1].sourceEnd &&
+      right.outerPending.sourceRange.start === context.tokens[split].sourceStart) {
+    const prior = left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
+      left.receiving.doseRange && ownsScalarAmount(left.receiving) && !left.receiving.guarded ? 1 :
+      left.stage === "closed-directive-pair" && left.hasAmountSource && !left.outerPending && !left.trailingAlternative
+        ? left.memberCount ?? 2 : undefined;
+    if (prior !== undefined && right.memberCount !== undefined && state.members === prior + right.memberCount) {
+      const closed: ClosedDirectivePair = right;
+      return { ...closed, outerPending: undefined, memberCount: state.members, key: right.key + ":joined:" + state.members };
+    }
+  }
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" && right.stage === "scalar-source" &&
       left.receiving?.kind === "scalar-recipient" && right.receiving?.kind === "scalar-administration") {
     const { siteRange: site, clockRange: clock, coordinationMarker: leftMarker } = left.receiving;
@@ -28752,7 +28808,7 @@ export function utteranceCurrentQuery(
       }
       const fronted = observedFrontedPreparation(sign, context);
       if (fronted) return fronted;
-      return postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
+      return regimenAdjustmentObservation(sign) ?? postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
         currentScalarSource(sign, context) ?? orderedMeasureObservation(sign) ?? authoredEvent ?? detachedAmountObservation(sign) ??
         observedTerminalDirective(sign, context) ?? currentBoundAmountOwner(context, sign) ??
@@ -28760,7 +28816,7 @@ export function utteranceCurrentQuery(
           ? procedureProgramObservation(independentActions.classify(context, sign, 0)) ?? null : null);
     },
     classify(current): UtteranceCurrentConstraint {
-      if (current.stage === "ordered-measure-owner" || current.stage === "anatomical-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
+      if (current.stage === "regimen-adjustment" || current.stage === "ordered-measure-owner" || current.stage === "anatomical-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
           current.stage === "procedure-program-observation" || current.stage === "measured-repeat") return current;
       if (current.stage === "measured-time-continuation" || current.stage === "positioned-measured-tail" || current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
