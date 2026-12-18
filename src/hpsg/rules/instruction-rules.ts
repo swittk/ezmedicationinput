@@ -112,7 +112,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgInstructionDirective, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, prefixOfSelectedTreatmentIndex, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
@@ -3981,7 +3981,8 @@ function matchLicensedInstructionBody(
     // Neither the head nor its separator is an independent opaque instruction.
     // Keep coded advice, negated heads and incomplete nominal complements.
     if (!hasStructuredInstruction) {
-      if (!consumed.length && interiorFollowingCourseHeader(context.tokens, bodyStart, cursor)) return [];
+      if (!consumed.length && (interiorFollowingCourseHeader(context.tokens, bodyStart, cursor) ||
+          prefixOfSelectedTreatmentIndex(context, bodyStart, cursor))) return [];
       const replacement = phaseAdjustmentAt(context.tokens, bodyStart, context.limit);
       if (replacement?.kind === "replace" && replacement.end === bodyTokens[bodyTokens.length - 1].index + 1) {
         // Use only the available written lexeme. Constructing a Dose here

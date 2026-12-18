@@ -2753,6 +2753,16 @@ export function measuredPeriodOrdinal(context: HpsgClauseContext, start: number)
   return false;
 }
 
+/** An unframed prefix of an actual treatment index has no independent
+ * text meaning. Keep the original temporal sign and its full extent. */
+export function prefixOfSelectedTreatmentIndex(context: HpsgClauseContext, start: number, end: number): boolean {
+  const header = treatmentRelativePeriodStartAt(context.tokens, start);
+  if (!header || end >= header.tokenEnd) return false;
+  const sign = treatmentRelativePeriodSign(context, start);
+  return !!sign && sign.span.end === header.tokenEnd &&
+    sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start";
+}
+
 function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const header = treatmentRelativePeriodHeaderAt(context.tokens, start, context);
   if (!header) return undefined;

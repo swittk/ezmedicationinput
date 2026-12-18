@@ -12695,3 +12695,26 @@ describe("object and result state under a retention directive", () => {
     }
   });
 });
+
+describe("displaced activity followed by an independent finite course", () => {
+  it.each([
+    ["Take 1 tablet 30 minutes before exercise for 7 days", 1, 30, 7, "d"],
+    ["Take 1 capsule 15 minutes after exercise for 2 weeks", 1, 15, 2, "wk"],
+    ["Inhale 2 puffs 15 minutes before exercise for 3 days", 2, 15, 3, "d"],
+  ] as const)("preserves the actual amount, event offset and course: %s", (source, amount, offset, duration, unit) => {
+    const parsed = parseBatch(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const value of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const stages = importCanonicalCourse(value).stages;
+      expect(stages).toHaveLength(1);
+      expect(stages[0].administrations).toHaveLength(1);
+      const member = stages[0].administrations[0];
+      expect(member.amounts[0].quantity.value).toBe(amount);
+      expect(member.schedule?.recurrence?.activityTiming?.[0].offset).toBe(offset);
+      const course = member.schedule?.recurrence?.courseLength;
+      expect(course?.value).toBe(duration);
+      expect(course?.code ?? course?.unit).toBe(unit);
+    }
+  });
+});

@@ -6955,6 +6955,28 @@ function buildActionFrame(
     return undefined;
   }
   if (parsed.semanticEnd !== undefined) semanticEnd = parsed.semanticEnd;
+  // An authored duration used as displacement is not the finite Course.
+  // After a selected event, only the complete separate Course can own
+  // the original trailing temporal range of this measured Action.
+  if (definition.definesDose && amount?.quantity && duration?.span &&
+      args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.span?.start === duration!.span!.start)) {
+    for (const event of args) {
+      if (event.role !== AdviceArgumentRole.Activity && event.role !== AdviceArgumentRole.Time &&
+          event.role !== AdviceArgumentRole.MealState || !event.conceptId || !event.span ||
+          duration.span.end > event.span.start) continue;
+      const start = partIndexAfterAbsoluteSourceEnd(parts, event.span.end, offset);
+      if (start === undefined || start >= semanticEnd) continue;
+      const relation = actionArgumentRelation(key(parts[start]), definition.preferredRelationSemanticClasses);
+      if (!relationHasGrammarFeature(relation, "durationComplement") &&
+          !relationHasGrammarFeature(relation, "includeDuration")) continue;
+      const course = durationArgumentAt(parts, start, semanticEnd, input, offset);
+      if (!course?.quantity?.unit || !COURSE_DURATION_UNITS.has(course.quantity.unit) ||
+          course.span?.end !== offset + parts[semanticEnd - 1].sourceEnd ||
+          args.some(arg => arg.span && arg.span.end > event.span!.end)) continue;
+      pushArgument(args, { ...course, relation });
+      break;
+    }
+  }
   // A medication-course head owns its complete Duration and any selected
   // temporal companion. An unresolved activity cannot donate its duration
   // to that medication merely because it follows the same lexical head.

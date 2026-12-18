@@ -2,7 +2,7 @@ import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { convertQuantityValue } from "../utils/units";
-import { selectedClockChoiceRange } from "./rules/timing-rules";
+import { prefixOfSelectedTreatmentIndex, selectedClockChoiceRange } from "./rules/timing-rules";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { registeredNativeDaughter } from "./daughter-relation";
@@ -21758,6 +21758,7 @@ interface ScalarModifierReceivingRead {
   readonly bareTimeConstituents?: true;
   readonly frontedCourse: boolean;
   readonly treatmentIndexStart?: number;
+  readonly selectedPhaseIndexStart?: number;
   readonly nextDayEvent?: TextRange;
   readonly dayOnset?: TextRange;
   readonly initialCadenceRange?: TextRange;
@@ -22463,6 +22464,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     (cadence || prn || read.bareEvent && read.timeFrontier?.event?.start === range.start &&
       read.timeFrontier.event.end === range.end ? 4 : 0) : 0;
   const treatmentIndexStart = read.treatmentIndexStart === range.start ? range.start : undefined;
+  const selectedPhaseIndexStart = read.selectedPhaseIndexStart ?? read.treatmentIndexStart;
   const slots = (closed && initialModifierCoversRange(start, read.initialCadenceRange, range)
     ? UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination : 0) |
     ((!schedule && initialModifierCoversRange(start, read.initialIndicationRange, range) || (read.frontedCourse || treatmentIndexStart !== undefined || read.civilPhase?.start === range.start || read.relativeStart) && closed)
@@ -22488,7 +22490,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     weekdayPositionKey(read.position)].join("|") + (read.statedCount ? "|count:" + read.statedCount.value + ":" +
       read.statedCount.range.start + ":" + read.statedCount.range.end : "") + (read.eventChoice ? "|event-choice" : "") +
     (read.productRoute ? "|product-route" : "") +
-    (read.independentPhaseOrigin ? "|phase-origin" : "") +
+    (read.independentPhaseOrigin ? "|phase-origin:" + (selectedPhaseIndexStart ?? "") : "") +
     (read.relativeStart ? "|relative-start:" + read.relativeStart.start + ":" + read.relativeStart.end : "") +
     (read.authoredQualifier ? "|authored-qualifier:" + read.authoredQualifier.start + ":" + read.authoredQualifier.end : "") +
     (read.civilPhase ? "|civil-phase:" + read.civilPhase.start + ":" + read.civilPhase.end : "") +
@@ -22499,7 +22501,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
       read.timeFrontier.activity?.end, read.timeFrontier.authoredTime?.start,
       read.timeFrontier.authoredTime?.end, read.timeFrontier.unresolvedClock?.start,
       read.timeFrontier.unresolvedClock?.end].join(":") : "");
-  return { ...read, treatmentIndexStart, key, left, right, constraints };
+  return { ...read, treatmentIndexStart, selectedPhaseIndexStart, key, left, right, constraints };
 }
 
 function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgSign,
@@ -23469,6 +23471,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     civilPhase: left.civilPhase ?? right.civilPhase,
     relativeStart,
     independentPhaseOrigin: left.independentPhaseOrigin || right.independentPhaseOrigin ? true : undefined,
+    selectedPhaseIndexStart: left.selectedPhaseIndexStart ?? right.selectedPhaseIndexStart,
     followingCourseRange: left.followingCourseRange ?? right.followingCourseRange,
     occurrenceBoundRange: left.occurrenceBoundRange ?? right.occurrenceBoundRange,
     openOccurrenceRange: left.openOccurrenceRange ?? right.openOccurrenceRange,
@@ -25763,6 +25766,20 @@ function pendingMeasuredMemberQuery(measured: UtterancePendingScalarsCurrent["me
   return { start, body: scalarSourceQuery(body.source, body.memberRead.fields, body.receiving) };
 }
 
+/** A composed modifier must leave a later typed phase introducer
+ * unconsumed until its original ordinal owner is available. */
+function consumesPartialPhaseOrigin(context: HpsgClauseContext,
+  left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number): boolean {
+  if (left.stage !== "pending-scalars" || !left.measured ||
+      right.stage !== "scalar-source" || right.source.type !== "head-marker-phrase" ||
+      right.receiving?.kind !== "scalar-modifier" || right.receiving.independentPhaseOrigin ||
+      right.receiving.coordinationMarker || !right.receiving.timeFrontier?.activity || end <= split + 1) return false;
+  const start = end - 1;
+  return right.receiving.timeFrontier.activity.end <= context.tokens[start].sourceStart &&
+    prefixOfSelectedTreatmentIndex(context, start, end);
+}
+
 function refinePendingMeasuredBody(context: HpsgClauseContext,
   producer: HpsgRestrictedProduction<HpsgClauseContext>, active: HpsgActiveConstraint | undefined,
   pending: UtterancePendingScalarsQuery | UtterancePendingScalarsCurrent,
@@ -25796,7 +25813,20 @@ function refinePendingMeasuredBody(context: HpsgClauseContext,
   const requiredEnd = body.source.pendingEnd;
   if (requiredEnd !== undefined && (!localProduct || requiredEnd < context.tokens[split].sourceStart ||
       requiredEnd > (position.selectedCadenceRange?.start ?? position.timeFrontier?.clock?.start ?? 0))) return;
-  if (!localProduct && !observesPendingScalarTiming(position) &&
+  const index = position.selectedPhaseIndexStart, activity = position.timeFrontier?.activity;
+  const phaseOrigin = pending.marker.stage === "sequence-marker" && position.independentPhaseOrigin &&
+    index !== undefined && !position.coordinationMarker && !position.route && !position.procedureSchedule &&
+    !(before.dimensions & ScalarModifierDimension.PhaseOrigin) &&
+    before.doseRange.end <= index &&
+    (position.dimensions === ScalarModifierDimension.PhaseOrigin ||
+     position.dimensions === (ScalarModifierDimension.PhaseOrigin | ScalarModifierDimension.ActivityTime) &&
+      activity && before.doseRange.end <= activity.start && activity.end <= index);
+  const localActivity = pending.marker.stage === "sequence-marker" && !!activity &&
+    !position.coordinationMarker && !position.route && !position.procedureSchedule &&
+    position.dimensions === ScalarModifierDimension.ActivityTime &&
+    !(before.dimensions & ScalarModifierDimension.ActivityTime) &&
+    before.doseRange.end <= activity.start && activity.end === context.tokens[end - 1].sourceEnd;
+  if (!localProduct && !phaseOrigin && !localActivity && !observesPendingScalarTiming(position) &&
       (!(position.dimensions & ScalarModifierDimension.Division) || position.coordinationMarker ||
         position.route || position.procedureSchedule ||
         fields && !observesPendingScalarTiming({ ...position, dimensions: fields }))) return;
@@ -28368,6 +28398,7 @@ export function utteranceCurrentQuery(
         if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split) ||
             left.stage === "alternative-marker" && right.stage === "scalar-source" &&
             right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
+        if (consumesPartialPhaseOrigin(context, left, right, split, end)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
@@ -28639,6 +28670,7 @@ export function utteranceCurrentQuery(
         if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split) ||
             left.stage === "alternative-marker" && right.stage === "scalar-source" &&
             right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
+        if (consumesPartialPhaseOrigin(context, left, right, split, end)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
@@ -28972,7 +29004,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     isPending: constraintIsPending,
     scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
   classify(context, sign, identity, rankFeatureLimit, sharedSources): UtteranceConstraint | undefined {
-    if (ownsPredicateNumericOperand(sign, context)) return;
+    if (ownsPredicateNumericOperand(sign, context) || sign.type === "connector-sign" &&
+        prefixOfSelectedTreatmentIndex(context, sign.span.start, sign.span.end)) return;
     const connective = marker(sign), isAdministration = administration(sign);
     const general = rankFeatureLimit === 8 || rankFeatureLimit === 9 || rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
     const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined;

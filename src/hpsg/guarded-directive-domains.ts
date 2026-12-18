@@ -1344,9 +1344,21 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
   const source = context.tokens[boundary];
   if (!source) return;
   let time: AdviceFrame["args"][number] | undefined, duration: AdviceFrame["args"][number] | undefined;
+  let course: TextRange | undefined;
   for (const argument of action.args) {
     const span = argument.span;
     if (!span || span.end <= availableEnd) continue;
+    if (argument.role === AdviceArgumentRole.Duration && !course &&
+        argument.relation === AdviceRelation.For && span.end === action.span.end) {
+      const start = exactSourceTokenIndex(context.tokens, "starts", span.start);
+      const temporal = start >= boundary
+        ? durationNominalAt(context.tokens, start, context.limit)?.synsem.valence.temporal?.durations : undefined;
+      if (temporal?.length === 1 && temporal[0].kind === "duration" && temporal[0].relation === AdviceRelation.For &&
+          temporal[0].sourceRange.start === span.start && temporal[0].sourceRange.end === span.end) {
+        course = span;
+        continue;
+      }
+    }
     if (argument.role === AdviceArgumentRole.Duration && !duration) duration = argument;
     else if ((argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Activity) && !time)
       time = argument;
@@ -1372,6 +1384,7 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
   const registered = normalizeTokenLower(governor);
   const relation = mealRelationFromToken(registered);
   if (!time || !timeRange) {
+    if (course) return;
     // The original Action may only attest the adjacent measure. An
     // actual native Event can extend it, never an independently typed
     // Course or another Action. The exact measure identity stays fixed.
@@ -1382,11 +1395,18 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
         openCompoundRecipient: measureEnd === action.span.end ? true : undefined };
     return;
   }
-  const timeEnd = leading ? action.span.end : context.tokens[measureToken - 1]?.sourceEnd;
+  const eventEnd = leading ? timeRange.end : measureEnd;
+  // The later Course stays on the same Action but is not an Event
+  // daughter. Its own registered qualifier must still close the Action.
+  if (eventEnd !== action.span.end) {
+    const boundary = exactSourceTokenIndex(context.tokens, "ends", eventEnd);
+    if (!course || boundary < 0 || context.tokens[boundary + 1]?.sourceStart !== course.start) return;
+  }
+  const timeEnd = leading ? eventEnd : context.tokens[measureToken - 1]?.sourceEnd;
   if (!relation || timeRange.start !== nominal.sourceStart || timeRange.end !== timeEnd ||
-      (leading ? timeRange.end : measureEnd) !== action.span.end || time.relation !== relation) return;
+      time.relation !== relation) return;
   return { kind: "demand", start: source.sourceStart, end: measureEnd, value: measure.value,
-    unit: measure.unit, compoundEventEnd: action.span.end,
+    unit: measure.unit, compoundEventEnd: eventEnd,
     activityDisplacement: measure.minutes !== undefined ? true : undefined };
 }
 
