@@ -1874,10 +1874,15 @@ describe("round65 selected procedural comma ownership", () => {
       expect(plan.claims.some(claim => claim.kind === "procedural-argument")).toBe(true);
       expect(plan.segments).toEqual([{ text: source, start: 0, end: source.length }]);
       const parsed = parseSig(source, supplied);
-      expect(parsed.meta.canonical.clauses).toHaveLength(1);
-      const actions = parsed.meta.canonical.clauses[0].instructionGraph?.actions;
-      expect(actions?.some(action => action.predicate.lemma === "drink")).toBe(false);
-      const wait = actions?.find(action => action.predicate.lemma === "wait");
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      const { clauses } = parsed.meta.canonical;
+      expect(clauses.filter(clause => clause.dose).map(clause => clause.dose))
+        .toEqual([{ value: 1, unit: "tab" }]);
+      const constraints = clauses.find(clause => clause.dose)?.additionalInstructions?.map(item => item.text);
+      expect(constraints).toEqual(["Take on an empty stomach", "Take with water"]);
+      const actions = clauses.flatMap(clause => clause.instructionGraph?.actions ?? []);
+      expect(actions.some(action => action.predicate.lemma === "drink")).toBe(false);
+      const wait = actions.find(action => action.predicate.lemma === "wait");
       expect(wait?.args).toContainEqual(expect.objectContaining({ role: "duration", quantity: { value: 30, unit: "min" } }));
       expect(parsed.longText).toMatch(/wait 30 minutes before food, drink or other medicines/iu);
     }
