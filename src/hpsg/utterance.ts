@@ -24346,19 +24346,36 @@ interface ClosedProceduralConjunct extends HpsgActiveConstraint {
 interface RegimenAdjustmentObservation extends HpsgActiveConstraint {
   readonly stage: "regimen-adjustment";
   readonly range: TextRange;
+  readonly additionPosition?: TextRange;
 }
 function regimenAdjustmentObservation(sign: HpsgSign): RegimenAdjustmentObservation | undefined {
   if (sign.type !== "adjustment-sign" || sign.warnings?.length) return;
   const { head, valence, cont, nonlocal } = sign.synsem, value = cont.regimenAdjustment;
-  if (!value || !onlyDefinedFields(cont, ["regimenAdjustment"]) ||
-      !onlyDefinedFields(head, ["schedule"]) || !onlyDefinedFields(valence, ["temporal"]) ||
+  if (!value || !onlyDefinedFields(head, ["schedule"]) || !onlyDefinedFields(valence, ["temporal"]) ||
       !onlyDefinedFields(nonlocal, [])) return;
   const schedule = head.schedule;
   const clock = schedule?.timeOfDay?.length === 1 ? schedule.timeOfDay[0] : undefined;
   const event = schedule?.when?.length === 1 ? schedule.when[0] : undefined;
-  if (value === "replace-target" ? !onlyDefinedFields(schedule, ["timeOfDay", "when", "sourceRanges"]) ||
-      !schedule || (clock ? 1 : 0) + (event ? 1 : 0) !== 1 : !!schedule) return;
   const range = { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+  if (schedule && (value === "replace-target" || value === "add")) {
+    if (!onlyDefinedFields(schedule, ["timeOfDay", "when", "sourceRanges"]) ||
+        (clock ? 1 : 0) + (event ? 1 : 0) !== 1) return;
+    if (value === "add") {
+      if (!onlyDefinedFields(cont, ["regimenAdjustment", "clauseKind", "eventSyntax", "eventSelections"])) return;
+      const position = schedule.sourceRanges?.length === 1 ? schedule.sourceRanges[0] : undefined;
+      if (!position || position.start < range.start || position.end > range.end) return;
+      const selected = cont.eventSelections?.[0];
+      // The lexical operator retains the registered Event nominal or clock.
+      // Neither position is an Amount or a second independently timed Action.
+      if (selected ? cont.eventSelections!.length !== 1 || selected.representation !== "schedule" ||
+          selected.owner || selected.condition || selected.initialActivity || !event ||
+          selected.timing?.anchors?.length !== 1 || selected.timing.anchors[0].event !== event ||
+          !equalStructuredValues(selected.source, position) : !!cont.eventSyntax) return;
+      return { stage: "regimen-adjustment", range, additionPosition: position,
+        key: ["regimen-adjustment", value, range.start, range.end, position.start, position.end, clock, event].join(":") };
+    }
+  } else if (schedule || value === "replace-target") return;
+  if (!onlyDefinedFields(cont, ["regimenAdjustment"])) return;
   return { stage: "regimen-adjustment", range,
     key: ["regimen-adjustment", value, range.start, range.end, clock, event].join(":") };
 }
