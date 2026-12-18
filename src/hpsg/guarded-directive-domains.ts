@@ -1444,6 +1444,7 @@ function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalA
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedInstructionAdjunct?: true;
   readonly attachedInstructionAdjunct?: true;
+  readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly localArgument?: LocalArgumentPort;
   readonly signedAlternative?: "governor" | "connector" | "marked" | "action" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
@@ -2675,9 +2676,32 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
   return { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" };
 }
 
+/** A selected Event whose instruction row is still governed by its
+ * receiving Action. It supplies no standalone Action or schedule. */
+function governedActivityOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const syntax = cont.eventSyntax, event = cont.eventSelections?.[0];
+  if (!event || syntax?.kind !== "phrase" || syntax.selection !== event || cont.eventSelections?.length !== 1 ||
+      event.representation !== "instruction" || event.instruction || event.timing || event.owner || event.administration ||
+      event.condition || event.initialActivity || !event.daughters.length ||
+      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, []) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      !onlyProcedureFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
+      event.start !== sign.span.start || event.end !== sign.span.end ||
+      event.source.start !== sign.tokens[0].sourceStart || event.source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  for (const daughter of event.daughters)
+    if (daughter.relation !== AdviceRelation.Without || daughter.unresolved || daughter.quantity || daughter.timing ||
+        daughter.nominal.kind !== "activity" || !daughter.nominal.action || !daughter.nominal.actionSynsem) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 0, owned, true, sign.tokens.length, false);
+  const actions = event.daughters.length, key = value.key + "|governed-activity:" + actions;
+  return { ...value, governedActivity: { stage: "operand", actions }, key, countFreeKey: key };
+}
+
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const result = readScalarConstraint(sign, false, context) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
-    authoredRelativeDirectiveTime(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
+    authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
   return result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
     (result.type === "connector-sign" || !!(result.traits & SIGN_TRAIT_BITS.site))
@@ -3134,6 +3158,13 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     !!(first.declaredSafetyScope || second.declaredSafetyScope));
 }
 
+function governedActivityReceiver(value: ScalarConstraintFields): boolean {
+  return value.members === 1 && value.scopeOwner && value.pendingStart === undefined &&
+    value.pendingEnd === undefined && !value.governedActivity && !value.preparationBinding &&
+    (value.directiveScope === "target" && value.signedNegative ||
+      !value.directiveScope && !value.signedNegative && !!(value.traits & SIGN_TRAIT_BITS.dose));
+}
+
 /** The original ordered schema supplies the construction part of I.
  * Source endpoints discharge only a real outstanding lexical extent.
  * Original value/ownership/current equations still own their coupled facts. */
@@ -3186,6 +3217,18 @@ function composeScalarConstraintFields(
     const key = result.key + "|bound-measured-relative-activity";
     return { ...result, key, countFreeKey: key, measuredRelativeActivity: true };
   }
+  if (right.governedActivity?.stage === "operand") {
+    if (!governedActivityReceiver(left)) return;
+    const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
+        selected.construction.headSide !== "left") return;
+    const value = scalarConstraint(selected.motherType, left.traits, left.route, left.schedule, left.prn, left.cycle,
+      left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
+      undefined, undefined, left.directiveScope, left.signedNegative);
+    const key = value.key + "|selected-activity:" + right.governedActivity.actions;
+    return { ...value, governedActivity: { stage: "selected", actions: right.governedActivity.actions }, key, countFreeKey: key };
+  }
+  if (left.governedActivity?.stage === "operand") return;
   if (left.localProcedureAnchor && !left.localProcedureActivity ||
       right.localProcedureAnchor && !right.localProcedureActivity) return;
   // A preparation's selected Amount owns its local timing. A Route,
@@ -3763,6 +3806,7 @@ const PredicateBoundaryRole = 4096;
 const SignedAlternativeMarkerRole = 1 << 25, SignedAlternativePeerRole = 1 << 26;
 const LocalProcedureActivityRole = 1 << 23;
 const SignedTimeScopeRole = 8192;
+const GovernedActivityRole = 1 << 30;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
 const LocalMeasureDelimiter = 1 << 28, RepeatPredicateRole = 1 << 29;
 const DirectiveConjunctLeft = 65536, DirectiveConjunctRight = 131072;
@@ -4593,6 +4637,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: scalar | RepeatPredicateRole | (!state.marked ? PredicateBoundaryRole : 0),
           right: state.leadingDelimiter ? scalar | RepeatModifier : state.marked ? 0 : scalar | RepeatModifier | (!state.clinical ? PredicateBoundaryRole : 0) };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
+        if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
         if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole, right: 0 };
         if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.localProcedureAnchor && !state.localProcedureActivity) return { left: LocalProcedureActivityRole, right: 0 };
@@ -4622,7 +4667,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        return { left: scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
+        const activityGovernor = governedActivityReceiver(state);
+        return { left: (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: scalar | sparse.right | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |

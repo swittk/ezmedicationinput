@@ -2312,7 +2312,9 @@ export function markedAdjunctRule(
       const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice);
       const sharedSigned = source.signedAlternative === "closed-action" && source.signedNegative &&
         source.directiveScope === "target" && !source.pendingEnd;
-      if (!guarded && !sharedSigned) return undefined;
+      const governedSigned = source.governedActivity?.stage === "selected" && source.signedNegative &&
+        source.directiveScope === "target" && source.pendingEnd === undefined;
+      if (!guarded && !sharedSigned && !governedSigned) return undefined;
       return query.project(producer, active, body, start, end);
     } };
   },

@@ -16440,9 +16440,10 @@ describe("opaque and Without constituent boundaries retain independent meaning",
       const members = course.stages.flatMap(stage => stage.administrations), graph = members[0].syntax!.instructionGraph!;
       expect(members).toHaveLength(1);
       const activity = graph.actions.flatMap(frame => frame.args).find(arg => arg.relation === AdviceRelation.Without);
-      if (!fixture.typed) expect(activity?.text).toBe(fixture.tail);
-      expect(graph.actions.filter(frame => ["crush", "chew"].includes(frame.predicate.lemma))
-        .every(frame => frame.polarity === AdvicePolarity.Negate)).toBe(true);
+      const scoped = graph.actions.filter(frame => frame.predicate.lemma === "crush" || frame.predicate.lemma === "chew");
+      if (fixture.typed) expect(scoped.map(frame => frame.predicate.lemma).sort()).toEqual(["chew", "crush"]);
+      else expect(activity?.text).toBe(fixture.tail);
+      expect(scoped.every(frame => frame.polarity === AdvicePolarity.Negate)).toBe(true);
       const repeat = projectCanonicalCourse(course).fhir[0].timing?.repeat;
       if (fixture.event) expect(repeat?.when).toContain(fixture.event);
       if (fixture.days) {
