@@ -18888,6 +18888,36 @@ function independentActionBoundPayload(context: HpsgClauseContext,
 
 /** Cadence can follow a selected advice complement whose operands do not
  * occupy a schedule slot. A coordinated exclusion obeys the same relation. */
+/** A completed native complement can discharge the actual outstanding
+ * local advice argument of this bound Amount. This checks selected
+ * daughter identity, not lexical distance from the Amount's token. */
+function ownsAdjacentAuthoredAdvice(left: HpsgSign, right: HpsgSign): boolean {
+  const actions = left.synsem.valence.instructionActions, binding = left.synsem.head.dose?.actionBinding;
+  const events = right.synsem.cont.eventSelections, event = events?.length === 1 ? events[0] : undefined;
+  if (!binding || binding.preparation || actions?.length !== 1 || right.synsem.head.dose || right.synsem.head.schedule ||
+      right.synsem.head.method || right.synsem.cont.coordinationMarker || !event || event.representation !== "instruction" ||
+      event.timing || event.condition || event.initialActivity || event.kind !== "complement" ||
+      event.start !== right.span.start || event.end !== right.span.end || event.daughters.length !== 1 ||
+      event.daughters[0].unresolved || event.daughters[0].nominal.action ||
+      event.daughters[0].nominal.actionSynsem || event.arguments?.length !== 1) return false;
+  const owner = actions[0], occurrences = selectedActionOccurrences(actions);
+  if (occurrences.current(binding.administration ?? binding.frame) !== owner ||
+      event.owner && occurrences.current(event.owner) !== owner || owner.polarity || owner.modality) return false;
+  const arg = event.arguments[0], range = arg.span;
+  if (!range || !arg.conceptId || arg.quantity ||
+      (arg.role !== AdviceArgumentRole.MealState && arg.role !== AdviceArgumentRole.Substance &&
+        arg.role !== AdviceArgumentRole.Material) ||
+      (arg.relation !== AdviceRelation.With && arg.relation !== AdviceRelation.Without &&
+        arg.relation !== AdviceRelation.On && arg.relation !== AdviceRelation.Before &&
+        arg.relation !== AdviceRelation.After) ||
+      range.start < event.source.start || range.end !== event.source.end ||
+      left.tokens[left.tokens.length - 1].sourceEnd > event.source.start) return false;
+  for (const original of owner.args)
+    if (original.role === arg.role && original.relation === arg.relation && original.conceptId === arg.conceptId &&
+        original.span?.start === range.start && original.span.end === range.end) return true;
+  return false;
+}
+
 function carriesVerbAccompaniment(sign: HpsgSign): boolean {
   for (const event of sign.synsem.cont.eventSelections ?? []) {
     const args = event.arguments;
@@ -19097,7 +19127,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            right.span.end < context.limit &&
            isVerbMealState(scalarMealStateAdvice(right.synsem, { ...context, limit: right.span.end })?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
-      if (!marked && !timed) return;
+      if (!marked && !timed && !ownsAdjacentAuthoredAdvice(left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },
     project(_context, producer, active) {

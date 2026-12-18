@@ -101,3 +101,40 @@ it("does not bind an indication across an intervening sentence boundary", () => 
   expect(result.fhir[0].asNeeded).not.toBe(true);
   expect(result.fhir[0].timing?.repeat?.when).toEqual(["PC"]);
 });
+
+it.each([
+  ["Take 1 tablet on an empty stomach with water daily; wait 30 minutes before food",
+    ["Take on an empty stomach", "Take with water"]],
+  ["Take 1 tablet with water on an empty stomach daily; wait 30 minutes before food",
+    ["Take with water", "Take on an empty stomach"]],
+  ["รับประทาน 1 เม็ด ขณะท้องว่าง กับน้ำ วันละครั้ง",
+    ["Take on an empty stomach", "Take with water"]]
+] as const)("retains each selected advice on the same measured dose in %s", (input, advice) => {
+  const parsed = parseSig(input);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  const first = parsed.meta.canonical.clauses[0];
+  expect(first.dose).toMatchObject({ value: 1, unit: "tab" });
+  expect(first.schedule?.frequency).toBe(1);
+  expect(first.additionalInstructions?.map(item => item.text)).toEqual(advice);
+  if (input.includes(";")) {
+    const following = parsed.meta.canonical.clauses[1];
+    expect(following.dose).toBeUndefined();
+    expect(following.instructionGraph?.actions).toEqual([expect.objectContaining({
+      predicate: expect.objectContaining({ lemma: "wait" }),
+      args: [expect.objectContaining({ role: "duration", quantity: { value: 30, unit: "min" } }),
+        expect.objectContaining({ text: "food" })]
+    })]);
+  }
+  for (const order of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(order)));
+    const first = course.stages[0]?.administrations[0];
+    expect(first?.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(first?.additionalInstructions?.map(item => item.text)).toEqual(advice);
+  }
+});
+
+it("does not attach a companion across a new sentence after a selected meal-state", () => {
+  const p = parseSig("Take 1 tablet on an empty stomach. With water; wait 30 minutes before food");
+  expect(p.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(p.fhir[0].additionalInstruction?.map(item => item.text)).toEqual(["Take on an empty stomach"]);
+});
