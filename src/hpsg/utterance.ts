@@ -26872,9 +26872,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       context.tokens[split - 1].sourceEnd <= upper;
     const prior = left.stage === "closed-directive-pair" && left.orderedProcedureEnd !== undefined &&
       left.orderedProcedureEnd <= upper && !left.outerPending &&
-      (state.members === (left.memberCount ?? 2) || state.members === (left.memberCount ?? 2) + 1) ? left : undefined;
+      (state.members === (left.memberCount ?? 2) || state.members === (left.memberCount ?? 2) + 1);
     if (prior || state.members === 2 && read?.directiveClosed && (measured || unmeasured)) {
-      const hasAmountSource = prior ? prior.hasAmountSource : measured ? true : undefined;
+      const hasAmountSource = prior && left.stage === "closed-directive-pair" ? left.hasAmountSource : measured ? true : undefined;
       const orderedProcedureEnd = right.source.sourceEnd;
       return { stage: "closed-directive-pair", hasAmountSource, memberCount: state.members, orderedProcedureEnd,
         key: "closed-directive-pair:" + (hasAmountSource ? "amount" : "unmeasured") + "-procedure:" +
