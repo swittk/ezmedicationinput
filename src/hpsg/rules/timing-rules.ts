@@ -2195,6 +2195,15 @@ export function independentActivityMaximumAt(
   return !activity || activity.end <= index;
 }
 
+/** A selected nominal ends before this independent lexical limit,
+ * optionally across its authored local separator. */
+export function independentActivityMaximumAfter(
+  context: HpsgClauseContext, relation: AdviceRelation | undefined, start: number, end: number
+): boolean {
+  if (end < context.limit && context.tokens[end].kind === LexKind.Separator) end++;
+  return end < context.limit && independentActivityMaximumAt(context, relation, start, end);
+}
+
 /** A maximum head selects its quantity and duration in the chart. */
 export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.maximum-bound-head", (context, start) => {

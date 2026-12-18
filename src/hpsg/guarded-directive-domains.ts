@@ -1,7 +1,7 @@
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
-import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt } from "./procedural-context";
+import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner } from "./procedural-context";
 import { closedAdviceAmount, implicitCoordinationDelimiter } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
@@ -33,7 +33,7 @@ import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-c
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, independentActivityMaximumAfter, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -2262,6 +2262,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingManner === false) return; // The original branch must refine the ambiguous argument before projecting it.
   let eventMeasure: BoundedEventMeasure | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
+  let pendingActivity: TextRange | undefined;
   // The installed lexical reader retains the positive owner's latent target.
   // A completed target needs no source completion and cannot select a clinical
   // withholding operation without negating this same administration Action.
@@ -2439,6 +2440,24 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       // adjunct binds that outstanding interval; do not close it here.
       if (!guarded && binding && !binding.preparation && hold.target.dose && isFixedElapsedStartArgument(pending) &&
           selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) continue;
+      // A temporal Activity is the original Action's outstanding
+      // complement, not a separate clock value or a withholding target.
+      // Retain the measured owner; the adjoining Event must close the
+      // authored extent through the original unification.
+      if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action) &&
+          pending.role === AdviceArgumentRole.Activity && pending.span &&
+          (pending.relation === AdviceRelation.Before || pending.relation === AdviceRelation.After) &&
+          mealRelationFromToken(normalizeTokenLower(context.tokens[sign.span.end])) === pending.relation &&
+          context.tokens[sign.span.end + 1]?.sourceStart === pending.span.start &&
+          !pending.conceptId && !pending.coding?.code && !pending.codings?.length) {
+        const last = exactSourceTokenIndex(context.tokens, "ends", pending.span.end);
+        if (last > sign.span.end &&
+            independentActivityMaximumAfter(context, pending.relation, sign.span.end + 1, last + 1)) {
+          pendingActivity = { start: context.tokens[sign.span.end].sourceStart, end: pending.span.end };
+          continue;
+        }
+      }
       // An explicitly unresolved interval has no Clock value. The
       // original Time daughter still discharges its exact Action extent.
       const range = hold.clockWindowRange;
@@ -2555,6 +2574,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingManner?.span && action)
     return withLocalArgumentPort(result, { mode: "required", role: pendingManner.role,
       owner: action.span, argument: pendingManner.span });
+  if (pendingActivity && action)
+    return withLocalArgumentPort(result, { mode: "required", role: AdviceArgumentRole.Activity,
+      owner: action.span, argument: pendingActivity });
   if (expectsOwnAmount) {
     const key = result.key + "|expects-own-amount";
     return { ...result, expectsOwnAmount: true, key, countFreeKey: key };
@@ -3651,8 +3673,28 @@ export function selectedLocalArgumentOperand(sign: HpsgSign): ScalarUnificationC
     { mode: "operand", role: argument.role, owner: frame.span, argument: span });
 }
 
+/** Match an authored Event to the Action's actual lexical argument.
+ * A coincident text range is not enough, and cannot make a schedule. */
+function selectedLocalActivityOperand(sign: HpsgSign, context: HpsgClauseContext | undefined): ScalarUnificationConstraint | undefined {
+  if (!context) return;
+  const event = closedInstructionEvent(sign);
+  if (!event || event.kind !== "complement" || event.daughters.length !== 1) return;
+  const daughter = event.daughters[0], nominal = daughter.nominal, argument = nominal.argument;
+  const span = argument?.span;
+  if (nominal.kind !== "activity" || nominal.action || nominal.temporalActivity || argument?.role !== AdviceArgumentRole.Activity ||
+      !span || span.end !== event.source.end || daughter.quantity || daughter.unresolved ||
+      (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) ||
+      argument.relation !== daughter.relation) return;
+  const owner = soleActionArgumentOwner(context, argument);
+  if (!owner || owner.polarity || owner.modality || owner.span.start >= event.source.start ||
+      owner.span.end !== event.source.end) return;
+  return withLocalArgumentPort(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    sign.synsem.cont.clauseKind, 0, scalarSourceOwned(sign)!, true, sign.tokens.length, false),
+    { mode: "operand", role: argument.role, owner: owner.span, argument: event.source });
+}
+
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? unmeasuredProhibitionPeer(sign, context) ?? ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign);
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? unmeasuredProhibitionPeer(sign, context) ?? ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ?? selectedLocalActivityOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign);
 }
 
 /** Named candidate roles for this descriptor union only. The registered

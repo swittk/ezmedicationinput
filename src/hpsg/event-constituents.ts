@@ -4,7 +4,7 @@ import { compileDaughterPlan, overlapKeys, type CompiledDaughterPlan } from "./d
 import { NativePortIndex, observedOwners, type NativeObservedPort, type NativePortClass } from "./native-relation-admission";
 import { canPlanNativeUnification } from "./native-unification-context";
 import type { UtteranceCurrent, UtteranceCurrentConstraint } from "./utterance";
-import { closedCadenceNominalEnd, countFrequencyNominalAt, timeOfDayRule } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, countFrequencyNominalAt, independentActivityMaximumAfter, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { closedInstructionEventSource, opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
@@ -402,9 +402,12 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     // The preliminary action frame retains unknown Activity text as provenance;
     // that extent is not a closed nominal daughter. Registered Activity lexemes
     // and the open nominal grammar below construct its actual constituents.
-    // A complete caller-selected nominal keeps its own lexical interpretation.
+    // An independent typed limit supplies a right edge for this selected
+    // nominal; it is not a word of the Activity. Unproven frame extents do
+    // not become lexical constituents.
     if (governedActivity && !argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
-        nominalSpecificity(context, start, last + 1, 0) !== 4) continue;
+        nominalSpecificity(context, start, last + 1, 0) !== 4 &&
+        !independentActivityMaximumAfter(context, argument.relation, start, last + 1)) continue;
     // An untyped provisional complement cannot end with an
     // unsatisfied coordinator. Preserve complete registered nominals.
     if (!argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
@@ -922,6 +925,14 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
   const first = daughters[0];
   const activity = selection.arguments?.length === 1 && selection.arguments[0].role === AdviceArgumentRole.Activity
     ? selection.arguments[0] : undefined;
+  if (activity && daughters.length === 1 && !first.quantity && !first.nominal.action &&
+      !first.nominal.temporalActivity && (first.relation === "before" || first.relation === "after")) {
+    const labels = getAdviceRelationRealizations(first.relation as AdviceRelation);
+    const i18n: Record<string, string> = {};
+    for (const language in labels)
+      i18n[language] = joinLocalizedTokens(language, [labels[language], activity.i18n?.[language] ?? activity.text]);
+    return { text, attachment: "administration", i18n };
+  }
   if (activity && daughters.length > 1 && (first.relation === "before" || first.relation === "after") &&
       daughters.every(daughter => daughter.nominal.kind === "activity" && daughter.relation === first.relation)) {
     const i18n = composeLocalizedRecords([getAdviceRelationRealizations(first.relation as AdviceRelation), activity.i18n],

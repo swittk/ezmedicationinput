@@ -142,7 +142,7 @@ interface ActionValenceState {
   registered: boolean;
   byHeadEnd?: Map<number, ActionValenceSelection[]>;
   bySourceEnd?: Map<number, ActionValenceSelection[]>;
-  byArgumentStart?: Map<number, AdviceFrame["args"]>;
+  arguments?: { byStart: Map<number, AdviceFrame["args"]>; owners: Map<AdviceFrame["args"][number], AdviceFrame | false> };
 }
 const ACTION_VALENCE_CACHE = new WeakMap<object, ActionValenceState>();
 
@@ -301,21 +301,31 @@ export function actionValencesEndingAtHead(context: HpsgClauseContext, end: numb
   return index.get(end) ?? [];
 }
 
-/** A nominal can be governed by more than one intrinsic frame. Index
- * each argument after its lexical source extent has been resolved. */
-export function actionArgumentsAt(context: HpsgClauseContext, start: number): AdviceFrame["args"] {
+/** Index the original argument and its incidence together. A shared
+ * argument does not prove which Action selected it. */
+function actionArgumentIndex(context: HpsgClauseContext): NonNullable<ActionValenceState["arguments"]> {
   const state = actionValenceCandidates(context);
-  let index = state.byArgumentStart;
-  if (!index) {
-    index = state.byArgumentStart = new Map();
-    for (const action of state.selection.actions) for (const argument of action.frame.args) {
-      if (!argument.span) continue;
-      const row = index.get(argument.span.start);
-      if (row) row.push(argument);
-      else index.set(argument.span.start, [argument]);
-    }
+  if (state.arguments) return state.arguments;
+  const byStart = new Map<number, AdviceFrame["args"]>();
+  const owners = new Map<AdviceFrame["args"][number], AdviceFrame | false>();
+  for (const action of state.selection.actions) for (const argument of action.frame.args) {
+    if (!argument.span) continue;
+    const row = byStart.get(argument.span.start);
+    if (row) row.push(argument);
+    else byStart.set(argument.span.start, [argument]);
+    const prior = owners.get(argument);
+    if (prior === undefined) owners.set(argument, action.frame);
+    else if (prior !== action.frame) owners.set(argument, false);
   }
-  return index.get(start) ?? [];
+  return state.arguments = { byStart, owners };
+}
+
+export function actionArgumentsAt(context: HpsgClauseContext, start: number): AdviceFrame["args"] {
+  return actionArgumentIndex(context).byStart.get(start) ?? [];
+}
+
+export function soleActionArgumentOwner(context: HpsgClauseContext, argument: AdviceFrame["args"][number]): AdviceFrame | undefined {
+  return actionArgumentIndex(context).owners.get(argument) || undefined;
 }
 
 /** The full procedural construction consumes the same selected Amount license
