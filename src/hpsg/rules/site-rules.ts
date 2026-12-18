@@ -720,6 +720,31 @@ function matchAnchoredSite(
   lower: string,
   signs: HpsgSign[]
 ): HpsgSign[] {
+  collectAnchoredSite(context, start, token, lower, signs);
+  const map = context.options?.siteCodeMap;
+  if (!map || SITE_SELF_DISPLAY_ANCHORS.has(lower)) return signs;
+  let nominal = start + 1;
+  while (nominal < context.limit && !context.state.consumed.has(context.tokens[nominal].index) &&
+      EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[nominal]))) nominal++;
+  const exact = (from: number) => registeredBodySitePrefixes(context.tokens, from, context.limit,
+    context.state.input, map, token => !context.state.consumed.has(token.index) && !/^[.;!?]$/u.test(token.lower),
+    end => {
+      for (const sign of signs) if (sign.span.end === end && sign.synsem.valence.site?.coding) return;
+      collectAnchoredSite(context, start, token, lower, signs, { start: from, end });
+    });
+  exact(start + 1);
+  if (nominal !== start + 1) exact(nominal);
+  return signs;
+}
+
+function collectAnchoredSite(
+  context: HpsgClauseContext,
+  start: number,
+  token: Token,
+  lower: string,
+  signs: HpsgSign[],
+  declared?: { start: number; end: number }
+): HpsgSign[] {
     // A selected temporal quantity owns its governor even when the following
     // event complement is unknown. WITHIN plus anatomy remains a site.
     if (DURATION_ARGUMENT_LEAD_TOKENS.has(lower) && eventOffsetQuantityAt(context, start)) return signs;
@@ -780,8 +805,9 @@ function matchAnchoredSite(
     ) {
       return signs;
     }
-    const phraseTokens: Token[] = [token];
-    const displayTokens: Token[] = SITE_SELF_DISPLAY_ANCHORS.has(lower) ? [token] : [];
+    const phraseTokens: Token[] = declared ? context.tokens.slice(start, declared.end) : [token];
+    const displayTokens: Token[] = declared ? context.tokens.slice(declared.start, declared.end)
+      : SITE_SELF_DISPLAY_ANCHORS.has(lower) ? [token] : [];
     const modifierNominal = context.tokens[complementStart] &&
         isBodySiteNominalModifier(normalizeTokenLower(context.tokens[complementStart]))
       ? bodySiteModifierNominalAt(context.tokens, complementStart, context.options?.siteCodeMap, {
@@ -790,7 +816,7 @@ function matchAnchoredSite(
     const selectedModifierEnd = modifierNominal && context.tokens[modifierNominal.end - 1].sourceEnd;
     let temporalBoundary: { phraseLength: number; displayLength: number } | undefined;
     let retainedRouteNominal = false;
-    for (let cursor = start + 1; cursor < context.limit; cursor += 1) {
+    for (let cursor = start + 1; !declared && cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
