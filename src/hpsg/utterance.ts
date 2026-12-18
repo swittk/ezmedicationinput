@@ -26811,6 +26811,34 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       (right.stage === "open-measured-phase" || right.stage === "pending-scalars" && right.hasAmountSource &&
        (right.marker.stage !== "conjunction-marker" || left.source.calendarHold === "closed")))
     return terminalDirectiveBound(left.source.features + 2 * width + 4);
+  const literalPhase = right.stage === "pending-scalars" && right.hasAmountSource &&
+    !right.innerAlternative && right.marker.stage === "sequence-marker" && !right.marker.pending.condition
+      ? right.measured?.body.receiving : undefined;
+  if (!state.pending && literalPhase?.kind === "scalar-administration" &&
+      literalPhase.literalAmount !== undefined && ownsScalarAmount(literalPhase) && !literalPhase.guarded &&
+      !literalPhase.incoming && !literalPhase.outgoing && literalPhase.doseRange &&
+      right.stage === "pending-scalars" && right.marker.stage === "sequence-marker") {
+    const link = right.marker.pending.sourceRange, initial = left.stage === "scalar-source" ? left.receiving : undefined;
+    const initialCourse = initial?.kind === "scalar-administration" && initial.unmeasured &&
+      initial.directiveClosed && !initial.doseRange && !initial.guarded && !initial.requiredSite && !initial.requiredTime &&
+      !initial.incoming && !initial.outgoing ? initial.boundCourse : undefined;
+    const prefix = left.stage === "closed-directive-pair" && !left.outerPending && !left.trailingAlternative &&
+      !left.alternativeTail && !left.followingPredicate && left.closedPhaseEnd === context.tokens[split - 1].sourceEnd &&
+      left.lastMeasuredPhase && !left.lastMeasuredPhase.dose &&
+      (left.lastMeasuredPhase.occupied & ScalarModifierDimension.Course)
+        ? left.memberCount ?? 2 : initialCourse && initialCourse.end <= link.start ? 1 : 0;
+    if (prefix && state.members === prefix + 1 && context.tokens[split - 1].sourceEnd <= link.start &&
+        link.end <= literalPhase.doseRange.start) {
+      // The actual later Amount is local to the continuation; it is never
+      // pulled back into the earlier undosed administration.
+      const phase: OpenMeasuredPhase = { stage: "open-measured-phase", link, dose: literalPhase.doseRange,
+        occupied: literalPhase.dimensions, courseRange: literalPhase.boundCourse };
+      const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members, closedPhaseEnd,
+        lastMeasuredPhase: phase, key: "closed-directive-pair:phase:" + state.members + ":" +
+          closedPhaseEnd + ":" + openMeasuredPhaseQuery(phase).key };
+    }
+  }
   if (!state.pending && left.stage === "closed-directive-pair" &&
       !left.outerPending && !left.trailingAlternative && !left.alternativeTail && !left.followingPredicate &&
       left.lastMeasuredPhase && !left.lastMeasuredPhase.dose &&

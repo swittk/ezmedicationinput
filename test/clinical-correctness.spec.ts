@@ -1457,6 +1457,20 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       .toMatch(/วันละ 2 ครั้ง[\s\S]*วันละ(?: 1)?ครั้ง/u);
   });
 
+  it("keeps a new measured amount local to its phase and inheritable only afterward", () => {
+    const source = "Apply to rash BID for 7 days then 2 mL QD for 7 days then QOD for 4 days";
+    const parsed = parseSig(source);
+    expectSourceBacked(source, parsed);
+    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose?.value)).toEqual([undefined, 2, 2]);
+    const serialized = JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext;
+    for (const rows of [parsed.items.map(item => JSON.parse(JSON.stringify(item.fhir)) as FhirDosage),
+      toFhirR5Dosages(serialized)]) {
+      expect(rows.map(row => row.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([undefined, 2, 2]);
+      expect(rows.map(row => row.route?.text)).toEqual(["topical", "topical", "topical"]);
+      expect(rows.map(row => repeat(row)?.boundsDuration?.value)).toEqual([7, 7, 4]);
+    }
+  });
+
   it("keeps each finite phase of an amount-less topical regimen on the same site", () => {
     const source = "Apply to rash BID for 7 days then QD for 7 days then QOD for 4 days";
     const parsed = parseSig(source);
