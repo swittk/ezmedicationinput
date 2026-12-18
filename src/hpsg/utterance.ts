@@ -28711,6 +28711,22 @@ export function utteranceCurrentQuery(
         stage: "instruction-text", textEvidence: instructionEvent.source, featureBound: 1,
         key: "instruction-event:" + instructionEvent.source.start + ":" + instructionEvent.source.end
       } : undefined;
+      // "Use as directed" is not an independent Action of its own. A receiver
+      // sees it as authored instruction text, also after a sequence marker.
+      // Warnings and other procedures keep their own receivers.
+      const act = valence.instructionActions?.length === 1 ? valence.instructionActions[0] : undefined;
+      const administers = !!act && act.predicate.semanticClass === "administration" && !act.polarity && !act.modality;
+      const independentText = sign.type === "instruction-sign" && valence.instructions?.length === 1 &&
+        valence.instructions[0].attachment === "independent" && onlyDefinedFields(head, []) &&
+        onlyDefinedFields(valence, ["instructions", "instructionActions", "instructionDirectives"]) &&
+        onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []);
+      if (administers && (independentText || head.method?.supportVerb && !head.dose && !head.schedule &&
+          valence.instructionSupports?.length === 1 && !valence.site && !valence.prn && !valence.instructionCondition)) {
+        const authoredInstruction = { start: sign.tokens[0].sourceStart,
+          end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+        return { stage: "instruction-text", featureBound: 1, authoredInstruction,
+          key: "authored-instruction:" + authoredInstruction.start + ":" + authoredInstruction.end };
+      }
       const fronted = observedFrontedPreparation(sign, context);
       if (fronted) return fronted;
       return postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
