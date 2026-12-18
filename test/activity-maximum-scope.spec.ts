@@ -71,6 +71,23 @@ describe("Activity Maximum boundaries", () => {
     }
   });
 
+  it.each([
+    ["Take 1 tablet after urination up to 3 times", "urination up to 3 times", undefined],
+    ["Take 1 tablet after urination max 3 doses", "urination", 3]
+  ])("distinguishes an Activity qualifier from a medication limit: %s", (source, activity, countMax) => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const original of views(parsed)) {
+      const input = JSON.parse(JSON.stringify(original));
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const output = projectCanonicalCourse(course).fhir[0];
+      expect(output.timing?.repeat?.countMax).toBe(countMax);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("after " + activity);
+      expect(nextDueDoses(input, query)).toEqual([]);
+    }
+  });
+
   it("keeps a comparative episode count with an open predicate", () => {
     const parsed = parseSig("Take 1 tablet after urination up to 3 times");
     const clause = parsed.meta.canonical.clauses[0];

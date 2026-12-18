@@ -33,7 +33,7 @@ import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-c
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, independentActivityMaximumAfter, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -2454,7 +2454,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           !pending.conceptId && !pending.coding?.code && !pending.codings?.length) {
         const last = exactSourceTokenIndex(context.tokens, "ends", pending.span.end);
         if (last > sign.span.end &&
-            independentActivityMaximumAfter(context, pending.relation, sign.span.end + 1, last + 1)) {
+            boundedAuthoredActivity(context, pending.relation, sign.span.end + 1, last + 1)) {
           pendingActivity = { start: context.tokens[sign.span.end].sourceStart, end: pending.span.end };
           continue;
         }

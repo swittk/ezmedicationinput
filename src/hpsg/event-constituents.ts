@@ -4,7 +4,7 @@ import { compileDaughterPlan, overlapKeys, type CompiledDaughterPlan } from "./d
 import { NativePortIndex, observedOwners, type NativeObservedPort, type NativePortClass } from "./native-relation-admission";
 import { canPlanNativeUnification } from "./native-unification-context";
 import type { UtteranceCurrent, UtteranceCurrentConstraint } from "./utterance";
-import { closedCadenceNominalEnd, countFrequencyNominalAt, independentActivityMaximumAfter, timeOfDayRule } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, countFrequencyNominalAt, boundedAuthoredActivity, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { closedInstructionEventSource, opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
@@ -407,7 +407,7 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     // not become lexical constituents.
     if (governedActivity && !argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
         nominalSpecificity(context, start, last + 1, 0) !== 4 &&
-        !independentActivityMaximumAfter(context, argument.relation, start, last + 1)) continue;
+        !boundedAuthoredActivity(context, argument.relation, start, last + 1)) continue;
     // An untyped provisional complement cannot end with an
     // unsatisfied coordinator. Preserve complete registered nominals.
     if (!argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
@@ -927,7 +927,7 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
     ? selection.arguments[0] : undefined;
   if (activity && daughters.length === 1 && !first.quantity && !first.nominal.action &&
       !first.nominal.temporalActivity && activity.relation === first.relation &&
-      independentActivityMaximumAfter(context, activity.relation, first.nominal.start, first.nominal.end) &&
+      boundedAuthoredActivity(context, activity.relation, first.nominal.start, first.nominal.end) &&
       (first.relation === "before" || first.relation === "after")) {
     const labels = getAdviceRelationRealizations(first.relation as AdviceRelation);
     const i18n: Record<string, string> = {};

@@ -2211,6 +2211,32 @@ export function independentActivityMaximumAfter(
   return end < context.limit && independentActivityMaximumAt(context, relation, start, end);
 }
 
+const authoredActivityEpisodeEnds = new WeakMap<HpsgClauseContext, ReadonlyMap<number, number>>();
+
+/** The Action may own an episode qualifier inside the Activity, or end
+ * directly before an independent medication cap. Both are typed extent
+ * witnesses. An episode is never reinterpreted as a medication limit. */
+export function boundedAuthoredActivity(context: HpsgClauseContext,
+  relation: AdviceRelation | undefined, start: number, end: number): boolean {
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return false;
+  if (independentActivityMaximumAfter(context, relation, start, end)) return true;
+  let endpoints = authoredActivityEpisodeEnds.get(context);
+  if (!endpoints) {
+    const indexed = new Map<number, number>();
+    for (let at = 0; at < context.limit; at++) {
+      const token = context.tokens[at];
+      if (!MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(token))) continue;
+      const head = maximumCountLeadAt(context, at);
+      if (!head?.comparative || head.headStart !== at) continue;
+      const bound = maximumOccurrenceAt(context, at, head);
+      if (bound?.occurrenceScope === "generic" && !bound.period) indexed.set(at + bound.tokens.length, at);
+    }
+    authoredActivityEpisodeEnds.set(context, endpoints = indexed);
+  }
+  const limit = endpoints.get(end);
+  return limit !== undefined && limit > start;
+}
+
 /** A maximum head selects its quantity and duration in the chart. */
 export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.maximum-bound-head", (context, start) => {
