@@ -1644,12 +1644,12 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       else if (partition) advanceSource(partition);
       drain();
     },
-    project(row: ConstraintQueryRow, sourceActive?: HpsgActiveConstraint) {
+    project(row: ConstraintQueryRow, edge?: ConstraintEdge) {
       // Only a native bag has one certified source I. A constructed cell
       // can pack distinct producing interfaces on its original edges.
-      const active = sourceActive ?? (isNativeNode(row.node) ? row.node.active : undefined);
+      const active = edge?.active ?? (isNativeNode(row.node) ? row.node.active : undefined);
       return row.active && active
-        ? query.project(descriptor(row.node), active, row.active, row.node.start, row.node.end) : null;
+        ? query.project(descriptor(row.node), active, row.active, row.node.start, row.node.end, edge?.projectionInputs) : null;
     }
   };
 }
@@ -4209,7 +4209,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           // The packed node can contain distinct exact producing I values.
           // Preserve their joint support with the current-I row; never pass
           // an arbitrary first edge or packed mother I to this observer.
-          const active = receivingQuery!.project(query, edge.active);
+          const active = receivingQuery!.project(query, edge);
           if (active === undefined) continue;
           const key = active === null ? null : active.key;
           let group = current.groups.get(key);
@@ -7547,7 +7547,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (!edge || seen.has(edge)) return;
       seen.add(edge);
       stats.ordinaryProjectedEdges++;
-      if (query.project(row, edge.active) === undefined) stats.ordinaryExcludedEdges++;
+      if (query.project(row, edge) === undefined) stats.ordinaryExcludedEdges++;
       else source.include(edge);
     };
     (row.supportReaders ??= new Set()).add(include);

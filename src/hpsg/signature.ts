@@ -1268,7 +1268,7 @@ export interface HpsgCurrentDaughterQuery<TCurrent extends object = object> {
    * Undefined proves receiving exclusion; null remains unproved.
    * The caller retains every supporting joint source restriction. */
   project(producer: object, active: HpsgActiveConstraint, query: HpsgActiveConstraint,
-    start: number, end: number): HpsgActiveConstraint | undefined | null;
+    start: number, end: number, premises?: HpsgDaughterProjectionInputs): HpsgActiveConstraint | undefined | null;
 }
 
 /** The original outside closure may observe a closed native source without

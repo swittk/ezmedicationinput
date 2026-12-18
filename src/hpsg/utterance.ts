@@ -26233,13 +26233,20 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
   right: Pick<UtteranceScalarSourceCurrent, "source" | "receiving">,
   start: number, split: number, end: number): UtteranceScalarSourceCurrent | undefined {
   const qualifier = right.receiving;
-  // A registered cadence and its course bounds can arrive already
-  // combined. Check each original port, rather than accepting only a
-  // single occupied dimension at this pending Time dependency.
+  // The native scalar unifier already transports these exact occupied
+  // slots without replacing the selected position. Read their source
+  // witnesses instead of narrowing pending Time to Cadence and Course.
+  let selectedQualifierDimensions = 0;
+  if (qualifier?.kind === "scalar-modifier") {
+    if (qualifier.selectedCourseRange) selectedQualifierDimensions |= ScalarModifierDimension.Course;
+    if (qualifier.selectedCadenceRange) selectedQualifierDimensions |= ScalarModifierDimension.Cadence;
+    if (qualifier.occurrenceBoundRange) selectedQualifierDimensions |= ScalarModifierDimension.OccurrenceBound;
+    if (qualifier.statedCount) selectedQualifierDimensions |= ScalarModifierDimension.StatedCount;
+    if (qualifier.dosePeriodMaxRange) selectedQualifierDimensions |= ScalarModifierDimension.DosePeriodMax;
+    if (qualifier.doseAdminMaxRange) selectedQualifierDimensions |= ScalarModifierDimension.DoseAdminMax;
+  }
   const boundsPendingTime = qualifier?.kind === "scalar-modifier" && !!qualifier.dimensions &&
-    !(qualifier.dimensions & ~(ScalarModifierDimension.Course | ScalarModifierDimension.Cadence)) &&
-    (!(qualifier.dimensions & ScalarModifierDimension.Course) || !!qualifier.selectedCourseRange) &&
-    (!(qualifier.dimensions & ScalarModifierDimension.Cadence) || !!qualifier.selectedCadenceRange) &&
+    !(qualifier.dimensions & ~selectedQualifierDimensions) &&
     !qualifier.coordinationMarker && !qualifier.route && !qualifier.procedureSchedule;
   const priorTime = left.receiving?.kind === "scalar-modifier" &&
     (left.receiving.timeFrontier?.clock ?? left.receiving.timeFrontier?.event ?? left.receiving.timeFrontier?.activity);
@@ -29775,8 +29782,16 @@ export function utteranceCurrentQuery(
         owner: appendIndependentSiteOwnerViews(left.owner, right.owner)
       };
     },
-    project(producer, active, queryInput, start, end) {
+    project(producer, active, queryInput, start, end, premises) {
       const query = queryInput as UtteranceCurrentConstraint;
+      if (producer === utteranceProduction && isConstructedUtterance(active) &&
+          end === context.limit && premises?.leftCurrent?.key === query.key) {
+        const left = premises.left as UtteranceConstraint, right = premises.right as UtteranceConstraint;
+        const state = active as UtteranceConstraint;
+        if (right.nativeConstraints?.terminal && left.members === state.members && left.pending === state.pending)
+          return { ...state, key: state.key + ":terminal:" + left.key,
+            featureBound: left.featureBound, nativeRoles: utteranceRoles(left) };
+      }
 
       if (producer === independentActions && query.stage === "instruction-text" &&
           query.courseEnd && scalarProcedureSource(active)?.courseResult)
@@ -29967,7 +29982,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     isPending: constraintIsPending,
     scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
   classify(context, sign, identity, rankFeatureLimit, sharedSources): UtteranceConstraint | undefined {
-    if (ownsPredicateNumericOperand(sign, context) || predicateInteriorAction(context, sign) ||
+    // The same required valence blocks a lexical leaf in both ordinary
+    // daughter ports and the factored receiving domain.
+    if (unboundUtteranceOperand(sign) || ownsPredicateNumericOperand(sign, context) || predicateInteriorAction(context, sign) ||
         sign.type === "connector-sign" &&
         prefixOfSelectedTreatmentIndex(context, sign.span.start, sign.span.end)) return;
     const connective = marker(sign), isAdministration = administration(sign);
