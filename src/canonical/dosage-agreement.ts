@@ -23,7 +23,8 @@ import {
 } from "../adapters/canonical-course";
 import { administrationHasAmountFacts } from "./course";
 import { retainedClockOption } from "../clock-option";
-import type { FhirDosage, FhirR6Dosage, FhirR6DosageInstructionInput, FhirR6Extension, ParseBatchResult, ParseResult } from "../types";
+import { getQuantityComparator, isGeneratedQuantityComparatorExtension } from "../fhir-quantity-operator";
+import type { FhirDosage, FhirR6Dosage, FhirR6DosageInstructionInput, FhirR6Extension, FhirR6Quantity, ParseBatchResult, ParseResult } from "../types";
 import {
   adviceTemplateRepresentedActions, buildAdditionalInstructionFramesFromCoding, composedCodedAdviceActions,
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
@@ -1070,13 +1071,14 @@ function opaqueDifference(left: unknown, right: unknown, path: string, state: Co
 
 /** Retained clinical extensions stay at their owning field; no wire projection or JSON copy is needed. */
 function retainedMetadataDifference(left: unknown, right: unknown, path: string, state: ComparisonState,
-  fields?: ReadonlySet<string>, children?: ReadonlySet<string>, conditionSource = false): DosageDifference | undefined {
+  fields?: ReadonlySet<string>, children?: ReadonlySet<string>, conditionSource = false,
+  scope = fields === ADMINISTRATION_WIRE_FIELDS ? StructuralScope.Row : StructuralScope.Other): DosageDifference | undefined {
   if (left === undefined && right === undefined) return undefined;
   if (Array.isArray(left) || Array.isArray(right)) {
     const a = Array.isArray(left) ? left : [], b = Array.isArray(right) ? right : [];
     for (let i = 0; i < Math.max(a.length, b.length); i++) {
       const difference = retainedMetadataDifference(a[i], b[i], comparisonPath(state, path, undefined, i), state,
-        undefined, undefined, conditionSource);
+        undefined, undefined, conditionSource, structuralItemScope(scope, a[i] ?? b[i]));
       if (difference) return difference;
     }
     return undefined;
@@ -1089,10 +1091,18 @@ function retainedMetadataDifference(left: unknown, right: unknown, path: string,
     if (key === "id") return state.policy.generatedIds === "preserve" && a[key] !== b[key]
       ? differenceAt(state, slot, a[key], b[key]) : undefined;
     if (key === "extension" || key === "modifierExtension") {
-      const unknown = (value: unknown) => {
+      const unknown = (owner: Record<string, unknown>) => {
+        const value = owner[key];
+        const entries = Array.isArray(value) ? value as FhirR6Extension[] : undefined;
+        // Clinical comparison has already checked the typed comparator. Only
+        // its exact generated carrier is represented, never authored labels
+        // or unknown/contradictory operator annotations.
+        const comparator = entries?.length && scope === StructuralScope.Quantity && key === "extension"
+          ? getQuantityComparator(owner as FhirR6Quantity) : undefined;
         let selectedLogic = false;
         const retained: FhirR6Extension[] = [];
-        for (const entry of Array.isArray(value) ? value as FhirR6Extension[] : []) {
+        for (const entry of entries ?? []) {
+          if (comparator && isGeneratedQuantityComparatorExtension(entry, comparator)) continue;
           if (conditionSource && key === "extension" && entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) {
             const selected = !selectedLogic; selectedLogic = true;
             if (selected && isModeledR6ConditionLogic(entry)) continue;
@@ -1101,13 +1111,13 @@ function retainedMetadataDifference(left: unknown, right: unknown, path: string,
         }
         return retained;
       };
-      return opaqueDifference(unknown(a[key]), unknown(b[key]), slot, state);
+      return opaqueDifference(unknown(a), unknown(b), slot, state);
     }
     if (fields && !fields.has(key) && key.charAt(0) !== "_")
       return opaqueDifference(a[key], b[key], slot, state);
     if (a[key] && typeof a[key] === "object" || b[key] && typeof b[key] === "object")
       return retainedMetadataDifference(a[key], b[key], slot, state, undefined, undefined,
-        fields === ADMINISTRATION_WIRE_FIELDS && key === "condition");
+        fields === ADMINISTRATION_WIRE_FIELDS && key === "condition", structuralChildScope(scope, key));
     return undefined;
   };
   for (const key of Object.keys(a)) { const difference = compare(key); if (difference) return difference; }
@@ -1396,7 +1406,8 @@ function comparisonCourse(input: DosageComparisonInput): CanonicalCourse {
 /** Scope comes from the supplied dosage owner, never from a nested metadata suffix. */
 enum StructuralScope {
   Other, Row, Rows, Instruction, Steps, Step, Components, DoseEntries, DoseEntry,
-  Timing, Repeat, Course, Stages, Stage, Administrations, Administration, Schedule, Recurrence
+  Timing, Repeat, Course, Stages, Stage, Administrations, Administration, Schedule, Recurrence,
+  Quantity, QuantityRange, QuantityRatio
 }
 
 function suppliedStructuralScope(value: unknown): StructuralScope {
@@ -1409,6 +1420,14 @@ function suppliedStructuralScope(value: unknown): StructuralScope {
 
 function structuralChildScope(scope: StructuralScope, key: string): StructuralScope {
   if (scope === StructuralScope.Row && key === "doseAndRate") return StructuralScope.DoseEntries;
+  if (scope === StructuralScope.DoseEntry) {
+    if (key === "doseQuantity" || key === "rateQuantity") return StructuralScope.Quantity;
+    if (key === "doseRange" || key === "rateRange") return StructuralScope.QuantityRange;
+    if (key === "rateRatio") return StructuralScope.QuantityRatio;
+  }
+  if (scope === StructuralScope.QuantityRange && (key === "low" || key === "high") ||
+      scope === StructuralScope.QuantityRatio && (key === "numerator" || key === "denominator"))
+    return StructuralScope.Quantity;
   if (scope === StructuralScope.Row && key === "timing") return StructuralScope.Timing;
   if (scope === StructuralScope.Timing && key === "repeat") return StructuralScope.Repeat;
   if (scope === StructuralScope.Instruction && key === "step") return StructuralScope.Steps;

@@ -128,7 +128,7 @@ export function getQuantityComparator(
   return quantity?.comparator ?? getEmaQuantityComparator(quantity);
 }
 
-function exactGeneratedComparatorExtension(
+export function isGeneratedQuantityComparatorExtension(
   ext: FhirR6Extension, comparator: NonNullable<FhirR6Quantity["comparator"]>
 ): boolean {
   const coding = ext.valueCoding;
@@ -801,7 +801,7 @@ export function quantityForR6(quantity: FhirR6Quantity | undefined): FhirR6Quant
       continue;
     }
     changed = true;
-    if (!exactGeneratedComparatorExtension(item, quantity.comparator))
+    if (!isGeneratedQuantityComparatorExtension(item, quantity.comparator))
       extension.push({ url: QUANTITY_OPERATOR_SOURCE_URL, extension: [item] });
   }
   return changed ? { ...quantity, extension: extension.length ? extension : undefined } : quantity;
@@ -870,7 +870,7 @@ export function quantityFromWire(quantity: FhirQuantity | FhirR6Quantity | FhirS
     : undefined;
   const primitive = quantityPrimitiveForWire(quantity._comparator ?? primitiveSource?._valueCode, "r6");
   for (const ext of quantity.extension ?? []) {
-    if (comparator && exactGeneratedComparatorExtension(ext, comparator)) continue;
+    if (comparator && isGeneratedQuantityComparatorExtension(ext, comparator)) continue;
     // The primitive annotation belongs to this exact operator. A live EMA
     // edit must not inherit the prior operator's ID or extensions.
     if (ext !== primitiveSource) remaining.push(primitiveSources?.has(ext)

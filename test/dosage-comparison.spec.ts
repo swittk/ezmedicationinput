@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  areDosagesEquivalent, compareDosages, combineMultilingualDosages, importCanonicalCourse, parseSig, toFhirR5Dosages, toDosageDetails, setDosageCondition, AdviceArgumentRole, FhirPeriodUnit, EventTiming,
+  areDosagesEquivalent, compareDosages, combineMultilingualDosages, importCanonicalCourse, parseSig, toFhirR5Dosages, toDosageDetails, projectCanonicalCourse, formatSig, setDosageCondition, AdviceArgumentRole, FhirPeriodUnit, EventTiming,
   type DosageComparisonInput, type CanonicalAdministration, type CanonicalCourse, type FhirDosage, type FhirR6DosageInstruction
 } from "../src";
 
@@ -71,6 +71,33 @@ describe("public dosage comparison", () => {
     } }] });
     expectResult(rate(1), rate(2), "different");
   });
+
+  it.each(["doseQuantity", "rateQuantity", "doseRange", "rateRatio"] as const)(
+    "compares the supported %s operator after fresh strict R5/R6 conversion", field => {
+      const measure = { value: 5, unit: "mL", comparator: "~" as const };
+      const fieldValue = field === "doseRange" ? { low: { value: 4, unit: "mL" }, high: measure }
+        : field === "rateRatio" ? { numerator: { value: 4, unit: "mL" }, denominator: { value: 5, unit: "h", comparator: "~" as const } } : measure;
+      const source: FhirR6DosageInstruction = { step: [{ component: [{
+        timing: dose().timing,
+        doseAndRate: [{ [field]: field === "rateQuantity" ? { ...measure, unit: "mL/h" } : fieldValue }]
+      }] }] };
+      const native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+      const english = { locale: "en", realizationMode: "normalized" } as const;
+      const preview = formatSig(source, "long", english);
+      for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+        expect(formatSig(input, "long", english)).toBe(preview);
+        expectResult(source, input, "equivalent");
+      }
+      const r5 = fresh(projected.fhir);
+      const amount = r5[0].doseAndRate![0];
+      const quantity = field === "doseRange" ? amount.doseRange!.high!
+        : field === "rateRatio" ? amount.rateRatio!.denominator! : amount[field]!;
+      const generated = quantity.extension!;
+      quantity.extension = [...generated, { url: "urn:clinic:independent-quantity-advice", valueString: "clinic policy" }];
+      expectResult(source, r5, "indeterminate");
+      quantity.extension = generated.map(entry => ({ ...entry, id: "authored-operator-annotation" }));
+      expectResult(source, r5, "indeterminate");
+    });
 
   it("compares eligible event sets without reordering caller arrays", () => {
     const first: FhirDosage = { ...dose(), timing: { event: ["2027-01-01T09:00:00Z", "2027-01-02T09:00:00Z"],
