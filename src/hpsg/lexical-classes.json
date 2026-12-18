@@ -741,7 +741,14 @@
     "ninth": 0.1111111111111111,
     "tenth": 0.1,
     "eleventh": 0.09090909090909091,
-    "twelfth": 0.08333333333333333
+    "twelfth": 0.08333333333333333,
+    "one-half": 0.5,
+    "one-quarter": 0.25,
+    "one-fourth": 0.25,
+    "one-third": 0.3333333333333333,
+    "three-quarters": 0.75,
+    "three-fourths": 0.75,
+    "two-thirds": 0.6666666666666666
   },
   "doseFractionDenominatorWords": {
     "half": 0.5,
