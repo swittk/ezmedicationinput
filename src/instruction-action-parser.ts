@@ -7069,8 +7069,11 @@ function buildActionFrame(
       let hasHead = false;
       for (let index = argumentStart; supportsNoun && index < at!; index++) {
         const word = key(parts[index]);
+        // A registered per-dose introducer is part of the measurement
+        // boundary. It cannot turn the preceding Site into a direct Object.
         if (SUPPLEMENTAL_DOSE_MODIFIERS.has(word) || DOSE_COMPARATOR_PREFIXES.has(word) ||
-            DOSE_PER_TARGET_NOMINAL_PREFIXES.has(word) || actionArgumentRelation(word)) supportsNoun = false;
+            DOSE_PER_TARGET_NOMINAL_PREFIXES.has(word) || isPerDoseMarker(word) ||
+            actionArgumentRelation(word)) supportsNoun = false;
         else if (!INSTRUCTION_NOMINAL_ARTICLES.has(word)) hasHead = true;
       }
       const noun = supportsNoun && hasHead && argumentFromParts(parts, argumentStart, at!, input, undefined, options);
