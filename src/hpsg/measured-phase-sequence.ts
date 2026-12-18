@@ -2136,8 +2136,11 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           else if (part.exception?.span.start === at) {
             const actual = part.exception, evidence = actual.synsem.cont.clinicalAdjunct!.evidence[0];
             const selected = plan.combine(referring, actual);
-            if (selected?.span.end !== actual.span.end ||
-                !selected.synsem.cont.clinicalAdjunct?.evidence.includes(evidence)) return;
+            if (selected?.span.end !== actual.span.end) return;
+            let retained = false;
+            for (const premise of selected.synsem.cont.clinicalAdjunct?.evidence ?? [])
+              if (premise === evidence) { retained = true; break; }
+            if (!retained) return;
             referring = selected;
           } else {
             const row = starts[at];
