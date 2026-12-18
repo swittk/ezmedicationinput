@@ -25975,7 +25975,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // earlier member. This is the same receipt as a still-open phase.
     const clock = slot?.kind === "scalar-modifier" && slot.independentClock &&
       slot.dimensions === ScalarModifierDimension.Time && slot.timeFrontier?.clock;
-    const retained = local ? phase : clock && phase.dose.end <= clock.start &&
+    const retained = local ? phase : clock && phase.dose!.end <= clock.start &&
       clock.start === context.tokens[split].sourceStart && clock.end === joinEnd
         ? refineMeasuredPhaseTiming(phase, slot) : undefined;
     if (retained) return { ...left, closedPhaseEnd: joinEnd, lastMeasuredPhase: retained,
