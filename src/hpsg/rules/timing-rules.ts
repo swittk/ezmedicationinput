@@ -4088,10 +4088,9 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
     for (const candidate of OPEN_ENDED_COURSE_END_CONDITIONS) {
       const atomic = Boolean(candidate.nominals && candidate.nominals.indexOf(left) >= 0) ||
         candidate.kind === 'event' && candidate.heads?.indexOf(left) !== -1;
-      // A bare participle names the end only when it closes its clause:
-      // "until finished eating" describes an activity, not the supply.
-      if ((candidate.kind === 'completion' || candidate.kind === 'recovery') && head &&
-          !/^[\p{P}]+$/u.test(head.original)) continue;
+      // A registered terminal nominal cannot take an unconsumed lexical
+      // operand. A longer candidate must be selected as its own Event.
+      if (candidate.terminalNominal && head && !isPunctuation(normalizeTokenLower(head))) continue;
       const matches = atomic || (candidate.kind === 'next-event'
         ? candidate.modifiers?.indexOf(left) !== -1 && candidate.heads?.indexOf(right) !== -1
         : candidate.kind === 'state-change' && candidate.subjects?.indexOf(left) !== -1 &&

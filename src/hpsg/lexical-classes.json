@@ -1499,6 +1499,7 @@
   "openEndedCourseEndConditions": [
     {
       "kind": "completion",
+      "terminalNominal": true,
       "nominals": ["finished", "gone", "supply-exhausted"],
       "code": "421984009",
       "display": "Until finished",
@@ -1506,6 +1507,7 @@
     },
     {
       "kind": "recovery",
+      "terminalNominal": true,
       "nominals": ["healed", "หาย"],
       "code": null,
       "display": "Until healed",
