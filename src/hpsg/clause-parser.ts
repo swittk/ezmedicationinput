@@ -13597,6 +13597,20 @@ function groundedOrderedCoverage(context: HpsgClauseContext, starts: LexicalBoun
     splits: (start: number, end: number) => start === 0 ? splits[end] : undefined } });
 }
 
+/** Only original lexical Clock/Event values qualify this adjacency. It
+ * does not resolve a selected Action or transfer its cadence. */
+function lexicalCompanionTime(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const schedule = head.schedule;
+  if (!schedule || head.dose || head.method || head.route || valence.site || valence.prn ||
+      valence.instructionActions?.length || cont.coordinationMarker || cont.clinicalAdjunct ||
+      schedule.timingReference || schedule.attachmentClass === "procedure" ||
+      !schedule.when?.length && !schedule.timeOfDay?.length) return false;
+  for (const selection of cont.eventSelections ?? [])
+    if (selection.representation !== "schedule" || !selection.timing || selection.condition) return false;
+  return true;
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory: certifyAuthoredText,
   nativeDependencyCut(context, grammar, starts) {
@@ -14282,6 +14296,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   pending: context => !!context.clinicalCache.temporalWorkflows,
   prepare(context, limit, starting) {
+    let times: Map<number, Set<number>> | undefined;
     // Only the interior shared by all licensed predicate readings can
     // exclude a competing opaque object. A consequent starts outside
     // that interior and retains its own original lexical action.
@@ -14295,6 +14310,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       for (const entry of starting(start) ?? []) {
         if (entry.agendaIndex >= limit) break;
         const sign = entry.sign, condition = sign?.synsem.valence.instructionCondition;
+        if (sign && lexicalCompanionTime(sign)) {
+          const extents = times ??= new Map();
+          let ends = extents.get(start);
+          if (!ends) extents.set(start, ends = new Set());
+          ends.add(sign.span.end);
+        }
         if (sign?.synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate)) {
           (successors ??= new Set()).add(sign.span.end);
         }
@@ -14333,6 +14354,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     context.clinicalCache.lexicalPredicateEnd = protectedEnd;
     context.clinicalCache.lexicalAmountEnd = amounts;
+    context.clinicalCache.lexicalCompanionTimeEnds = times;
     context.clinicalCache.lastLexicalAmountStart = finalAmountStart;
     // A Repeat still has one local predicate port. A proposed scoped head
     // does not in turn introduce another independently scoped successor.

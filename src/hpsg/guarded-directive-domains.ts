@@ -1671,9 +1671,10 @@ function isRegisteredList(argument: AdviceFrame["args"][number]): boolean {
 
 /** The completed lexical census retains one canonical extent per start.
  * Share its inverse endpoint lookup across all native companion reads. */
-const lexicalAmountEndpoints = new WeakMap<ReadonlyMap<number, number>, ReadonlySet<number>>();
+const lexicalAmountEndpoints = new WeakMap<ReadonlyMap<number, number>,
+  { readonly direct: ReadonlySet<number>; throughTime?: ReadonlySet<number> }>();
 
-function followsDoseAmount(context: HpsgClauseContext | undefined, start: number): boolean {
+function followsDoseAmount(context: HpsgClauseContext | undefined, start: number, throughTime = false): boolean {
   const amounts = context?.clinicalCache.lexicalAmountEnd;
   if (!context || !amounts) return false;
   const at = exactSourceTokenIndex(context.tokens, "starts", start), previous = context.tokens[at - 1]?.sourceEnd;
@@ -1690,18 +1691,46 @@ function followsDoseAmount(context: HpsgClauseContext | undefined, start: number
             !route.warnings?.length) indexed.add(context.tokens[route.span.end - 1].sourceEnd);
       }
     }
-    lexicalAmountEndpoints.set(amounts, ends = indexed);
+    lexicalAmountEndpoints.set(amounts, ends = { direct: indexed });
   }
-  return ends.has(previous);
+  if (ends.direct.has(previous)) return true;
+  const times = context.clinicalCache.lexicalCompanionTimeEnds;
+  if (!throughTime || !times) return false;
+  if (!ends.throughTime) {
+    // Every posted lexical edge advances to the right. One forward pass
+    // transports reachability; an ambiguous prefix is never rewalked for
+    // each companion or turned into a set of alternative derivations.
+    const reachable = new Set<number>();
+    for (let token = 1; token < context.tokens.length; token++) {
+      const candidates = times.get(token);
+      if (!candidates) continue;
+      const boundary = context.tokens[token - 1].sourceEnd;
+      if (!ends.direct.has(boundary) && !reachable.has(boundary)) continue;
+      for (const end of candidates) reachable.add(context.tokens[end - 1].sourceEnd);
+    }
+    ends.throughTime = reachable;
+  }
+  return ends.throughTime.has(previous);
+}
+
+/** The single selected advice row may coexist with actual schedule events. */
+function scalarAdviceEvent(events: readonly HpsgEventSelection[] | undefined): HpsgEventSelection | undefined {
+  let result: HpsgEventSelection | undefined;
+  for (const event of events ?? []) {
+    if (event.representation === "schedule" && event.timing && !event.condition) continue;
+    if (result) return;
+    result = event;
+  }
+  return result;
 }
 
 /** A registered qualified meal state is advice on the administration. It has
  * no Event timing of its own and keeps its authored instruction. */
 export function scalarMealStateAdvice(synsem: HpsgSynsem,
   context: HpsgClauseContext | undefined): HpsgEventSelection | undefined {
-  const events = synsem.cont.eventSelections;
-  if (events?.length !== 1) return;
-  const event = events[0], instruction = event.instruction, arg = event.arguments?.[0];
+  const event = scalarAdviceEvent(synsem.cont.eventSelections);
+  if (!event) return;
+  const instruction = event.instruction, arg = event.arguments?.[0];
   if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
       event.condition || event.initialActivity || event.daughters.length !== 1 ||
       event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
@@ -1713,7 +1742,8 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
         !!arg.conceptId && arg.relation === AdviceRelation.Without && !!context) ||
       // An "on" state needs its own governor; a bare nominal is a partial reading.
       arg.relation === AdviceRelation.On && !(arg.span && event.source.start < arg.span.start) ||
-      arg.role !== AdviceArgumentRole.MealState && !followsDoseAmount(context, event.source.start) ||
+      arg.role !== AdviceArgumentRole.MealState &&
+        !followsDoseAmount(context, event.source.start, arg.relation === AdviceRelation.With && !!arg.conceptId) ||
       // An unregistered phrase may be a preparation's own destination.
       arg.role === AdviceArgumentRole.Object && !(context && framesStartingAt(context, 0)
         .every(frame => frame.predicate.semanticClass === "administration")) ||
@@ -1728,9 +1758,9 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
 /** A registered list can be advice on one Action without becoming a
  * schedule alternative. Observe only the selected original Action argument. */
 function scalarOwnedAccompaniment(synsem: HpsgSynsem, owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
-  const events = synsem.cont.eventSelections;
-  if (!owner || events?.length !== 1) return;
-  const event = events[0], instruction = event.instruction;
+  const event = scalarAdviceEvent(synsem.cont.eventSelections);
+  if (!owner || !event) return;
+  const instruction = event.instruction;
   const argument = event.arguments?.[0], frame = instruction?.frames?.[0];
   if (event.kind !== "coordination" || !event.coordination || event.representation !== "instruction" ||
       event.condition || event.timing || event.initialActivity || !event.owner ||

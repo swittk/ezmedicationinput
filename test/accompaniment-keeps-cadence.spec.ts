@@ -54,3 +54,27 @@ it.each([
   expect(dosage.additionalInstruction?.map(item => item.text)).toEqual([advice]);
   expect(dosage.timing?.repeat).toMatchObject({ frequency, when: [when] });
 });
+
+it.each([
+  ["1 tab after meals with milk prn pain", "PC", undefined],
+  ["1 tab pc with milk prn pain", "PC", undefined],
+  ["1 tab at 20:00 with milk prn pain", undefined, "20:00:00"]
+] as const)("keeps the selected time, companion and indication in %s", (source, event, clock) => {
+  const result = parseSig(source);
+  const dosage = result.fhir[0];
+  expect(result.meta.leftoverText).toBeUndefined();
+  expect(dosage.timing?.repeat?.when).toEqual(event ? [event] : undefined);
+  expect(dosage.timing?.repeat?.timeOfDay).toEqual(clock ? [clock] : undefined);
+  expect(dosage.additionalInstruction?.map(item => item.text)).toEqual(["Take with milk"]);
+  for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const administration = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages[0].administrations[0];
+    expect(administration.amounts?.[0]?.quantity?.value).toBe(1);
+    expect(administration.asNeeded).toBe(true);
+  }
+});
+
+it("does not turn text beyond a sentence boundary into coded accompaniment", () => {
+  const result = parseSig("1 tab after meals. with milk");
+  expect(result.fhir[0].additionalInstruction).toEqual([{ text: "with milk" }]);
+  expect(result.fhir[0].timing?.repeat?.when).toEqual(["PC"]);
+});
