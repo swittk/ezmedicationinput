@@ -44,7 +44,7 @@ import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRep
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument } from "../instruction-graph-ownership";
+import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE, normalizeBodySiteKey } from "../maps";
@@ -331,9 +331,10 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
 /** A closed named Activity remains owned by its source Action. The
  * ordinary independent delimiter can concatenate it as an instruction,
  * without turning either side into an administration. */
-function closedIndependentProcedure(sign: HpsgSign): boolean {
+function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions): boolean {
   const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
-  if (frames?.length !== 1 || head.dose || head.method?.headClass === "administration" ||
+  const localAmount = head.dose?.actionBinding;
+  if (frames?.length !== 1 || head.dose && (!localAmount?.preparation || localAmount.administration) || head.method?.headClass === "administration" ||
       head.schedule && head.schedule.attachmentClass !== "procedure" ||
       cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
       valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
@@ -342,25 +343,47 @@ function closedIndependentProcedure(sign: HpsgSign): boolean {
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
       frame.span.start !== sign.tokens[0].sourceStart ||
       frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
-  let activity = false, material = false;
+  let activity = false, material = false, amountClosed = false;
+  const arguments_ = new Set(frame.args);
   for (const event of cont.eventSelections) {
     if (event.owner !== frame || event.representation !== "instruction") continue;
     for (const arg of event.arguments ?? []) {
-      if (frame.args.indexOf(arg) < 0) continue;
+      if (!arguments_.has(arg)) continue;
       if (arg.role === AdviceArgumentRole.Activity &&
           (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) activity = true;
       if ((arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
-          arg.relation === AdviceRelation.With) material = true;
+          arg.relation === AdviceRelation.With) {
+        material = true;
+        if (localAmount?.frame === frame && argumentContainsAmountOccurrence(arg, localAmount.argument))
+          amountClosed = true;
+      }
     }
   }
-  return activity && material;
+  if (!head.dose && activity && material) return true;
+  if (!material || valence.instructionReferences?.length ||
+      sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenInstructionDirective(sign.synsem)) return false;
+  const definition = frameActionDefinition(frame, options);
+  if (!definition?.procedural || definition.primaryAdministrationHead) return false;
+  // A measured substance is an argument of this closed procedure, not
+  // an outstanding medication Amount. Its original local Site stays put.
+  let hasSite = false;
+  for (const arg of frame.args) {
+    if (!arg.span || arg.span.start < frame.span.start || arg.span.end > frame.span.end ||
+        arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
+    if (arg.role === AdviceArgumentRole.Site && !arg.relation) hasSite = true;
+    else if (arg === localAmount?.argument && arg.role === AdviceArgumentRole.Amount && amountClosed &&
+        !!arg.quantity && arg.quantity.unit === head.dose?.unit && arg.quantity.value === head.dose?.value) continue;
+    else if (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) return false;
+  }
+  return head.dose ? amountClosed && arguments_.has(localAmount!.argument) : hasSite;
 }
 
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
   if (closedLiteralInstructionOperand(sign)) return true;
   if (scheduledNominalAction(sign) ||
-      (link.kind === "independent" && link.implicit || link.kind === "sequence") && closedIndependentProcedure(sign)) return true;
+      (link.kind === "independent" && link.implicit || link.kind === "sequence") &&
+        closedIndependentProcedure(sign, context.options)) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
   if (sign.span.start !== 0) return false;
   if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
@@ -11136,12 +11159,17 @@ function fuseReferencedMembers(
     : b.valence.temporal?.doseRanges?.length === 1 ? b.valence.temporal.doseRanges[0] : undefined;
   // An untimed or locally timed preparation can accompany a different, authored Amount. The
   // ordinary daughter unifier must retain that administration's actual owner.
-  const independentPreparation = Boolean(preparedAction && b.head.dose && amountRange &&
+  const preparedSign = !dose && link.kind === "sequence" && !link.condition && !link.phaseBoundary && memberSigns.get(left);
+  const localProcedure = preparedSign && !a.head.schedule && !a.valence.relativeInterval &&
+    closedIndependentProcedure(preparedSign, context.options)
+      ? a.valence.instructionActions?.[0] : undefined;
+  const preparationOwner = preparedAction ?? localProcedure;
+  const independentPreparation = Boolean(preparationOwner && b.head.dose && amountRange &&
     right.sourceRange.start <= amountRange.start && amountRange.end <= right.sourceRange.end &&
     (!a.head.method || local) && !a.head.schedule && !a.valence.prn && !a.cont.guard &&
     !a.cont.clinicalAdjunct && !a.cont.scopedAdministrations?.length &&
-    preparedAction.polarity !== AdvicePolarity.Negate && !preparedAction.modality &&
-    preparedAction.force !== AdviceForce.Warning && preparedAction.force !== AdviceForce.Caution &&
+    preparationOwner.polarity !== AdvicePolarity.Negate && !preparationOwner.modality &&
+    preparationOwner.force !== AdviceForce.Warning && preparationOwner.force !== AdviceForce.Caution &&
     (timed || !a.valence.instructionActions?.some(action => action.args.some(argument => temporalArgument(argument, action)))) &&
     b.head.dose.attachmentClass !== "procedure" && b.head.method?.headClass !== "procedure" &&
     (followUp ? b.head.method?.sourceRange &&
@@ -11152,7 +11180,7 @@ function fuseReferencedMembers(
   const reference = (link.kind === "sequence" || link.kind === "independent") && binding && followUp &&
     b.valence.instructionReferences?.some(value => selectedActionOrigin(value.frame) ===
       selectedActionOrigin(followUp.administration ?? followUp.frame));
-  if (!binding || (!preparation && !independentPreparation && !reference) ||
+  if ((!binding && !localProcedure) || (!preparation && !independentPreparation && !reference) ||
       !equalStructuredValues(left.choice, right.choice)) return undefined;
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
@@ -11183,7 +11211,7 @@ function fuseReferencedMembers(
         selectedActionOrigin(retained) === selectedActionOrigin(action) &&
         action.args.every(argument => retained.args.indexOf(argument) >= 0)))) return undefined;
   } else {
-    if (!primary) return undefined;
+    if (!binding || !primary) return undefined;
     if (preparation) {
       if (!primary.preparation || !primary.administration ||
           selectedActionOrigin(primary.frame) !== selectedActionOrigin(binding.frame) ||
@@ -15164,7 +15192,9 @@ function join(
   }
   // Bind a local preparation to its independently measured consumer
   // before a shared adjunct makes the preparation a second recipient.
-  if (administered && occurrence && next.synsem.head.method &&
+  const localProcedureStart = !administered && connective.kind === "sequence" &&
+    !connective.condition && !connective.phaseBoundary && closedIndependentProcedure(left, context.options);
+  if ((administered || localProcedureStart) && occurrence && next.synsem.head.method &&
       !prior.synsem.head.method && !prior.synsem.head.schedule &&
       prior.synsem.valence.instructionActions?.length && !connective.condition &&
       (connective.kind === "coordination" || connective.kind === "sequence") &&
@@ -15173,7 +15203,7 @@ function join(
       !prior.allowance && !next.allowance) {
     const marker = connectiveSigns.get(connective);
     const source = measuredClauseMember(prior, "preparation");
-    if (marker && preparationSource(source.synsem)) {
+    if (marker && (localProcedureStart || preparationSource(source.synsem))) {
       const recipient = measuredClauseMember(next, "administration");
       const owner = measuredAdministrationOwner(recipient.synsem);
       if (owner) {
@@ -23782,7 +23812,7 @@ function refineMeasuredPhaseTiming(body: OpenMeasuredPhase, adjunct: ScalarRecei
     return { ...body, occupied: body.occupied | adjunct.dimensions };
   }
   if (adjunct.kind !== "scalar-modifier" || adjunct.coordinationMarker || adjunct.procedureSchedule ||
-      adjunct.route || !adjunct.dimensions) return;
+      adjunct.route && (!adjunct.productRoute || !body.dose) || !adjunct.dimensions) return;
   // A single-day onset resolves a phase origin. Its daypart may
   // identify the origin without supplying another administration clock.
   const onset = adjunct.dayOnset && (adjunct.dimensions & ScalarModifierDimension.PhaseOrigin) &&
@@ -24128,6 +24158,10 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (closedScopedAdvice(sign))
     return terminalScopedProcedure(2 * sign.tokens.length + 4);
+  if (head.dose && closedIndependentProcedure(sign, context?.options)) {
+    const bound = terminalDirectiveBound(2 * sign.tokens.length + 4);
+    return { ...bound, positiveProcedure: true, key: bound.key + ":procedure" };
+  }
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
   if (closedTerminalInstruction(sign) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
@@ -25695,15 +25729,22 @@ function refinePendingMeasuredBody(context: HpsgClauseContext,
       openDirectiveEnd: source.pendingEnd, directiveClosed: source.pendingEnd === undefined }, start, end);
     return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source, 0) } };
   }
-  if (body.source.pendingEnd !== undefined || modifier.receiving?.kind !== "scalar-modifier" || modifier.receiving.initialIndicationRange ||
+  if (modifier.receiving?.kind !== "scalar-modifier" || modifier.receiving.initialIndicationRange ||
       modifier.receiving.leadingMarker) return;
   const position = modifier.receiving, fields = position.dimensions & ~ScalarModifierDimension.Division;
-  if (!observesPendingScalarTiming(position) &&
+  // The actual scalar constructor can bind one local product Route
+  // and its distinct timing qualifier in the same complement.
+  const localProduct = before.bound && position.productRoute && position.route && !position.coordinationMarker &&
+    !position.procedureSchedule && observesPendingScalarTiming({ ...position, route: false });
+  const requiredEnd = body.source.pendingEnd;
+  if (requiredEnd !== undefined && (!localProduct || requiredEnd < context.tokens[split].sourceStart ||
+      requiredEnd > (position.selectedCadenceRange?.start ?? position.timeFrontier?.clock?.start ?? 0))) return;
+  if (!localProduct && !observesPendingScalarTiming(position) &&
       (!(position.dimensions & ScalarModifierDimension.Division) || position.coordinationMarker ||
         position.route || position.procedureSchedule ||
         fields && !observesPendingScalarTiming({ ...position, dimensions: fields }))) return;
   const source = scalarProcedureSource(producer.compose(context, body.source, modifier.source, start, split, end));
-  if (source?.kind !== "scalar-unification") return;
+  if (source?.kind !== "scalar-unification" || requiredEnd !== undefined && source.pendingEnd !== undefined) return;
   const receiving = transferScalarReceiving(context, source, before, modifier.receiving, start, split, end);
   if (receiving?.kind !== "scalar-administration" ||
       receiving.doseRange?.start !== before.doseRange.start || receiving.doseRange.end !== before.doseRange.end) return;
