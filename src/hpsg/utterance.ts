@@ -26514,6 +26514,21 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return { stage: "closed-directive-pair", hasAmountSource: true,
         key: "closed-directive-pair:amount-procedure-conjunction" };
   }
+  if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
+      left.positiveProcedure && right.stage === "terminal-directive-observation" &&
+      right.postposedHold && right.outerPending?.kind === "independent" && right.outerPending.implicit &&
+      !right.outerPending.condition && right.outerPending.sourceRange.start === context.tokens[split].sourceStart) {
+    const target = right.selectedAdministration;
+    if (target?.guarded && target.doseRange && right.outerPending.sourceRange.end <= target.doseRange.start)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        lastSelectedAdministration: target, key: "fronted-preparation:" + left.key + ":" + right.key };
+  }
+  if (state.members === 1 && left.stage === "terminal-directive-observation" && left.postposedHold &&
+      left.selectedAdministration?.guarded && left.selectedAdministration.directiveClosed &&
+      equalStructuredValues(state.pending, left.outerPending) && right.stage === "implicit-delimiter" &&
+      right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition &&
+      isSentenceBoundaryChar(context.state.input, context.tokens[split].sourceStart))
+    return left;
   if (!state.pending && left.stage === "terminal-directive-observation" && left.positiveProcedure &&
       right.stage === "closed-directive-pair" && right.outerPending?.implicit &&
       right.outerPending.kind === "independent" && right.outerPending.sourceRange.start === context.tokens[split].sourceStart) {
@@ -26548,7 +26563,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const pair = left.stage === "closed-directive-pair" && !left.trailingAlternative &&
       equalStructuredValues(state.pending, left.outerPending) ? left : undefined;
     const read = pair?.lastSelectedAdministration ?? (left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined);
-    if ((pair || !state.pending) && state.members === (pair?.memberCount ?? 1) + (bareHold || terminalHold ? 1 : 0) && read?.bound && read.directiveClosed &&
+    // A folded one-member hold stays on the existing terminal receipt
+    // so its licensed independent follow-up still sees that member.
+    if ((pair || !state.pending && !foldedHold) &&
+        state.members === (pair?.memberCount ?? 1) + (bareHold || terminalHold ? 1 : 0) && read?.bound && read.directiveClosed &&
         !read.guarded && !read.requiredSite && read.doseRange && read.doseRange.end <= context.tokens[split].sourceStart) {
       const guarded = scalarAdministrationReceiving(context, { ...read, guarded: true }, start, end);
       const measured = pair?.lastMeasuredRecipient;
