@@ -26847,7 +26847,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const endOffset = context.tokens[end - 1].sourceEnd;
     const next = right.stage === "open-measured-phase" && state.members === memberCount + 1 &&
       left.closedPhaseEnd <= right.link.start && (left.lastMeasuredPhase.occupied & ScalarModifierDimension.Course)
-        ? right : right.stage === "scalar-source" && state.members === memberCount
+        ? openMeasuredPhaseQuery(right) : right.stage === "scalar-source" && state.members === memberCount
         ? refineOpenPhaseContinuation(left.lastMeasuredPhase, right.receiving, context.tokens[split].sourceStart, endOffset)
         : undefined;
     if (next) return { stage: "closed-directive-pair", memberCount: state.members,
