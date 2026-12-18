@@ -20055,8 +20055,15 @@ function scalarRecipient(item: HpsgUtteranceMember): boolean {
  * member-dependent and referenced selections for the actual join.
  * Independent pending members expose Pending to administrations and
  * BeforeIndependent to licensed modifiers, never an open modifier slot. */
-function unboundUtteranceOperand(sign: HpsgSign): boolean {
-  return sign.type === "procedure-duration-sign" || !!sign.synsem.valence.maximumBound;
+function unboundUtteranceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound) return true;
+  // An Action licensed by the signed list's lexical boundary, with an
+  // outstanding native argument, still belongs to its local producer.
+  const { head, valence } = sign.synsem;
+  const signed = context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start) &&
+    valence.instructionActions?.length === 1 && valence.instructionActions[0];
+  return !!signed && !signed.polarity && !signed.modality &&
+    signed.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd && !head.dose && !head.schedule;
 }
 
 function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
@@ -20065,7 +20072,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
     keys: overlapKeys,
     left(sign) {
       if (dependentUtteranceManner(sign, context)) return 0;
-      if (unboundUtteranceOperand(sign)) return 0;
+      if (unboundUtteranceOperand(sign, context)) return 0;
       // Link, position and preparation readings are independent slots.
       // A connector bearing another feature retains both readings.
       const link = utteranceLink(sign);
@@ -20114,7 +20121,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       return roles | ports;
     },
     right(sign) {
-      if (unboundUtteranceOperand(sign)) return 0;
+      if (unboundUtteranceOperand(sign, context)) return 0;
       const consumer = markedConsumer(sign) ? UtteranceRole.PreparationUse : 0;
       if (sign.synsem.cont.eventSyntax?.kind === "positions")
         return consumer | UtteranceRole.Following | UtteranceRole.Terminal;
@@ -30020,7 +30027,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
   classify(context, sign, identity, rankFeatureLimit, sharedSources): UtteranceConstraint | undefined {
     // The same required valence blocks a lexical leaf in both ordinary
     // daughter ports and the factored receiving domain.
-    if (unboundUtteranceOperand(sign) || ownsPredicateNumericOperand(sign, context) || predicateInteriorAction(context, sign) ||
+    if (unboundUtteranceOperand(sign, context) || ownsPredicateNumericOperand(sign, context) || predicateInteriorAction(context, sign) ||
         sign.type === "connector-sign" &&
         prefixOfSelectedTreatmentIndex(context, sign.span.start, sign.span.end)) return;
     const connective = marker(sign), isAdministration = administration(sign);

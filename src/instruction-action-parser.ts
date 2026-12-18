@@ -4106,6 +4106,16 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         activityEnd = index; semanticEnd = index; break;
       }
     }
+    // For can select a complete native Duration, not only an Activity.
+    // Keep the actual governing relation and do not claim a partial bound
+    // when additional material remains in the same complement.
+    if (c.relation === AdviceRelation.For) {
+      const bound = durationArgumentAt(parts, relIndex, activityEnd, input, c.offset);
+      if (bound?.span?.end === c.offset + parts[activityEnd - 1].sourceEnd) {
+        pushArgument(args, { ...bound, relation: c.relation });
+        return { args, semanticEnd };
+      }
+    }
     const target = argumentFromParts(parts, relIndex + 1, activityEnd, input,
       c.relation === AdviceRelation.Until ? AdviceArgumentRole.Result : AdviceArgumentRole.Activity, options);
     if (target && relationHasSemanticClass(c.relation, "temporal")) {

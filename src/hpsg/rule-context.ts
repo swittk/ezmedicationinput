@@ -290,6 +290,9 @@ export interface HpsgClauseContext extends HpsgChartContext {
     lexicalAmountEnd?: Map<number, number>;
     /** Actual time-only lexical spans, indexed by original start token. */
     lexicalCompanionTimeEnds?: Map<number, ReadonlySet<number>>;
+    /** Starts admitted by a registered signed coordination and its authored
+     * Action extent. A candidate port, not a polarity assignment. */
+    signedCoordinationIncoming?: ReadonlySet<number>;
     /** Largest original source start in the native lexical Amount index. */
     lastLexicalAmountStart?: number;
     /** Nearest preceding temporal governor at each visited token boundary. */

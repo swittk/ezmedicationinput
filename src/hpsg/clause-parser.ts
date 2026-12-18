@@ -14304,6 +14304,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
     let finalAmountStart: number | undefined;
+    let signedEnds: Set<number> | undefined, signedIncoming: Set<number> | undefined;
+    let sourceEnds: Map<number, number> | undefined;
     for (let start = 0; start < context.limit; start++) {
       if (protectedEnd && through > start) protectedEnd[start] = through;
       let shared = Infinity;
@@ -14315,6 +14317,25 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           let ends = extents.get(start);
           if (!ends) extents.set(start, ends = new Set());
           ends.add(sign.span.end);
+        }
+        const actions = sign?.synsem.valence.instructionActions;
+        const directive = sign?.synsem.valence.instructionDirectives?.[0];
+        const frame = actions?.length === 1 ? actions[0] : undefined;
+        if (sign && frame && directive?.frame === frame && !directive.dependent && !directive.complementRelation &&
+            frame.span.start === sign.tokens[0].sourceStart &&
+            (directive.explicit ? frame.polarity === AdvicePolarity.Negate && frame.force === AdviceForce.Warning :
+              signedIncoming?.has(start) && !frame.polarity && !frame.modality)) {
+          if (!sourceEnds) {
+            sourceEnds = new Map();
+            for (let i = 0; i < context.limit; i++) sourceEnds.set(context.tokens[i].sourceEnd, i + 1);
+          }
+          const end = sourceEnds.get(frame.span.end);
+          if (end !== undefined && end >= sign.span.end) (signedEnds ??= new Set()).add(end);
+        }
+        if (sign?.type === "connector-sign" && signedEnds?.has(start)) {
+          const marker = sign.synsem.cont.coordinationMarker;
+          if (marker?.coordination === "disjunction" && !marker.implicit && marker.sourceRange)
+            (signedIncoming ??= new Set()).add(sign.span.end);
         }
         if (sign?.synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate)) {
           (successors ??= new Set()).add(sign.span.end);
@@ -14355,6 +14376,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.lexicalPredicateEnd = protectedEnd;
     context.clinicalCache.lexicalAmountEnd = amounts;
     context.clinicalCache.lexicalCompanionTimeEnds = times;
+    context.clinicalCache.signedCoordinationIncoming = signedIncoming;
     context.clinicalCache.lastLexicalAmountStart = finalAmountStart;
     // A Repeat still has one local predicate port. A proposed scoped head
     // does not in turn introduce another independently scoped successor.
