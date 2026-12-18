@@ -13082,6 +13082,8 @@ function groundedLocalInteriors(context: HpsgClauseContext, starts: LexicalBound
   const marks = authoredSentenceDelimiters(context, starts, false, true, true);
   if (!marks) return;
   const { limit } = context, latest = new Int32Array(limit), earliest = new Int32Array(limit + 1);
+  const runs: { start: number; end: number; after: number }[][] = [];
+  let run: { start: number; end: number; after: number }[] = [];
   latest.fill(limit);
   let start = 0, local = false, open = false;
   for (let i = 0; i <= marks.length; i++) {
@@ -13090,6 +13092,7 @@ function groundedLocalInteriors(context: HpsgClauseContext, starts: LexicalBound
       latest.fill(end, start + 1, end);
       earliest.fill(start, start + 1, end);
       local = true;
+      run.push({ start, end, after: mark?.span.end ?? end });
     } else {
       // An open recipient can still select a lexical scope or directive
       // across the original boundary. Until that support is closed, the
@@ -13106,12 +13109,33 @@ function groundedLocalInteriors(context: HpsgClauseContext, starts: LexicalBound
           if (!target.requiresNegation) return;
       }
       open = true;
+      if (run.length > 1) runs.push(run);
+      run = [];
     }
     start = mark?.span.end ?? limit;
   }
   if (!local || !open) return;
-  const admits = (start: number, end: number) => end <= latest[start] && start >= earliest[end];
-  return Object.assign(admits, { sealed: { admits, end: (start: number) => latest[start] } });
+  if (run.length > 1) runs.push(run);
+  // Inside a contiguous string of closed groups, use the same native
+  // suffix as a wholly closed sentence cover. External interfaces
+  // especially across an open neighbor still admit their original splits.
+  const containedThrough = new Int32Array(limit), nextBoundary = new Int32Array(limit);
+  const splitCache: number[][] = [];
+  for (const groups of runs) {
+    const last = groups[groups.length - 1];
+    for (let i = 0; i + 1 < groups.length; i++) {
+      const part = groups[i];
+      containedThrough[part.start] = containedThrough[part.end] = last.end;
+      nextBoundary[part.start] = nextBoundary[part.end] = part.after;
+      splitCache[part.start] = [part.end, part.after];
+      splitCache[part.end] = [part.after];
+    }
+  }
+  const admits = (start: number, end: number) => end <= latest[start] && start >= earliest[end] &&
+    (end <= nextBoundary[start] || end >= containedThrough[start]);
+  return Object.assign(admits, { sealed: { admits, end: (start: number) => latest[start],
+    splits: (start: number, end: number) => end === containedThrough[start] ? splitCache[start] : undefined
+  } });
 }
 
 /** A registered Then crossing a hard delimiter joins an already authored
