@@ -3541,7 +3541,16 @@ function measuredDirectSite(c: ActionArgumentParseContext, start: number, end: n
     if (low >= end - 1 || offset + parts[low].sourceEnd !== span.end) return;
     low++;
   } else return;
-  const site = argumentFromParts(parts, low, high, input, undefined, options);
+  let site = argumentFromParts(parts, low, high, input, undefined, options);
+  if (site?.role !== AdviceArgumentRole.Site && high === low + 1) {
+    // A single registered site abbreviation token (OS/OU/RE/LE/BE) carries
+    // its site candidate annotation even when its bare text is not a site
+    // lexeme. The same single-token candidate path used for a whole nominal
+    // abbreviation supplies the coded Site here beside the Amount.
+    const candidate = getPrimarySiteMeaningCandidate(parts[low]);
+    const resolved = candidate ? codingFromSite(candidate.text, options) : undefined;
+    if (resolved) site = { ...resolved, text: parts[low].original };
+  }
   if (site?.role === AdviceArgumentRole.Site && site.coding?.code)
     return { ...site, span: rangeFor(parts, low, high, offset) };
 }
