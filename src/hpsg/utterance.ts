@@ -21418,6 +21418,17 @@ function admitsSealedUtteranceRight(context: HpsgClauseContext, adjunct: HpsgSig
   return true;
 }
 
+/** The registered predicate inventory proves the common interior of
+ * its selected alternatives. An Action fully inside that interior
+ * is a predicate operand, not an independent administration sign. */
+function predicateInteriorAction(context: HpsgClauseContext, sign: HpsgSign): boolean {
+  const protectedEnd = context.clinicalCache.lexicalPredicateEnd?.[sign.span.start];
+  if (!protectedEnd || sign.span.end > protectedEnd) return false;
+  const { head, valence } = sign.synsem;
+  return !head.dose && !!head.method && valence.instructionActions?.length === 1 &&
+    selectedActionOwnsMethod(valence.instructionActions[0], head.method);
+}
+
 /** These observers may change as a measured continuation enters or
  * leaves the live chart. A refusal here is never a semantic failure of
  * the daughter pair; staged replay checks this before retaining proofs. */
@@ -21427,7 +21438,8 @@ function utteranceLiveAdmits(context: HpsgClauseContext, left: HpsgSign, right: 
   observe?.(() => context.clinicalCache);
   observe?.(() => cache.crossesSelectedTime);
   if (cache.crossesSelectedTime?.(left, right, observe) ||
-      ownsPredicateNumericOperand(left, context) || ownsPredicateNumericOperand(right, context)) return false;
+      ownsPredicateNumericOperand(left, context) || ownsPredicateNumericOperand(right, context) ||
+      predicateInteriorAction(context, left) || predicateInteriorAction(context, right)) return false;
   observe?.(() => cache.measuredOpening);
   if (cache.measuredOpening?.(left, right, observe)) return false;
   observe?.(() => cache.hasPendingCalendar);
@@ -29760,7 +29772,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     isPending: constraintIsPending,
     scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
   classify(context, sign, identity, rankFeatureLimit, sharedSources): UtteranceConstraint | undefined {
-    if (ownsPredicateNumericOperand(sign, context) || sign.type === "connector-sign" &&
+    if (ownsPredicateNumericOperand(sign, context) || predicateInteriorAction(context, sign) ||
+        sign.type === "connector-sign" &&
         prefixOfSelectedTreatmentIndex(context, sign.span.start, sign.span.end)) return;
     const connective = marker(sign), isAdministration = administration(sign);
     const general = rankFeatureLimit === 8 || rankFeatureLimit === 9 || rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
