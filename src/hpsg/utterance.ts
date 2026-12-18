@@ -26560,8 +26560,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const bareHold = right.stage === "scalar-source" && right.source.kind === "guarded-scalar" &&
     right.source.unboundWithholdTarget && right.source.directiveScope === "postposed" && right.source.members === 1;
   if (bareHold || foldedHold || terminalHold) {
-    const pair = left.stage === "closed-directive-pair" && !left.trailingAlternative &&
-      equalStructuredValues(state.pending, left.outerPending) ? left : undefined;
+    const closedPair: ClosedDirectivePair | undefined = left.stage === "closed-directive-pair" ? left : undefined;
+    const pair = closedPair && !closedPair.trailingAlternative &&
+      equalStructuredValues(state.pending, closedPair.outerPending) ? closedPair : undefined;
     const read = pair?.lastSelectedAdministration ?? (left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined);
     // A folded one-member hold stays on the existing terminal receipt
     // so its licensed independent follow-up still sees that member.
@@ -26571,10 +26572,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       const guarded = scalarAdministrationReceiving(context, { ...read, guarded: true }, start, end);
       const measured = pair?.lastMeasuredRecipient;
       const lastMeasuredRecipient = measured ? { start: measured.start, body: scalarSourceQuery(measured.body.source,
-        "memberRead" in measured.body ? measured.body.memberRead.fields : measured.body.memberFields, guarded) } : undefined;
+        measured.body.memberFields, guarded) } : undefined;
+      const holdKey = right.stage === "scalar-source"
+        ? scalarSourceQuery(right.source, "memberRead" in right ? right.memberRead.fields : right.memberFields, right.receiving).key
+        : right.key;
       return { ...pair, stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
         lastSelectedAdministration: guarded, lastMeasuredRecipient,
-        key: "closed-directive-pair:unbound-hold:" + (pair?.key ?? "") + ":" + guarded.key + ":" + right.key };
+        key: "closed-directive-pair:unbound-hold:" + (pair?.key ?? "") + ":" + guarded.key + ":" + holdKey };
     }
   }
   if (right.stage === "closed-directive-pair" && !right.outerPending && !right.trailingAlternative &&
