@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { parseSig } from "../src";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 import type { constraintForest } from "../src/hpsg/constraint-forest";
 
 type Stats = ReturnType<typeof constraintForest>["stats"];
@@ -53,5 +53,58 @@ it("keeps work proportional to independently grounded medical clauses", () => {
     const [small, medium, large] = measurements.map(row => row[j]);
     expect(large - medium, metrics[j] + " " + JSON.stringify(measurements))
       .toBeLessThanOrEqual(2 * (medium - small) + 3);
+  }
+}, 30_000);
+
+it("does not post every closed Action as a different Method of the complete signed list", () => {
+  const unrelated: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const id = "unrelated-ward-action-" + i;
+    unrelated[id] = { code: id, display: id, semanticClass: "observe", procedural: true,
+      definesDose: false, argumentParser: "object-duration", realizer: "object-duration" };
+  }
+  const verbs = ["shake", "rinse", "stir"] as const;
+  for (const options of [undefined, { instructionActionMap: unrelated }]) {
+    let priorReads = 0, priorChecks = 0, priorPairs = 0;
+    for (const width of [8, 16, 32]) {
+      observations.length = 0;
+      const members: string[] = [], expected: [string, number][] = [];
+      for (let i = 0; i < width; i++) {
+        const verb = verbs[i % verbs.length], minutes = 10 + (i % 5) * 5;
+        expected.push([verb, minutes]);
+        members.push(verb + " for " + minutes + " minutes");
+      }
+      const result = parseSig("Take 1 tablet daily; do not " + members.join(" or ") + ".", options);
+      expect(result.meta.leftoverText).toBeUndefined();
+      let reads = 0, checks = 0, pairs = 0;
+      for (const stats of observations) {
+        reads += stats.requestActivationReads;
+        checks += stats.requestOwnershipChecks;
+        pairs += stats.constructivePairs;
+      }
+      expect(reads).toBeGreaterThan(0);
+      expect(checks).toBeGreaterThan(0);
+      expect(pairs).toBeGreaterThan(0);
+      if (priorReads) {
+        // Count real graph work, not noisy wall time. The lexical/rank
+        // intercept can vary when the last pattern ends on a different verb.
+        expect(reads).toBeLessThanOrEqual(2.25 * priorReads);
+        expect(checks).toBeLessThanOrEqual(2.45 * priorChecks);
+        expect(pairs).toBeLessThanOrEqual(2.25 * priorPairs);
+      }
+      priorReads = reads;
+      priorChecks = checks;
+      priorPairs = pairs;
+      for (const view of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+        const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view)) as typeof view)
+          .stages.flatMap(stage => stage.administrations);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].amounts?.[0]?.quantity?.value).toBe(1);
+        expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        const retained = rows[0].syntax?.instructionGraph?.actions?.filter(action => action.polarity === "negate");
+        expect(retained?.map(action => [action.predicate.lemma,
+          action.args.find(arg => arg.role === "duration")?.quantity?.value])).toEqual(expected);
+      }
+    }
   }
 }, 30_000);

@@ -14264,6 +14264,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       coordinatedObjectCoverage(context, starts, coverage);
     const coordination = actionCoordinationDomain(context, starts);
     if (coordination) closedCoordinations.set(context, coordination);
+    else {
+      const region = independentlyObservedActionRegion(context, starts);
+      if (region) closedProcedureRegions.set(context, region);
+    }
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
       // The lexical rule emits one article for this token, whether or
@@ -17644,16 +17648,16 @@ function coextensiveWorkflowFallback(sign: HpsgSign, marker: HpsgSign, starts: L
 /** Discover unavoidable typed coordination joins in the live lexical DAG.
  * A surface word or punctuation mark cannot establish a boundary by itself. */
 function lexicalCoordinationCuts(starts: LexicalBoundaries, limit: number,
-  deferred?: ReadonlyMap<HpsgSign, number>): { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array } | undefined {
+  deferred?: ReadonlyMap<HpsgSign, number>, origin = 0): { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array } | undefined {
   const pre = new Uint8Array(limit + 1), post = new Uint8Array(limit + 1);
-  pre[0] = post[limit] = 1;
-  for (let i = 0; i < limit; i++) if (pre[i]) for (const { sign } of starts[i] ?? [])
+  pre[origin] = post[limit] = 1;
+  for (let i = origin; i < limit; i++) if (pre[i]) for (const { sign } of starts[i] ?? [])
     if (sign && !deferred?.has(sign) && sign.span.end > i && sign.span.end <= limit) pre[sign.span.end] = 1;
   if (!pre[limit]) return undefined;
-  for (let i = limit - 1; i >= 0; i--) for (const { sign } of starts[i] ?? [])
+  for (let i = limit - 1; i >= origin; i--) for (const { sign } of starts[i] ?? [])
     if (sign && !deferred?.has(sign) && sign.span.end > i && sign.span.end <= limit && post[sign.span.end]) post[i] = 1;
   const crossing = new Int32Array(limit + 1), markerEnd = new Int32Array(limit);
-  for (let i = 0; i < limit; i++) if (pre[i]) {
+  for (let i = origin; i < limit; i++) if (pre[i]) {
     let linker: HpsgSign | undefined;
     const entries = starts[i];
     if (!entries) continue;
@@ -17698,16 +17702,16 @@ interface ClosedActionMembership {
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
 function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
-  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }): ClosedActionMembership | undefined {
+  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }, origin = 0): ClosedActionMembership | undefined {
   const { limit, tokens } = context;
-  let memberStart = 0;
+  let memberStart = origin;
   let scope: ClosedActionMembership["scope"];
-  let scopeEnd = 0;
-  for (const { sign } of starts[0] ?? []) {
+  let scopeEnd = origin;
+  for (const { sign } of starts[origin] ?? []) {
     const condition = sign?.synsem.valence.instructionCondition;
     if (!sign || !condition?.clinicalCondition || !condition.predicate || !("coding" in condition.predicate && condition.predicate.coding) ||
         condition.restrictive || condition.calendarDayCondition || condition.alternative ||
-        condition.sourceStart !== tokens[0].sourceStart ||
+        condition.sourceStart !== tokens[origin].sourceStart ||
         condition.sourceEnd !== tokens[sign.span.end - 1].sourceEnd) continue;
     let next = sign.span.end;
     if (!starts[next]?.some(({ sign: daughter }) => daughter?.synsem.valence.instructionDirectives?.length === 1)) {
@@ -17731,6 +17735,28 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
   memberStart = scopeEnd;
   const members: AdviceFrame[] = [], separators: ClosedActionMembership["separators"] = [];
   let polarity: ClosedActionMembership["polarity"];
+  let selectedDurations: HpsgSign[] = [];
+  function localDurationAliases(owner: AdviceFrame, end: number): boolean {
+    const boundary = tokens[end - 1].sourceEnd;
+    for (const sign of selectedDurations) {
+      const { head, valence } = sign.synsem;
+      const timing = head.schedule, duration = valence.temporal?.durations?.[0];
+      const range = duration?.sourceRange;
+      if (!timing || duration?.kind !== "duration" || !range ||
+          range.start !== sign.tokens[0]?.sourceStart || range.end !== boundary ||
+          timing.sourceRanges?.length !== 1 || timing.sourceRanges[0].start !== range.start ||
+          timing.sourceRanges[0].end !== range.end) return false;
+      let found = false;
+      for (const arg of owner.args) {
+        if (arg.role === AdviceArgumentRole.Duration && arg.span?.start === range.start && arg.span.end === range.end &&
+            arg.quantity?.value === timing.duration && arg.quantity?.unit === timing.durationUnit &&
+            arg.relation === duration.relation) { found = true; break; }
+      }
+      if (!found) return false;
+    }
+    selectedDurations = [];
+    return true;
+  }
   let uniform: "conjunction" | "disjunction" | undefined;
   function certifiedMember(start: number, end: number, first: boolean) {
     let owner: AdviceFrame | undefined;
@@ -17759,7 +17785,9 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     for (const { sign } of starts[i] ?? []) {
       if (!sign || !graph.suffix[sign.span.end]) continue;
       const { valence: v, head: h, cont: c, nonlocal } = sign.synsem;
-      if (h.dose || h.schedule || v.instructionCondition || v.prn ||
+      const isLocalDurationAlias = origin !== 0 && selectedDurationAlias(sign);
+      if (isLocalDurationAlias) selectedDurations.push(sign);
+      if (h.dose || h.schedule && !isLocalDurationAlias || v.instructionCondition || v.prn ||
           v.instructionReferences?.length || v.temporal?.independentCadence ||
           c.guard || c.clinicalAdjunct || nonlocal?.scopeRequirements?.length ||
           sign.selectedScheduleDaughters?.length) return undefined;
@@ -17774,7 +17802,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     }
     if (separator) {
       const owner = certifiedMember(memberStart, i, members.length === 0);
-      if (!owner) return;
+      if (!owner || !localDurationAliases(owner, i)) return;
       members.push(owner);
       separators.push(separator.synsem.cont.coordinationMarker!);
       memberStart = separator.span.end;
@@ -17782,12 +17810,12 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
   }
   if (members.length < 2 || members.length !== graph.cuts[limit]) return;
   const final = certifiedMember(memberStart, limit, false);
-  if (final) return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope };
+  if (final && localDurationAliases(final, limit)) return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope };
   // A complete final Action may precede exactly one native terminal Then
   // with no explicit semantic recurrence; it is not an interior separator.
   const close = limit - 1;
   const last = close > memberStart ? certifiedMember(memberStart, close, false) : undefined;
-  return last && starts[close]?.some(({ sign }) => {
+  return last && localDurationAliases(last, close) && starts[close]?.some(({ sign }) => {
       const links = sign?.synsem.cont.instructionRelationMarkers;
       return sign?.type === "connector-sign" && sign.span.end === limit &&
         links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit;
@@ -17807,6 +17835,59 @@ function workflowTextStart(context: HpsgClauseContext, sign: HpsgSign) {
   if (text && start < sign.span.end && context.state.input.slice(context.tokens[start].sourceStart,
       context.tokens[sign.span.end - 1].sourceEnd).trim() === text) return start;
 }
+
+/** A local selected Duration may also be advertised as a Schedule. Its
+ * lexical incidence does not keep the list open when the original member
+ * demonstrably selects that exact typed value, range and relation. */
+function selectedDurationAlias(sign: HpsgSign): boolean {
+  if (sign.type !== "schedule-sign") return false;
+  const { valence, head, cont } = sign.synsem;
+  const schedule = head.schedule, temporal = valence.temporal;
+  return schedule?.duration !== undefined && onlyPresentFields(head, ["schedule"]) &&
+    onlyPresentFields(schedule, ["duration", "durationUnit", "sourceRanges"]) &&
+    onlyPresentFields(valence, ["temporal"]) && !!temporal && onlyPresentFields(temporal, ["durations"]) &&
+    temporal.durations?.length === 1 && cont.clauseKind === "administration" &&
+    onlyPresentFields(cont, ["clauseKind"]);
+}
+
+function onlyPresentFields<T extends object>(value: T, fields: readonly (keyof T)[]): boolean {
+  for (const key in value) if (value[key] !== undefined && fields.indexOf(key) < 0) return false;
+  return true;
+}
+
+/** An independent left medication may observe the complete signed list,
+ * but cannot select a projected Method inside it. Inspect the actual
+ * registered source boundary and close the regional Action membership
+ * before treating those Methods as aliases. No chart span is excluded. */
+function independentlyObservedActionRegion(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit } = context;
+  for (let at = 1; at < limit; at++) {
+    const link = soleSequenceLink(starts[at]);
+    if (!link?.synsem.cont.instructionRelationMarkers?.[0]?.implicit || link.span.end >= limit) continue;
+    const origin = link.span.end;
+    let signed = false;
+    for (const { sign } of starts[origin] ?? [])
+      for (const directive of sign?.synsem.valence.instructionDirectives ?? [])
+        if (directive.explicit && !directive.dependent && directive.frame.polarity === AdvicePolarity.Negate) signed = true;
+    if (!signed) continue;
+    if (!groundedSentenceRegion(context, starts, 0, at, true, true, false, true)) return;
+    for (let i = 0; i < origin; i++) for (const { sign } of starts[i] ?? [])
+      if (sign && sign.span.end > origin) return;
+    const opaque = new Map<HpsgSign, number>();
+    for (let i = origin; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+      if (!sign) continue;
+      const start = workflowTextStart(context, sign);
+      if (start !== undefined) opaque.set(sign, start);
+    }
+    const graph = lexicalCoordinationCuts(starts, limit, opaque, origin);
+    const membership = graph && closedActionCoordinationMembership(context, starts, graph, origin);
+    if (!membership?.polarity || !graph || !coversWorkflowText(context, membership, opaque, graph.prefix) ||
+        membership.directiveBody || membership.scope) return;
+    return membership;
+  }
+}
+
+const closedProcedureRegions = new WeakMap<HpsgClauseContext, ClosedActionMembership>();
 
 /** The membership proof requires at least two overt separators and
  * three separate Action onsets. Until those exist there is no lexical
@@ -17922,10 +18003,13 @@ const closedCoordinations = new WeakMap<HpsgClauseContext, NonNullable<ReturnTyp
  * administration Method aliases. The actual actions and their locally owned
  * site arguments already preserve each source occurrence. Normalize the
  * unused head interface before the chart evaluates the exact mother key. */
-function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembership): HpsgSynsem {
+function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembership, hasExterior = false): HpsgSynsem {
   const { head, valence, cont, nonlocal } = value;
   const method = head.method, route = head.route, actions = valence.instructionActions;
   const edges = valence.instructionCoordinations;
+  // A regional projection only normalizes an actual duplicate Method.
+  // A methodless continuation does not inspect the already emitted program.
+  if (hasExterior && !method) return value;
   if (method?.doseReference || !actions || actions.length < 2 ||
       edges?.length !== actions.length - 1 || head.dose || head.schedule ||
       valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
@@ -17944,7 +18028,7 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
   }
   let observed = value;
   const holds = valence.instructionWithholding, directives = valence.instructionDirectives;
-  if (proof.polarity === AdvicePolarity.Negate && holds?.length && directives?.length === actions.length) {
+  if (!hasExterior && proof.polarity === AdvicePolarity.Negate && holds?.length && directives?.length === actions.length) {
     const expected = new Set<AdviceFrame>();
     for (const member of actions) if (member.polarity === proof.polarity) expected.add(selectedActionOrigin(member));
     let local = true;
@@ -17991,6 +18075,12 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
     const act = actions[current];
     if (!act || act.span.start !== source.start || act.span.end < source.end || act.predicate.lemma !== method.verb)
       return observed;
+    if (hasExterior && method.coding) {
+      let sameCoding = false;
+      for (const coding of act.predicate.codings ?? []) if (coding.system === method.coding.system &&
+          coding.code === method.coding.code) { sameCoding = true; break; }
+      if (!sameCoding) return observed;
+    }
   }
   const { method: _method, route: _route, ...observedHead } = head;
   return { ...observed, head: observedHead };
@@ -18550,10 +18640,12 @@ function combineAdjacentNativeOperands<T extends NativeProcedureOperand>(
     if (temporal?.accept !== acceptMother)
       temporal = context.clinicalCache.scheduleConstituents = new ScheduleConstituents(acceptMother, context.limit, context.writeLiveProperty);
   }
+  const regional = closedProcedureRegions.get(context);
+  const projection = cutPlan?.membership ?? regional;
   const result = construct(
     left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined, temporal,
-    cutPlan && left.span.start === cutPlan.membership.entry
-      ? value => closedActionProgramHead(value, cutPlan.membership) : undefined);
+    projection && left.span.start === projection.entry
+      ? value => closedActionProgramHead(value, projection, projection === regional) : undefined);
   if (result && selected) recordSelectedProcedure(selected, left, right, result);
   if (result && context.clinicalCache.localProcedureArguments) recordLocalArguments(context, left, right, result);
   if (table && result && (result.type === "head-marker-phrase" || result.type === "procedure-sequence-phrase")) {
