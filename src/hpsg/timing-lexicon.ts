@@ -298,6 +298,18 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
     ...(range ? { range: range.range } : {}) };
 }
 
+/** True only for an opaque duplicate of the modifier and value of a
+ * complete qualified Course. A bare Duration beginning at its value
+ * and a real instruction at the same range retain their own readings. */
+export function interiorFollowingCourseHeader(tokens: readonly LexToken[], start: number, end: number): boolean {
+  if (start <= 0 || end <= start) return false;
+  let lead = start - 1;
+  const prior = normalizeTokenLower(tokens[lead]);
+  if (EVENT_OFFSET_ARTICLES.has(prior) || EVENT_ARTICLE_TOKENS.has(prior)) lead--;
+  const course = lead >= 0 ? followingCourseDurationHeaderAt(tokens, lead) : undefined;
+  return !!course?.prospective && start < course.valueIndex && course.tokenEnd === end;
+}
+
 export function mapFrequencyAdverb(token: string): FhirPeriodUnit | undefined {
   return FREQUENCY_ADVERB_UNITS.get(token);
 }

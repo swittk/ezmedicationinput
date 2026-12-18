@@ -55,7 +55,7 @@ import {
   AdviceRelation,
   CanonicalAdditionalInstructionExpr
 } from "../../types";
-import { mapIntervalUnit } from "../timing-lexicon";
+import { interiorFollowingCourseHeader, mapIntervalUnit } from "../timing-lexicon";
 import {
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
   DIRECTIVES_BY_FIRST,
@@ -3981,6 +3981,7 @@ function matchLicensedInstructionBody(
     // Neither the head nor its separator is an independent opaque instruction.
     // Keep coded advice, negated heads and incomplete nominal complements.
     if (!hasStructuredInstruction) {
+      if (!consumed.length && interiorFollowingCourseHeader(context.tokens, bodyStart, cursor)) return [];
       const replacement = phaseAdjustmentAt(context.tokens, bodyStart, context.limit);
       if (replacement?.kind === "replace" && replacement.end === bodyTokens[bodyTokens.length - 1].index + 1) {
         // Use only the available written lexeme. Constructing a Dose here
