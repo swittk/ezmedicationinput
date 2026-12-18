@@ -23629,6 +23629,7 @@ interface UtterancePendingTimeCurrent {
   readonly pendingRecipientMarker?: TextRange;
   readonly rawRecipient?: TextRange;
   readonly localSite?: TextRange;
+  readonly anatomicalCalendar?: TextRange;
 }
 
 /** Source dependencies of an utterance-owned temporal alternative. */
@@ -24054,6 +24055,7 @@ interface MarkedDirectiveObservation extends HpsgActiveConstraint {
   readonly selectedPosition?: true;
   readonly signedTarget?: true;
   readonly authoredScope?: TextRange;
+  readonly anatomicalCalendar?: TextRange;
 }
 
 /** The selected opaque administration row is an adjunct, not a second
@@ -24086,6 +24088,13 @@ function independentSafetyAdvice(action: AdviceFrame): boolean {
 }
 
 function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
+  const bound = baseMarkedDirectiveObservation(sign), calendar = sign.synsem.cont.clinicalAdjunct?.programBoundary;
+  if (!bound || !calendar?.implicit || !anatomicalCalendarTargets(sign)) return bound;
+  const anatomicalCalendar = { start: calendar.sourceRange.start, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+  return { ...bound, anatomicalCalendar, key: bound.key + ":site-calendar:" + anatomicalCalendar.start + ":" + anatomicalCalendar.end };
+}
+
+function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
   if (sign.type !== "utterance-adjunct-phrase" ||
       sign.construction?.kind !== "head-marker" || sign.construction.leftType !== "connector-sign" ||
@@ -24374,6 +24383,7 @@ interface UtterancePendingTimeQuery extends HpsgActiveConstraint {
   readonly pendingRecipientMarker?: TextRange;
   readonly rawRecipient?: TextRange;
   readonly localSite?: TextRange;
+  readonly anatomicalCalendar?: TextRange;
 }
 
 interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
@@ -25613,12 +25623,13 @@ function retainsPendingTimeMarker(active: HpsgActiveConstraint | undefined,
 }
 
 function pendingTimeQuery(body: UtteranceScalarSourceQuery, marker: UtteranceTimeMarkerQuery,
-  memberStart: number, pendingRecipientMarker?: TextRange, rawRecipient?: TextRange, localSite?: TextRange): UtterancePendingTimeQuery {
-  return { stage: "pending-time", body, marker, memberStart, pendingRecipientMarker, rawRecipient, localSite,
+  memberStart: number, pendingRecipientMarker?: TextRange, rawRecipient?: TextRange, localSite?: TextRange, anatomicalCalendar?: TextRange): UtterancePendingTimeQuery {
+  return { stage: "pending-time", body, marker, memberStart, pendingRecipientMarker, rawRecipient, localSite, anatomicalCalendar,
     key: "utterance-current-pending-time:" + marker.key + ":" + memberStart + ":" + body.key +
       (pendingRecipientMarker ? ":recipient:" + pendingRecipientMarker.start + ":" + pendingRecipientMarker.end : "") +
       (rawRecipient ? ":raw-site:" + rawRecipient.start + ":" + rawRecipient.end : "") +
-      (localSite ? ":site:" + localSite.start + ":" + localSite.end : "") };
+      (localSite ? ":site:" + localSite.start + ":" + localSite.end : "") +
+      (anatomicalCalendar ? ":site-calendar:" + anatomicalCalendar.start + ":" + anatomicalCalendar.end : "") };
 }
 
 function pendingChoiceCourse(active: HpsgActiveConstraint | undefined,
@@ -25774,10 +25785,50 @@ type TimeTransportInput<T extends UtterancePendingTimeCurrent | UtterancePending
 
 /** Both current I and concrete D read the same original retained Time and
  * Site attachment. This observer supplies no new clinical selection. */
+/** The actual selected Site spans the connective. Any accompanying
+ * Time must end on an argument of that same Action, not on a peer. */
+function ownsCoordinatedSiteAndTime(frame: AdviceFrame, site: TextRange, boundary: number,
+  earliest: number, time?: TextRange): boolean {
+  let anatomical = false, temporal = !time;
+  for (const argument of frame.args) {
+    const range = argument.span;
+    if (!range) continue;
+    if (argument.role === AdviceArgumentRole.Site && earliest <= range.start &&
+        range.start < boundary && range.end === site.end) anatomical = true;
+    if (time && argument.role === AdviceArgumentRole.Time && time.start <= range.start &&
+        range.end === time.end) temporal = true;
+    if (anatomical && temporal) return true;
+  }
+  return false;
+}
+
+function someGroupedCalendarRecipient(context: HpsgClauseContext, site: TextRange, time: TextRange, boundary: number): boolean {
+  for (const selection of coveringActionValences(context, site.start, time.end)) {
+    const frame = selection.frame, dose = selection.dose;
+    if (frame.span.start >= boundary || frame.polarity || frame.modality ||
+        selection.attachmentClass !== "administration" || !dose?.actionBinding ||
+        !doseUnitUsesTargetScope(dose.unit, dose.allocation)) continue;
+    const amount = dose.actionBinding.argument.span;
+    if (amount && ownsCoordinatedSiteAndTime(frame, site, boundary, amount.end, time)) return true;
+  }
+  return false;
+}
 function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | UtterancePendingTimeQuery>(
   context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: TimeTransportInput<T>, right: TimeTransportInput<T>, start: number, split: number, end: number
 ): UtteranceTimeAttachment | T | undefined {
+  if (left.stage === "pending-time" && !left.anatomicalCalendar && right.stage === "marked-directive-observation" &&
+      right.anatomicalCalendar && left.body.receiving?.kind === "scalar-recipient" && left.body.receiving.siteRange &&
+      retainsPendingTimeMarker(active, left.marker.receiving?.marker)) {
+    const site = left.body.receiving.siteRange, time = left.body.receiving.clockRange ?? left.body.receiving.eventRange;
+    // The incomplete temporal recipient cannot apply a calendar hold
+    // itself. Retain it only when the original Action has selected the
+    // grouped Site and owns a Dose that can be allocated by target.
+    if (time?.end === right.anatomicalCalendar.start &&
+        someGroupedCalendarRecipient(context, site, time, context.tokens[start].sourceStart))
+      return { ...left, anatomicalCalendar: right.anatomicalCalendar };
+  }
+
   if (left.stage === "pending-time" && !left.localSite && left.marker.stage === "conjunction-marker" &&
       right.stage === "scalar-source" && retainsPendingTimeMarker(active, left.marker.receiving?.marker)) {
     const local = right.receiving;
@@ -27727,7 +27778,11 @@ export function utteranceCurrentQuery(
     if (state.pending || state.members !== 2 || dose?.kind !== "scalar-administration" || !dose.bound ||
         !dose.doseRange || dose.guarded || dose.incoming || dose.outgoing || receiving?.kind !== "scalar-recipient" ||
         !receiving.siteRange || !cut || marker.implicit || cut.end > receiving.siteRange.start ||
-        receiving.coordinationMarker || receiving.dimensions & ~ScalarModifierDimension.Cadence) return false;
+        receiving.coordinationMarker ||
+        receiving.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time)) return false;
+    const time = receiving.clockRange ?? receiving.eventRange;
+    if ((receiving.dimensions & ScalarModifierDimension.Time) !== 0 &&
+        (!time || receiving.siteRange.end > time.start || !receiving.timed)) return false;
     if (context.tokens[split].sourceStart !== cut.start) return false;
     let supported = false;
     for (const owner of coveringActionValences(context, dose.doseRange.start, dose.doseRange.end)) {
@@ -27735,13 +27790,8 @@ export function utteranceCurrentQuery(
       if (frame.span.start !== context.tokens[start].sourceStart) continue;
       if (frame.polarity || frame.modality || amount?.start !== dose.doseRange.start || amount.end !== dose.doseRange.end)
         return false;
-      let covers = false;
-      for (const argument of frame.args) {
-        const span = argument.span;
-        if (argument.role === AdviceArgumentRole.Site && span && dose.doseRange.end <= span.start &&
-            span.start < cut.start && receiving.siteRange.end === span.end) { covers = true; break; }
-      }
-      if (!covers) return false;
+      if (!ownsCoordinatedSiteAndTime(frame, receiving.siteRange, cut.start, dose.doseRange.end, time))
+        return false;
       supported = true;
     }
     return supported;
@@ -28040,7 +28090,7 @@ export function utteranceCurrentQuery(
           this.classify(current.marker) as UtteranceConjunctionQuery);
       if (current.stage === "pending-time")
         return pendingTimeQuery(this.classify(current.body) as UtteranceScalarSourceQuery,
-          this.classify(current.marker) as UtteranceTimeMarkerQuery, current.memberStart, current.pendingRecipientMarker, current.rawRecipient, current.localSite);
+          this.classify(current.marker) as UtteranceTimeMarkerQuery, current.memberStart, current.pendingRecipientMarker, current.rawRecipient, current.localSite, current.anatomicalCalendar);
       if (current.stage === "pending-member") {
         const body = this.classify(current.body) as UtterancePendingQuery["body"];
         const marker = this.classify(current.marker) as UtteranceSequenceQuery;
@@ -28086,7 +28136,7 @@ export function utteranceCurrentQuery(
         const transported = transportUnmeasuredTime<UtterancePendingTimeQuery>(context, active, left, right, start, split, end);
         if (transported) return transported.stage === "pending-time"
           ? pendingTimeQuery(transported.body, transported.marker, transported.memberStart,
-            transported.pendingRecipientMarker, transported.rawRecipient, transported.localSite)
+            transported.pendingRecipientMarker, transported.rawRecipient, transported.localSite, transported.anatomicalCalendar)
           : timeAttachmentQuery(transported);
         if (left.stage === "implicit-delimiter" && left.pending.kind === "coordination" &&
             right.stage === "scalar-source" && pendingTimeRead(right.receiving, true)) {
@@ -28635,7 +28685,7 @@ export function utteranceCurrentQuery(
         // A pending day can already carry the selected withholding Action.
         // Bound the complete span, including that Action, without tracking
         // histories or counting alternative derivations.
-        return { ...active, featureBound: query.body.receiving?.kind === "scalar-modifier" &&
+        return { ...active, featureBound: query.anatomicalCalendar || query.body.receiving?.kind === "scalar-modifier" &&
           query.body.receiving.position?.day
           ? 2 * (end - start + context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart)
           : query.body.source.features + Number(!!query.localSite) * 4 };
