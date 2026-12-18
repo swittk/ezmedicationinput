@@ -25405,7 +25405,17 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     !!owner.read.doseRange && !!previousClock && !!clock && time.independentClock &&
     !event && !eventChoice && !priorEvent && !owner.read.eventChoiceRange && previousClock.end <= clock.start;
 
-  if (!observed || observed !== time.dimensions || nonLimitOverlap && !joinsCadence && !completesCourse && !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) && !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents || joinsClocks || immediateModifier))) return;
+  // Authored advice is non-executable: separate selected local Events
+  // can occupy the same advisory dimension without replacing one another.
+  // Both sides still select the original measured owner and source.
+  const priorAdvice = owner.read.authoredTimeRange;
+  const continuesAdvice = !marker && nonLimitOverlap === ScalarModifierDimension.AuthoredTime &&
+    owner.read.bound && owner.read.doseRange && priorAdvice && authoredTime &&
+    owner.read.doseRange.end <= priorAdvice.start && priorAdvice.end <= authoredTime.start;
+  if (!observed || observed !== time.dimensions ||
+      nonLimitOverlap && !joinsCadence && !completesCourse && !continuesAdvice &&
+        !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) &&
+        !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents || joinsClocks || immediateModifier))) return;
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||

@@ -107,6 +107,10 @@ it.each([
     ["Take on an empty stomach", "Take with water"]],
   ["Take 1 tablet with water on an empty stomach daily; wait 30 minutes before food",
     ["Take with water", "Take on an empty stomach"]],
+  ["Take 1 tablet daily on an empty stomach with water; wait 30 minutes before food",
+    ["Take on an empty stomach", "Take with water"]],
+  ["Take 1 tablet orally daily on an empty stomach with water; wait 30 minutes before food",
+    ["Take on an empty stomach", "Take with water"]],
   ["รับประทาน 1 เม็ด ขณะท้องว่าง กับน้ำ วันละครั้ง",
     ["Take on an empty stomach", "Take with water"]]
 ] as const)("retains each selected advice on the same measured dose in %s", (input, advice) => {
@@ -137,4 +141,29 @@ it("does not attach a companion across a new sentence after a selected meal-stat
   const p = parseSig("Take 1 tablet on an empty stomach. With water; wait 30 minutes before food");
   expect(p.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
   expect(p.fhir[0].additionalInstruction?.map(item => item.text)).toEqual(["Take on an empty stomach"]);
+});
+
+it.each([
+  ["Take 1 tablet at 8 pm with water", ["Take with water"]],
+  ["Take 1 tablet at 8 pm on an empty stomach with water; wait 30 minutes before food",
+    ["Take on an empty stomach", "Take with water"]],
+  ["Take 1 tablet orally at 20:00 with water on an empty stomach",
+    ["Take with water", "Take on an empty stomach"]]
+] as const)("keeps the authored Clock, dose and independent advice in %s", (source, advice) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const order of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const first = importCanonicalCourse(JSON.parse(JSON.stringify(order))).stages[0]?.administrations[0];
+    expect(first?.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(first?.schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+    expect(first?.additionalInstructions?.map(item => item.text)).toEqual(advice);
+  }
+});
+
+it("keeps an independent companion phrase plainly worded after a clock sentence", () => {
+  const p = parseSig("Take 1 tablet at 8 pm. With water");
+  expect(p.meta.leftoverText).toBeUndefined();
+  expect(p.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(p.fhir[0].timing?.repeat?.timeOfDay).toEqual(["20:00:00"]);
+  expect(p.fhir[0].additionalInstruction?.map(item => item.text)).toEqual(["With water"]);
 });

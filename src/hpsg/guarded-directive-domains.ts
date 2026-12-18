@@ -1791,18 +1791,44 @@ function scalarOwnedAccompaniment(synsem: HpsgSynsem, owner: AdviceFrame | undef
   return event;
 }
 
+/** Several separately bound local advice records on one current Action
+ * are independent proof, not an extra recipient or one open modifier.
+ * Every admitted record and its original projected row remain on SYNSEM. */
+function scalarSelectedAdviceSet(synsem: HpsgSynsem, owner: AdviceFrame | undefined):
+  ReadonlyMap<HpsgEventSelection, NonNullable<HpsgEventSelection["instruction"]>> | undefined {
+  const events = synsem.cont.eventSelections;
+  if (!owner || !events || events.length < 2) return;
+  let result: Map<HpsgEventSelection, NonNullable<HpsgEventSelection["instruction"]>> | undefined;
+  const owned = new Set(owner.args);
+  for (const event of events) {
+    if (event.representation === "schedule") continue;
+    const instruction = event.instruction, arg = event.arguments?.[0], frames = instruction?.frames;
+    if (event.kind !== "complement" || event.representation !== "instruction" || event.owner !== owner ||
+        event.condition || event.timing || event.initialActivity || event.daughters.length !== 1 ||
+        event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
+        event.daughters[0].unresolved || event.arguments?.length !== 1 || !arg || !arg.conceptId ||
+        !arg.span || arg.quantity || !owned.has(arg) || !isPositiveMealState(arg) ||
+        arg.span.start < event.source.start || arg.span.end !== event.source.end ||
+        instruction?.attachment !== "administration" || frames?.length !== 1 ||
+        frames[0].args.length !== 1 || frames[0].args[0] !== arg) return;
+    (result ??= new Map()).set(event, instruction);
+  }
+  return result && result.size > 1 ? result : undefined;
+}
+
 /** A completed schedule Event has no hidden Action constructor. Retain its
  * actual Event/source record in D; only the selected administration may own it. */
 function scalarScheduleEvents(synsem: HpsgSynsem, owner: AdviceFrame | undefined,
-  authored: HpsgEventSelection | undefined): boolean {
+  authored: HpsgEventSelection | undefined,
+  advice?: ReadonlyMap<HpsgEventSelection, NonNullable<HpsgEventSelection["instruction"]>>): boolean {
   const events = synsem.cont.eventSelections, syntax = synsem.cont.eventSyntax;
   if (!events?.length) return !syntax;
-  if (!synsem.head.schedule && !authored || syntax && syntax.kind !== "phrase") return false;
+  if (!synsem.head.schedule && !authored && !advice || syntax && syntax.kind !== "phrase") return false;
   let selectedSyntax = !syntax;
   const activity = scalarActivityTime(synsem);
   for (const event of events) {
     if (event.owner && (!owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(owner))) return false;
-    if (event !== activity && event !== authored) {
+    if (event !== activity && event !== authored && !advice?.has(event)) {
       if (event.representation !== "schedule" || !event.timing || event.condition) return false;
       for (const daughter of event.daughters)
         if (daughter.nominal.kind !== "event" || daughter.nominal.action || daughter.nominal.actionSynsem) return false;
@@ -2620,7 +2646,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   }
   const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem, context);
   const authoredAdvice = authoredTime ?? scalarOwnedAccompaniment(sign.synsem, action);
-  if (!scalarScheduleEvents(sign.synsem, action, authoredAdvice)) return;
+  const selectedAdvice = authoredAdvice ? undefined : scalarSelectedAdviceSet(sign.synsem, action);
+  if (!scalarScheduleEvents(sign.synsem, action, authoredAdvice, selectedAdvice)) return;
+  let selectedAdviceRows: Set<NonNullable<HpsgEventSelection["instruction"]>> | undefined;
+  if (selectedAdvice) selectedAdviceRows = new Set(selectedAdvice.values());
+
   const site = valence.site, group = site?.coordination;
   const firstSource = sign.tokens[0].sourceStart, lastSource = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (group) {
@@ -2637,7 +2667,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // Action. Such rows contribute rank while the existing head/owner proof
   // still excludes any row carrying another selected recipient.
   for (const instruction of valence.instructions ?? [])
-    if (instruction.frames?.length && instruction !== authoredAdvice?.instruction &&
+    if (instruction.frames?.length && instruction !== authoredAdvice?.instruction && !selectedAdviceRows?.has(instruction) &&
         !((unmeasuredManner || measuredManner) && valence.instructionManners!.some(manner => manner.instruction === instruction))) return;
   const scopeOwner = !action || action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution;
   if (guarded) {

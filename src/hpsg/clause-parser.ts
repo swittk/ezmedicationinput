@@ -13605,7 +13605,8 @@ function lexicalCompanionTime(sign: HpsgSign): boolean {
   if (!schedule || head.dose || head.method || head.route || valence.site || valence.prn ||
       valence.instructionActions?.length || cont.coordinationMarker || cont.clinicalAdjunct ||
       schedule.timingReference || schedule.attachmentClass === "procedure" ||
-      !schedule.when?.length && !schedule.timeOfDay?.length) return false;
+      !schedule.when?.length && !schedule.timeOfDay?.length &&
+      schedule.frequency === undefined && schedule.period === undefined && schedule.duration === undefined) return false;
   for (const selection of cont.eventSelections ?? [])
     if (selection.representation !== "schedule" || !selection.timing || selection.condition) return false;
   return true;
@@ -14297,6 +14298,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   pending: context => !!context.clinicalCache.temporalWorkflows,
   prepare(context, limit, starting) {
     let times: Map<number, Set<number>> | undefined;
+    function postModifier(start: number, end: number) {
+      const extents = times ??= new Map();
+      let ends = extents.get(start);
+      if (!ends) extents.set(start, ends = new Set());
+      ends.add(end);
+    }
     // Only the interior shared by all licensed predicate readings can
     // exclude a competing opaque object. A consequent starts outside
     // that interior and retains its own original lexical action.
@@ -14312,11 +14319,22 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       for (const entry of starting(start) ?? []) {
         if (entry.agendaIndex >= limit) break;
         const sign = entry.sign, condition = sign?.synsem.valence.instructionCondition;
-        if (sign && lexicalCompanionTime(sign)) {
-          const extents = times ??= new Map();
-          let ends = extents.get(start);
-          if (!ends) extents.set(start, ends = new Set());
-          ends.add(sign.span.end);
+        if (sign && lexicalCompanionTime(sign)) postModifier(start, sign.span.end);
+        // Register a qualified advice extent only when the actual lexical
+        // governor and its own nominal satisfy the original Event equation.
+        // Its later companion still needs the measured Action in UNIFY.
+        const syntax = sign?.synsem.cont.eventSyntax;
+        if (sign && syntax?.kind === "head" && syntax.heads.length === 1) {
+          for (const body of starting(sign.span.end) ?? []) {
+            if (body.agendaIndex >= limit) break;
+            const nominalSign = body.sign, nominal = nominalSign?.synsem.cont.eventSyntax;
+            if (!nominalSign || nominal?.kind !== "nominal" || nominal.nominal.kind !== "qualified-meal" ||
+                nominal.nominal.argument?.role !== AdviceArgumentRole.MealState) continue;
+            const selected = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, nominalSign);
+            const local = selected && scalarMealStateAdvice(selected.synsem, context);
+            if (local && !local.owner && !local.administration && local.start === start && local.end === selected!.span.end)
+              postModifier(start, local.end);
+          }
         }
         const actions = sign?.synsem.valence.instructionActions;
         const directive = sign?.synsem.valence.instructionDirectives?.[0];
@@ -18888,21 +18906,52 @@ function independentActionBoundPayload(context: HpsgClauseContext,
 
 /** Cadence can follow a selected advice complement whose operands do not
  * occupy a schedule slot. A coordinated exclusion obeys the same relation. */
+/** Positive exact Action identity of an already selected measured source. */
+function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
+  const actions = sign.synsem.valence.instructionActions, binding = sign.synsem.head.dose?.actionBinding;
+  if (actions?.length !== 1 || !binding || binding.preparation) return;
+  const owner = actions[0];
+  if (owner.polarity || owner.modality ||
+      selectedActionOccurrences(actions).current(binding.administration ?? binding.frame) !== owner) return;
+  return owner;
+}
+
+/** Bind the actual lexical Clock of a measured Action before the next
+ * local Advice needs its owner. No clock is inferred from advice text. */
+function ownsAdjacentAuthoredClock(left: HpsgSign, right: HpsgSign): boolean {
+  const schedule = right.synsem.head.schedule, values = schedule?.timeOfDay;
+  if (right.type !== "schedule-sign" || values?.length !== 1 || schedule?.sourceRanges?.length !== 1 ||
+      right.synsem.cont.coordinationMarker || right.synsem.valence.instructionCondition ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start) return false;
+  const owner = adjacentMeasuredAction(left), range = schedule.sourceRanges[0];
+  if (!owner || range.start !== right.tokens[0]?.sourceStart ||
+      range.end !== right.tokens[right.tokens.length - 1]?.sourceEnd || owner.span.end <= range.end) return false;
+  let clock = false, advice = false;
+  for (const argument of owner.args) {
+    const source = argument.span;
+    if (!source) continue;
+    if (argument.role === AdviceArgumentRole.Time && argument.normalized === values[0] &&
+        range.start <= source.start && source.end === range.end) clock = true;
+    if (source.start >= range.end && argument.conceptId && !argument.quantity &&
+        (argument.role === AdviceArgumentRole.MealState || argument.role === AdviceArgumentRole.Substance ||
+          argument.role === AdviceArgumentRole.Material) && argument.relation) advice = true;
+  }
+  return clock && advice;
+}
+
 /** A completed native complement can discharge the actual outstanding
  * local advice argument of this bound Amount. This checks selected
  * daughter identity, not lexical distance from the Amount's token. */
 function ownsAdjacentAuthoredAdvice(left: HpsgSign, right: HpsgSign): boolean {
-  const actions = left.synsem.valence.instructionActions, binding = left.synsem.head.dose?.actionBinding;
+  const owner = adjacentMeasuredAction(left);
   const events = right.synsem.cont.eventSelections, event = events?.length === 1 ? events[0] : undefined;
-  if (!binding || binding.preparation || actions?.length !== 1 || right.synsem.head.dose || right.synsem.head.schedule ||
+  if (!owner || right.synsem.head.dose || right.synsem.head.schedule ||
       right.synsem.head.method || right.synsem.cont.coordinationMarker || !event || event.representation !== "instruction" ||
       event.timing || event.condition || event.initialActivity || event.kind !== "complement" ||
       event.start !== right.span.start || event.end !== right.span.end || event.daughters.length !== 1 ||
       event.daughters[0].unresolved || event.daughters[0].nominal.action ||
       event.daughters[0].nominal.actionSynsem || event.arguments?.length !== 1) return false;
-  const owner = actions[0], occurrences = selectedActionOccurrences(actions);
-  if (occurrences.current(binding.administration ?? binding.frame) !== owner ||
-      event.owner && occurrences.current(event.owner) !== owner || owner.polarity || owner.modality) return false;
+  if (event.owner && selectedActionOccurrences(left.synsem.valence.instructionActions!).current(event.owner) !== owner) return false;
   const arg = event.arguments[0], range = arg.span;
   if (!range || !arg.conceptId || arg.quantity ||
       (arg.role !== AdviceArgumentRole.MealState && arg.role !== AdviceArgumentRole.Substance &&
@@ -19139,7 +19188,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            right.span.end < context.limit &&
            isVerbMealState(scalarMealStateAdvice(right.synsem, { ...context, limit: right.span.end })?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
-      if (!marked && !timed && !ownsAdjacentAuthoredAdvice(left, right)) return;
+      if (!marked && !timed && !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },
     project(_context, producer, active) {
