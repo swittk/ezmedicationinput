@@ -3,11 +3,15 @@ import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { isWhitespaceChar } from "../utils/text";
 import { LexKind, SurfaceToken, SurfaceTokenKind, type LexToken } from "./token-types";
 import { splitMedicationScriptRuns } from "./surface-segmenter";
+import { objectEntries } from "../utils/object";
 
 const SEPARATOR_CHARS = new Set([",", ";", "(", ")"]);
 const PUNCTUATION_CHARS = new Set(["\\", "+", "&"]);
 
 const ORDINAL_TOKEN = new RegExp("^[0-9]+(?:" + lexicalVocabulary.compactLexicalFeatures.ordinalSuffixes.join("|") + ")$", "i");
+const ATTACHED_FRACTION_GLYPHS = objectEntries(
+  lexicalVocabulary.doseFractionWords as Record<string, number>
+).filter(([word]) => word.length === 1 && !/^[a-z]/iu.test(word));
 
 export function classifyLexKind(value: string): {
   kind: LexKind;
@@ -17,6 +21,12 @@ export function classifyLexKind(value: string): {
 } {
   const lower = value.toLowerCase();
 
+  for (const [glyph, fraction] of ATTACHED_FRACTION_GLYPHS) {
+    if (!lower.endsWith(glyph)) continue;
+    const whole = lower.slice(0, -glyph.length);
+    if (/^[0-9]+$/u.test(whole))
+      return { kind: LexKind.Number, value: parseFloat(whole) + fraction };
+  }
   if (/^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(lower)) {
     return { kind: LexKind.Number, value: parseFloat(value) };
   }
