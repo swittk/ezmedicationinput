@@ -4478,6 +4478,56 @@ interface ContinuedEventChoice {
   source: TextRange;
   members: HpsgUtteranceMember[];
 }
+/** A prior replacement has already proved its selection. A later change
+ * must match the current positions, including a branch split into retained
+ * and newly authored rows. Do not reconstruct one original Event per row. */
+function replaceSelectedEventPositions(prior: ContinuedEventChoice, members: readonly HpsgUtteranceMember[],
+  sources: readonly number[], recipients: readonly number[], replacement: HpsgUtteranceMember): ContinuedEventChoice | undefined {
+  const live = new Set(prior.members);
+  if (sources.length !== live.size || sources.some(i => !live.has(members[i]))) return;
+  const byBranch = new Map<HpsgUtteranceMember["choice"], Map<EventTiming, HpsgUtteranceMember>>();
+  let open = 0;
+  for (const item of prior.members) {
+    const schedule = item.synsem.head.schedule;
+    if (!item.choice || item.choice.nested || !schedule?.when?.length ||
+        schedule.timeOfDay?.length || schedule.eventAlternatives?.length) return;
+    let anchors = byBranch.get(item.choice);
+    if (!anchors) byBranch.set(item.choice, anchors = new Map());
+    for (const event of schedule.when) {
+      if (anchors.has(event)) return;
+      anchors.set(event, item);
+      open++;
+    }
+  }
+  const byChoice = new Map<HpsgUtteranceMember["choice"], HpsgUtteranceMember[]>();
+  for (const i of recipients) {
+    const item = members[i], { head, cont, valence } = item.synsem, schedule = head.schedule;
+    const anchors = byBranch.get(item.choice);
+    if (!anchors || !schedule?.when?.length || schedule.timeOfDay?.length ||
+        schedule.eventAlternatives?.length || schedule.activityTiming?.length ||
+        schedule.clockWindow || schedule.eventWindow || schedule.unresolvedClock ||
+        hasCalendarRestriction(item.synsem) || cont.condition || valence.prn) return;
+    const original = anchors.get(schedule.when[0]), before = original?.synsem.head.schedule;
+    if (!original || !before || !equalStructuredValues(schedule.dayOfWeek, before.dayOfWeek) ||
+        (item.authored === false ? head.dose !== original.synsem.head.dose ||
+          schedule.offset !== before.offset || schedule.offsetMin !== before.offsetMin ||
+          schedule.offsetMax !== before.offsetMax
+          : item !== replacement || !head.dose || schedule.when.length !== 1)) return;
+    for (const event of schedule.when) {
+      if (anchors.get(event) !== original) return;
+      anchors.delete(event);
+      open--;
+    }
+    const selected = byChoice.get(item.choice);
+    if (selected) selected.push(item);
+    else byChoice.set(item.choice, [item]);
+  }
+  if (open) return;
+  const selected: HpsgUtteranceMember[] = [];
+  for (const choice of byBranch.keys()) for (const item of byChoice.get(choice) ?? []) selected.push(item);
+  return { source: prior.source, members: selected };
+}
+
 export function selectedReplacementPositions(
   members: readonly HpsgUtteranceMember[], sources: readonly number[], recipients: readonly number[],
   context: HpsgClauseContext
@@ -4772,12 +4822,18 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
     }
     if (link.replacedPosition && completeSource && members[link.to].synsem.head.schedule?.when?.length) {
       const phase = members[link.to].phase;
-      const { days, options } = selectedReplacementPositions(members, phases.get(donor.phase)!, phases.get(phase)!, context);
-      if (days.size) {
-        if (!changed) { changed = members.slice(); members = changed; }
-        for (const [index, selected] of days) changed[index] = selected;
+      const sources = phases.get(donor.phase)!, recipients = phases.get(phase)!;
+      const previous = replaced?.get(donor.phase);
+      let selected = previous && replaceSelectedEventPositions(previous, members, sources, recipients, members[link.to]);
+      if (!selected) {
+        const { days, options } = selectedReplacementPositions(members, sources, recipients, context);
+        if (days.size) {
+          if (!changed) { changed = members.slice(); members = changed; }
+          for (const [index, adjusted] of days) changed[index] = adjusted;
+        }
+        selected = options;
       }
-      if (options) (replaced ??= new Map()).set(phase, options);
+      if (selected) (replaced ??= new Map()).set(phase, selected);
     }
     // A previous reference can itself precede another reference. Its
     // actual projections carry the selected positions until refinement.

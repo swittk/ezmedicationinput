@@ -970,7 +970,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   }
   const tailChoiceReference = parts.length > 1 && parts[parts.length - 1].reference &&
     parts.every((part, i) => !part.replacement && (i === parts.length - 1 || !part.reference));
-  const localChoice = (!dependent || !!tailChoiceReference) && parts.some(part => part.alternatives?.length);
+  const replacements = parts.some(p => p.replacement);
+  const localChoice = (!dependent || !!tailChoiceReference || replacements) && parts.some(part => part.alternatives?.length);
   if (dependent ? parts.some(p => !p.amount || !p.timings.length) :
       parts.some((p, i) => p.alternatives && !p.amounts && !closedPointPhase(p, i !== 0))) return;
   // Retain the native competition between a Time combined inside
@@ -1146,7 +1147,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       : !tail.amount.synsem.head.dose?.actionBinding && tail.amount.span.start === tail.start) &&
     (tail.amount.span.end === tail.reference.span.start || localReferenceOrigin) && tailReferenceComplete &&
     (!tail.bounds.length || localReferenceBound) && !tail.exception && !tail.indicated &&
-    parts.every(part => part === tail || part.bounds.length && closedPointPhase(part));
+    parts.every(part => part === tail || part.bounds.length && (closedPointPhase(part) || !!part.replacement));
+  const boundedReplacement = replacements && !parallel && !multi && !opening &&
+    parts.every(part => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
+      !!boundTailReference && part === tail);
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   // A caller requesting a source-local proved product cannot reuse this
   // reader's wider span restrictions for the enclosing clause.
@@ -1812,6 +1816,15 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   }
 
   function joinPhases(operands: HpsgSign[], rule: Production, admit?: HpsgMotherAcceptance) {
+    if (boundedReplacement) {
+      let current: HpsgSign | undefined = operands[0];
+      for (let i = 1; i < operands.length && current; i++) {
+        const next = registeredNativeDaughter(rule, context, links[i - 1], operands[i]);
+        current = next && registeredNativeDaughter(rule, context, current, next,
+          admit && i === operands.length - 1 ? admit : undefined);
+      }
+      return current;
+    }
     return joinIndependentOperands(operands, (left, j, right) => {
       const marked = registeredNativeDaughter(rule, context, links[j - 1], right);
       return marked && registeredNativeDaughter(rule, context, left, marked,
@@ -1984,8 +1997,30 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return group;
   }
 
+  function closedReplacement(part: PhaseExtent, adjacent: Production): HpsgSign | undefined {
+    const selector = part.replacement, amount = part.amount;
+    if (!selector || !amount || selector.span.end !== amount.span.start || part.alternatives ||
+        part.indicated || part.exception || part.reference || part.sites.length || part.routes.length) return;
+    const plan = partners(adjacent);
+    const local = plan.combine(selector, amount);
+    if (!local) return;
+    let result: HpsgSign | undefined;
+    for (const bound of part.bounds) {
+      if (bound.span.end !== part.end) continue;
+      const time = localEventProduct(part);
+      if (time && time.span.end !== bound.span.start || !time && local.span.end !== bound.span.start) continue;
+      const timed = time && plan.combine(local, time);
+      if (time && (!timed || !ownsTime(time, timed.synsem))) continue;
+      const value = plan.combine(timed ?? local, bound);
+      if (!value || value.consumedTokenIndices.length !== part.end - part.start ||
+          value.synsem.cont.regimenAdjustment !== "replace-target" || !phaseReading(part, value.synsem)) continue;
+      if (result && !equalStructuredValues(result.synsem, value.synsem)) return;
+      if (!result || result.score < value.score) result = value;
+    }
+    return result;
+  }
   function signedPointProduct(admit: HpsgMotherAcceptance): HpsgSign | undefined {
-    if (!utterance || !adjacent || !pointOnly && !multi && !boundTailReference) return;
+    if (!utterance || !adjacent || !pointOnly && !multi && !boundTailReference && !boundedReplacement) return;
     const operands: HpsgSign[] = [];
     let finalDelimiter: HpsgSign | undefined;
     let waitingForMethod = false;
@@ -2007,6 +2042,13 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           if (!finalDelimiter) return;
         } else finalDelimiter = undefined;
         operands.push(member);
+        continue;
+      }
+      if (part.replacement) {
+        const change = closedReplacement(part, adjacent);
+        if (!change) return;
+        operands.push(change);
+        finalDelimiter = undefined;
         continue;
       }
       if (!part.reference && !closedPointPhase(part, pointOnly && i !== 0)) return;

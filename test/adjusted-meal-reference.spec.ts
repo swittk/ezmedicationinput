@@ -580,3 +580,32 @@ describe("Clock positions after a named dose change", () => {
     }
   });
 });
+
+it.each([2, 4, 8, 16])("inherits the current chosen Event positions after %i bounded changes", count => {
+  const first = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days";
+  const parts = [first];
+  for (let i = 0; i < count; i++)
+    parts.push("increase only the before-dinner dose to " + (i + 2) + " tablets " +
+      (i % 2 ? "20" : "45") + " minutes before dinner for 7 days");
+  parts.push("take 3 tablets at the same times");
+  const source = parts.join(", then ");
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const from = new Date(Date.UTC(2027, 0, 1 + 7 * (count + 1))).toISOString();
+  for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const fresh = JSON.parse(JSON.stringify(dosage));
+    const { stages } = importCanonicalCourse(fresh);
+    expect(stages).toHaveLength(count + 2);
+    const original = stages[0].administrations;
+    expect(original).toHaveLength(2);
+    expect(stages[stages.length - 1].administrations).toHaveLength(3);
+    for (let i = 0; i < original.length; i++) {
+      const { groupId, branchId } = original[i].choice!;
+      const query = { ...options, from, alternativeChoices: { [groupId]: branchId } };
+      expect(nextDueDosesDetailed(fresh, query).map(item => [
+        item.time.slice(11, 16), item.administration.amounts?.[0]?.quantity?.value
+      ])).toEqual(i ? [["09:00", 3], ["19:00", 3]] : [["07:30", 3], ["17:40", 3]]);
+      expect(calculateTotalUnits({ ...query, dosage: fresh }).totalUnits).toBe(6);
+    }
+  }
+});
