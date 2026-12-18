@@ -28749,8 +28749,11 @@ export function utteranceCurrentQuery(
           return undefined;
         // MUST_REMOVE_BEFORE_033_MERGE: other member refinements, mixed
         // member placement and receiving rank still have unrepresented
-        // dependencies. This current relation does not certify them.
-        return null;
+        // dependencies. This current relation does not certify them, so this
+        // incidence receives no license. An unknown interface would abort the
+        // whole parse of ordinary text such as "Apply daily. Wash hands.";
+        // other bracketings and source leftovers must stay available.
+        return undefined;
       }
       if ((active as UtteranceConstraint | { kind: string } | undefined)?.kind === "prepared-transfer" &&
           left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
