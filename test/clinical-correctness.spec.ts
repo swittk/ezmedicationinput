@@ -1471,7 +1471,7 @@ describe("real-world Thai clinical meaning stays independent across source, cano
     }
   });
 
-  it.each(["another", "next"])("retains each fronted phase duration with %s through export", connector => {
+  it.each(["another", "next", "the next"])("retains each fronted phase duration with %s through export", connector => {
     const parsed = parseSig("For 2 days take 1 tablet at 08:00. For " + connector +
       " 2 to 3 days, take 2 tablets at 08:00.");
     expect(parsed.meta.leftoverText).toBeFalsy();
