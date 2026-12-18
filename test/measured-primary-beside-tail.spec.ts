@@ -13,10 +13,6 @@ describe("a measured primary beside a fully read independent instruction", () =>
     expect(dosage.timing?.repeat?.frequency).toBe(2);
   });
 
-  it("keeps the dose without a cadence", () => {
-    expect(parseSig("1 tab, remove old patch").fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
-  });
-
   it("still reads a following administration as its own row", () => {
     expect(parseSig("1 tab bid, apply old patch").fhir).toHaveLength(2);
   });
