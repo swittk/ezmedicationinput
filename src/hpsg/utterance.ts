@@ -19911,7 +19911,6 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 
 interface NativeUtteranceConstraints {
   readonly dependentManner?: true;
-  readonly detachedRoute?: true;
   readonly postposedClosedProcedure?: true;
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
@@ -20062,6 +20061,8 @@ export const positionAgreement = {
   }
 };
 interface UtteranceConstraint extends HpsgActiveConstraint {
+  /** Selected projected Route can constrain an adjacent Amount incidence. */
+  readonly detachedRoute?: true;
   anatomicalCalendarScope?: true;
   /** Present only for the pure producer mode realized through makeMother. */
   kind?: "utterance";
@@ -23635,8 +23636,8 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
   return { key: "foreign-" + read.kind + ":" + source.key + ":" + read.key,
     members: 1, rankMode: 12, actionCount: read.kind === "scalar-administration" && (read.bound || read.unmeasured) ? source.members : 0,
     featureBound: source.features, ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
-    nativeConstraints: read.kind === "scalar-modifier" && read.route && !source.members
-      ? { ...read.constraints, detachedRoute: true } : read.constraints,
+    detachedRoute: read.kind === "scalar-modifier" && read.route && !source.members ? true : undefined,
+    nativeConstraints: read.constraints,
     nativeRoles: { left: read.left, right: read.right }, position, scalarTemporal: position ? true : undefined };
 }
 
@@ -29164,7 +29165,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // A modifier immediately following its selected Amount cannot supply
     // the independent recipient of a later complete member. It reaches
     // that member only through the original measured Action.
-    if (!bc && ac && (ac.detachedRoute || a?.type === "route-sign") && _start > 0) {
+    if (!bc && ac && (left.detachedRoute || a?.type === "route-sign") && _start > 0) {
       const earlier = context.tokens[_start - 1].sourceEnd;
       for (const owner of actionValencesEndingAtSource(context, earlier)) {
         const amount = owner.dose?.actionBinding?.argument;
