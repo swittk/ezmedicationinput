@@ -36,12 +36,11 @@ import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, recordProcedureDependency, type HpsgClauseContext, type PendingActivity } from "./rule-context";
 import { isMedicationAdministrationMethod } from "./method-lexicon";
-import { HARD_SEGMENT_BOUNDARY_TOKENS } from "./lexical-classes";
 import { doseNumberValue, hasPrecedingMedicationAmount, medicationAmountAt, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentsAt, actionArgumentSpan, coveringFrames, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   RELATIONAL_MEAL_HEADS, RECURRING_EVENT_RESTRICTORS, CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
-  ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
+  ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
   eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation, MEAL_ANCHOR_BY_DAYPART,
@@ -3681,32 +3680,40 @@ export function lexicalEventComplement(context: HpsgClauseContext, head: HpsgSig
 /** A bounded lexical lookahead may request all one-head/complement derivations.
  * It uses the same phrase rule and returns every candidate; it does not select
  * an owner or install an opaque range before the main chart resolves ambiguity. */
-const administrationOwnerStarts = new WeakMap<HpsgClauseContext["tokens"], number[]>();
+const precedingMealAmountEnds = new WeakMap<HpsgClauseContext["clinicalCache"], number[]>();
 
-/** Index, once per source, the first Amount or Method of each segment. A
- * prohibition with neither on its left is independent advice. */
-function hasAdministrationOwnerBefore(context: HpsgClauseContext, before: number): boolean {
-  let owners = administrationOwnerStarts.get(context.tokens);
-  if (!owners) {
-    administrationOwnerStarts.set(context.tokens, owners = []);
-    let owner = Infinity;
-    for (let index = 0; index < context.tokens.length; index++) {
-      const lower = normalizeTokenLower(context.tokens[index]);
-      if (HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) || isSentenceBoundaryChar(lower, 0) || lower === ";") owner = Infinity;
-      else if (owner === Infinity && (isMedicationAdministrationMethod(lower, context.options) ||
-          medicationAmountAt(context, index))) owner = index;
-      owners.push(owner);
+/** A bare Method word can introduce the very object being prohibited.
+ * Index completed medication Amounts, not possible Method readings, and
+ * do not carry an Amount across the next Method or scope separator. */
+function hasMealAmountBefore(context: HpsgClauseContext, before: number): boolean {
+  let ends = precedingMealAmountEnds.get(context.clinicalCache);
+  if (!ends) {
+    precedingMealAmountEnds.set(context.clinicalCache, ends = []);
+    let end = Infinity;
+    for (let i = 0; i < context.tokens.length; i++) {
+      const lower = normalizeTokenLower(context.tokens[i]);
+      if (HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) || isSentenceBoundaryChar(lower, 0) || lower === ";" ||
+          ACTION_SEQUENCE_MARKERS.has(lower) || coordinationConnectorKind(lower) === "disjunction" ||
+          isMedicationAdministrationMethod(lower, context.options)) end = Infinity;
+      else if (end === Infinity) end = medicationAmountAt(context, i)?.end ?? Infinity;
+      ends.push(end);
     }
   }
-  return owners[before - 1] < before;
+  return ends[before - 1] <= before;
 }
 
 /** A negative determiner directly before a meal word is a local "without" head.
  * It is one more alternative, so an authored interval keeps its own reading. */
+const mealActivityDeterminers = new Set<string>();
+for (const prefix of ACTION_DIRECTIVE_PREFIXES)
+  if (prefix.polarity === AdvicePolarity.Negate && prefix.complement === "activity" &&
+      prefix.parts.length === 1 && !prefix.modality) mealActivityDeterminers.add(prefix.parts[0]);
+
 function negatesMeal(context: HpsgClauseContext, start: number): boolean {
-  if (!quantityTokenAvailable(context, start + 1) || normalizeTokenLower(context.tokens[start]) !== "no" ||
+  if (!quantityTokenAvailable(context, start + 1) ||
+      !mealActivityDeterminers.has(normalizeTokenLower(context.tokens[start])) ||
       EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start + 1])] !== EventTiming.Meal ||
-      !hasAdministrationOwnerBefore(context, start)) return false;
+      !hasMealAmountBefore(context, start)) return false;
   // The meal word has to end its phrase: "no food restrictions" or "needed" name
   // something else, and "after 8 pm" or "for 2 hours" limit eating instead.
   const next = context.tokens[start + 2];

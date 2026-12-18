@@ -194,3 +194,9 @@ describe("a meal prohibition without an owner", () => {
       expect(JSON.stringify(parseSig(input).fhir[0].additionalInstruction ?? [])).not.toContain("without");
     });
 });
+
+it("does not treat the object of an unmeasured Take as a meal for a medication", () => {
+  const result = parseSig("Take no food at bedtime");
+  expect(result.fhir[0].doseAndRate).toBeUndefined();
+  expect(result.fhir[0].additionalInstruction?.map(item => item.text)).not.toContain("Take without food");
+});
