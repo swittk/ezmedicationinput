@@ -110,7 +110,7 @@ import {
   conditionLexicalRule, crossesGuardedAction,
   selectedWithholdingDaughter, completeWithholdingCalendar
 } from "./rules/condition-rules";
-import { actionValencesEndingAtHead, prepareInstructionCandidates } from "./procedural-context";
+import { actionValencesEndingAtHead, framesStartingAt, prepareInstructionCandidates } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
@@ -18275,6 +18275,14 @@ function isVerbMealState(relation: AdviceRelation | undefined): boolean {
  * phrase can still take the measured head with its cadence or time. */
 function companionFollows(context: HpsgClauseContext, next: number): boolean {
   // The measured head may still owe a course ("for 7 days") before the companion.
+  // An "on ..." meal state is named by the verb's own Action after the Amount.
+  const start = context.tokens[next]?.sourceStart;
+  if (start !== undefined) for (const frame of framesStartingAt(context, 0))
+    for (const argument of frame.args)
+      if (argument.role === AdviceArgumentRole.MealState && argument.relation === AdviceRelation.On &&
+          argument.span && argument.span.start >= start &&
+          !frame.args.some(other => other !== argument && other.span && other.span.start >= start &&
+            other.span.start < argument.span!.start)) return true;
   for (let i = next; i < Math.min(context.limit, next + 4); i++) {
     const token = context.tokens[i];
     if (!token || /^[.;,]$/u.test(token.original)) return false;

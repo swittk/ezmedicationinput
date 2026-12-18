@@ -54,3 +54,16 @@ it("records 'without food' as advice when a verb carries the dose", () => {
   expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take without food");
   expect(result.meta.leftoverText).toBeUndefined();
 });
+
+it.each([
+  ["Take 1 tablet in the morning on an empty stomach", ["MORN"]],
+  ["Take 1 tablet at bedtime on an empty stomach", ["HS"]],
+  ["Take 1 tablet after meals on an empty stomach", ["PC"]],
+  ["Take 1 tablet twice daily on an empty stomach", undefined]
+])("keeps the dose when time or cadence precedes the state in '%s'", (source, when) => {
+  const result = parseSig(source);
+  expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(result.fhir[0].timing?.repeat?.when).toEqual(when);
+  expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take on an empty stomach");
+  expect(result.meta.leftoverText).toBeUndefined();
+});
