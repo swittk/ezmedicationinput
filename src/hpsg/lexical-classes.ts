@@ -387,6 +387,13 @@ export const DURATION_COMPLETION_LEADS: readonly (readonly string[])[] = fixedLe
 export const DOSE_TOTAL_NOMINAL_PREFIXES = byFirstToken(fixedLexicalDoseTotalNominalPrefixes, parts => parts[0]);
 export const PAIRED_DOSE_SCOPE_MARKERS = source.pairedDoseScopeMarkers;
 
+/** The registered source ending may be fused into the Site token. */
+export function pairedDoseSiteMarker(token: LexToken, count: number): boolean {
+  for (const marker of PAIRED_DOSE_SCOPE_MARKERS)
+    if (marker.targetCount === count && token.lower.endsWith(marker.siteSuffix)) return true;
+  return false;
+}
+
 /** Keep the homographic head separate. A lexical quantifier in its
  * complement can realize several adjacent parts in one source token.
  * Accept whole parts and whole tokens only, without changing the lexer. */

@@ -31,7 +31,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower } from "./lexical-classes";
+import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
 import { cadenceBoundaryNominalAt, durationNominalAt, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt } from "./rules/timing-rules";
 
@@ -2276,6 +2276,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (argument.role !== AdviceArgumentRole.Site || (argument.administrationTargetCount ?? 1) === 1 ||
           argument.span?.end === action.span.end) continue;
       if (!argument.span) return;
+      // A fused paired-distribution source still owes its own lexical
+      // daughter and homograph resolution. Its Site cannot stand in for
+      // an independently complete counted recipient in this equation.
+      if (context) {
+        const last = exactSourceTokenIndex(context.tokens, "ends", argument.span.end);
+        if (last >= 0 && pairedDoseSiteMarker(context.tokens[last], argument.administrationTargetCount!)) return;
+      }
       countedEnd = Math.min(countedEnd, argument.span.end);
     }
     if (countedEnd !== Infinity) {

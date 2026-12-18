@@ -128,7 +128,7 @@ import {
 } from "./rules/core-rules";
 import { HpsgClauseContext, recordProcedureDependency, type ArgumentExtent, type ActivityNomination, type PendingActivity, tokensAvailable } from "./rule-context";
 import {
-  PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
+  PAIRED_DOSE_SCOPE_MARKERS, pairedDoseSiteMarker, lexicalPartsSpan, ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
   HARD_SEGMENT_BOUNDARY_TOKENS, NEGATIVE_ACTION_DIRECTIVE_LEADS, isPerDoseMarker, normalizeTokenLower
 } from "./lexical-classes";
 import { relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../relation-terminology";
@@ -266,8 +266,7 @@ function pairedDoseNominals(
   for (const sign of signs) {
     const site = sign.synsem.valence.site;
     if (site?.range && site.administrationTargetCount && site.attachmentClass !== "procedure" &&
-        PAIRED_DOSE_SCOPE_MARKERS.some(marker => marker.targetCount === site.administrationTargetCount &&
-          sign.tokens[sign.tokens.length - 1].lower.endsWith(marker.siteSuffix))) {
+        pairedDoseSiteMarker(sign.tokens[sign.tokens.length - 1], site.administrationTargetCount)) {
       const sites = context.clinicalCache.distributionSites ??= new Map();
       const previous = sites.get(sign.span.end);
       if (previous) previous.push(sign);
