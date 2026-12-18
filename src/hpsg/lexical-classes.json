@@ -4039,7 +4039,8 @@
           "ทางช่องคลอด",
           "per vagina",
           "vagina",
-          "vaginaly"
+          "vaginaly",
+          "vag"
         ]
       },
       {
@@ -4072,7 +4073,8 @@
         "forms": [
           "otic route",
           "otic",
-          "otically"
+          "otically",
+          "ot"
         ]
       },
       {
@@ -4145,7 +4147,8 @@
         "forms": [
           "gastrostomy route",
           "gastrostomy",
-          "gastrostomyly"
+          "gastrostomyly",
+          "peg"
         ]
       },
       {
@@ -4161,7 +4164,8 @@
         "forms": [
           "nasogastric route",
           "nasogastric",
-          "nasogastrically"
+          "nasogastrically",
+          "ngt"
         ]
       },
       {
