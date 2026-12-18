@@ -3075,7 +3075,14 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const independent = !!(sequence && !followUp &&
     frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect);
-  const safety = !!(sequence && !followUp && directive?.safetyScopeTarget);
+  // The registered warning directive may select an authored predicate
+  // without offering any executable medication target.
+  const warning = !!(directive?.safetyScopeTarget && directive.explicit &&
+    frame?.force === AdviceForce.Warning && !valence.instructionWithholding?.length &&
+    frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "withhold-administration" &&
+    !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
+      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Site));
+  const safety = warning || !!(sequence && !followUp && directive?.safetyScopeTarget);
   if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp || safety))) ||
       !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp && !safety || frame.polarity || frame.modality ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
@@ -3085,10 +3092,10 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   const owned = scalarSourceOwned(sign);
   if (owned === undefined || !selectedDirectiveClosure(sign).closed ||
       frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
-      hasDirectiveGovernor(valence.instructionActions)) return;
+      !warning && hasDirectiveGovernor(valence.instructionActions)) return;
   const value = withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), "ancillary");
-  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
+  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent || warning),
     safety);
 }
 
