@@ -18274,8 +18274,13 @@ function isVerbMealState(relation: AdviceRelation | undefined): boolean {
 /** A registered "with" relation opens the next constituent, so a companion
  * phrase can still take the measured head with its cadence or time. */
 function companionFollows(context: HpsgClauseContext, next: number): boolean {
-  const token = context.tokens[next];
-  return !!token && mealRelationFromToken(normalizeTokenLower(token)) === "with";
+  // The measured head may still owe a course ("for 7 days") before the companion.
+  for (let i = next; i < Math.min(context.limit, next + 4); i++) {
+    const token = context.tokens[i];
+    if (!token || /^[.;,]$/u.test(token.original)) return false;
+    if (mealRelationFromToken(normalizeTokenLower(token)) === "with") return true;
+  }
+  return false;
 }
 
 export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
@@ -18424,8 +18429,10 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         (right.type === "event-coordination-phrase" ||
          right.type === "schedule-sign" && ((right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
            // A cadence directly after the Amount, so the companion that follows can join the pair.
-           !left.synsem.head.schedule && companionFollows(context, right.span.end) &&
-           (right.synsem.head.schedule?.frequency !== undefined || right.synsem.head.schedule?.period !== undefined)) ||
+           companionFollows(context, right.span.end) &&
+           // The cadence or the course that closes it, whichever precedes the companion.
+           (right.synsem.head.schedule?.frequency !== undefined || right.synsem.head.schedule?.period !== undefined ||
+            right.synsem.head.schedule?.duration !== undefined)) ||
          right.type === "event-complement-phrase" &&
            (!!left.synsem.head.schedule || right.synsem.cont.eventSelections?.[0]?.representation === "schedule" &&
            !right.synsem.cont.eventSelections[0].coordination && companionFollows(context, right.span.end) ||
