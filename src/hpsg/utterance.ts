@@ -22505,13 +22505,27 @@ function selectedMeasuredSiteRange(sign: HpsgSign): TextRange | undefined {
   const { head, valence } = sign.synsem;
   const { site } = valence, binding = head.dose?.actionBinding;
   const owner = binding?.administration ?? binding?.frame;
-  if (!site?.coding?.code || !site.range || !site.actionOwner || site.coordination || site.restrictions?.length ||
-      !owner || !binding?.argument.span ||
-      selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(owner)) return;
-  const range = site.range;
-  if (owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
-      arg.span.end === range.end) && (range.end <= binding.argument.span.start || binding.argument.span.end <= range.start))
-    return range;
+  if (!site?.coding?.code || !site.range || site.coordination || site.restrictions?.length ||
+      !owner || !binding?.argument.span) return;
+  const range = site.range, amount = binding.argument.span;
+  if (range.end > amount.start && amount.end > range.start) return;
+  if (site.actionOwner) {
+    if (selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(owner)) return;
+    if (owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
+        arg.span.end === range.end)) return range;
+    return;
+  }
+  // A native anatomical adjunct may be compiled directly into the
+  // administration Site valence, without a second Action Site argument.
+  // The closed sign already correlated that Site with this measured head.
+  if (site.attachmentClass === "procedure" || site.destination || site.administrationOwner ||
+      site.preparationHeads?.length || site.locationOnly || site.lateralComplementRequired ||
+      binding.preparation || valence.instructionActions?.length !== 1 ||
+      selectedActionOrigin(valence.instructionActions[0]) !== selectedActionOrigin(owner) ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const source = sourceRange(sign);
+  if (source.start <= range.start && range.end <= source.end &&
+      source.start <= amount.start && amount.end <= source.end) return range;
 }
 
 function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, guarded = false,
