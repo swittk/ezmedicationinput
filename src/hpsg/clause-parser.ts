@@ -18912,10 +18912,22 @@ function ownsAdjacentAuthoredAdvice(left: HpsgSign, right: HpsgSign): boolean {
         arg.relation !== AdviceRelation.After) ||
       range.start < event.source.start || range.end !== event.source.end ||
       left.tokens[left.tokens.length - 1].sourceEnd > event.source.start) return false;
-  for (const original of owner.args)
-    if (original.role === arg.role && original.relation === arg.relation && original.conceptId === arg.conceptId &&
-        original.span?.start === range.start && original.span.end === range.end) return true;
-  return false;
+  let own = false, distinct = false;
+  for (const original of owner.args) {
+    const span = original.span;
+    if (!span || !original.conceptId || original.quantity) continue;
+    if (original.role === arg.role && original.relation === arg.relation &&
+        original.conceptId === arg.conceptId && span.start === range.start && span.end === range.end) own = true;
+    else if ((original.role === AdviceArgumentRole.MealState || original.role === AdviceArgumentRole.Substance ||
+        original.role === AdviceArgumentRole.Material) &&
+        (original.relation === AdviceRelation.With || original.relation === AdviceRelation.Without ||
+         original.relation === AdviceRelation.On || original.relation === AdviceRelation.Before ||
+         original.relation === AdviceRelation.After) && (span.end <= range.start || range.end <= span.start))
+      distinct = true;
+  }
+  // A second original advice argument establishes a compound obligation.
+  // One complete standalone modifier already has its native receiver.
+  return own && distinct;
 }
 
 function carriesVerbAccompaniment(sign: HpsgSign): boolean {

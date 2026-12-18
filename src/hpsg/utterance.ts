@@ -541,7 +541,7 @@ const terminalInstructionBodies = new WeakMap<HpsgSign, HpsgSign>();
 
 /** A complete ordinary procedural Action with its actual local arguments
  * supplies a closed independent member, not a headless Time ellipsis. */
-function closedLocalProcedureBody(sign: HpsgSign, options?: ParseOptions): boolean {
+function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): boolean {
   sign = terminalInstructionBodies.get(sign) ?? sign;
   const { head, valence, cont, nonlocal } = sign.synsem, frames = valence.instructionActions;
   if (frames?.length !== 1 || head.method || head.dose || head.schedule || valence.site ||
@@ -551,8 +551,11 @@ function closedLocalProcedureBody(sign: HpsgSign, options?: ParseOptions): boole
       valence.instructionWithholding?.some(item => !item.target.hasUnconsumedSource) ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
       !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  // A selected following condition still owns this Action. The prefix
+  // cannot be promoted as independent advice while that scope is open.
+  if (sign.span.end < context.limit && intrinsicConditionMarkerAt(context, sign.span.end)) return false;
   const action = frames[0], range = action.span;
-  const def = frameActionDefinition(action, options);
+  const def = frameActionDefinition(action, context.options);
   if (!def?.procedural || def.definesDose || def.primaryAdministrationHead ||
       action.predicate.semanticClass === "withhold-administration" || action.force !== AdviceForce.Sequence ||
       action.polarity || action.modality || !action.args.length ||
@@ -570,9 +573,9 @@ function closedLocalProcedureBody(sign: HpsgSign, options?: ParseOptions): boole
   return localClock;
 }
 
-function independentInstructionOperand(sign: HpsgSign, options?: ParseOptions): boolean {
-  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, options) ||
-      closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, options)) return true;
+function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context.options) ||
+      closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
   const action = valence.instructionActions?.[0], range = method?.sourceRange;
@@ -16108,7 +16111,7 @@ function join(
     procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation, context.options);
   const procedureOperand = procedureSign ?? successorSign;
   const localTimedAdvice = !condition && connective.kind === "independent" && connective.implicit &&
-    closedLocalProcedureBody(procedureOperand, context.options);
+    closedLocalProcedureBody(procedureOperand, context);
   const closedProcedure = !connective.condition &&
     (connective.kind === "independent" && connective.implicit &&
       closedIndependentProcedure(procedureOperand, context.options) ||
@@ -19677,7 +19680,7 @@ function coordinatedDurationProcedure(sign: HpsgSign, options?: ParseOptions): b
 function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, context: HpsgClauseContext): number {
   const { options } = context;
   return (isAdministration || scheduledNominalAction(sign) || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
-    (indexedAddition(sign) || openLocatedApplication(sign) || independentInstructionOperand(sign)
+    (indexedAddition(sign) || openLocatedApplication(sign) || independentInstructionOperand(sign, context)
       ? UtteranceRole.ImplicitIndependent : 0) | (nextDayFragment(sign) ? 5 : 0) |
     (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) ||
       independentClockTime(sign) || closedSelectedProcedureSite(sign) || closedLiteralInstructionOperand(sign) ? 1 : 0) |
@@ -24755,7 +24758,7 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   }
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
-  if (closedTerminalInstruction(sign) || closedLocalProcedureBody(sign, context?.options) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
+  if (closedTerminalInstruction(sign) || context && closedLocalProcedureBody(sign, context) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
       action.span.start === sign.tokens[0]?.sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
       onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) &&
@@ -30616,7 +30619,7 @@ export function utterancePhraseRule(
     }
     // The marker selects the actual Action. It cannot supply a Dose.
     const independentInstruction = connective?.implicit && connective.kind === "independent" &&
-      !connective.condition && independentInstructionOperand(right, context.options);
+      !connective.condition && independentInstructionOperand(right, context);
     if (connective && (independentInstruction || !connective.condition && scheduledNominalAction(right) || administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) ||
