@@ -370,6 +370,8 @@ export interface HpsgInstructionDirective {
   directObjectRole?: import("../types").AdviceArgumentRole.Object;
   /** Selection declared by the actual lexical head, independent of its surface alias. */
   directObjectCategory?: "recipient";
+  /** Two separate licensed daughters of this original measured Action. */
+  readonly directDoseNominal?: { readonly object: AdviceArgument; readonly amount: AdviceArgument };
   /** Intrinsic nominal operands retained beside their provisional whole Object.
    * The selected argument discharge determines whether this obligation is still active. */
   directObjectCoordinations?: readonly {

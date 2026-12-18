@@ -13812,11 +13812,15 @@ describe("selected canonical argument coverage", () => {
     const source = "Take the clinicmed 1 tablet daily";
     const original = getMedicationLexerLocalePack("en")!;
     const check = (registered: boolean) => {
-      const clause = parsePublicSig(source).meta.canonical.clauses[0];
+      const parsed = parsePublicSig(source), clause = parsed.meta.canonical.clauses[0];
       const actions = parseInstructionActions(source);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(actions).toHaveLength(1);
       expect(actions[0].args).toMatchObject([
-        { role: AdviceArgumentRole.Object, text: "the clinicmed 1 tablet" },
+        { role: AdviceArgumentRole.Object, text: registered ? "the clinicmed 1 tablet" : "the clinicmed" },
         { role: AdviceArgumentRole.Amount, text: "1 tablet", quantity: { value: 1, unit: "tab" } }
       ]);
       expect(clause.evidence.filter(item => item.lexicalCategory === "connector").flatMap(item => item.spans))

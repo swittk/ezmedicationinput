@@ -10,7 +10,7 @@ import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
-import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments, selectedActionOrigin } from "../action-binding";
+import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments, selectedActionOrigin, selectedDoseObjectEnd } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
   phaseTargetRestrictors as fixedLexicalPhaseTargetRestrictors,
@@ -690,7 +690,12 @@ export function directActionNominalSign(
     synsem: { head: {}, valence: { nominalArgument: material ?? nominal.argument }, cont: {} }, score: members.length });
   // Preserve the Method's existing reference/Site scope; a procedural head
   // without a Method remains exactly that same actual head.
-  let synsem: HpsgSynsem = !method || method.doseReference || !material && selectedAction.args.some(argument =>
+  const next = context.tokens[noun.span.end];
+  const measured = method?.headClass === "administration" && next && amountSpan?.start === next.sourceStart &&
+    actionValence?.dose?.attachmentClass === "administration" &&
+    actionValence.dose.actionBinding?.frame === selectedAction &&
+    selectedDoseObjectEnd(selectedAction, actionValence.dose.actionBinding.argument) === nominal.span.end;
+  let synsem: HpsgSynsem = !method || method.doseReference || measured || !material && selectedAction.args.some(argument =>
     argument.role === AdviceArgumentRole.Site) ? sign.synsem : { ...sign.synsem,
     head: { ...sign.synsem.head, method: { ...method, headClass: "procedure" },
       route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass: "procedure" } : undefined } };

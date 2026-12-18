@@ -19,7 +19,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
-import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal } from "./action-binding";
+import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd } from "./action-binding";
 
 const FHIR_DAYS_OF_WEEK = new Set<string>([
   FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday,
@@ -1460,7 +1460,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly positionedTime?: true;
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureActivityEnd?: number;
-  readonly amountOwner?: TextRange & { readonly site: boolean; readonly measuredNominal?: true };
+  readonly amountOwner?: TextRange & {
+    readonly site: boolean; readonly measuredNominal?: true; readonly directObject?: true;
+  };
   readonly expectsOwnAmount?: true;
   readonly localProcedureScope?: true;
   readonly scopedProcedureLink?: true;
@@ -2456,16 +2458,17 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     // Method has no preselected argument. Admit the immediate
     // complement against the actual Method extent, or the existing
     // pending Site-bearing owner. The original equation checks identity.
-    const site = !!selectedSite;
-    if (measuredNominal ? measuredNominal.headEnd !== context?.tokens[sign.span.start - 1]?.sourceEnd :
-        site ? frame.span.end < span.end :
-          frame.span.end !== context?.tokens[sign.span.start - 1]?.sourceEnd) return;
+    const site = !!selectedSite, boundary = context?.tokens[sign.span.start - 1]?.sourceEnd;
+    const directObject = !site && !measuredNominal && boundary !== undefined &&
+      selectedDoseObjectEnd(frame, amount) === boundary;
+    if (measuredNominal ? measuredNominal.headEnd !== boundary :
+        site || directObject ? frame.span.end < span.end : frame.span.end !== boundary) return;
     const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false);
     const key = scalar.key + "|amount-owner:" + frame.span.start + ":" + frame.span.end + ":" + Number(site) +
-      (measuredNominal ? ":measured-nominal" : "");
+      (measuredNominal ? ":measured-nominal" : directObject ? ":direct-object" : "");
     return { ...scalar, key, countFreeKey: key, amountOwner: { ...frame.span, site,
-      measuredNominal: measuredNominal ? true : undefined } };
+      measuredNominal: measuredNominal ? true : undefined, directObject: directObject ? true : undefined } };
   }
   if (binding && (!action || binding.preparation && !prepared ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
@@ -3361,6 +3364,7 @@ function composeScalarConstraintFields(
   if (amountOwner && (left.members !== 1 || left.traits & SIGN_TRAIT_BITS.dose ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||
       (amountOwner.site ? !(left.traits & SIGN_TRAIT_BITS.site) || left.pendingEnd !== amountOwner.end :
+        amountOwner.directObject ? left.type !== "head-complement-phrase" || left.pendingEnd !== amountOwner.end :
         left.type !== "method-sign" || (amountOwner.measuredNominal
           ? left.pendingEnd !== undefined && left.pendingEnd !== amountOwner.end : left.pendingEnd !== undefined)))) return;
   if (left.relativeTime || right.relativeTime || left.directiveScope || right.directiveScope || left.members && right.members ||

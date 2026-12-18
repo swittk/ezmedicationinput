@@ -84,7 +84,7 @@ import {
   HpsgSynsem
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
-import { refineSelectedAction, selectedCalendarArgument } from "./action-binding";
+import { refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd } from "./action-binding";
 import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema } from "./constructions";
 import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
@@ -14439,6 +14439,15 @@ function selectUnification<T extends HpsgFinalizationInput>(left: T, right: T, c
         equalStructuredValues(d.frame.predicate, prefix.frame.predicate) &&
         equalStructuredValues(d.frame.args, prefix.frame.args))) return undefined;
   const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
+  // The Action's observed direct Object cannot be skipped by jumping
+  // from its bare Method to its own independently selected Amount.
+  const amount = rs.head.dose?.actionBinding;
+  if (ordinary && leftHeads && !ls.head.dose && ls.head.method && amount && !amount.preparation &&
+      selectedActionOwnsMethod(amount.frame, ls.head.method)) {
+    const objectEnd = selectedDoseObjectEnd(amount.frame, amount.argument);
+    const headEnd = conditionInputToken(left.tokens, left.tokens.length - 1)?.sourceEnd;
+    if (objectEnd !== undefined && headEnd !== undefined && headEnd < objectEnd) return undefined;
+  }
   if (ordinary && rs.valence.site?.treatmentLocus && detachedVerbalTreatmentSite(left, right)) return undefined;
   if (ordinary && (conflictingSelectedSiteGroup(ls, rs) || conflictingSelectedSiteGroup(rs, ls))) return undefined;
   if (ordinary && !requiresPreparationUse && ls.valence.site?.actionOwner && rs.valence.site?.actionOwner &&

@@ -6671,7 +6671,7 @@ function buildActionFrame(
   interleavedCadence = selectedElapsed?.cadence,
   measuredCompanions?: AdviceArgument
 ): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"];
-  possibleRepeatAmount?: AdviceArgument } | undefined {
+  possibleRepeatAmount?: AdviceArgument; directDoseNominal?: HpsgInstructionDirective["directDoseNominal"] } | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
   const modality = prefixed?.modality;
@@ -7052,6 +7052,37 @@ function buildActionFrame(
       args[0] = { ...object, components: amount.span.start === object.span?.start ? [measure, noun] : [noun, measure] };
     }
   }
+  let directDoseNominal: HpsgInstructionDirective["directDoseNominal"];
+  // A selected unit-bearing Amount at the right edge is an independent
+  // valence argument, not part of an otherwise uncoded direct noun.
+  // Preserve any meaning already authored by a complete typed Object.
+  if (!ownsAmount && amount?.quantity?.unit && amount.span && !polarity && !modality &&
+      definitionCanRepresentPrimaryAdministration(definition) && definition.administrationMethod &&
+      !definition.argumentParserConfig?.directObjectCategory && !definition.argumentParserConfig?.directObjectRole) {
+    const object = args[0];
+    if (object?.role === AdviceArgumentRole.Object && !object.relation && object.span &&
+        !hasAdviceArgumentFacts(object) && !object.sourceId && !object.sourceExtensions?.length &&
+        object.span.start === offset + parts[argumentStart]?.sourceStart &&
+        object.span.start < amount.span.start && object.span.end === amount.span.end) {
+      const at = partIndexForAbsoluteSourceStart(parts, amount.span.start, offset);
+      let supportsNoun = at !== undefined && unregisteredMediumNoun(parts, argumentStart, at, options, routeEndAt);
+      let hasHead = false;
+      for (let index = argumentStart; supportsNoun && index < at!; index++) {
+        const word = key(parts[index]);
+        if (SUPPLEMENTAL_DOSE_MODIFIERS.has(word) || DOSE_COMPARATOR_PREFIXES.has(word) ||
+            DOSE_PER_TARGET_NOMINAL_PREFIXES.has(word) || actionArgumentRelation(word)) supportsNoun = false;
+        else if (!INSTRUCTION_NOMINAL_ARTICLES.has(word)) hasHead = true;
+      }
+      const noun = supportsNoun && hasHead && argumentFromParts(parts, argumentStart, at!, input, undefined, options);
+      const end = at !== undefined ? parts[at - 1]?.sourceEnd : undefined;
+      if (noun && noun.role === AdviceArgumentRole.Object && !noun.quantity && !noun.relation && end !== undefined &&
+          !actionHasResolvedSiteBefore(parts, actionIndex, at!, options, argumentStart)) {
+        const selected = { ...noun, span: { start: object.span.start, end: offset + end } };
+        args[0] = selected;
+        directDoseNominal = { object: selected, amount };
+      }
+    }
+  }
   // A selected direct Amount occupies the Repeat's nominal slot,
   // before its elapsed complement, just like the untyped Object.
   if (!ownsAmount && amount?.span && definition.semanticClass === "repeat" &&
@@ -7198,7 +7229,7 @@ function buildActionFrame(
       return selected ? { frame: selected, accompanimentAmounts } : undefined;
     }
   }
-  return { frame, accompanimentAmounts, possibleRepeatAmount };
+  return { frame, accompanimentAmounts, possibleRepeatAmount, directDoseNominal };
 }
 
 interface PrefixedActionMatch {
@@ -11017,7 +11048,7 @@ export function instructionActionLexicalCandidates(
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
-    for (const { frame, accompanimentAmounts, indicatedSite, possibleRepeatAmount: nested,
+    for (const { frame, accompanimentAmounts, indicatedSite, directDoseNominal, possibleRepeatAmount: nested,
       unresolvedCoordinationTail: nominalTail, directObjectCoordinations: nominalOperands } of candidates) {
       const modifier = prefix?.preposedModifier;
       const prefixMethodManner = modifier?.argument.role === AdviceArgumentRole.Manner &&
@@ -11043,6 +11074,7 @@ export function instructionActionLexicalCandidates(
         ...(requiredPolarity ? { requiredPolarity } : {}),
         ...(directObjectRole ? { directObjectRole } : {}),
         ...(directObjectCategory ? { directObjectCategory } : {}),
+        ...(directDoseNominal ? { directDoseNominal } : {}),
         ...(preparedMedium && frame === built.frame ? { preparedMedium } : {}),
         ...(terminalMethodManner && governedNominal && governedNominal.frame.span.end > built.frame.span.end &&
           (frame === built.frame || frame === governedNominal.frame) ? { terminalMethodManner } : {}),

@@ -3269,6 +3269,13 @@ function coordinatedRelationChoice(
         daughter.relation === argument.relation)));
 }
 
+/** A preceding direct Object belongs to the same lexical occurrence as
+ * its independently selected Amount. Preserve the exact nominal edge. */
+export function selectedDoseObjectEnd(frame: AdviceFrame, amount: AdviceArgument): number | undefined {
+  const selection = intrinsicActionDirective(frame)?.directDoseNominal;
+  return selection?.amount === amount ? selection.object.span?.end : undefined;
+}
+
 /** Keep the actual Amount and Method extents on their original measured nominal. */
 export function selectedMeasuredAmountNominal(sign: HpsgSign):
   { extent: TextRange; headEnd: number } | undefined {
