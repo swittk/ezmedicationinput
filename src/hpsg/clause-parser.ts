@@ -1,4 +1,3 @@
-import { completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule } from "./utterance";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
@@ -142,6 +141,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
+  completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule,
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   certifyAuthoredText, postposedAuthoredText,
