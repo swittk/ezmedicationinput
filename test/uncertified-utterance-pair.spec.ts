@@ -31,3 +31,22 @@ describe("uncertified utterance pairs do not abort the parse", () => {
     expect(item.meta.leftoverText).toContain("Shake well");
   });
 });
+
+describe("an unmeasured administration before an ordered procedure", () => {
+  it.each([
+    "Apply daily. Wash hands.",
+    "Apply daily, wash hands.",
+    "Apply daily then wash hands."
+  ])("keeps both steps for %s", sig => {
+    const { items } = parseSig(sig);
+    expect(items).toHaveLength(1);
+    const [item] = items;
+    expect(item.fhir.method?.text).toBe("Apply");
+    expect(item.fhir.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(item.longText).toMatch(/wash hands/i);
+    // The hand-washing site never becomes the application site.
+    expect(item.fhir.site).toBeUndefined();
+    expect(item.fhir.doseAndRate).toBeUndefined();
+    expect(item.meta.leftoverText).toBeUndefined();
+  });
+});

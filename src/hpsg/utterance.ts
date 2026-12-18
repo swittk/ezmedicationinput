@@ -15869,7 +15869,8 @@ function join(
     indicatedLimit(successorSign);
   const procedureSign = memberSigns.get(successor);
   const medication = predecessor.synsem.head.dose;
-  const procedureInPhase = connective.kind === "sequence" && !condition && medication && medication.attachmentClass !== "procedure" &&
+  const procedureInPhase = connective.kind === "sequence" && !condition &&
+    (medication ? medication.attachmentClass !== "procedure" : predecessor.synsem.head.method?.headClass === "administration") &&
     procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation, context.options);
   const procedureOperand = procedureSign ?? successorSign;
   const closedProcedure = !connective.condition &&
@@ -15955,12 +15956,14 @@ function join(
       predecessor.sourceRange.start <= amount.start && amount.end <= predecessor.sourceRange.end;
     const inheritedCadence = amount && amount.end <= predecessor.sourceRange.start &&
       predecessor.synsem.head.schedule && hasScheduleKeys(predecessor.synsem.head.schedule, CADENCE);
-    if (previous && amount && (localDose || inheritedCadence)) {
+    // Without any Amount there is no donor to verify; the procedure still
+    // attaches to the administration it follows.
+    if (previous && (amount ? localDose || inheritedCadence : procedureInPhase && !medication)) {
       const head = memberWithSynsem(previous, predecessor.synsem);
       const attached = composeSharedAdjunct(head, procedureSign, context);
       const incoming = a.links[a.links.length - 1];
       const donor = incoming?.to === a.members.length - 1 && a.members[incoming.from];
-      const owner = donor && donor.sourceRange.start <= amount.start && amount.end <= donor.sourceRange.end &&
+      const owner = amount && donor && donor.sourceRange.start <= amount.start && amount.end <= donor.sourceRange.end &&
         donor.synsem.head.dose === medication && donor.synsem.head.method === predecessor.synsem.head.method
         ? donor.synsem : predecessor.synsem;
       if (attached && closed(attached, false, owner) &&
@@ -19308,7 +19311,9 @@ function sequencedProcedureOperand(sign: HpsgSign,
 
 function measuredProcedurePredecessor(sign: HpsgSign): boolean {
   const { head, cont } = sign.synsem, dose = head.dose;
-  if (cont.utterance || head.method?.headClass !== "administration" || !dose || !administration(sign)) return false;
+  if (cont.utterance || head.method?.headClass !== "administration" || !administration(sign)) return false;
+  // "Apply daily" states no Amount. It can still precede an ordered procedure.
+  if (!dose) return selectedDirectiveClosure(sign).closed;
   if (dose.actionBinding) return !dose.actionBinding.preparation;
   // The original dimensional Amount may be a rate without a scalar dose.
   // It still owns the predecessor Method and must not be replaced by the
@@ -26871,6 +26876,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         orderedProcedureEnd: right.source.sourceEnd,
         key: "closed-directive-pair:amount-procedure:" + state.members + ":" + right.source.sourceEnd };
   }
+  // The unmeasured counterpart closes the same ordered pair without
+  // claiming an Amount source.
+  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && !left.receiving.doseRange && !left.receiving.guarded &&
+      left.receiving.directiveClosed && right.stage === "procedure-program-observation" &&
+      !right.source.preparationOnly && right.source.markerSide === "leading" &&
+      right.source.marker?.relation === AdviceRelation.Then)
+    return { stage: "closed-directive-pair", key: "closed-directive-pair:unmeasured-procedure" };
   // A bound administration followed by a local directive still owns
   // its calendar. The following guard can close on the directive first.
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
