@@ -77,3 +77,20 @@ describe("without food after a cadence", () => {
     expect(item?.fhir.additionalInstruction?.map(a => a.text)).toContain("Take without food");
   });
 });
+
+describe("without a meal before the cadence", () => {
+  it.each(["Take 1 tablet without food twice daily", "Take 1 tablet without meals twice daily", "Take 1 tablet without food daily"])(
+    "keeps the dose, cadence and advice in %s", (text) => {
+      const [item] = parseSig(text).items;
+      expect(item?.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+      expect(item?.fhir.timing?.repeat?.frequency).toBeGreaterThan(0);
+      expect(item?.fhir.timing?.repeat?.when).toBeUndefined();
+      expect(item?.fhir.additionalInstruction?.map(a => a.text)).toContain(text.includes("meals") ? "Take without meals" : "Take without food");
+      expect(parseSig(text).meta?.leftoverText).toBeUndefined();
+    });
+  it("keeps the course after the meal state", () => {
+    const [item] = parseSig("Take 1 tablet without food for 5 days").items;
+    expect(item?.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(item?.fhir.additionalInstruction?.map(a => a.text)).toContain("Take without food");
+  });
+});

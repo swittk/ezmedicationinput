@@ -18331,6 +18331,13 @@ function independentActionBoundPayload(context: HpsgClauseContext,
   return operation;
 }
 
+/** A measured head that already took its own "on" or "without" meal state can still take the cadence after it. */
+function carriesVerbMealState(sign: HpsgSign): boolean {
+  return !!sign.synsem.cont.eventSelections?.some(event => event.kind === "complement" &&
+    event.arguments?.length === 1 && event.arguments[0].role === AdviceArgumentRole.MealState &&
+    isVerbMealState(event.arguments[0].relation));
+}
+
 function isVerbMealState(relation: AdviceRelation | undefined): boolean {
   return relation === AdviceRelation.On || relation === AdviceRelation.Without;
 }
@@ -18502,7 +18509,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         (right.type === "event-coordination-phrase" ||
          right.type === "schedule-sign" && ((right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
            // A cadence directly after the Amount, so the companion that follows can join the pair.
-           companionFollows(context, right.span.end) &&
+           (companionFollows(context, right.span.end) || carriesVerbMealState(left)) &&
            // The cadence or the course that closes it, whichever precedes the companion.
            (right.synsem.head.schedule?.frequency !== undefined || right.synsem.head.schedule?.period !== undefined ||
             right.synsem.head.schedule?.duration !== undefined)) ||
@@ -18510,7 +18517,10 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            (!!left.synsem.head.schedule || right.synsem.cont.eventSelections?.[0]?.representation === "schedule" &&
            !right.synsem.cont.eventSelections[0].coordination && companionFollows(context, right.span.end) ||
            // A verb and Amount also take a following "on" or "without" meal state.
-           isVerbMealState(scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation))) &&
+           isVerbMealState(scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation) ||
+           // Only the closing guard of a "without" state sees the cadence after it.
+           right.span.end < context.limit &&
+           isVerbMealState(scalarMealStateAdvice(right.synsem, { ...context, limit: right.span.end })?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
       if (!marked && !timed) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
