@@ -26288,6 +26288,14 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
       left.body.receiving?.kind === "scalar-modifier" && left.body.receiving.position?.day &&
       retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
   if (left.stage === "pending-time" && right.stage === "scalar-source" &&
+      right.receiving?.kind === "empty-marker" && !right.source.members &&
+      !right.source.pendingEnd && !right.source.schedule && !right.source.route &&
+      !right.source.prn && !right.source.cycle &&
+      retainsPendingTimeMarker(active, left.marker.receiving?.marker))
+    // An independently registered zero-feature marker on the original
+    // admitted edge cannot change the same outstanding Time selection.
+    return left;
+  if (left.stage === "pending-time" && right.stage === "scalar-source" &&
       right.source.kind === "scalar-unification" && right.source.calendarExclusion && !right.source.members &&
       !right.source.pendingEnd && left.body.receiving?.kind === "scalar-modifier" &&
       retainsPendingTimeMarker(active, left.marker.receiving?.marker)) {
