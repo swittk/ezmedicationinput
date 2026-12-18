@@ -811,6 +811,29 @@ export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = 
         break;
       }
     }
+    // The elapsed lexical alternative can also expose the exact
+    // selected Course of a measured administration. Use the same
+    // registered Schedule daughter and native equation as an overt
+    // dose followed by that Course; consuming its text alone is not
+    // equivalent to closing the Schedule slot.
+    const method = target.head.method, binding = target.head.dose?.actionBinding;
+    if (synsem === target && binding && !binding.preparation && !binding.administration &&
+        method?.headClass === "administration" && !method.procedureHead && !method.doseReference &&
+        intrinsic !== undefined && duration.role === AdviceArgumentRole.Duration &&
+        duration.relation === AdviceRelation.For && !target.head.schedule?.duration) {
+      const course = durationNominalAt(context.tokens, right.span.start, context.limit);
+      const bound = course?.synsem.head.schedule;
+      const proof = course?.synsem.valence.temporal?.durations;
+      if (course?.span.end === right.span.end && bound?.duration !== undefined &&
+          bound.duration === duration.quantity.value && bound.durationUnit === duration.quantity.unit &&
+          bound.durationComparator === undefined && bound.durationMax === undefined &&
+          proof?.length === 1 && proof[0].kind === "duration" && proof[0].relation === duration.relation &&
+          proof[0].sourceRange.start === duration.span.start && proof[0].sourceRange.end === duration.span.end) {
+        const selected = combineSigns(left, course, context.deps, this.id);
+        if (selected?.synsem.head.schedule?.duration === bound.duration && selected.synsem.head.dose === target.head.dose)
+          return selected;
+      }
+    }
     const fs = combineSignFeatureStructures(left.fs, right.fs, "head-complement-phrase", "left", synsem);
     if (!fs) return undefined;
     const consumedTokenIndices = left.consumedTokenIndices.concat(right.consumedTokenIndices);

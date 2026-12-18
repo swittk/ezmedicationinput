@@ -6,7 +6,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import type { MedicationDateListMatch } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme, negatesConditionLead } from "./medication-condition";
-import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, sequenceConnectorEnd, isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, sequenceConnectorEnd, isPerDoseMarker, DURATION_COMPLETION_LEADS, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -1839,6 +1839,14 @@ function shortProcedureDurationUnit(unitKey: string): FhirPeriodUnit | undefined
     ? unit : undefined;
 }
 
+/** "จนครบ 7 วัน" states the course length, which the schedule owns. It is
+ * not a condition the Action waits for. */
+function completesStatedLength(parts: Lexeme[], lead: number, end: number, input: string, offset: number): boolean {
+  return DURATION_COMPLETION_LEADS.some(words => words.every((word, i) =>
+    lead + i < end && key(parts[lead + i]) === word) &&
+    durationArgumentAt(parts, lead + words.length, end, input, offset) !== undefined);
+}
+
 export function durationArgumentAt(
   parts: Lexeme[],
   start: number,
@@ -3578,6 +3586,9 @@ function appendDefaultRelationArguments(
       pushArgument(args, duration);
     return { args, semanticEnd };
   }
+  if (relation === AdviceRelation.Until &&
+      completesStatedLength(parts, relIndex, relationTargetEnd, input, offset))
+    return { args, semanticEnd };
   // The registered relation can select either a locative or an elapsed
   // measure. A prior bound medication Amount and a complete measure
   // license the latter; a registered nominal retains its own valence.
@@ -4215,7 +4226,8 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (materialIndex > targetEnd)
         return { args, tailRelationIndex: materialIndex < segmentEnd ? materialIndex : -1 };
     } else if (relation === AdviceRelation.Until) {
-      const result = argumentFromParts(parts, tailStart, targetEnd, input, AdviceArgumentRole.Result, options);
+      const result = completesStatedLength(parts, tailStart - 1, targetEnd, input, offset) ? undefined :
+        argumentFromParts(parts, tailStart, targetEnd, input, AdviceArgumentRole.Result, options);
       if (result) pushArgument(args, { ...result, relation, span: rangeFor(parts, tailStart, targetEnd, offset) });
     } else {
       const tail = argumentFromParts(parts, tailStart, segmentEnd, input, AdviceArgumentRole.Material, options);
@@ -6556,7 +6568,8 @@ function appendFrameTemporalTail(
           (relationHasSemanticClass(temporalRelation, "temporal") || relationHasSemanticClass(temporalRelation, "locative")))) {
     pushArgument(args, { ...courseCompanion, relation: temporalRelation,
       span: rangeFor(parts, temporalIndex + 1, companionEnd, offset) });
-  } else if (temporalIndex >= 0 && temporalRelation === AdviceRelation.Until) {
+  } else if (temporalIndex >= 0 && temporalRelation === AdviceRelation.Until &&
+      !completesStatedLength(parts, temporalIndex, semanticEnd, input, offset)) {
     const result = courseCompanion ?? argumentFromParts(parts, temporalIndex + 1, semanticEnd, input, AdviceArgumentRole.Result, options);
     if (result) {
       result.relation = temporalRelation;

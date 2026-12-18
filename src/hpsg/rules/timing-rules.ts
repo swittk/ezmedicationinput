@@ -73,6 +73,7 @@ import {
   OPEN_ENDED_COURSE_END_CONDITIONS,
   OPEN_ENDED_COURSE_END_LEADS,
   DURATION_MEASURE_PREFIXES,
+  DURATION_COMPLETION_LEADS,
   ALTERNATE_EVENT_CADENCES,
   CALENDAR_EXCLUSION_TOKENS,
   CLOCK_LEAD_TOKENS,
@@ -2860,6 +2861,13 @@ export function durationNominalAt(
       head++;
       lower = bound;
     }
+  }
+  // "จนครบ 7 วัน" completes a stated length; its words are one duration lead.
+  const completion = DURATION_COMPLETION_LEADS.find(words => words.every((word, i) =>
+    tokens[start + i] !== undefined && normalizeTokenLower(tokens[start + i]) === word));
+  if (completion) {
+    head = start + completion.length - 1;
+    lower = "for";
   }
   const headed = DURATION_LEAD_TOKENS.has(lower);
   const marked = COUNT_MARKER_TOKENS.has(lower);

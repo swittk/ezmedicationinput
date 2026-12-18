@@ -24,6 +24,7 @@ export { ACTION_SEQUENCE_MARKERS } from "../relation-terminology";
 import source, {
   doseTotalNominalPrefixes as fixedLexicalDoseTotalNominalPrefixes,
   durationMeasurePrefixes as fixedLexicalDurationMeasurePrefixes,
+  durationCompletionLeads as fixedLexicalDurationCompletionLeads,
   dosePerTargetNominalPrefixes as fixedLexicalDosePerTargetNominalPrefixes,
   maximumPeriodPrepositions as fixedLexicalMaximumPeriodPrepositions,
   doseTargetQuantifiers as fixedLexicalDoseTargetQuantifiers,
@@ -382,6 +383,7 @@ function byFirstToken<T>(values: readonly T[], first: (value: T) => string): Rea
 }
 
 export const DURATION_MEASURE_PREFIXES: readonly (readonly string[])[] = fixedLexicalDurationMeasurePrefixes;
+export const DURATION_COMPLETION_LEADS: readonly (readonly string[])[] = fixedLexicalDurationCompletionLeads;
 export const DOSE_TOTAL_NOMINAL_PREFIXES = byFirstToken(fixedLexicalDoseTotalNominalPrefixes, parts => parts[0]);
 export const PAIRED_DOSE_SCOPE_MARKERS = source.pairedDoseScopeMarkers;
 
