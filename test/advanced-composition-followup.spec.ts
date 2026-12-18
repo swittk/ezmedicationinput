@@ -2265,6 +2265,25 @@ describe("typed mixed-dose clock ownership", () => {
 
 
 describe("preparatory sentence remains part of its medication", () => {
+  it("preserves distinct preparation and administration amounts through both FHIR versions", () => {
+    const parsed = parseSig("Shake well; measure 5 mL with oral syringe. Take 2.5 mL by mouth twice daily.");
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    expect(parsed.items).toHaveLength(1);
+    const exported = { r5: parsed.items.map(item => item.fhir), r6: parsed.fhirNext };
+    const fhir: typeof exported = JSON.parse(JSON.stringify(exported));
+    const actions = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? []);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["shake", "measure"]);
+    expect(actions[0].args).toEqual(expect.arrayContaining([expect.objectContaining({ role: "manner", text: "well" })]));
+    expect(actions[1].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "amount", quantity: { value: 5, unit: "mL" } }),
+      expect.objectContaining({ role: "material", text: "oral syringe" })
+    ]));
+    expect(fhir.r5.map(row => row.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([2.5]);
+    expect(fhir.r6.step?.flatMap(step => step.component.map(row => row.doseAndRate?.[0]?.doseQuantity?.value))).toEqual([2.5]);
+    expect(JSON.stringify(fhir.r5)).toContain("oral syringe");
+    expect(JSON.stringify(fhir.r6)).toContain("oral syringe");
+  });
+
   it.each([
     "Shake bottle before use. Take 5 mL orally twice daily.",
     "Shake well; measure 5 mL with oral syringe. Take 5 mL by mouth twice daily.",
