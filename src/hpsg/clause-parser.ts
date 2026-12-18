@@ -18893,7 +18893,9 @@ function carriesVerbAccompaniment(sign: HpsgSign): boolean {
     const args = event.arguments;
     if (event.kind === "complement" && args?.length === 1 &&
         (args[0].role === AdviceArgumentRole.MealState && isVerbMealState(args[0].relation) ||
-         args[0].role === AdviceArgumentRole.Substance && args[0].relation === AdviceRelation.With)) return true;
+         args[0].role === AdviceArgumentRole.Substance && (args[0].relation === AdviceRelation.With ||
+          args[0].relation === AdviceRelation.Without && args[0].conceptId &&
+            event.representation === "instruction" && !event.condition && !event.timing))) return true;
     if (event.kind !== "coordination" || event.representation !== "instruction" ||
         !args?.length || !event.daughters.length || event.condition || event.timing || event.owner &&
         (!sign.synsem.head.method || !selectedActionOwnsMethod(event.owner, sign.synsem.head.method))) continue;
@@ -19072,8 +19074,14 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       if (localGroup && selected) for (const daughter of selected.daughters) {
         if (!daughter.nominal.event || !daughter.relation || daughter.unresolved) { localGroup = false; break; }
       }
+      // A selected accompaniment supplies advice, not a schedule or
+      // indication. Its continuation uses the existing typed qualifier
+      // and the original Amount/Time ownership in the same operation.
+      const indication = right.type === "prn-sign" && right.synsem.valence.prn?.enabled &&
+        !right.synsem.cont.clinicalAdjunct && !right.synsem.valence.instructionCondition &&
+        !left.synsem.valence.prn && carriesVerbAccompaniment(left);
       const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) &&
-        (right.type === "event-coordination-phrase" ||
+        (right.type === "event-coordination-phrase" || indication ||
          right.type === "schedule-sign" && ((right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
            // A cadence directly after the Amount, so the companion that follows can join the pair.
            (companionFollows(context, right.span.end) || carriesVerbAccompaniment(left)) &&

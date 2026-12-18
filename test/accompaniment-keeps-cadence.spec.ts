@@ -78,3 +78,26 @@ it("does not turn text beyond a sentence boundary into coded accompaniment", () 
   expect(result.fhir[0].additionalInstruction).toEqual([{ text: "with milk" }]);
   expect(result.fhir[0].timing?.repeat?.when).toEqual(["PC"]);
 });
+
+it.each([
+  ["Take 1 tab 30 minutes before breakfast with water prn pain", ["ACM"], 30, "Take with water"],
+  ["1 tab before breakfast and before dinner with water prn pain", ["ACM", "ACV"], undefined, "Take with water"],
+  ["1 tab 30 minutes before breakfast without milk prn pain", ["ACM"], 30, "Take without milk"]
+] as const)("keeps PRN, dose and the actual composed Time with %s", (source, when, minutes, advice) => {
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeUndefined();
+  expect(result.fhir[0].timing?.repeat?.when).toEqual(when);
+  expect(result.fhir[0].timing?.repeat?.offset).toBe(minutes);
+  expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toEqual([advice]);
+  for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const administration = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages[0].administrations[0];
+    expect(administration.amounts?.[0]?.quantity?.value).toBe(1);
+    expect(administration.asNeeded).toBe(true);
+  }
+});
+
+it("does not bind an indication across an intervening sentence boundary", () => {
+  const result = parseSig("1 tab after meals. With milk as needed for pain.");
+  expect(result.fhir[0].asNeeded).not.toBe(true);
+  expect(result.fhir[0].timing?.repeat?.when).toEqual(["PC"]);
+});
