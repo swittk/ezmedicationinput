@@ -9607,8 +9607,13 @@ export function instructionActionLexicalCandidates(
             // The final Time is lexically closed before a registered cadence
             // or Course. It need not consume that group's common qualifier.
             const separator = isPunctuation(key(parts[index])) && LIST_SEPARATORS.has(key(parts[index]));
+            const firstClock = localClock && parseClockAt(parts, lead + 1, index);
+            // Two exact registered Clock daughters already prove this
+            // boundary. The ensuing Course has its own lexical operation.
+            const exactClockPair = firstClock && lead + 1 + firstClock.tokens.length === index &&
+              registeredArgumentEnd(parts, right + 1, end, sourceText, options, AdviceArgumentRole.Time) <= localEnd;
             if (selectedTimes(lead + 1, index, leftRelation) &&
-                (qualifier && selectedTimes(right + 1, localEnd, rightRelation) ||
+                ((qualifier || exactClockPair) && selectedTimes(right + 1, localEnd, rightRelation) ||
                   separator && selectedTimes(right + 1, end, rightRelation))) {
               end = index;
               break;
