@@ -382,6 +382,8 @@ function byFirstToken<T>(values: readonly T[], first: (value: T) => string): Rea
   return result;
 }
 
+export const DURATION_BOUND_PREFIXES = source.durationBoundPrefixes as
+  ReadonlyArray<{ comparator: "<=" | ">="; words: readonly string[] }>;
 export const DURATION_MEASURE_PREFIXES: readonly (readonly string[])[] = fixedLexicalDurationMeasurePrefixes;
 export const DURATION_COMPLETION_LEADS: readonly (readonly string[])[] = fixedLexicalDurationCompletionLeads;
 export const DOSE_TOTAL_NOMINAL_PREFIXES = byFirstToken(fixedLexicalDoseTotalNominalPrefixes, parts => parts[0]);

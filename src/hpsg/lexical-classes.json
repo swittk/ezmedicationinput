@@ -786,6 +786,10 @@
   ],
   "doseTotalNominalPrefixes": [["a", "total", "of"], ["total", "of"]],
   "durationCompletionLeads": [["until", "ครบ"], ["give", "ครบ"]],
+  "durationBoundPrefixes": [
+    { "comparator": "<=", "words": ["maximum", "of"] },
+    { "comparator": ">=", "words": ["minimum", "of"] }
+  ],
   "durationMeasurePrefixes": [["a", "total", "of"], ["total", "of"], ["a", "period", "of"], ["a", "full"]],
   "pairedDoseScopeMarkers": [
     { "targetCount": 2, "homograph": "give", "siteSuffix": "ข้างละ", "parts": ["ให้", "ครบ", "ทั้ง", "สอง", "ข้าง"] }
@@ -1048,6 +1052,10 @@
     "maximum"
   ],
   "maximumCountLeadSequences": [
+    [
+      "maximum",
+      "of"
+    ],
     [
       "at",
       "most"

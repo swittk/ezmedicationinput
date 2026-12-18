@@ -72,7 +72,7 @@ import {
   OPEN_ENDED_MARKERS,
   OPEN_ENDED_COURSE_END_CONDITIONS,
   OPEN_ENDED_COURSE_END_LEADS,
-  DURATION_MEASURE_PREFIXES,
+  DURATION_MEASURE_PREFIXES, DURATION_BOUND_PREFIXES,
   DURATION_COMPLETION_LEADS,
   ALTERNATE_EVENT_CADENCES,
   CALENDAR_EXCLUSION_TOKENS,
@@ -2837,15 +2837,27 @@ function durationMeasureLength(tokens: readonly Token[], at: number): number {
     tokens[at + i] !== undefined && normalizeTokenLower(tokens[at + i]) === word))?.length ?? 0;
 }
 
+/** "a maximum of" bounds a length of time only. The same words before a
+ * medication amount belong to the dose limit, so no quantity reader shares them. */
+function durationBoundAt(tokens: readonly Token[], at: number) {
+  const article = tokens[at] && EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(tokens[at]));
+  const lead = article ? at + 1 : at;
+  const bound = DURATION_BOUND_PREFIXES.find(({ words }) => words.every((word, i) =>
+    tokens[lead + i] !== undefined && normalizeTokenLower(tokens[lead + i]) === word));
+  return bound && { comparator: bound.comparator, end: lead + bound.words.length };
+}
+
 /** A Duration whose lead also owns measure words, as in "for a total of 7
  * days". Those words cannot be read separately as anything else. */
 export function measuredDurationAt(tokens: readonly Token[], lead: number, limit = tokens.length): HpsgSign | undefined {
-  return durationMeasureLength(tokens, lead + 1) ? durationNominalAt(tokens, lead, limit) : undefined;
+  return durationMeasureLength(tokens, lead + 1) || durationBoundAt(tokens, lead + 1)
+    ? durationNominalAt(tokens, lead, limit) : undefined;
 }
 
 /** A lead whose measure words introduce a stated length or occurrence total. */
 export function measuredCourseAt(context: QuantityLexicalContext, lead: number): boolean {
-  return !!measuredDurationAt(context.tokens, lead, context.limit) ||
+  return !!durationBoundAt(context.tokens, lead + 1) ||
+    !!measuredDurationAt(context.tokens, lead, context.limit) ||
     !!durationMeasureLength(context.tokens, lead + 1) && !!markedCountNominalAt(context, lead);
 }
 
@@ -2936,6 +2948,14 @@ export function durationNominalAt(
   // "for a total of 7 days": the measure words belong to the Duration and
   // must not be left to read as an indication after "for".
   if (headed) cursor += durationMeasureLength(tokens, cursor);
+  const stated = headed ? durationBoundAt(tokens, cursor) : undefined;
+  if (stated) {
+    const value = clinicalDurationAt({ tokens, limit }, stated.end, true, courseDurationUnit);
+    return value && !value.comparator && !value.range && value.maximum === undefined
+      ? make(value.end, value.value, value.unit, "hpsg.lex.schedule.duration.qualified",
+          8 + value.end - start, undefined, undefined, undefined, stated.comparator)
+      : undefined;
+  }
   const article = tokens[cursor];
   const hasArticle = Boolean(article && EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(article)));
   const articleModifiesCount = Boolean(hasArticle &&
@@ -3290,7 +3310,10 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     // The existing FOR relation selects a complete bounded occurrence count,
     // just as it selects an exact count below. Its marker cannot become PRN.
-    const maximumStart = durationRelation === AdviceRelation.For ? start + 1 : start;
+    // "for a maximum of 14 doses": the article belongs to the bound's lead.
+    const boundArticle = durationRelation === AdviceRelation.For && !!durationBoundAt(context.tokens, start + 1) &&
+      EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(context.tokens[start + 1]));
+    const maximumStart = durationRelation === AdviceRelation.For ? start + (boundArticle ? 2 : 1) : start;
     const maximumLower = maximumStart === start ? lower : context.tokens[maximumStart] &&
       normalizeTokenLower(context.tokens[maximumStart]);
     const maximumHead = maximumLower && (MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(maximumLower) ||
@@ -3299,7 +3322,8 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     const maximum = maximumHead ? maximumOccurrenceAt(context, maximumStart, maximumHead) : undefined;
     if (maximum?.headStart === maximumStart) {
       const { tokens: maximumTokens, count: countValue, period } = maximum;
-      const matched = maximumStart === start ? maximumTokens : [token, ...maximumTokens];
+      const matched = maximumStart === start ? maximumTokens
+        : [...context.tokens.slice(start, maximumStart), ...maximumTokens];
       const sourceRange = rangeFromTokens(matched)!;
       const argument: AdviceArgument = { role: AdviceArgumentRole.Time, authoredPhrase: true,
         text: context.state.input.slice(sourceRange.start, sourceRange.end), span: sourceRange };
