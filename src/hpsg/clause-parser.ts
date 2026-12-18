@@ -12816,6 +12816,20 @@ function groundedSentenceBoundaries(
           for (const daughter of syntax.selection.daughters)
             if (daughter.nominal.kind === "opaque") { ownedEvent = false; break; }
         }
+        if (syntax?.kind === "measure") {
+          let joined: HpsgSign | undefined;
+          for (const { sign: tail } of starts[sign.span.end] ?? []) {
+            if (!tail || tail.span.end > end || tail.synsem.cont.eventSyntax?.kind !== "phrase") continue;
+            const combined = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, tail);
+            const selected = combined?.synsem.cont.eventSyntax;
+            if (!combined || selected?.kind !== "phrase" || selected.selection.representation !== "schedule" ||
+                selected.selection.daughters.length !== 1 || !selected.selection.daughters[0].quantity ||
+                !selected.selection.daughters[0].nominal.event) continue;
+            if (joined && !equalStructuredValues(joined.synsem, combined.synsem)) return;
+            joined = combined;
+          }
+          if (joined) witnessed = Math.max(witnessed, joined.span.end);
+        }
         let connective = !!cont.instructionRelationMarkers?.length;
         for (const marker of cont.instructionRelationMarkers ?? [])
           if (marker.kind !== AdviceRelation.Then) { connective = false; break; }
@@ -12837,7 +12851,7 @@ function groundedSentenceBoundaries(
 /** Complete all independently grounded operands through their own
  * native rules; do not use a partial local proof to narrow the chart. */
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const boundaries = groundedSentenceBoundaries(context, starts, true);
+  const boundaries = groundedSentenceBoundaries(context, starts, true, !context.clinicalCache.explicitPhaseSequence);
   if (!boundaries) return;
   const { limit } = context;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
@@ -13373,8 +13387,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
       if (paired) return paired;
     }
-    if (native && !partial && context.clinicalCache.explicitPhaseSequence) {
-      const product = composeGroundedSentences(context, starts) ?? groundedProcedureProducts(context, starts);
+    if (native && !partial) {
+      const product = composeGroundedSentences(context, starts) ??
+        (context.clinicalCache.explicitPhaseSequence ? groundedProcedureProducts(context, starts) : undefined);
       if (product) return product;
     }
     let phaseRead = false, knownPhases: ReturnType<typeof measuredPhaseDomains>;

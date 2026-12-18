@@ -584,9 +584,13 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   // An implicit Then alone cannot own a phase. The following
   // signed interval must close on its own measured recipient and
   // survive the actual sequence rule before narrowing the domain.
-  const continuation = context.clinicalCache.explicitPhaseSequence ||
-    starts.some(row => row?.some(({ sign }) => sign?.synsem.head.schedule?.relativeAdministrationInterval &&
-      civilInterval(sign)));
+  let continuation = context.clinicalCache.explicitPhaseSequence;
+  for (let at = scopeStart; !continuation && at < context.limit; at++)
+    for (const { sign } of starts[at] ?? [])
+      if (sign && sign.span.end <= context.limit && sign.synsem.head.schedule?.relativeAdministrationInterval && civilInterval(sign)) {
+        continuation = true;
+        break;
+      }
   // A complete single recipient is the zero-link case of the same
   // ordered product. It still has to own every original typed daughter.
   const single = !continuation && !context.clinicalCache.explicitConjunction;
@@ -643,9 +647,26 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     return result;
   }
   function buildLocalEventProduct(part: PhaseExtent): HpsgSign | undefined {
-    if (!part.amount || part.amounts || part.routes.length || part.bounds.length > 1) return;
+    if (!part.amount || part.amounts || part.routes.length) return;
+    // The same Course may be published with and without its overt governor.
+    // The ungoverned interior is not a second bound of this local Event.
+    let bound: HpsgSign | undefined;
+    for (const candidate of part.bounds)
+      if (!bound || candidate.span.start < bound.span.start) bound = candidate;
+    if (bound && part.bounds.length > 1) {
+      const own = bound.synsem.head.schedule, ports = bound.synsem.valence.temporal?.durations;
+      if (own?.duration === undefined || ports?.length !== 1 || ports[0].relation !== AdviceRelation.For) return;
+      for (const candidate of part.bounds) {
+        if (candidate === bound) continue;
+        const other = candidate.synsem.head.schedule, interior = candidate.synsem.valence.temporal?.durations;
+        if (candidate.span.start !== bound.span.start + 1 || candidate.span.end !== bound.span.end ||
+            !other || !equalStructuredValues({ ...other, sourceRanges: undefined }, { ...own, sourceRanges: undefined }) ||
+            interior?.length !== 1 || interior[0].relation ||
+            interior[0].sourceRange.end !== ports[0].sourceRange.end) return;
+      }
+    }
     const start = part.amount.span.end;
-    const end = part.bounds[0]?.span.start ?? (starts[part.end - 1]?.some(({ sign }) =>
+    const end = bound?.span.start ?? (starts[part.end - 1]?.some(({ sign }) =>
       sign?.span.end === part.end && terminalDelimiter(sign)) ? part.end - 1 : part.end);
     return buildLocalEventProductAt(start, end);
   }
@@ -2315,7 +2336,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     } : undefined,
     owns(root: Pick<HpsgSign, "span" | "synsem">): boolean {
       if (single) {
-        if (root.span.start || root.span.end !== context.limit) return false;
+        if (root.span.start !== scopeStart || root.span.end !== context.limit) return false;
         const course = root.synsem.cont.utterance, part = parts[0];
         if (!course) return phaseReading(part, root.synsem);
         return !course.pending && !course.links.length && !course.adjuncts?.length &&

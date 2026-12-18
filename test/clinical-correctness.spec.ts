@@ -12740,3 +12740,24 @@ describe("registered event offsets before an independent finite course", () => {
     }
   });
 });
+
+describe("independent measured sentences with bound event offsets", () => {
+  it("retains all written amounts and the separate Course on each clause", () => {
+    const amounts = [1, 2, 3, 4, 5, 6, 7, 8];
+    const source = amounts.map(amount =>
+      `Take ${amount} ${amount === 1 ? "tablet" : "tablets"} 30 minutes before dinner for 7 days`).join(". ");
+    const parsed = parseBatch(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const administrations = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(administrations.map(member => member.amounts[0].quantity.value)).toEqual(amounts);
+      for (const member of administrations) {
+        const recurrence = member.schedule?.recurrence;
+        expect(recurrence).toMatchObject({ anchors: ["ACV"], offset: 30 });
+        expect(recurrence?.courseLength?.value).toBe(7);
+        expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
+      }
+    }
+  });
+});
