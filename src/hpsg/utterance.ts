@@ -21699,13 +21699,13 @@ function attachUnmeasuredSite(context: HpsgClauseContext, active: HpsgActiveCons
     return { ...left, pendingRecipientMarker: undefined, recipient: site, bound };
   }
   const read = left.receiving, prior = read.ownedEventRange!;
-  if (state.members !== 1 || read.unmeasuredSite || read.requiredSite && read.requiredSite.end !== site.end ||
+  if (state.members !== 1 || read.selectedSiteRange || read.requiredSite && read.requiredSite.end !== site.end ||
       prior.end > (right.eventRange?.start ?? site.start)) return;
   const mark = right.coordinationMarker;
   if (mark && (mark.coordination !== "conjunction" || mark.implicit || !mark.sourceRange || !right.eventRange ||
       prior.end > mark.sourceRange.start || mark.sourceRange.end > right.eventRange.start)) return;
   return { ...left, pendingRecipientMarker: undefined, bound,
-    receiving: scalarAdministrationReceiving(context, { ...read, unmeasuredSite: site, requiredSite: undefined,
+    receiving: scalarAdministrationReceiving(context, { ...read, selectedSiteRange: site, requiredSite: undefined,
       directiveClosed: true, ownedEventRange: right.eventRange ? { start: prior.start, end: right.eventRange.end } : prior,
       dimensions: read.dimensions | right.dimensions }, start, end) };
 }
@@ -21915,7 +21915,7 @@ interface ScalarAdministrationReceivingRead {
   readonly bound?: true;
   /** The original Method is selected, with no Amount provided. */
   readonly unmeasured?: true;
-  readonly unmeasuredSite?: TextRange;
+  readonly selectedSiteRange?: TextRange;
   readonly unmeasuredObject?: TextRange;
   readonly requiredSite?: TextRange;
   readonly requiredTime?: TextRange;
@@ -22066,7 +22066,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.boundStandaloneNeed ? "|standalone-need" : "") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
-    (read.unmeasuredSite ? "|site:" + read.unmeasuredSite.start + ":" + read.unmeasuredSite.end : "") +
+    (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
     (read.requiredTime ? "|open-time:" + read.requiredTime.start + ":" + read.requiredTime.end : "") +
     (read.requiredCourse ? "|open-course:" + read.requiredCourse.start + ":" + read.requiredCourse.end : "") +
@@ -22439,7 +22439,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   if (typeof l !== "number" || typeof r !== "number" || !constraints || constraints.connective ||
       constraints.terminal) return;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
-    unmeasured: true, unmeasuredSite: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
+    unmeasured: true, selectedSiteRange: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
     constraints, dimensions, guarded: false, indicationEligible: false, directiveClosed: closure.closed,
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     boundCadence: timing?.independentCadence && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined,
@@ -22547,7 +22547,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   }
   const literalAmount = fixedScalarDose(dose);
   const read = scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound, incoming, outgoing, literalAmount,
-    unmeasuredSite: bound ? selectedMeasuredSiteRange(sign) : undefined,
+    selectedSiteRange: bound ? selectedMeasuredSiteRange(sign) : undefined,
     lastDayStart: bound && sign.synsem.head.schedule?.dayOfWeek?.length && timing?.constraints?.length === 1
       ? timing.constraints[0].sourceRange.start : undefined,
     boundCadence: cadence, boundPrn: need ?? prn,
@@ -22947,11 +22947,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     return scalarAdministrationReceiving(context, administration, start, end);
   if (source.members) {
     if (((!left || left.kind === "scalar-administration" && left.unmeasured && !left.dimensions &&
-            !left.unmeasuredSite && !left.unmeasuredObject && !left.requiredSite) &&
+            !left.selectedSiteRange && !left.unmeasuredObject && !left.requiredSite) &&
           right?.kind === "scalar-administration" &&
           (right.clinicalQuantity || !!(right.dimensions & ScalarModifierDimension.AdminDuration)) ||
           left?.kind === "scalar-administration" && left.unmeasured && left.dimensions !== 0 &&
-          !left.unmeasuredSite && !left.unmeasuredObject && !left.requiredSite &&
+          !left.selectedSiteRange && !left.unmeasuredObject && !left.requiredSite &&
           right?.kind === "scalar-administration" && !(left.dimensions & right.dimensions)) &&
         !right.bound && !right.unmeasured &&
         !right.incoming && right.doseRange &&
@@ -23005,11 +23005,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     if (prior && local && source.kind === "scalar-unification" && source.scopeOwner &&
         source.members === 1 && (source.type === "head-adjunct-phrase" || source.type === "head-complement-phrase" ||
           source.type === "clause-sign") &&
-        (source.schedule || recipient?.siteRange || prior.unmeasuredSite) && !source.prn &&
+        (source.schedule || recipient?.siteRange || prior.selectedSiteRange) && !source.prn &&
         !modifier?.procedureSchedule && !(local.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time |
           ScalarModifierDimension.ClockWindow | ScalarModifierDimension.UnresolvedClock |
           (prior.requiredCourse ? ScalarModifierDimension.Course : 0))) &&
-        !(recipient && prior.unmeasuredSite)) {
+        !(recipient && prior.selectedSiteRange)) {
       const closingTime = prior.requiredTime;
       const nextLink = local.coordinationMarker;
       const localEvent = modifier?.timeFrontier?.event;
@@ -23019,7 +23019,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         (nextLink.coordination === "conjunction" || nextLink.coordination === "disjunction"));
       if (prior.unmeasuredObject && (recipient || local.coordinationMarker && !postposedObjectLink || !modifier ||
           !modifier.dimensions || prior.unmeasuredObject.end > context.tokens[split].sourceStart)) return;
-      const site = prior.unmeasuredSite ?? recipient?.siteRange, required = prior.requiredSite;
+      const site = prior.selectedSiteRange ?? recipient?.siteRange, required = prior.requiredSite;
       if (required && (!site || required.start > site.start ||
           site.end !== required.end && (!recipient?.siteSource || recipient.siteSource.start > required.start ||
             recipient.siteSource.end !== required.end))) return;
@@ -23066,7 +23066,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       const body = scalarAdministrationReceiving(context, { ...prior,
         left: literalOwner ? UtteranceRole.Pending | UtteranceRole.Terminal : leftRole,
         right: literalOwner ? acceptsMarker : rightRole,
-        unmeasuredSite: site, requiredSite: undefined, requiredTime: undefined, requiredCourse: stillOpenCourse,
+        selectedSiteRange: site, requiredSite: undefined, requiredTime: undefined, requiredCourse: stillOpenCourse,
         directiveClosed: !stillOpenCourse, boundCourse: selectedCourse ?? prior.boundCourse,
         dimensions: prior.dimensions | local.dimensions, boundCadence: cadence, ownedEventRange: eventRange,
         hasClock: prior.hasClock || !!local.hasClock, timed: prior.timed || !!modifier?.timed,
@@ -23877,7 +23877,7 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
   }
   if (dose.kind === "scalar-administration" && dose.unmeasured && dose.directiveClosed &&
       !dose.bound && !dose.doseRange && !dose.guarded && !dose.incoming && !dose.outgoing &&
-      !dose.unmeasuredObject && !dose.unmeasuredSite && !dose.requiredSite && !dose.requiredTime &&
+      !dose.unmeasuredObject && !dose.selectedSiteRange && !dose.requiredSite && !dose.requiredTime &&
       dose.boundCadence && pending.sourceRange.end <= dose.boundCadence.start &&
       !(dose.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)))
     // A scheduled Method can carry the same unfilled Amount port as a
@@ -24783,7 +24783,7 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
   const openDirectiveEnd = source.pendingEnd;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound: true,
     doseRange: range, literalAmount: amount.literalAmount,
-    unmeasuredSite: (left.traits & SIGN_TRAIT_BITS.site) && (source.traits & SIGN_TRAIT_BITS.site)
+    selectedSiteRange: (left.traits & SIGN_TRAIT_BITS.site) && (source.traits & SIGN_TRAIT_BITS.site)
       ? amount.precedingSite : undefined,
     openDirectiveEnd, directiveClosed: openDirectiveEnd === undefined,
     left: UtteranceRole.Pending | UtteranceRole.TreatmentIndex | UtteranceRole.Juxtaposition |
@@ -26202,7 +26202,7 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
       retainsPendingTimeMarker(active, left.marker.receiving?.marker))
     return { ...left, pendingRecipientMarker: right.range };
   if ((left.stage === "unmeasured-time-pair" && !left.recipient ||
-      left.stage === "unmeasured-time" && !left.receiving.unmeasuredSite) &&
+      left.stage === "unmeasured-time" && !left.receiving.selectedSiteRange) &&
       !left.pendingRecipientMarker && right.stage === "recipient-marker" &&
       (left.stage === "unmeasured-time-pair" ? left.anchor : left.receiving.ownedEventRange)!.end <= right.range.start &&
       isConstructedUtterance(active) && !(active as UtteranceConstraint).pending &&
@@ -27592,7 +27592,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       !read.incoming && !read.outgoing && read.boundCourse && read.boundCourse.end <= right.link.start &&
       (right.dose ? right.link.end <= right.dose.start : !!(right.occupied & ScalarModifierDimension.Cadence));
     if (read?.kind === "scalar-administration" && read.unmeasured && read.directiveClosed &&
-        (read.unmeasuredSite || read.unmeasuredObject) && !read.doseRange && !read.guarded &&
+        (read.selectedSiteRange || read.unmeasuredObject) && !read.doseRange && !read.guarded &&
         !read.requiredSite && !read.requiredTime && !read.incoming && !read.outgoing && right.dose &&
         context.tokens[split - 1].sourceEnd <= right.link.start && right.link.end <= right.dose.start) {
       // Neither the preceding target nor the source chronology gives
@@ -28397,7 +28397,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       input.source.independentAdvice && !(input.source.traits & SIGN_TRAIT_BITS.dose) ||
       input.source.selectedProcedureSite === "closed" ||
       input.receiving?.kind === "scalar-administration" && input.receiving.unmeasured &&
-        input.source.pendingEnd === undefined && !!input.receiving.unmeasuredSite);
+        input.source.pendingEnd === undefined && !!input.receiving.selectedSiteRange);
   const program = (input: P) => input.stage === "procedure-program-observation" ? input.source : undefined;
   const a = program(left), b = program(right);
   const bound = (input: P): number | undefined =>
@@ -29091,7 +29091,7 @@ export function utteranceCurrentQuery(
           if (left.stage === "conjunction-marker" && right.stage === "scalar-source" &&
               right.receiving?.kind === "scalar-administration" && !right.receiving.doseRange &&
               right.receiving.dimensions === ScalarModifierDimension.Cadence &&
-              !right.receiving.unmeasuredSite && !right.receiving.requiredSite)
+              !right.receiving.selectedSiteRange && !right.receiving.requiredSite)
             // A coordinated predicate that adds only its frequency stays
             // behind its marker and supplies no dose slot. A local time or
             // Site would still need its own member.
@@ -29561,7 +29561,7 @@ export function utteranceCurrentQuery(
              query.source.independentAdvice && !(query.source.traits & SIGN_TRAIT_BITS.dose) ||
              query.source.selectedProcedureSite === "closed" ||
              query.source.pendingEnd === undefined && query.receiving?.kind === "scalar-administration" &&
-               (query.receiving.unmeasured && !!(query.receiving.unmeasuredSite || query.receiving.unmeasuredObject) ||
+               (query.receiving.unmeasured && !!(query.receiving.selectedSiteRange || query.receiving.unmeasuredObject) ||
                 !state.pending && end === context.limit && query.receiving.bound && query.receiving.directiveClosed && query.receiving.doseRange)))
           return { ...state, featureBound: query.source.features };
         if (state.members === 1 && !state.pending && query.stage === "scalar-source" &&

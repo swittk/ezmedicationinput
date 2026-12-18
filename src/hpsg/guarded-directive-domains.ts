@@ -2267,16 +2267,28 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           (!method || method.headClass !== "administration" || method.procedureHead && !binding || method.doseReference) ||
         action.force === AdviceForce.Warning || action.force === AdviceForce.Caution ||
         !hold.requiresNegation || selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
-    // A retained latent recipient proof cannot choose a per-target
-    // interpretation. A counted Site which closes the Action keeps its
-    // collective scope, as does one followed only by timing. A counted Site
-    // followed by any other argument stays unproved.
-    for (const argument of action.args)
-      if (argument.role === AdviceArgumentRole.Site &&
-          (argument.administrationTargetCount ?? 1) !== 1 &&
-          argument.span?.end !== action.span.end &&
-          (!argument.span || action.args.some(later => later.span && later.span.start >= argument.span!.end &&
-            later.role !== AdviceArgumentRole.Time))) return;
+    // A latent recipient must not set allocation for multiple targets.
+    // Keep a counted Site's original measured occurrence when the following
+    // Amount is exactly the same authored argument on this Action's target.
+    // The selected Site and Amount still discharge their own native ports.
+    let countedEnd = Infinity;
+    for (const argument of action.args) {
+      if (argument.role !== AdviceArgumentRole.Site || (argument.administrationTargetCount ?? 1) === 1 ||
+          argument.span?.end === action.span.end) continue;
+      if (!argument.span) return;
+      countedEnd = Math.min(countedEnd, argument.span.end);
+    }
+    if (countedEnd !== Infinity) {
+      // The earliest recipient's following fields include every later
+      // recipient's suffix. Check that original incidence only once.
+      let measured = false;
+      for (const later of action.args) {
+        if (!later.span || later.span.start < countedEnd || later.role === AdviceArgumentRole.Time) continue;
+        if (measured || later.role !== AdviceArgumentRole.Amount || later.relation ||
+            !later.quantity?.unit || later.quantity !== hold.target.dose) return;
+        measured = true;
+      }
+    }
     if (!hold.targetComplete) {
       // One measured Action may select several ordered Time arguments.
       // Its latent target stays open through the last selected endpoint.
