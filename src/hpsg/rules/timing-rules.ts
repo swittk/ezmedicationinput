@@ -2843,6 +2843,12 @@ export function measuredDurationAt(tokens: readonly Token[], lead: number, limit
   return durationMeasureLength(tokens, lead + 1) ? durationNominalAt(tokens, lead, limit) : undefined;
 }
 
+/** A lead whose measure words introduce a stated length or occurrence total. */
+export function measuredCourseAt(context: QuantityLexicalContext, lead: number): boolean {
+  return !!measuredDurationAt(context.tokens, lead, context.limit) ||
+    !!durationMeasureLength(context.tokens, lead + 1) && !!markedCountNominalAt(context, lead);
+}
+
 export function durationNominalAt(
   tokens: readonly Token[],
   start: number,
@@ -3064,13 +3070,17 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
   if (!quantityTokenAvailable(context, start)) return undefined;
   const lower = normalizeTokenLower(context.tokens[start]);
   const headed = DURATION_LEAD_TOKENS.has(lower);
+  // "for a total of 14 doses" counts occurrences with the same measure words
+  // that introduce a stated length.
+  const measureStart = headed ? start + 1 : start;
+  const measure = durationMeasureLength(context.tokens, measureStart);
   // A total that requires an occurrence noun cannot govern a bare
   // numeral, a medication amount or a recurring frequency.
-  const total = lexicalClasses.occurrenceTotalHeads.indexOf(lower) >= 0;
+  const total = lexicalClasses.occurrenceTotalHeads.indexOf(lower) >= 0 || !headed && measure > 0;
   if (!headed && !total && !COUNT_MARKER_TOKENS.has(lower)) return additionalRepeatCountAt(context, start, selectedRepeat);
   const article = headed && context.tokens[start + 1] &&
     EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]));
-  const valueIndex = start + (article ? 2 : 1);
+  const valueIndex = measure ? measureStart + measure : start + (article ? 2 : 1);
   const valueToken = context.tokens[valueIndex];
   const value = frequencyCardinalValue(valueToken);
   const range = doseRangeNumberAt(context.tokens, valueIndex, context.limit ?? context.tokens.length, false);
