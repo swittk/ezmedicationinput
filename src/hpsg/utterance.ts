@@ -22665,6 +22665,15 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
   start: number, split: number, end: number): ScalarReceivingRead | undefined {
   if (!context || source.preparationBinding && source.members !== 1) return;
+  if (source.localArgument?.mode === "attached" && left?.kind === "scalar-administration" &&
+      left.doseRange && !left.guarded && !left.requiredSite && !right &&
+      source.localArgument.argument.start === context.tokens[split].sourceStart &&
+      source.localArgument.argument.end === context.tokens[end - 1].sourceEnd)
+    // Only the original local argument was discharged. Any remaining
+    // timing or recipient extent still belongs to the same administration.
+    return scalarAdministrationReceiving(context, { ...left, openDirectiveEnd: source.pendingEnd,
+      directiveClosed: source.pendingEnd === undefined }, start, end);
+
   // Preserve the actual head's receiving dependencies; the excluded Calendar
   // remains on the unifier's native payload, not an independent time choice.
   if (source.calendarExclusion && !right) {

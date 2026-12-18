@@ -1390,9 +1390,41 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
     activityDisplacement: measure.minutes !== undefined ? true : undefined };
 }
 
+interface LocalArgumentPort {
+  readonly mode: "required" | "operand" | "attached";
+  readonly role: AdviceArgumentRole;
+  readonly owner: TextRange;
+  readonly argument: TextRange;
+}
+
+// Index a frame's declared argument frontier once; wider alternatives
+// read the same original argument without walking a growing source prefix.
+const localMannerPorts = new WeakMap<AdviceFrame, ReadonlyMap<number, AdviceFrame["args"][number] | false>>();
+function localMannerAt(owner: AdviceFrame, start: number): AdviceFrame["args"][number] | false | undefined {
+  let index = localMannerPorts.get(owner);
+  if (!index) {
+    const entries = new Map<number, AdviceFrame["args"][number] | false>();
+    for (const argument of owner.args) {
+      const span = argument.span;
+      if (argument.role === AdviceArgumentRole.Manner && span && span.end <= owner.span.end)
+        entries.set(span.start, entries.has(span.start) ? false : argument);
+    }
+    index = entries;
+    localMannerPorts.set(owner, index);
+  }
+  return index.get(start);
+}
+
+function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalArgumentPort): ScalarUnificationConstraint {
+  const key = source.key + "|local-argument:" + port.mode + ":" + port.role + ":" +
+    port.owner.start + ":" + port.owner.end + ":" + port.argument.start + ":" + port.argument.end;
+  return { ...source, localArgument: port, key, countFreeKey: key };
+}
+
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedInstructionAdjunct?: true;
   readonly attachedInstructionAdjunct?: true;
+  readonly localArgument?: LocalArgumentPort;
   readonly signedAlternative?: "governor" | "connector" | "marked";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
@@ -2105,12 +2137,20 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     valence.instructionManners.every(manner => manner.frame.predicate.semanticClass === "administration" &&
       manner.frame.args.every(argument => argument.role === AdviceArgumentRole.Manner ||
         argument.role === AdviceArgumentRole.Site));
+  const mannerBinding = head.dose?.actionBinding;
+  const mannerOwner = mannerBinding && (mannerBinding.administration ?? mannerBinding.frame);
+  const measuredManner = !guarded && !!mannerOwner && !mannerBinding!.preparation &&
+    !mannerOwner.polarity && !mannerOwner.modality && !!valence.instructionManners?.length &&
+    valence.instructionManners.every(manner => selectedActionOrigin(manner.frame) === selectedActionOrigin(mannerOwner) &&
+      manner.argument.role === AdviceArgumentRole.Manner && !!manner.argument.span &&
+      manner.argument.span.start >= sign.tokens[0].sourceStart &&
+      manner.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd);
   const owned = scalarSourceOwned(sign);
   if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
         ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
-      : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(unmeasuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem) ? ["relativeInterval"] : []), ...(measuredFollowUp ? ["instructionReferences"] : [])]) ||
+      : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(unmeasuredManner || measuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem) ? ["relativeInterval"] : []), ...(measuredFollowUp ? ["instructionReferences"] : [])]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
@@ -2142,6 +2182,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         valence.instructionCoordinations?.length) return;
     action = actions[0];
   } else if (directives?.length || valence.instructionCoordinations?.length) return;
+  const nextStart = context?.tokens[sign.span.end]?.sourceStart;
+  const pendingManner = !guarded && binding && !binding.preparation && action && nextStart !== undefined &&
+    selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)
+    ? localMannerAt(action, nextStart) : undefined;
+  if (pendingManner === false) return; // The original branch must refine the ambiguous argument before projecting it.
   let eventMeasure: BoundedEventMeasure | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
   // The installed lexical reader retains the positive owner's latent target.
@@ -2212,7 +2257,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       let pendingWeekdays = true;
       for (const argument of action.args) {
         const span = argument.span;
-        if (!span || span.end <= end) continue;
+        if (!span || span.end <= end || argument === pendingManner) continue;
         // A qualified meal state is advice on this measured administration.
         // Its adjunct daughter covers it without occupying a target slot.
         if (argument.relation !== AdviceRelation.On && isPositiveMealState(argument) && head.dose?.actionBinding &&
@@ -2365,7 +2410,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem, context);
   for (const instruction of valence.instructions ?? [])
     if (instruction.frames?.length && instruction !== authoredTime?.instruction &&
-        !(unmeasuredManner && valence.instructionManners!.some(manner => manner.instruction === instruction))) return;
+        !((unmeasuredManner || measuredManner) && valence.instructionManners!.some(manner => manner.instruction === instruction))) return;
   const scopeOwner = !action || action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution;
   if (guarded) {
     const occurrences = actions?.length ? selectedActionOccurrences(actions) : undefined;
@@ -2395,6 +2440,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (pendingManner?.span && action)
+    return withLocalArgumentPort(result, { mode: "required", role: pendingManner.role,
+      owner: action.span, argument: pendingManner.span });
   if (expectsOwnAmount) {
     const key = result.key + "|expects-own-amount";
     return { ...result, expectsOwnAmount: true, key, countFreeKey: key };
@@ -3142,6 +3190,16 @@ function composeScalarConstraintFields(
       (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
         left.pendingEnd !== undefined || !(left.traits & SIGN_TRAIT_BITS.dose) ||
         selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
+  const required = left.localArgument?.mode === "required" ? left.localArgument : undefined;
+  const supplied = right.localArgument?.mode === "operand" ? right.localArgument : undefined;
+  if (left.localArgument?.mode === "operand" || right.localArgument?.mode === "required") return;
+  if (required || supplied) {
+    if (!required || !supplied || required.role !== supplied.role ||
+        required.owner.start !== supplied.owner.start || required.owner.end !== supplied.owner.end ||
+        required.argument.start !== supplied.argument.start || required.argument.end !== supplied.argument.end ||
+        selected.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
+        selected.construction.headSide !== "left") return;
+  }
   const operation = selected.construction.operation;
   if (supply && (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
@@ -3209,6 +3267,7 @@ function composeScalarConstraintFields(
     const key = result.key + "|attached-instruction-adjunct";
     return { ...result, attachedInstructionAdjunct: true, key, countFreeKey: key };
   }
+  if (required) return withLocalArgumentPort(result, { ...required, mode: "attached" });
   if (selected.construction.kind === "head-marker" && traits & SIGN_TRAIT_BITS.site &&
       !!left.siteConjunction !== !!right.siteConjunction) result = withSiteConjunction(result);
   if (demand && !supply) return withBoundedEventMeasure(result, demand);
@@ -3339,8 +3398,25 @@ function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint |
   return { ...body, closedInstructionAdjunct: true, key, countFreeKey: key };
 }
 
+/** The existing Manner daughter names both its exact slot and its
+ * originating Action. It cannot be an independent Action or a Dose. */
+function selectedLocalArgumentOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem, rows = valence.instructionManners;
+  if (sign.type !== "instruction-sign" || rows?.length !== 1 ||
+      valence.instructions?.length !== 1 || valence.instructions[0] !== rows[0].instruction ||
+      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructions", "instructionManners"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+  const { frame, argument } = rows[0], span = argument.span, owned = scalarSourceOwned(sign);
+  if (owned === undefined || argument.role !== AdviceArgumentRole.Manner || !span || frame.polarity || frame.modality ||
+      span.start !== sign.tokens[0].sourceStart ||
+      span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  return withLocalArgumentPort(scalarConstraint(sign.type, signTraits(sign), false, false, false,
+    false, cont.clauseKind, 0, owned, true, sign.tokens.length, false),
+    { mode: "operand", role: argument.role, owner: frame.span, argument: span });
+}
+
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? ancillaryDirectiveOperand(sign, options) ?? closedInstructionOperand(sign);
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ?? closedInstructionOperand(sign);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
