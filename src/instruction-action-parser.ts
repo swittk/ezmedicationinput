@@ -4109,7 +4109,7 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // For can select a complete native Duration, not only an Activity.
     // Keep the actual governing relation and do not claim a partial bound
     // when additional material remains in the same complement.
-    if (c.relation === AdviceRelation.For) {
+    if (c.relation === AdviceRelation.For && activityEnd > relIndex + 1) {
       const bound = durationArgumentAt(parts, relIndex, activityEnd, input, c.offset);
       if (bound?.span?.end === c.offset + parts[activityEnd - 1].sourceEnd) {
         pushArgument(args, { ...bound, relation: c.relation });
