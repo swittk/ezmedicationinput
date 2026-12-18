@@ -90,6 +90,16 @@ export class SourceCursor<T> {
 // the last item. Never infer this relationship from a digest or length.
 export const phasePrefixes = new WeakMap<readonly unknown[], PhaseList<unknown>>();
 
+// Consumers that publish a dense result can preserve both immutable
+// daughters without retaining the dense arrays of every growing prefix.
+const joinedPhaseColumns = new WeakMap<readonly unknown[], JoinedVector<unknown>>();
+
+export function recordPhaseAppend<T>(result: readonly T[], left: readonly T[], right: readonly T[]): void {
+  joinedPhaseColumns.set(result, new JoinedVector(
+    joinedPhaseColumns.get(left) as JoinedVector<T> | undefined ?? left,
+    joinedPhaseColumns.get(right) as JoinedVector<T> | undefined ?? right));
+}
+
 export function phaseArray<T>(source: JoinedVector<T>): T[] {
   if (source.values) return source.values;
   const items = materialize(source);
@@ -110,6 +120,16 @@ export function foldPhaseRow<T, R extends object | number | false>(
     const source = work[work.length - 1];
     let row = rows.get(source) ??
       (source instanceof JoinedVector && source.values ? rows.get(source.values) : undefined);
+    if (row === undefined && !(source instanceof JoinedVector)) {
+      const joined = joinedPhaseColumns.get(source) as JoinedVector<T> | undefined;
+      if (joined) {
+        row = rows.get(joined);
+        if (row === undefined) {
+          work.push(joined);
+          continue;
+        }
+      }
+    }
     if (row === undefined && source instanceof JoinedVector && source.values) {
       // A published coverage may be a union, not raw child concatenation.
       work.push(source.values);

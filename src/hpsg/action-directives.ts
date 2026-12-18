@@ -1,5 +1,5 @@
 import { instructionRowsFromSources } from "./instruction-occurrences";
-import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, type SourceToken, type SourceVector } from "./source-history";
+import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, recordPhaseAppend, type SourceToken, type SourceVector } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { equalStructuredValues } from "../stable-structure";
 import { selectsWithholdingTime } from "./withholding-source";
@@ -81,6 +81,14 @@ function alignedDirectiveActions(
   return true;
 }
 
+/** Both native merges append only; the unchanged left daughter already
+ * owns its original column summaries, including the original Action names. */
+function appendedDirectiveColumn<T>(left: readonly T[], right: readonly T[]): T[] {
+  const result = left.concat(right);
+  recordPhaseAppend(result, left, right);
+  return result;
+}
+
 export function mergeInstructionDirectives(left: HpsgSynsem["valence"]["instructionDirectives"],
   right: HpsgSynsem["valence"]["instructionDirectives"]): HpsgSynsem["valence"]["instructionDirectives"] {
   if (!left?.length) return right;
@@ -88,11 +96,11 @@ export function mergeInstructionDirectives(left: HpsgSynsem["valence"]["instruct
   // Ordered positive spans preclude both a cross-list duplicate and
   // a repeat inside the right operand. Keep every original object.
   const a = directiveOrigins.get(left), b = directiveOrigins.get(right);
-  if (a && b && a[a.length - 1].span.end <= b[0].span.start) return left.concat(right);
+  if (a && b && a[a.length - 1].span.end <= b[0].span.start) return appendedDirectiveColumn(left, right);
   if (right.length === 1) {
     const origin = selectedActionOrigin(right[0].frame);
     for (const directive of left) if (selectedActionOrigin(directive.frame) === origin) return left;
-    return left.concat(right);
+    return appendedDirectiveColumn(left, right);
   }
   const seen = new Set<AdviceFrame>();
   for (const directive of left) seen.add(selectedActionOrigin(directive.frame));
@@ -103,6 +111,7 @@ export function mergeInstructionDirectives(left: HpsgSynsem["valence"]["instruct
     seen.add(origin);
     (result ??= left.slice()).push(directive);
   }
+  if (result) recordPhaseAppend(result, left, result.slice(left.length));
   return result ?? left;
 }
 
@@ -115,7 +124,7 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
     for (const prior of left)
       if (prior.coordination === edge.coordination && selectedActionOrigin(prior.left) === from &&
           selectedActionOrigin(prior.right) === to) return left;
-    return left.concat(right);
+    return appendedDirectiveColumn(left, right);
   }
   // Keep each authored left edge, even when origins coincide. For
   // each ordered pair, AND and OR are independent selections.
@@ -133,6 +142,7 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
   let result: HpsgInstructionCoordination[] | undefined;
   for (const edge of left) first(edge);
   for (const edge of right) if (first(edge)) (result ??= left.slice()).push(edge);
+  if (result) recordPhaseAppend(result, left, result.slice(left.length));
   return result ?? left;
 }
 
@@ -1123,55 +1133,63 @@ function scopeDirectiveSynsem(
     instructions: scopedRows
   });
   if (scopedDirectives) valence.instructionDirectives = scopedDirectives;
-  if (origRows && scopedRows && synsem.valence.instructionManners?.length) {
-    const manners = synsem.valence.instructionManners;
-    const nextManners = new Array(manners.length);
-    for (let i = 0; i < manners.length; i++) {
-      const manner = manners[i];
-      const index = origRows.indexOf(manner.instruction);
-      const instruction = index < 0 ? manner.instruction : scopedRows[index];
-      nextManners[i] = instruction === manner.instruction ? manner : Object.assign({}, manner, { instruction });
+  let replacements: Map<CanonicalAdditionalInstructionExpr, CanonicalAdditionalInstructionExpr> | undefined;
+  if (selected && origRows && scopedRows && origRows !== scopedRows) {
+    let changed = false;
+    for (let i = 0; i < origRows.length; i++) {
+      if (origRows[i] !== scopedRows[i]) { changed = true; break; }
     }
-    valence.instructionManners = nextManners;
+    if (changed) {
+      const observed = new Set<CanonicalAdditionalInstructionExpr>();
+      for (let i = 0; i < origRows.length; i++) {
+        const original = origRows[i], scoped = scopedRows[i];
+        if (observed.has(original)) continue;
+        observed.add(original);
+        if (original !== scoped) (replacements ??= new Map()).set(original, scoped);
+      }
+    } else if (shareActions) {
+      valence.instructions = origRows;
+    }
+  }
+  const manners = synsem.valence.instructionManners;
+  if (replacements && manners?.length) {
+    let next: Array<(typeof manners)[number]> | undefined;
+    for (let i = 0; i < manners.length; i++) {
+      const manner = manners[i], instruction = replacements.get(manner.instruction);
+      if (instruction) (next ??= manners.slice())[i] = Object.assign({}, manner, { instruction });
+    }
+    if (next) valence.instructionManners = next;
   }
   let cont = synsem.cont;
   let eventChanges: SelectedEventChange[] | undefined;
-  if (selected && origRows && scopedRows && cont.eventSelections) {
+  if (replacements && cont.eventSelections) {
     const events = cont.eventSelections;
     let selectedEvents: Array<(typeof events)[number]> | undefined;
     for (let i = 0; i < events.length; i++) {
       const event = events[i];
-      const index = event.instruction ? origRows.indexOf(event.instruction) : -1;
-      if (index < 0 || scopedRows[index] === event.instruction) continue;
-      // This constructor scoped this exact row. Keep its Event view on that
-      // same row so native valence closure can discharge the provisional view.
-      const selectedEvent = { ...event, instruction: scopedRows[index] };
-      if (!selectedEvents) selectedEvents = events.slice();
-      selectedEvents[i] = selectedEvent;
+      const instruction = event.instruction && replacements.get(event.instruction);
+      if (!instruction) continue;
+      // This constructor scoped this exact row. Keep the Event on the same
+      // row so native valence closure can discharge the provisional view.
+      const selectedEvent = { ...event, instruction };
+      (selectedEvents ??= events.slice())[i] = selectedEvent;
       (eventChanges ??= []).push({ before: event, after: selectedEvent });
     }
     if (selectedEvents) cont = { ...cont, eventSelections: selectedEvents };
   }
   const scopes = cont.scopedAdministrations;
-  if (selected && origRows && scopedRows && scopes) {
+  if (replacements && scopes) {
     let selectedScopes: typeof scopes | undefined;
     for (let i = 0; i < scopes.length; i++) {
       const scope = scopes[i], rows = scope.instructions;
       if (!rows) continue;
       let instructions: typeof rows | undefined;
       for (let j = 0; j < rows.length; j++) {
-        const index = origRows.indexOf(rows[j]);
-        if (index < 0 || scopedRows[index] === rows[j]) continue;
-        if (!instructions) instructions = rows.slice();
-        instructions[j] = scopedRows[index];
+        const instruction = replacements.get(rows[j]);
+        if (instruction) (instructions ??= rows.slice())[j] = instruction;
       }
-      if (instructions) {
-        if (!selectedScopes) selectedScopes = scopes.slice();
-        selectedScopes[i] = { ...scope, instructions };
-      }
+      if (instructions) (selectedScopes ??= scopes.slice())[i] = { ...scope, instructions };
     }
-    // This constructor revised these exact rows. Their selected scopes retain
-    // the same correspondence as the Directive tail and valence publication.
     if (selectedScopes) cont = { ...cont, scopedAdministrations: selectedScopes };
   }
   const result = Object.assign({}, synsem, { head, valence, cont });
@@ -1388,13 +1406,22 @@ export function selectedDirectiveEdge(edge: HpsgInstructionCoordination,
  * row with overlapping or repeated heads, keep the first fact at each
  * boundary independently. Sorting only those witnesses preserves the
  * original tie order even on engines without stable Array.sort. */
+/** Keep the actual links when a mother already inherits source order. */
+function ascendingDirectiveEdges(source: readonly HpsgInstructionCoordination[]): readonly HpsgInstructionCoordination[] {
+  for (let i = 1; i < source.length; i++) {
+    if (source[i - 1].sourceRange.start > source[i].sourceRange.start)
+      return source.slice().sort((a, b) => a.sourceRange.start - b.sourceRange.start);
+  }
+  return source;
+}
+
 function directiveEdges(
   coordinations: readonly HpsgInstructionCoordination[],
   left: readonly HpsgInstructionDirective[], right?: readonly HpsgInstructionDirective[]
-): HpsgInstructionCoordination[] {
-  const edges = coordinations.slice();
-  if (edges.length > 1) edges.sort((a, b) => a.sourceRange.start - b.sourceRange.start);
+): readonly HpsgInstructionCoordination[] {
+  const edges = ascendingDirectiveEdges(coordinations);
   if (!edges.length) return edges;
+  let changed: HpsgInstructionCoordination[] | undefined;
   const split = left.length;
   const at = (i: number) => i < split ? left[i] : right?.[i - split];
   let startAt = at, endAt = at, count = split + (right?.length ?? 0);
@@ -1431,9 +1458,10 @@ function directiveEdges(
       }
       after = startAt(lo);
     }
-    if (after) edges[i] = selectedDirectiveEdge(edge, before.frame, after.frame);
+    if (after && (edge.left !== before.frame || edge.right !== after.frame))
+      (changed ??= edges.slice())[i] = selectedDirectiveEdge(edge, before.frame, after.frame);
   }
-  return edges;
+  return changed ?? edges;
 }
 
 /** A selected weekday may still need its calendar sign. That single
@@ -1638,11 +1666,13 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
   }
   const edgeOriginsLeft = new Array<AdviceFrame>(edges.length);
   const edgeOriginsRight = new Array<AdviceFrame>(edges.length);
+  const lastOutgoing = new Map<AdviceFrame, number>();
   for (let index = edges.length - 1; index >= 0; index--) {
     const edge = edges[index];
     const from = selectedActionOrigin(edge.left), to = selectedActionOrigin(edge.right);
     edgeOriginsLeft[index] = from;
     edgeOriginsRight[index] = to;
+    if (!lastOutgoing.has(from)) lastOutgoing.set(from, index);
     const end = facts.get(to);
     if (end?.explicit) {
       if (edge.coordination === "disjunction" && !edge.implicit &&
@@ -1713,7 +1743,7 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
       // A guarded administration can refer to the medication without
       // identifying a scheduled dose. Only a separately selected final
       // follow-up may leave the prohibition here, never an open list.
-      if (!edge.implicit && facts.get(fromOrigin)?.explicit && edgeOriginsLeft.indexOf(toOrigin, i + 1) < 0 &&
+      if (!edge.implicit && facts.get(fromOrigin)?.explicit && (lastOutgoing.get(toOrigin) ?? -1) <= i &&
           medicationFollowUp(from, to, directive) &&
           (guardedReference(leftSynsem, fromOrigin) || guardedReference(rightSynsem, fromOrigin))) continue;
     }
@@ -1755,6 +1785,7 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
     right: scopeDirectiveSynsem(rightSynsem, false, coordinations, selected, shareActions)
   };
 }
+
 
 function isConsumedSpan(
   span: TextRange | undefined,
@@ -2043,6 +2074,36 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     const owner = occurrence(frame);
     return owner && selected.get(owner);
   };
+  // Exact owner and row incidence belong to the original Event
+  // graph. Project them once instead of searching the full Event list
+  // for each adjacent Action/argument or inherited instruction row.
+  type SelectedEvents = NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number];
+  let eventsByOwner: Map<AdviceFrame, SelectedEvents[]> | undefined;
+  let eventsByRow: Map<CanonicalAdditionalInstructionExpr, SelectedEvents[]> | undefined;
+  function publishEventIncidence(): void {
+    if (eventsByOwner) return;
+    eventsByOwner = new Map();
+    eventsByRow = new Map();
+    for (const event of synsem.cont.eventSelections ?? []) {
+      const owner = event.owner && occurrence(event.owner);
+      if (owner) {
+        const events = eventsByOwner.get(owner);
+        if (events) events.push(event);
+        else eventsByOwner.set(owner, [event]);
+      }
+      if (event.instruction) {
+        const events = eventsByRow.get(event.instruction);
+        if (events) events.push(event);
+        else eventsByRow.set(event.instruction, [event]);
+      }
+    }
+  }
+  function ownerEvents(owner: AdviceFrame): readonly SelectedEvents[] | undefined {
+    if (!synsem.cont.eventSelections?.length) return;
+    publishEventIncidence();
+    const original = occurrence(owner);
+    return original && eventsByOwner!.get(original);
+  }
   let changed = false, changedArguments = false;
   const edges = coordinations.length > 1
     ? coordinations.slice().sort((a, b) => b.sourceRange.start - a.sourceRange.start)
@@ -2083,7 +2144,7 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
             // before the coordinator. It is already this occurrence's Time.
             isCadenceArgument(argument) && from.span.start <= argument.span!.start &&
               argument.span!.end <= from.span.end && from.span.end <= edge.sourceRange.start ||
-            synsem.cont.eventSelections?.some(event => event.owner && current(event.owner) === from &&
+            ownerEvents(from)?.some(event => event.owner && current(event.owner) === from &&
               (event.arguments?.indexOf(argument) ?? -1) >= 0 && event.source.start <= argument.span!.start &&
               argument.span!.end <= event.source.end))) {
         ownTemporal = true;
@@ -2113,24 +2174,33 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
   }
   let instructions = synsem.valence.instructions;
   if (sourceText) {
-    const groups: AdviceFrame[][] = [];
-    const ascEdges = coordinations.length > 1
-      ? coordinations.slice().sort((a, b) => a.sourceRange.start - b.sourceRange.start)
-      : coordinations;
+    interface SignedRows {
+      readonly ordinal: number;
+      readonly members: Set<AdviceFrame>;
+      readonly frames: AdviceFrame[];
+    }
+    const groups: SignedRows[] = [];
+    const firstGroup = new Map<AdviceFrame, SignedRows>();
+    const ascEdges = ascendingDirectiveEdges(coordinations);
     for (let i = 0; i < ascEdges.length; i++) {
       const edge = ascEdges[i];
       const from = current(edge.left), to = current(edge.right);
       if (!from || !to || from.polarity !== AdvicePolarity.Negate || to.polarity !== AdvicePolarity.Negate ||
           to.polaritySource !== "shared") continue;
-      let group: AdviceFrame[] | undefined;
-      for (let g = 0; g < groups.length; g++) {
-        if (groups[g].indexOf(from) >= 0) { group = groups[g]; break; }
+      let group = firstGroup.get(from);
+      if (!group) {
+        group = { ordinal: groups.length, members: new Set([from]), frames: [from] };
+        groups.push(group);
+        firstGroup.set(from, group);
       }
-      if (!group) groups.push(group = [from]);
-      if (group.indexOf(to) < 0) group.push(to);
+      if (!group.members.has(to)) {
+        group.members.add(to);
+        group.frames.push(to);
+        const earlier = firstGroup.get(to);
+        if (!earlier || group.ordinal < earlier.ordinal) firstGroup.set(to, group);
+      }
     }
-    for (let g = 0; g < groups.length; g++) {
-      const group = groups[g];
+    for (const { frames: group, members } of groups) {
       const first = group[0], last = group[group.length - 1];
       const firstOrigin = selectedActionOrigin(first);
       const root = directiveAt(occurrence(first));
@@ -2138,7 +2208,7 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
       let end = selectedActionOrigin(last).span.end;
       // The final head can already own a complete Event beyond the lexical
       // frame. Keep that daughter's actual source in the shared warning.
-      for (const event of synsem.cont.eventSelections ?? []) {
+      for (const event of ownerEvents(last) ?? []) {
         if (event.owner && current(event.owner) === last && event.source.end > end &&
             event.source.end <= last.span.end && event.arguments?.length &&
             event.arguments.every(arg => last.args.indexOf(arg) >= 0)) end = event.source.end;
@@ -2157,39 +2227,39 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
       // daughter, including all arguments, is already on its selected head.
       const coveredEventRow = (row: CanonicalAdditionalInstructionExpr) => {
         if (row.attachment !== "administration" || row.coding || row.i18n) return false;
-        for (const event of synsem.cont.eventSelections ?? []) {
-          if (event.instruction !== row || !event.owner || !event.arguments?.length ||
+        if (!synsem.cont.eventSelections?.length) return false;
+        publishEventIncidence();
+        for (const event of eventsByRow!.get(row) ?? []) {
+          if (!event.owner || !event.arguments?.length ||
               event.source.start < range.start || event.source.end > range.end) continue;
           const owner = current(event.owner);
-          if (owner && group.indexOf(owner) >= 0 &&
+          if (owner && members.has(owner) &&
               event.arguments.every(arg => owner.args.indexOf(arg) >= 0)) return true;
         }
         return false;
       };
-      const rowOwned = (row: CanonicalAdditionalInstructionExpr) =>
-        Boolean(row.frames?.length && row.frames.every(frame => {
-          const selectedFrame = current(frame);
-          return selectedFrame && group.indexOf(selectedFrame) >= 0;
-        }));
-      let alreadyHas = false;
-      if (instructions) {
-        for (let i = 0; i < instructions.length; i++) {
-          const row = instructions[i];
-          if (rowOwned(row) && row.frames?.length === group.length &&
-              (!extendedByEvent || row.coding || row.i18n || row.text === sourceText(range.start, range.end))) {
-            let exact = true;
-            for (let j = 0; j < group.length; j++) if (row.frames![j] !== group[j]) { exact = false; break; }
-            if (exact) { alreadyHas = true; break; }
-          }
+      // Index the actual frame incidence, not the text or semantic
+      // predicate. Equal but distinct actions remain independent.
+      const ownedRows = new Set<CanonicalAdditionalInstructionExpr>();
+      const represented = new Set<AdviceFrame>();
+      let complete = false, compound = false;
+      for (const row of instructions ?? []) {
+        if (!row.frames?.length) continue;
+        let owned = true, intersects = false, exact = row.frames.length === group.length;
+        for (let j = 0; j < row.frames.length; j++) {
+          const authored = row.frames[j], selected = current(authored);
+          if (members.has(authored)) { represented.add(authored); intersects = true; }
+          if (!selected || !members.has(selected)) owned = false;
+          if (authored !== group[j]) exact = false;
         }
+        if (owned) ownedRows.add(row);
+        if (intersects && !owned) compound = true;
+        if (owned && exact && (!extendedByEvent || row.coding || row.i18n ||
+            row.text === sourceText(range.start, range.end))) { complete = true; break; }
       }
-      if (alreadyHas) continue;
-      // A selected compound instruction can already partition this group
-      // across a larger actual Action scope. Its current rows own every frame;
-      // rebuilding this subgroup would duplicate the shared occurrences.
-      if (instructions?.some(row => row.frames?.some(frame => group.indexOf(frame) >= 0) &&
-          row.frames.some(frame => { const value = current(frame); return !value || group.indexOf(value) < 0; })) &&
-          group.every(frame => instructions!.some(row => (row.frames?.indexOf(frame) ?? -1) >= 0))) continue;
+      // Do not replace a complete source or duplicate its current frames
+      // when a larger original scope already owns the whole subgroup.
+      if (complete || compound && represented.size === group.length) continue;
       const text = sourceText(range.start, range.end);
       const row: CanonicalAdditionalInstructionExpr = { text, frames: group,
         attachment: "independent", evidence: [{ rule: "hpsg.cx.action-directive", lexicalCategory: "instruction",
@@ -2197,7 +2267,7 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
       const kept: CanonicalAdditionalInstructionExpr[] = [];
       if (instructions) {
         for (let i = 0; i < instructions.length; i++) {
-          if (!rowOwned(instructions[i]) && !coveredEventRow(instructions[i])) kept.push(instructions[i]);
+          if (!ownedRows.has(instructions[i]) && !coveredEventRow(instructions[i])) kept.push(instructions[i]);
         }
       }
       kept.push(row);

@@ -3117,11 +3117,14 @@ export class NativePortIndex {
 
   private appendNominal<T>(prior: NominalColumnRow, item: T,
     project: NominalProjector<T>): NominalColumnRow {
-    let row = prior;
+    let { rawHash, power, count } = prior;
     project(item, origin => {
-      if (origin) row = { ...appendHashColumn(row, this.identity(origin)), count: row.count + 1 };
+      if (!origin) return;
+      rawHash = appendArrayHash(rawHash, this.identity(origin));
+      power = Math.imul(power, 0x01000193) >>> 0;
+      count++;
     });
-    return row;
+    return count === prior.count ? prior : { rawHash, power, count };
   }
 
   private nominalRow(column: NativeNominalColumn): NominalColumnRow {
