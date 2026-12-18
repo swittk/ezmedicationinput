@@ -26865,25 +26865,22 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (!state.pending && right.stage === "procedure-program-observation" && !right.source.preparationOnly &&
       right.source.markerSide === "leading" && right.source.marker?.relation === AdviceRelation.Then) {
     const upper = right.source.marker.sourceStart;
-    const from = left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
-      left.receiving.bound && left.receiving.directiveClosed && left.receiving.doseRange &&
-      left.receiving.doseRange.end <= upper && state.members === 2 ||
-      left.stage === "closed-directive-pair" && left.orderedProcedureEnd !== undefined &&
+    const read = left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration"
+      ? left.receiving : undefined;
+    const measured = read?.bound && read.doseRange && read.doseRange.end <= upper;
+    const unmeasured = read?.unmeasured && !read.doseRange && !read.guarded &&
+      context.tokens[split - 1].sourceEnd <= upper;
+    const prior = left.stage === "closed-directive-pair" && left.orderedProcedureEnd !== undefined &&
       left.orderedProcedureEnd <= upper && !left.outerPending &&
-      (state.members === (left.memberCount ?? 2) || state.members === (left.memberCount ?? 2) + 1);
-    if (from)
-      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
-        orderedProcedureEnd: right.source.sourceEnd,
-        key: "closed-directive-pair:amount-procedure:" + state.members + ":" + right.source.sourceEnd };
+      (state.members === (left.memberCount ?? 2) || state.members === (left.memberCount ?? 2) + 1) ? left : undefined;
+    if (prior || state.members === 2 && read?.directiveClosed && (measured || unmeasured)) {
+      const hasAmountSource = prior ? prior.hasAmountSource : measured ? true : undefined;
+      const orderedProcedureEnd = right.source.sourceEnd;
+      return { stage: "closed-directive-pair", hasAmountSource, memberCount: state.members, orderedProcedureEnd,
+        key: "closed-directive-pair:" + (hasAmountSource ? "amount" : "unmeasured") + "-procedure:" +
+          state.members + ":" + orderedProcedureEnd };
+    }
   }
-  // The unmeasured counterpart closes the same ordered pair without
-  // claiming an Amount source.
-  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
-      left.receiving?.kind === "scalar-administration" && !left.receiving.doseRange && !left.receiving.guarded &&
-      left.receiving.directiveClosed && right.stage === "procedure-program-observation" &&
-      !right.source.preparationOnly && right.source.markerSide === "leading" &&
-      right.source.marker?.relation === AdviceRelation.Then)
-    return { stage: "closed-directive-pair", key: "closed-directive-pair:unmeasured-procedure" };
   // A bound administration followed by a local directive still owns
   // its calendar. The following guard can close on the directive first.
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
