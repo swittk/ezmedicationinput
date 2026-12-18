@@ -4862,7 +4862,11 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
         const { head, cont, valence } = member.synsem, local = head.schedule?.when;
         if (member.choice || member.phase || !local?.length ||
             head.dose?.actionBinding?.argument !== measured.head.dose?.actionBinding?.argument ||
-            cont.eventSelections?.length !== 1 || cont.eventSelections[0] !== event) return false;
+            !cont.eventSelections?.length) return false;
+        // Adjacent partitions may both export the same selected Event.
+        // The repeated reference is one authored daughter, not a new
+        // position, role or attachment. A distinct Event still competes.
+        for (const selected of cont.eventSelections) if (selected !== event) return false;
         for (const point of local) {
           if (times[i++] !== point) return false;
           const held = target.indexOf(point) >= 0;

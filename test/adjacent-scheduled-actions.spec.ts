@@ -145,3 +145,28 @@ it("holds only the named position on its selected weekday", () => {
     expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 3, unit: "tab" });
   }
 });
+
+it.each([
+  ["at bedtime and at noon and in the morning", "morning", ["12:00", "22:00"], ["08:00", "12:00", "22:00"]],
+  ["in the morning and in the evening and at bedtime", "evening", ["08:00", "22:00"], ["08:00", "18:00", "22:00"]],
+  ["at bedtime and in the morning and at noon and in the evening", "bedtime", ["08:00", "12:00", "18:00"],
+    ["08:00", "12:00", "18:00", "22:00"]]
+])("keeps the weekday exclusion on its original selected Event: %s",
+  (schedule, target, tuesday, thursday) => {
+    const parsed = parseSig("Take 5 mL " + schedule +
+      " on Tuesdays and Thursdays. Hold the " + target + " dose on Tuesday.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const from = "2027-01-04T00:00:00Z";
+    const expected = [
+      ...tuesday.map(time => "2027-01-05T" + time + ":00+00:00"),
+      ...thursday.map(time => "2027-01-07T" + time + ":00+00:00")
+    ];
+    const query = { from, orderedAt: from, timeZone: "UTC", limit: expected.length,
+      eventClock: { MORN: "08:00", NOON: "12:00", EVE: "18:00", HS: "22:00" },
+      durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+    for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(wire)) as typeof wire;
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: expected.length * 5, unit: "mL" });
+    }
+  });
