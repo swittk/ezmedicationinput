@@ -2301,13 +2301,18 @@ export function markedAdjunctRule(
           if (candidate?.clinicalCondition && !candidate.prnReading) { absent = false; break; }
         }
       }
-      if (absent) return;
+      if (absent && !prepareInstructionCandidates(context).actions.some(({ frame }) =>
+        frame.polarity === AdvicePolarity.Negate)) return;
     }
     const query = utteranceCurrentQuery(independentActions, utteranceProduction, context);
     return { ...query, project(producer, active, input, start, end) {
       const body = input as UtteranceCurrentConstraint;
-      if (body.stage !== "scalar-source" || body.source.kind !== "guarded-scalar" ||
-          !body.source.directiveScope && !body.source.independentAdvice) return undefined;
+      if (body.stage !== "scalar-source") return undefined;
+      const source = body.source;
+      const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice);
+      const sharedSigned = source.signedAlternative === "closed-action" && source.signedNegative &&
+        source.directiveScope === "target" && !source.pendingEnd;
+      if (!guarded && !sharedSigned) return undefined;
       return query.project(producer, active, body, start, end);
     } };
   },
@@ -2342,11 +2347,21 @@ function markedClauseAdjunct(
   const selected = selectedClauseAdjunct(left, right, context, deduction?.meaning);
   if (!selected) return undefined;
   const { type, programBoundary } = selected;
+  const grouped = right.synsem.cont.utterance, body = grouped?.members[0];
+  // A closed group with exactly this valence is one signed adjunct, not
+  // an open utterance. Its Actions, coordination, source and boundary stay
+  // on their original signed operand; do not extend an outer member twice.
+  const redundantClosure = programBoundary && grouped && body && grouped.members.length === 1 &&
+    !grouped.pending && !grouped.kind && !grouped.mealPattern && !grouped.links.length && !grouped.adjuncts?.length &&
+    !body.phase && body.authored !== false && !body.choice && !body.daughters && !body.daughterLinks &&
+    !body.administrationGroup && !body.allowance && body.synsem.head === right.synsem.head &&
+    body.synsem.valence === right.synsem.valence && sharedProhibition(right);
   const local = programBoundary && type === "utterance-adjunct-phrase" && measuredProhibition(right);
   const synsem = programBoundary
     ? Object.assign({}, right.synsem, {
         ...(local ? { head: { ...right.synsem.head, dose: undefined, method: undefined } } : {}),
         cont: Object.assign({}, right.synsem.cont, {
+          ...(redundantClosure ? { utterance: undefined } : {}),
           clinicalAdjunct: Object.assign({}, right.synsem.cont.clinicalAdjunct, {
             localRanges: right.synsem.cont.clinicalAdjunct?.localRanges ?? [],
             evidence: right.synsem.cont.clinicalAdjunct?.evidence ?? [],
@@ -24162,6 +24177,7 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   if (!actions?.length) return;
   const action = actions[0];
   if (!cont.scopeClosed) {
+    if (sharedProhibition(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
     const withholding = valence.instructionWithholding;
     const warning = !withholding?.length && independentSafetyAdvice(action);
     if (actions.length !== 1 || !warning && (withholding?.length !== 1 || withholding[0].requiresNegation ||
