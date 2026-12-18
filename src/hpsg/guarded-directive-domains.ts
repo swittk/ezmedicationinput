@@ -3848,7 +3848,20 @@ function selectedLocalActivityOperand(sign: HpsgSign, context: HpsgClauseContext
 }
 
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? unmeasuredProhibitionPeer(sign, context) ?? ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ?? selectedLocalActivityOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign);
+  const scope = scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context);
+  if (scope) return scope;
+  const scalar = scalarUnificationConstraint(sign, context);
+  if (scalar) {
+    // A Method with its entire authored complement is both a scalar
+    // constituent and a permitted signed peer. Classification order must
+    // not erase the second port when the first one also succeeds.
+    return !scalar.signedAlternative && scalar.pendingEnd === undefined && scalar.members === 1 &&
+      unmeasuredProhibitionPeer(sign, context)
+      ? signedAlternativeScope(scalar, "action") : scalar;
+  }
+  return explicitProhibitionSource(sign, context) ?? unmeasuredProhibitionPeer(sign, context) ??
+    ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
+    selectedLocalActivityOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
