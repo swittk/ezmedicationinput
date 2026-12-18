@@ -12777,7 +12777,7 @@ function witnessedOrderedInstructionSuffix(context: HpsgClauseContext, starts: L
  * source has no reference, guard, or selected governor crossing it. */
 function groundedSentenceBoundaries(
   context: HpsgClauseContext, starts: LexicalBoundaries, proveSplitHead: boolean, requireIndependentSupport = false,
-  selectedMarks?: readonly HpsgSign[]
+  selectedMarks?: readonly HpsgSign[], retainPhaseDependencies = false
 ): number[] | undefined {
   const { limit, tokens } = context;
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport);
@@ -12841,6 +12841,13 @@ function groundedSentenceBoundaries(
       for (const { sign } of starts[i] ?? []) {
         if (!sign) continue;
         const { head, valence, cont, nonlocal } = sign.synsem;
+        const timing = head.schedule;
+        // Absolute dates and authored phase origins are ports of the
+        // parallel regimen, not closed local procedure qualifiers.
+        // Their track and anchor must be chosen before this cut.
+        if (retainPhaseDependencies && (timing?.boundsStart !== undefined || timing?.boundsEnd !== undefined ||
+            timing?.phaseStartReference || timing?.openEndedStart || timing?.treatmentStartOffsetDays !== undefined ||
+            valence.temporal?.periodHeader || valence.temporal?.dayOnset)) return;
         if (sign.span.end > end || head.method?.doseReference || head.schedule?.timingReference ||
             valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
             cont.regimenAdjustment || !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
@@ -13027,7 +13034,7 @@ function groundedSentenceCoverage(context: HpsgClauseContext, starts: LexicalBou
     // The registered implicit sequence can also delimit two closed roots.
     // Demand exactly the existing per-root source proof before sealing it.
     const marks = authoredSentenceDelimiters(context, starts, false, true, true);
-    if (marks) boundaries = groundedSentenceBoundaries(context, starts, true, true, marks);
+    if (marks) boundaries = groundedSentenceBoundaries(context, starts, true, true, marks, true);
   }
   if (!boundaries) return;
   const { limit } = context;
