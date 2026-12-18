@@ -10670,6 +10670,7 @@ export function instructionActionLexicalCandidates(
     // part of the preceding head's opaque object.
     if (!wholeNominal) while (end > argumentStart &&
         (ACTION_COORDINATION_CONNECTORS.has(key(parts[end - 1])) ||
+         ACTION_DISCOURSE_CONNECTORS.has(key(parts[end - 1])) && !!heads[end] ||
          actionArgumentRelation(key(parts[end - 1])) ||
          /^[,;:]$/u.test(key(parts[end - 1])))) end--;
     let unresolvedCoordinationTail: HpsgInstructionDirective["unresolvedCoordinationTail"];
