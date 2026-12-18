@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, withPrimitiveTranslation,
+  FhirPeriodUnit, formatSig, fromFhir, hasUntranslatedText, importCanonicalCourse, projectCanonicalCourse, withPrimitiveTranslation,
   type CanonicalCourse, type FhirDosage, type FhirR6DosageInstruction
 } from "../src";
 
@@ -66,6 +66,30 @@ it("uses the supplied translation of the complete symptom ahead of stock", () =>
       if (display === "Wound itching" && !complete) expect(text).toContain(exact);
       else expect(text).not.toContain(exact);
       expect(input).toStrictEqual(before);
+    }
+  }
+});
+
+it.each([
+  { text: "Nausea", code: "422587007", display: "Nausea", locale: "en", regional: "en-GB",
+    sibling: "en-US", other: "th", otherText: "คลื่นไส้", stock: "nausea", label: "Queasiness" },
+  { text: "Pain", code: "22253000", display: "Pain", locale: "th", regional: "th-TH",
+    sibling: "th-LA", other: "en", otherText: "pain", stock: "ปวด", label: "อาการเจ็บ" }
+])("keeps supplied $regional wording ahead of stock $locale without borrowing it for $sibling", fixture => {
+  const { text, code, display, locale, regional, sibling, other, otherText, stock, label } = fixture;
+  for (const owner of ["concept", "coding"]) {
+    const localized = withPrimitiveTranslation(undefined, regional, label);
+    const concept = { text, ...(owner === "concept" ? { _text: localized } : {}),
+      coding: [{ system: snomed, code, display, ...(owner === "coding" ? { _display: localized } : {}) }] };
+    const row = { ...tablet(), asNeeded: true, asNeededFor: [concept] };
+    const native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    for (const input of [row, native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const format = (locale: string) => formatSig(input, "long", { ...en, locale }).toLowerCase();
+      expect(format(locale)).toContain(label.toLowerCase());
+      expect(format(regional)).toContain(label.toLowerCase());
+      expect(format(sibling)).not.toContain(label.toLowerCase());
+      expect(format(sibling)).toContain(stock);
+      expect(format(other)).toContain(otherText);
     }
   }
 });

@@ -1566,7 +1566,7 @@ function getFallbackSiteText(site: FhirR6CodeableConcept | undefined, coding: Fh
  * Keep the original locale tags, including independent regional variants. */
 function withTranslationFallback(
   supplied: Record<string, string> | undefined, fallback: Record<string, string> | undefined,
-  display?: Record<string, string>
+  compatibleFallback?: Record<string, string> | true
 ): Record<string, string> | undefined {
   if (!supplied || !fallback) return supplied ?? fallback;
   const selected = { ...supplied };
@@ -1578,10 +1578,10 @@ function withTranslationFallback(
       const tag = normalizeLocaleTag(key);
       return tag && (tag === target || target.startsWith(tag + "-")) && supplied[key]?.trim();
     });
-    // A parent Coding label must not mask a compatible regional concept.
-    // It remains available on the Coding for other regional requests.
-    if (!covered && !(display?.[locale] && display[locale] === fallback[locale] && localizedValue(supplied, locale)))
-      selected[locale] = fallback[locale];
+    // A lower-priority parent must not mask a compatible regional label.
+    // The Coding and stock terminology remain available for sibling requests.
+    const lowerPriority = compatibleFallback === true || compatibleFallback?.[locale] === fallback[locale];
+    if (!covered && !(lowerPriority && localizedValue(supplied, locale))) selected[locale] = fallback[locale];
   }
   return selected;
 }
@@ -1597,11 +1597,11 @@ function codeableConceptTranslationI18n(
   const display = getPrimitiveTranslations(coding?._display, coding?.i18n);
   // A display supplies the whole reason when no independent concept wording
   // separates them. Explicit concept translations still precede this fallback.
-  let textFallback = fallback;
+  let textFallback: Record<string, string> | undefined;
   if (fallback && display) {
     const source = concept?.text?.trim();
     if (!source || !coding?.display || normalizeSymptomKey(source) === normalizeSymptomKey(coding.display)) {
-      textFallback = withTranslationFallback(display, fallback);
+      textFallback = display;
     } else if (coding?.display &&
         defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback) {
       // Distinct aliases may name the same finding. The authored name
@@ -1613,11 +1613,12 @@ function codeableConceptTranslationI18n(
         if (sourceLanguage !== baseLanguageTag(locale) &&
             (!label || normalizeSymptomKey(source) !== normalizeSymptomKey(label))) translated[locale] = display[locale];
       }
-      textFallback = withTranslationFallback(translated, fallback);
+      textFallback = translated;
     }
   }
   const text = getPrimitiveTranslations(concept?._text);
-  return { text: withTranslationFallback(text, textFallback, coding?.code ? display : undefined), display };
+  const selected = withTranslationFallback(text, textFallback, coding?.code ? display : undefined);
+  return { text: withTranslationFallback(selected, fallback, true), display };
 }
 
 /** Preserve one selected nominal's exact Coding and translation primitives. */
