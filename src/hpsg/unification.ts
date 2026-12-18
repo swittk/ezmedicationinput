@@ -7855,8 +7855,16 @@ export function unifySynsem(
     left.valence.instructionDirectives?.some(d => d.frame.polarity === AdvicePolarity.Negate &&
       d.head.start === leftRoute.sourceRange!.start && d.head.end === leftRoute.sourceRange!.end &&
       d.frame.span.end <= rightRoute.sourceRange!.start && selectedActionOwnsMethod(d.frame, leftMethod));
-  let route = mergeRoute(leftRoute, matchingProcedureRoute
-    ? { ...rightRoute, attachmentClass: "procedure" } : rightRoute, context);
+  // The oral route a verb such as Take supplies is only its default. It yields
+  // to the route stated by the selected Site; an authored route does not.
+  const yieldsToSite = (verb: HpsgRouteFeature | undefined, other: HpsgRouteFeature | undefined,
+    site: HpsgSiteFeature | undefined) => verb?.code === RouteCode["Oral route"] && !verb.sourceRanges && !!other &&
+    other.code === site?.routeHint && !!method?.sourceRange &&
+    verb.sourceRange?.start === method.sourceRange.start && verb.sourceRange.end === method.sourceRange.end;
+  let route = yieldsToSite(leftRoute, rightRoute, rightRouteSite) ? rightRoute
+    : yieldsToSite(rightRoute, leftRoute, leftRouteSite) ? leftRoute
+    : mergeRoute(leftRoute, matchingProcedureRoute
+      ? { ...rightRoute, attachmentClass: "procedure" } : rightRoute, context);
   if (route === undefined && left.head.route && right.head.route) {
     return undefined;
   }
