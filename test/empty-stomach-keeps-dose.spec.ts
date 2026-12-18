@@ -183,3 +183,14 @@ it.each(["1 tab daily no food restrictions", "1 tab no food needed", "1 tab no f
     expect(result.fhir[0].additionalInstruction).toBeUndefined();
     expect(result.meta.leftoverText).toBe(source.slice("1 tab ".length).replace(/^daily /, ""));
   });
+
+describe("a meal prohibition without an owner", () => {
+  it.each(["No food.", "No food BID."])("stays a prohibition in %s", (input) => {
+    expect(parseSig(input).fhir[0].additionalInstruction?.map(item => item.text)).toEqual(["Avoid food"]);
+  });
+
+  it.each(["Take 1 tablet. No food.", "1 tab daily; no food"])(
+    "is not attached across a sentence in %s", (input) => {
+      expect(JSON.stringify(parseSig(input).fhir[0].additionalInstruction ?? [])).not.toContain("without");
+    });
+});

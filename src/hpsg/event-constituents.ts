@@ -35,6 +35,8 @@ import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRe
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, recordProcedureDependency, type HpsgClauseContext, type PendingActivity } from "./rule-context";
+import { isMedicationAdministrationMethod } from "./method-lexicon";
+import { HARD_SEGMENT_BOUNDARY_TOKENS } from "./lexical-classes";
 import { doseNumberValue, hasPrecedingMedicationAmount, medicationAmountAt, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentsAt, actionArgumentSpan, coveringFrames, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
@@ -3679,11 +3681,32 @@ export function lexicalEventComplement(context: HpsgClauseContext, head: HpsgSig
 /** A bounded lexical lookahead may request all one-head/complement derivations.
  * It uses the same phrase rule and returns every candidate; it does not select
  * an owner or install an opaque range before the main chart resolves ambiguity. */
+const administrationOwnerStarts = new WeakMap<HpsgClauseContext["tokens"], number[]>();
+
+/** Index, once per source, the first Amount or Method of each segment. A
+ * prohibition with neither on its left is independent advice. */
+function hasAdministrationOwnerBefore(context: HpsgClauseContext, before: number): boolean {
+  let owners = administrationOwnerStarts.get(context.tokens);
+  if (!owners) {
+    administrationOwnerStarts.set(context.tokens, owners = []);
+    let owner = Infinity;
+    for (let index = 0; index < context.tokens.length; index++) {
+      const lower = normalizeTokenLower(context.tokens[index]);
+      if (HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) || isSentenceBoundaryChar(lower, 0) || lower === ";") owner = Infinity;
+      else if (owner === Infinity && (isMedicationAdministrationMethod(lower, context.options) ||
+          medicationAmountAt(context, index))) owner = index;
+      owners.push(owner);
+    }
+  }
+  return owners[before - 1] < before;
+}
+
 /** A negative determiner directly before a meal word is a local "without" head.
  * It is one more alternative, so an authored interval keeps its own reading. */
 function negatesMeal(context: HpsgClauseContext, start: number): boolean {
   if (!quantityTokenAvailable(context, start + 1) || normalizeTokenLower(context.tokens[start]) !== "no" ||
-      EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start + 1])] !== EventTiming.Meal) return false;
+      EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start + 1])] !== EventTiming.Meal ||
+      !hasAdministrationOwnerBefore(context, start)) return false;
   // The meal word has to end its phrase: "no food restrictions" or "needed" name
   // something else, and "after 8 pm" or "for 2 hours" limit eating instead.
   const next = context.tokens[start + 2];
