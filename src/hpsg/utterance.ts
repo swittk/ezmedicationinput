@@ -15193,7 +15193,7 @@ function join(
   // Bind a local preparation to its independently measured consumer
   // before a shared adjunct makes the preparation a second recipient.
   const localProcedureStart = !administered && connective.kind === "sequence" &&
-    !connective.condition && !connective.phaseBoundary && closedIndependentProcedure(left, context.options);
+    !connective.condition && closedIndependentProcedure(left, context.options);
   if ((administered || localProcedureStart) && occurrence && next.synsem.head.method &&
       !prior.synsem.head.method && !prior.synsem.head.schedule &&
       prior.synsem.valence.instructionActions?.length && !connective.condition &&
