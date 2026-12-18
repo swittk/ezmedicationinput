@@ -32,7 +32,7 @@ import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
 import { composeAdministrationTechnique, composeIndependentActionTechnique, composeIndependentActionTechniquePayload, procedureSequenceLeafTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
-import { hasRecurringTiming } from "./schedule-recurrence";
+import { hasRecurringTiming, ordinalWeekdaySelectorDefault } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
@@ -7415,7 +7415,7 @@ export function selectedPositionCadence(
     // or a procedure elsewhere in the clause supplies no extra position.
     // Another recurrence can supply an explicit count alongside the period.
     if (!events || events.length < 2 || schedule.frequency === events.length ||
-        temporal.recurrenceRanges?.length !== 1) return schedule;
+        temporal.recurrenceRanges?.length !== 1 && !ordinalWeekdaySelectorDefault(schedule, temporal)) return schedule;
     for (const selection of selections ?? []) {
       const anchors = selection.timing?.anchors;
       if (selection.representation !== "schedule" || selection.coordination !== "conjunction" ||

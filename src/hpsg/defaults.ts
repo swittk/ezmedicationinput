@@ -9,6 +9,7 @@ import { clockHourInRange } from "./lexical-classes";
 import { UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import { publishSelectedActionOccurrences, selectActionArguments, selectedClauseDose, selectOwnedRouteMethod } from "./action-binding";
 import { localPreparationSchedule, selectedPositionCadence } from "./unification";
+import { ordinalWeekdaySelectorDefault } from "./schedule-recurrence";
 import type {
   HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature,
   HpsgSign, HpsgSiteFeature, HpsgSynsem, HpsgTemporalValence
@@ -395,6 +396,11 @@ function selectScheduleDefaults(
       !schedule.dayOfMonth?.length && (schedule.dayOfWeek?.length ?? 0) <= 1 &&
       schedule.period && Number.isInteger(schedule.period) && (schedule.periodUnit === FhirPeriodUnit.Week ||
       schedule.periodUnit === FhirPeriodUnit.Month || schedule.periodUnit === FhirPeriodUnit.Year))
+    schedule = selectedPositionCadence(schedule, temporal, selections);
+  // An ordinal weekday selects a date each period, not the number
+  // of doses on that date. The lexical selector's default of one can
+  // be refined only by independently proved coordinated positions.
+  if (ordinalWeekdaySelectorDefault(schedule, temporal))
     schedule = selectedPositionCadence(schedule, temporal, selections);
   const result = { ...schedule };
   const noIndependentCadence = result.occurrenceCap === undefined &&

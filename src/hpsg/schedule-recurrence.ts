@@ -1,5 +1,5 @@
 import { FhirPeriodUnit } from "../types";
-import type { HpsgScheduleFeature } from "./signature";
+import type { HpsgScheduleFeature, HpsgTemporalValence } from "./signature";
 
 /** A labelled week may contain a shorter course or an explicit
  * whole week. Both ends of a duration range must fit that week. */
@@ -64,3 +64,12 @@ export function hasRecurringAdministrationSchedule(
   return hasRecurringSchedule(schedule, positionsRepeat && !datedPoint);
 }
 
+
+/** An ordinal weekday's lexical frequency selects the calendar date, not
+ * the number of separately declared doses on that date. */
+export function ordinalWeekdaySelectorDefault(schedule: HpsgScheduleFeature,
+  temporal: HpsgTemporalValence | undefined): temporal is HpsgTemporalValence {
+  return schedule.frequency === 1 && schedule.weekdayOrdinal !== undefined &&
+    (schedule.periodUnit === FhirPeriodUnit.Month || schedule.periodUnit === FhirPeriodUnit.Year) &&
+    !!temporal?.weeklySelectorFrequency && !temporal.independentFrequency;
+}

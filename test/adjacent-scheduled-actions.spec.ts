@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { EventTiming, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, EventTiming, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 function administrations(source: string) {
   const p = parseSig(source, { locale: "en" });
@@ -79,5 +79,50 @@ it.each(["and", "or"] as const)("keeps both bare named times with their own week
       expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
       expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
     } else for (const row of rows) expect(row.choice).toBeUndefined();
+  }
+});
+
+it.each([
+  ["at bedtime and at noon", ["NOON", "HS"], ["12:00", "22:00"]],
+  ["at bedtime and at noon and in the morning", ["MORN", "NOON", "HS"], ["08:00", "12:00", "22:00"]],
+  ["at bedtime and at noon and in the morning and in the evening", ["MORN", "NOON", "EVE", "HS"],
+    ["08:00", "12:00", "18:00", "22:00"]]
+] as const)("keeps the selected calendar on all times of the same measured dose: %s", (times, anchors, clocks) => {
+  const p = parseSig("Take 1 tablet " + times + " on Tuesdays and Thursdays");
+  expect(p.meta.leftoverText).toBeFalsy();
+  const start = "2027-01-04T00:00:00Z";
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: clocks.length * 2,
+    eventClock: { MORN: "08:00", NOON: "12:00", EVE: "18:00", HS: "22:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  const expected: string[] = [];
+  for (const day of ["05", "07"]) for (const clock of clocks)
+    expected.push("2027-01-" + day + "T" + clock + ":00+00:00");
+  for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(wire)) as typeof wire;
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ anchors, dayOfWeek: ["tue", "thu"] });
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(nextDueDoses(input, query)).toEqual(expected);
+    expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: expected.length });
+  }
+});
+
+it.each([
+  ["at night and in the morning", ["08:00", "23:00"]],
+  ["at 08:00 and 20:00", ["08:00", "20:00"]]
+] as const)("selects the monthly date once and both times on that date: %s", (times, clocks) => {
+  const start = "2027-01-04T00:00:00Z";
+  const p = parseSig("Take 1 tablet " + times + " on the first Monday of every month");
+  expect(p.meta.leftoverText).toBeFalsy();
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 6,
+    eventClock: { MORN: "08:00", NIGHT: "23:00" }, durationValue: 63, durationUnit: FhirPeriodUnit.Day };
+  const expected: string[] = [];
+  for (const date of ["2027-01-04", "2027-02-01", "2027-03-01"])
+    for (const clock of clocks) expected.push(date + "T" + clock + ":00+00:00");
+  for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(wire)) as typeof wire;
+    expect(nextDueDoses(input, query)).toEqual(expected);
+    expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 6, unit: "tab" });
   }
 });

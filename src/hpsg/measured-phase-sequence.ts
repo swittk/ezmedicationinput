@@ -6,7 +6,7 @@ import { ownsSealedIndication } from "./sealed-indication";
 import { orderedRightOperands, sharedDaughterViews } from "./selected-operands";
 import { hardConditionDelimiter, implicitCoordinationDelimiter, nominalRepeat, predicateSelectsRepeat } from "./action-scope";
 import { hasAdviceArgumentFacts } from "../advice";
-import { AdviceArgumentRole, AdviceRelation, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceRelation, EventTiming, type TextRange } from "../types";
 import { disjointBodySiteSelections } from "../body-site-target";
 import { equalStructuredValues } from "../stable-structure";
 import { joinIndependentOperands, orderedIntervals } from "./closed-native-product";
@@ -581,6 +581,19 @@ function conflictingTarget(starts: Lexicon, parts: PhaseExtent[], limit: number)
  * a joint maximum in each independent interval also permits a direct product. */
 export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon,
   utterance?: Production, adjacent?: Production, scopeStart = 0) {
+  // Explicit coordination can occur inside one Method's selected Time
+  // or between independent measured instructions. Try the former only
+  // through the same exact signed-product proof as an ordinary phase.
+  if (utterance && adjacent && !context.clinicalCache.explicitPhaseSequence &&
+      context.clinicalCache.explicitConjunction) {
+    const local = measuredPhaseProduct(context, starts, utterance, adjacent, scopeStart, true);
+    if (local?.product) return local;
+  }
+  return measuredPhaseProduct(context, starts, utterance, adjacent, scopeStart, false);
+}
+
+function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
+  utterance: Production | undefined, adjacent: Production | undefined, scopeStart: number, localSelection: boolean) {
   // An implicit Then alone cannot own a phase. The following
   // signed interval must close on its own measured recipient and
   // survive the actual sequence rule before narrowing the domain.
@@ -593,7 +606,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       }
   // A complete single recipient is the zero-link case of the same
   // ordered product. It still has to own every original typed daughter.
-  const single = !continuation && !context.clinicalCache.explicitConjunction;
+  if (localSelection && continuation) return;
+  const single = !continuation && (localSelection || !context.clinicalCache.explicitConjunction);
   if (single && (!utterance || !adjacent || !starts[scopeStart]?.some(({ sign }) =>
       sign?.synsem.head.method?.headClass === "administration"))) return;
   const parallel = !single && !continuation;
@@ -2175,16 +2189,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     }
     return closePhaseProduct(operands, utterance, finalDelimiter, admit);
   }
-  function closedTemporalGroup(part: PhaseExtent): boolean {
-    let first = Infinity, end = 0, widest = 0;
-    for (const sign of part.timings) {
-      const schedule = sign.synsem.head.schedule!;
-      if (!schedule.when?.length && !schedule.timeOfDay?.length &&
-          !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length) continue;
-      if (sign.span.start < first) { first = sign.span.start; widest = 0; }
-      if (sign.span.start === first) widest = Math.max(widest, sign.span.end);
-      end = Math.max(end, sign.span.end);
-    }
+  function unambiguousTemporalRoles(part: PhaseExtent): boolean {
     // A coded nominal can compete with a clockable Event at exactly
     // these source positions. Resolve that role in the ordinary chart;
     // calendar coverage alone is not an ownership proof.
@@ -2200,6 +2205,43 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         }
       }
     }
+    return true;
+  }
+  function hasIndependentlyBoundCalendar(part: PhaseExtent): boolean {
+    if (!part.timings.some(calendarPosition)) return false;
+    const plan = partners(EVENT_CONSTITUENT_PHRASE_RULE);
+    function immediate(sign: HpsgSign): boolean {
+      const syntax = sign.synsem.cont.eventSyntax;
+      return syntax?.kind === "nominal" && syntax.nominal.event?.timing === EventTiming.Immediate;
+    }
+    // Check actual Event inputs, not just those already projected as a
+    // Schedule. A separate stat occurrence and a qualifier on a neighbor
+    // can share a lexical row. Calendar ownership cannot choose between them.
+    for (let at = part.amount!.span.end; at < part.end; at++) {
+      for (const { sign } of starts[at] ?? []) {
+        const syntax = sign?.synsem.cont.eventSyntax;
+        if (!sign || sign.span.end >= part.end || !syntax ||
+            !immediate(sign) && syntax.kind !== "phrase") continue;
+        for (const { sign: next } of plan(sign, starts[sign.span.end])) {
+          if (next.span.end > part.end ||
+              !(immediate(sign) ? next.synsem.cont.eventSyntax?.kind === "phrase" : immediate(next))) continue;
+          const linked = plan.combine(sign, next)?.synsem.cont.eventSyntax;
+          if (linked?.kind === "phrase" && linked.selection.daughters.some(d => d.immediateSource)) return false;
+        }
+      }
+    }
+    return true;
+  }
+  function closedTemporalGroup(part: PhaseExtent): boolean {
+    let first = Infinity, end = 0, widest = 0;
+    for (const sign of part.timings) {
+      const schedule = sign.synsem.head.schedule!;
+      if (!schedule.when?.length && !schedule.timeOfDay?.length &&
+          !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length) continue;
+      if (sign.span.start < first) { first = sign.span.start; widest = 0; }
+      if (sign.span.start === first) widest = Math.max(widest, sign.span.end);
+      end = Math.max(end, sign.span.end);
+    }
     if (widest === end) return true;
     // Adjacent positional words alone do not prove separate operands:
     // a registered Event may govern all of them. Require its complete
@@ -2208,7 +2250,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     return !!local && local.span.start <= first && end <= local.span.end;
   }
   if (single && (!pointOnly || localChoice || counted || parts[0].modifier || parts[0].onset || parts[0].need ||
-      parts[0].openNeed || parts[0].terminalGuard || !closedTemporalGroup(parts[0]))) return;
+      parts[0].openNeed || parts[0].terminalGuard || !unambiguousTemporalRoles(parts[0]) ||
+      (localSelection ? !hasIndependentlyBoundCalendar(parts[0]) : !closedTemporalGroup(parts[0])))) return;
   const conflict = dependent ? conflictingTarget(starts, parts, context.limit) : undefined;
   // An explicit Then keeps its original boundary. Continuation Time
   // resolves on the complete ordered links, so it need not copy every
