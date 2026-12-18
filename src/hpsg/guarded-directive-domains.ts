@@ -1545,6 +1545,9 @@ function scalarConstraint(
   // not observable here. Actual marker presence/closure remains in the
   // original coupled source; syntactic marked and lexical marker still
   // select their original constructions.
+  // Only the original Schedule/PRN leaf supplies a bare qualifier.
+  // On a composed scalar retain its value, not the lexical admission port.
+  if (type !== "schedule-sign" && type !== "prn-sign") traits &= ~SIGN_TRAIT_BITS["local-cadence-indication"];
   traits &= ~SIGN_TRAIT_BITS["marked-action"];
   const features = Number(!!(traits & SIGN_TRAIT_BITS["administration-head"])) +
     Number(!!(traits & SIGN_TRAIT_BITS.dose)) + Number(route) + Number(schedule) + Number(prn) +
