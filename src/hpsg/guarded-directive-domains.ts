@@ -2121,6 +2121,48 @@ export function ownsPredicateNumericOperand(sign: HpsgSign, context?: HpsgClause
     !head.method && !valence.instructionActions?.length;
 }
 
+/** A period total and a cardinality are separate original grammar daughters.
+ * Keep the positive target open over their exact authored extent. This does
+ * not read quantity words or select a division: ordinary clinical unification
+ * still binds the period, count and route and checks their agreement. */
+function pendingPeriodDivision(sign: HpsgSign, action: AdviceFrame, context: HpsgClauseContext): boolean {
+  const boundary = sign.span.end;
+  if (isPeriodAmount(sign.synsem))
+    return periodDivisionClosesAction(context, boundary, action.span.end);
+  for (const total of context.clinicalCache.quantityLookahead?.get(boundary) ?? [])
+    if (isPeriodAmount(total.synsem) && periodDivisionClosesAction(context, total.span.end, action.span.end))
+      return true;
+  return false;
+}
+
+function periodDivisionClosesAction(context: HpsgClauseContext, boundary: number, end: number): boolean {
+  if (selectedDivisionEnd(context, boundary, end)) return true;
+  for (const route of context.clinicalCache.routeLookahead?.get(boundary) ?? [])
+    if (route.synsem.head.route && selectedDivisionEnd(context, route.span.end, end)) return true;
+  return false;
+}
+
+function selectedDivisionEnd(context: HpsgClauseContext, boundary: number, end: number): boolean {
+  for (const count of context.clinicalCache.quantityLookahead?.get(boundary) ?? []) {
+    const dose = count.synsem.head.dose;
+    if (dose?.divisionCount === undefined || !dose.divisionInstruction) continue;
+    const covered = count.tokens[count.tokens.length - 1]?.sourceEnd;
+    if (covered === end) return true;
+    for (const route of context.clinicalCache.routeLookahead?.get(count.span.end) ?? [])
+      if (route.synsem.head.route && route.tokens[route.tokens.length - 1]?.sourceEnd === end) return true;
+  }
+  return false;
+}
+
+function isPeriodAmount(synsem: HpsgSynsem): boolean {
+  const { dose, schedule } = synsem.head;
+  const quantity = dose?.clinicalQuantity;
+  if (!dose || !quantity || quantity.status === "unsupported" || quantity.dividedDoseCount !== undefined) return false;
+  return !!quantity.dailyTotal || quantity.representation === "dose" &&
+    !!dose.unit && (dose.value !== undefined || dose.range !== undefined) &&
+    schedule?.frequency === 1 && schedule?.period !== undefined && !!schedule.periodUnit;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -2239,6 +2281,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       const target = hold.targetSource, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
       if (!method || !target?.length || target[0].start !== action.span.start ||
           target[target.length - 1].end !== action.span.end || action.span.end <= end) return;
+      if (!guarded && context && method.headClass === "administration" &&
+          pendingPeriodDivision(sign, action, context)) continue;
       const expectsPendingTime = !!(hold.target.when?.length || hold.target.timeOfDay?.length ||
         hold.target.clockRanges?.length) || !!hold.target.dose && action.args.some(argument =>
         argument.span && argument.span.end > end && pendingRegisteredWeekday(argument, context));
