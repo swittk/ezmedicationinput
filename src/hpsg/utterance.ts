@@ -23922,6 +23922,9 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly frontedActivity?: TextRange;
   readonly frontedActivitySite?: TextRange;
   readonly alternativeTail?: TextRange;
+  readonly alternativeConjunction?: ScalarCoordinationReceivingRead["marker"];
+  readonly groupedAlternative?: ConditionalLinkObservation;
+  readonly groupedAntecedent?: ScopePredicateConstraint;
   readonly directiveAntecedent?: true;
   readonly trailingAlternative?: ConditionalLinkObservation;
   readonly followingPredicate?: ScopePredicateConstraint;
@@ -26030,6 +26033,76 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.members > 1 && left.stage === "conditional-link" && left.pending.kind === "alternative" &&
+      (state.pending ? equalStructuredValues(state.pending, left.pending) :
+        context.tokens[start].sourceStart < left.pending.sourceRange.start) &&
+      right.stage === "scalar-members" && right.hasAmountSource && !right.trailingAlternative &&
+      !right.hasIndependentLink && left.pending.sourceRange.end <= context.tokens[split].sourceStart) {
+    // The original marker can already include an independent delimiter.
+    // That delimiter does not drop the cue or alter the consequent group.
+    return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+      groupedAlternative: left, outerPending: state.pending,
+      key: "closed-alternative:group:" + state.members + ":" + left.key + (state.pending ? ":pending" : ":observed") };
+  }
+  if (state.pending?.kind === "alternative" && right.stage === "closed-directive-pair" &&
+      right.outerPending && equalStructuredValues(state.pending, right.outerPending) &&
+      state.members === right.memberCount &&
+      (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
+      left.pending.kind === "independent" && left.pending.implicit && !left.pending.condition &&
+      left.pending.sourceRange.end <= right.outerPending.sourceRange.start)
+    return right;
+  if (left.stage === "closed-directive-pair" && left.groupedAlternative && left.outerPending &&
+      equalStructuredValues(state.pending, left.outerPending) && state.members === left.memberCount &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
+      !right.receiving.coordinationMarker && observesPendingScalarTiming(right.receiving))
+    // The unchanged native group gained a Time or Course qualifier.
+    // The value equation still binds it to the actual recipient; preserve
+    // the alternative cue without choosing which member owns the modifier.
+    return left;
+  if (!state.pending && left.stage === "scalar-source" && left.source.kind === "guarded-scalar" &&
+      left.source.measuredClinicalScope && left.receiving?.kind === "scalar-administration" &&
+      left.receiving.bound && left.receiving.doseRange &&
+      right.stage === "closed-directive-pair" && right.hasAmountSource &&
+      right.groupedAlternative && !right.alternativeTail &&
+      state.members === (right.memberCount ?? 2) + 1 &&
+      left.receiving.doseRange.end <= right.groupedAlternative.pending.sourceRange.start &&
+      context.tokens[split].sourceStart <= right.groupedAlternative.pending.sourceRange.start)
+    return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+      key: "closed-alternative:antecedent-and-group:" + right.key };
+
+  if (!state.pending && left.stage === "scope-predicate" && left.source.clinical &&
+      left.source.executable && !left.source.leadingDelimiter && right.stage === "closed-directive-pair" &&
+      right.groupedAlternative && !right.groupedAntecedent && !right.outerPending &&
+      state.members === right.memberCount &&
+      context.tokens[split - 1].sourceEnd <= right.groupedAlternative.pending.sourceRange.start) {
+    // This fragment retains the actual predicate but still has no
+    // affirmative recipient. The source that selects it must bind that
+    // missing antecedent before any alternative can execute.
+    return { ...right, groupedAntecedent: left.source, key: right.key + ":predicate:" + left.source.key + ":" + context.tokens[start].sourceStart + ":" + context.tokens[split - 1].sourceEnd };
+  }
+  if (!state.pending && left.stage === "open-alternative-pair" && !left.outerPending &&
+      state.members === (left.memberCount ?? 2) + 1 && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-administration" && right.receiving.doseRange &&
+      !right.receiving.guarded && right.receiving.incoming?.coordination === "conjunction" &&
+      !right.receiving.incoming.implicit) {
+    const next = right.receiving, edge = next.incoming?.sourceRange;
+    if (edge && left.pendingEnd <= edge.start && edge.end <= right.receiving.doseRange.start)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        groupedAlternative: left.alternative, alternativeTail: right.receiving.doseRange,
+        key: "closed-alternative:measured-conjunct:" + left.key + ":" + next.key };
+  }
+  if (!state.pending && left.stage === "closed-directive-pair" && left.groupedAlternative &&
+      !left.outerPending && left.alternativeTail && state.members === (left.memberCount ?? 2) + 1 &&
+      right.stage === "pending-scalars" && right.hasAmountSource && right.marker.stage === "conjunction-marker") {
+    const marker = right.marker.receiving?.marker, read = right.measured?.body.receiving;
+    const edge = marker?.sourceRange;
+    if (marker && !marker.implicit && edge && left.alternativeTail.end <= edge.start &&
+        edge.start === context.tokens[split].sourceStart && read?.kind === "scalar-administration" &&
+        read.doseRange && !read.guarded && edge.end <= read.doseRange.start)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        groupedAlternative: left.groupedAlternative, alternativeTail: read.doseRange,
+        key: "closed-alternative:marked-conjunct:" + left.key + ":" + read.key };
+  }
   if (state.pending?.kind === "sequence" && !state.pending.condition &&
       state.members > 1 && right.stage === "closed-directive-pair" && !right.outerPending &&
       !right.trailingAlternative && !right.alternativeTail && right.hasAmountSource &&
@@ -27102,6 +27175,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const time = right.stage === "postposed-time" ? right.range :
       right.stage === "scalar-source" && scalarLocalTime(right) && right.receiving?.kind === "scalar-modifier"
         ? right.receiving.timeFrontier?.clock ?? right.receiving.timeFrontier?.event : undefined;
+    if (!time && !left.signedMemberMarker && right.stage === "scalar-source" &&
+        right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Time &&
+        !right.receiving.route && !right.receiving.procedureSchedule) {
+      const local = right.receiving, when = local.timeFrontier?.clock ?? local.timeFrontier?.event;
+      const marker = local.coordinationMarker, edge = marker?.sourceRange;
+      if (when && marker && edge && !marker.implicit && marker.coordination === "conjunction" &&
+          left.alternativeAmount.end <= when.start && when.end <= edge.start &&
+          edge.end === context.tokens[end - 1].sourceEnd)
+        return retainSignedMember(left, left.featureBound + right.source.features, when, marker);
+    }
     if (time && left.alternativeAmount.end <= time.start)
       // A headless measured branch can have its own additional Time. It
       // still needs its original antecedent after the temporal refinement.
@@ -27130,6 +27213,36 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (left.stage === "open-alternative-pair" || left.stage === "terminal-directive-observation" &&
       left.leadingGuard && left.alternativeEnd !== undefined) {
     const pendingEnd = left.stage === "open-alternative-pair" ? left.pendingEnd : left.alternativeEnd;
+    if (left.stage === "open-alternative-pair" && !state.pending && !left.outerPending &&
+        state.members === (left.memberCount ?? 2) && right.stage === "scalar-source" &&
+        right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Time &&
+        !right.receiving.route && !right.receiving.procedureSchedule) {
+      const pos = right.receiving, when = pos.timeFrontier?.clock ?? pos.timeFrontier?.event;
+      const marker = pos.coordinationMarker, edge = marker?.sourceRange;
+      if (when && marker && edge && !marker.implicit && marker.coordination === "conjunction" &&
+          left.amount.end <= when.start && when.end === pendingEnd && when.end <= edge.start &&
+          edge.end === context.tokens[end - 1].sourceEnd)
+        return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+          alternativeTail: left.amount, alternativeConjunction: marker,
+          key: "closed-alternative:inner-conjunction:" + left.key + ":" + edge.start + ":" + edge.end };
+    }
+    if (left.stage === "terminal-directive-observation" && left.leadingGuard && left.alternativeAmount &&
+        state.members === 1 && state.pending && equalStructuredValues(state.pending, left.leadingGuard.pending) &&
+        right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
+        right.receiving.dimensions === ScalarModifierDimension.Time && !right.receiving.route &&
+        !right.receiving.procedureSchedule && !left.signedMemberMarker) {
+      const position = right.receiving;
+      const time = position.timeFrontier?.clock ?? position.timeFrontier?.event;
+      const marker = position.coordinationMarker, link = marker?.sourceRange;
+      if (time && marker && link && !marker.implicit && marker.coordination === "conjunction" &&
+          left.alternativeAmount.end <= time.start && time.end === pendingEnd && time.end <= link.start &&
+          link.end === context.tokens[end - 1].sourceEnd) {
+        // The first alternative member has closed its own Time. Keep the
+        // separate inner conjunction and the original outer alternative.
+        const closed = retainSignedMember(left, left.featureBound + right.source.features, time, marker);
+        return { ...closed, alternativeEnd: undefined, key: closed.key + ":closed-local-time" };
+      }
+    }
     const time = right.stage === "postposed-time" ? right.range :
       right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
       right.receiving.dimensions === ScalarModifierDimension.Time && !right.receiving.coordinationMarker &&
