@@ -21,7 +21,7 @@ import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-
 import { dottedDoseUnitAt, lexInput, tokenBoundaryAtOrAfter } from "./lexer/lex";
 import { LexKind } from "./lexer/token-types";
 import { SHORT_DECIMAL } from "./unicode-patterns";
-import { type AnnotatedLexToken, getPrimarySiteMeaningCandidate, hasEventTimingMeaning, hasRouteMeaning } from "./lexer/meaning";
+import { type AnnotatedLexToken, getPrimarySiteMeaningCandidate, hasEventTimingMeaning, hasRouteMeaning, hasSiteMeaningCandidate } from "./lexer/meaning";
 import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
@@ -9080,6 +9080,7 @@ export function instructionActionLexicalCandidates(
     let completedValence: ReturnType<typeof buildActionFrame>;
     let checkedSiteBoundary = false;
     let checkedMeasuredTimeBoundary = false;
+    let checkedMeasuredSiteBoundary = false;
     let indicatedAmount: { complete: NonNullable<typeof completedValence>; end: number } | undefined;
     let alternativeResultEnd: number | undefined;
     let repeatedNoun: { end: number; labels?: Record<string, string> } | undefined;
@@ -9570,13 +9571,43 @@ export function instructionActionLexicalCandidates(
       // The two sides already contain measured Amounts and actual registered
       // Event/Clock daughters. A delimiter cannot let an opaque Object consume
       // the next Amount. The ordinary chart still chooses the local Time links.
-      if (!checkedMeasuredTimeBoundary && primaryAmount?.unit && index > primaryAmount.end + 1 &&
+      if (!checkedMeasuredTimeBoundary && primaryAmount?.unit && index > primaryAmount.end + 1 && index + 1 < end &&
           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           (coordinationConnectorKind(key(parts[index])) === "conjunction" ||
            isPunctuation(key(parts[index])) && LIST_SEPARATORS.has(key(parts[index])))) {
-        const next = medicationAmountAt({ tokens: parts, options, limit: end }, index + 1);
+        const punctuated = isPunctuation(key(parts[index])) && LIST_SEPARATORS.has(key(parts[index]));
+        const nextStart = index + (punctuated &&
+          coordinationConnectorKind(key(parts[index + 1])) === "conjunction" ? 2 : 1);
+        const next = nextStart < end ? medicationAmountAt({ tokens: parts, options, limit: end }, nextStart) : undefined;
         const lead = primaryAmount.end, leftRelation = actionArgumentRelation(key(parts[lead]));
         const right = next?.end ?? end, rightRelation = actionArgumentRelation(key(parts[right]));
+        if (next?.unit === primaryAmount.unit && EVERY_INTERVAL_TOKENS.has(key(parts[lead])) &&
+            EVERY_INTERVAL_TOKENS.has(key(parts[right]))) {
+          const refinedRecurring = (start: number, limit: number) => {
+            const cadence = recurringEventAt(parts, start, limit, sourceText, 0, options);
+            const position = cadence?.end;
+            if (position === undefined || position + 1 >= limit) return;
+            const relation = actionArgumentRelation(key(parts[position]));
+            if (!relationHasGrammarFeature(relation, "timeComplement")) return;
+            let first = position + 1;
+            while (first < limit && EVENT_ARTICLE_TOKENS.has(key(parts[first]))) first++;
+            const event = eventTimingExpressionAt(parts, first);
+            const stop = event && first + event.length;
+            if (stop === undefined || stop > limit ||
+                registeredArgumentEnd(parts, position + 1, limit, sourceText, options) > stop ||
+                timeArgumentFromParts(parts, position + 1, stop, sourceText, true, options, true, relation)?.role !== AdviceArgumentRole.Time) return;
+            return stop;
+          };
+          const prior = refinedRecurring(lead, index), successor = refinedRecurring(right, end);
+          if (prior === index && successor !== undefined &&
+              (successor === end || clinicalDurationAt({ tokens: parts, options }, successor) ||
+               cadenceBoundaryNominalAt({ tokens: parts, options }, successor))) {
+            // Both Amounts already select a complete local recurrence and
+            // Event. A shared final Course is not an Object of either.
+            end = index;
+            break;
+          }
+        }
         if (next?.unit === primaryAmount.unit && right + 1 < end &&
             (relationHasGrammarFeature(leftRelation, "timeComplement") || CLOCK_LEAD_TOKENS.has(key(parts[lead]))) &&
             (relationHasGrammarFeature(rightRelation, "timeComplement") || CLOCK_LEAD_TOKENS.has(key(parts[right]))) &&
@@ -9606,7 +9637,6 @@ export function instructionActionLexicalCandidates(
                clinicalDurationAt({ tokens: parts, options }, localEnd));
             // The final Time is lexically closed before a registered cadence
             // or Course. It need not consume that group's common qualifier.
-            const separator = isPunctuation(key(parts[index])) && LIST_SEPARATORS.has(key(parts[index]));
             const firstClock = localClock && parseClockAt(parts, lead + 1, index);
             // Two exact registered Clock daughters already prove this
             // boundary. The ensuing Course has its own lexical operation.
@@ -9614,7 +9644,7 @@ export function instructionActionLexicalCandidates(
               registeredArgumentEnd(parts, right + 1, end, sourceText, options, AdviceArgumentRole.Time) <= localEnd;
             if (selectedTimes(lead + 1, index, leftRelation) &&
                 ((qualifier || exactClockPair) && selectedTimes(right + 1, localEnd, rightRelation) ||
-                  separator && selectedTimes(right + 1, end, rightRelation))) {
+                  punctuated && selectedTimes(right + 1, end, rightRelation))) {
               end = index;
               break;
             }
@@ -9643,21 +9673,40 @@ export function instructionActionLexicalCandidates(
       }
       // A timed application with a Site or a self-contained routed Method
       // is complete before the next conjunct selects its own Amount.
-      if (undosed && definition.applicationVerb && index > argumentStart + 1 &&
-          coordinationConnectorKind(key(parts[index])) === "conjunction" &&
-          medicationAmountAt({ tokens: parts, options, limit: end }, index + 1)?.unit) {
-        const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
-          options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
-        const args = completed?.frame.args;
-        const timedSite = args?.some(a => a.role === AdviceArgumentRole.Site && (a.conceptId || a.coding?.code)) &&
-          args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === parts[index - 1].sourceEnd);
-        const timedProduct = definition.methodRouteOverride && args?.length &&
-          args.every(a => a.role === AdviceArgumentRole.Time) &&
-          completed?.frame.span.end === parts[index - 1].sourceEnd;
-        if (timedProduct || timedSite && !args?.some(a => a.role === AdviceArgumentRole.Amount)) {
-          completedValence = completed;
-          end = index;
-          break;
+      if (index > argumentStart + 1 && index + 1 < end &&
+          coordinationConnectorKind(key(parts[index])) === "conjunction") {
+        const startsMeasuredSite = !checkedMeasuredSiteBoundary && primaryAmount?.unit &&
+          primaryAmount.end < index && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          hasSiteMeaningCandidate(parts[primaryAmount.end]);
+        const next = (undosed && definition.applicationVerb || startsMeasuredSite)
+          ? medicationAmountAt({ tokens: parts, options, limit: end }, index + 1) : undefined;
+        if (next?.unit) {
+          if (startsMeasuredSite) checkedMeasuredSiteBoundary = true;
+          const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+            options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+          const args = completed?.frame.args;
+          let typedSite = false, endsWithTime = false, timeOnly = true, amountCount = 0, ownsAmount = false;
+          if (args) for (const argument of args) {
+            if (argument.role === AdviceArgumentRole.Site && (argument.conceptId || argument.coding?.code)) typedSite = true;
+            if (argument.role === AdviceArgumentRole.Time) {
+              if (argument.span?.end === parts[index - 1].sourceEnd) endsWithTime = true;
+            } else {
+              timeOnly = false;
+              if (argument.role === AdviceArgumentRole.Amount) {
+                amountCount++;
+                if (primaryAmount && argument.span?.end === parts[primaryAmount.end - 1].sourceEnd) ownsAmount = true;
+              }
+            }
+          }
+          const timedProduct = undosed && definition.methodRouteOverride && args?.length && timeOnly &&
+            completed?.frame.span.end === parts[index - 1].sourceEnd;
+          const selectedSite = typedSite && endsWithTime && (undosed && amountCount === 0 ||
+            startsMeasuredSite && amountCount === 1 && ownsAmount);
+          if (timedProduct || selectedSite) {
+            completedValence = completed;
+            end = index;
+            break;
+          }
         }
       }
       // A complete procedural Site closes before an independently measured
