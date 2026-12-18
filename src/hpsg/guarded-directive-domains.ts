@@ -3172,7 +3172,7 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   const first = sign.tokens[0], last = sign.tokens[sign.tokens.length - 1];
   if (!frame || !directive || !directive.explicit || directive.dependent || directive.complementRelation ||
       directive.unresolvedCoordinationTail || intrinsicActionDirective(frame)?.explicit !== true ||
-      frame.force !== AdviceForce.Warning || frame.polarity !== AdvicePolarity.Negate || frame.modality ||
+      frame.force !== AdviceForce.Warning || frame.polarity !== AdvicePolarity.Negate ||
       !first || !last || frame.span.start !== first.sourceStart || frame.span.end !== last.sourceEnd ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       selectedActionOrigin(directive.frame) !== selectedActionOrigin(frame) ||
@@ -3203,7 +3203,7 @@ function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext):
   if (!context || !prior || coordinationConnectorKind(normalizeTokenLower(prior)) !== "disjunction") return;
   const previous = context.tokens[sign.span.start - 2];
   if (!previous || !actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
-    frame.polarity === AdvicePolarity.Negate && !frame.modality && intrinsicActionDirective(frame)?.explicit === true)) return;
+    frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit === true)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frames = valence.instructionActions, heads = valence.instructionDirectives;
   if (frames?.length !== 1 || heads?.length !== 1 || heads[0].explicit || heads[0].dependent ||
