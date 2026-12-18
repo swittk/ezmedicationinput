@@ -2320,6 +2320,8 @@ export interface CanonicalInstructionGraph {
     /** True marks a measured secondary dose pending review. False records an
      * explicit resolution. An older graph can omit this field altogether. */
     unresolvedFollowUpDose?: boolean;
+    /** The selected native Action program is non-dosing, including provider-defined Actions. */
+    instructionOnly?: true;
     administrationActionIndex?: number;
     dose?: {
       actionIndex: number;

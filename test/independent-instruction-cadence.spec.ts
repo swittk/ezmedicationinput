@@ -50,3 +50,24 @@ it("does not clear a missing medication amount when observation is present", () 
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(/prescribed quantity/i);
   }
 });
+
+it("carries a provider's selected no-dose Action onto detached wires", () => {
+  const p = parseSig("Take 1 tablet daily for 4 days, then surveil for rash every 6 hours for 3 days, " +
+    "then take 2 tablets daily for 2 days", {
+    instructionActionMap: { surveil: {
+      code: "hospital-surveil", display: "Surveil", semanticClass: "observe", procedural: true,
+      definesDose: false, argumentParser: "object-duration", realizer: "object-duration",
+      coding: { system: "urn:ward", code: "hospital-surveil" }
+    } }
+  });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const decoded = importCanonicalCourse(dosage);
+    const advisory = decoded.stages[0].administrations[1];
+    expect(advisory.syntax?.instructionGraph?.actions[0].predicate.lemma).toBe("hospital-surveil");
+    expect(advisory.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBe(true);
+    expect(nextDueDoses(dosage, query)).toHaveLength(6);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+  }
+});

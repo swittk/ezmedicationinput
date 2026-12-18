@@ -1167,7 +1167,7 @@ export function buildInstructionGraph(
   if (!actions.length && !opaqueSpans.length) return undefined;
   return finalizeInstructionGraph(
     input, clause, sourceLocale, actions, opaqueSpans,
-    primaryAdministrationSpan, projectedAdministrationRange, selectedPrimaryAction, selection
+    primaryAdministrationSpan, projectedAdministrationRange, selectedPrimaryAction, selection, options
   );
 }
 
@@ -1243,7 +1243,8 @@ function finalizeInstructionGraph(
   primaryAdministrationSpan: TextRange | undefined,
   projectedAdministrationRange: TextRange | undefined,
   selectedPrimaryAction: AdviceFrame | null,
-  selection: Parameters<typeof buildInstructionGraph>[5]
+  selection: Parameters<typeof buildInstructionGraph>[5],
+  options: ParseOptions | undefined
 ): CanonicalInstructionGraph {
   const postfixPatientScopes = clause.patientInstruction ? clause.instructionScopes?.filter(scope =>
     scope.target.end <= scope.span.start && actions.some(action =>
@@ -1385,6 +1386,24 @@ function finalizeInstructionGraph(
   const administration = binding?.administration ?? selectedPrimaryAction;
   const administrationOrigin = administration && selectedActionOrigin(administration);
   const doseOrigin = binding && selectedActionOrigin(binding.frame);
+  // A provider-defined Action's no-dose valence cannot be recovered by
+  // the wire reader from a display, or inferred from a missing Amount.
+  // Publish the positive source ownership while the registered grammar
+  // and selected Actions are still present.
+  if (!binding && !administration && !primaryAdministrationSpan && !clause.method &&
+      !clause.dose && !clause.route && !clause.schedule && !graph.opaqueSpans?.length && graph.actions.length) {
+    let instructionOnly = true;
+    for (const action of graph.actions) {
+      const definition = frameActionDefinition(action, options);
+      if (!definition?.procedural || definition.definesDose ||
+          definition.primaryAdministrationHead || definition.administrationMethod) {
+        instructionOnly = false;
+        break;
+      }
+    }
+    if (instructionOnly) ownership.instructionOnly = true;
+  }
+
   for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex++) {
     const action = graph.actions[actionIndex];
     // Only the argument selected by this Action's PRN daughter owns

@@ -495,6 +495,7 @@ export function buildInstructionGraphExtension(
     const ownership: FhirExtension[] = [{ url: "resolved", valueBoolean: true }];
     if (graph.primaryOwnership.unresolvedFollowUpDose !== undefined)
       ownership.push({ url: "unresolvedFollowUpDose", valueBoolean: graph.primaryOwnership.unresolvedFollowUpDose });
+    add(ownership, valueBoolean("instructionOnly", graph.primaryOwnership.instructionOnly));
     add(ownership, valueInteger("administrationActionIndex", graph.primaryOwnership.administrationActionIndex));
     add(ownership, valueInteger("doseActionIndex", graph.primaryOwnership.dose?.actionIndex));
     add(ownership, valueInteger("doseArgumentIndex", graph.primaryOwnership.dose?.argumentIndex));
@@ -1505,7 +1506,7 @@ export function projectFollowUpStatus(graph: FhirExtension, pending: boolean): F
 }
 
 function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGraph["primaryOwnership"] {
-  let unresolvedFollowUpDose: boolean | undefined;
+  let unresolvedFollowUpDose: boolean | undefined, instructionOnly: boolean | undefined;
   let resolved: FhirExtension | undefined, administration: FhirExtension | undefined,
     doseAction: FhirExtension | undefined, doseArgument: FhirExtension | undefined,
     dosePreparation: FhirExtension | undefined, daypart: FhirExtension | undefined;
@@ -1519,6 +1520,11 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
       if (typeof field.valueBoolean === "boolean" && unresolvedFollowUpDose === undefined)
         unresolvedFollowUpDose = field.valueBoolean;
       if (typeof field.valueBoolean !== "boolean" || hasFieldMetadata(field, "valueBoolean"))
+        (sourceExtensions ??= []).push(field);
+      break;
+    case "instructionOnly":
+      if (typeof field.valueBoolean === "boolean" && instructionOnly === undefined) instructionOnly = field.valueBoolean;
+      if (field.valueBoolean !== true || hasFieldMetadata(field, "valueBoolean"))
         (sourceExtensions ??= []).push(field);
       break;
     case "administrationActionIndex":
@@ -1551,6 +1557,8 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
   if (sourceExtensions) ownership.sourceExtensions = sourceExtensions;
   if (unresolvedFollowUpDose !== undefined) ownership.unresolvedFollowUpDose = unresolvedFollowUpDose;
   if (administration?.valueInteger !== undefined) ownership.administrationActionIndex = administration.valueInteger;
+  if (instructionOnly && ownership.administrationActionIndex === undefined && doseAction === undefined &&
+      doseArgument === undefined && !unresolvedFollowUpDose) ownership.instructionOnly = true;
   if (doseAction?.valueInteger !== undefined && doseArgument?.valueInteger !== undefined) {
     ownership.dose = { actionIndex: doseAction.valueInteger, argumentIndex: doseArgument.valueInteger };
     if (dosePreparation?.valueCode === "amount" || dosePreparation?.valueCode === "theme")
