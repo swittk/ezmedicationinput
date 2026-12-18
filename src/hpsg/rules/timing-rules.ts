@@ -112,7 +112,7 @@ import {
   isClockListSeparator,
   isCompactDaypartListSeparator,
   MEAL_RELATION_BY_TOKEN,
-  MEAL_TIMING_BY_RELATION,
+  MEAL_TIMING_BY_RELATION, guardConsequentPrefixAt,
   OCCURRENCE_COUNT_WORDS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
@@ -1578,6 +1578,13 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const when = EVENT_TIMING_TOKENS[lower];
     if (when) {
       if (isEndBoundDaypartAt(context.tokens, start)) return [];
+      // The registered negative Activity determiner selects the meal
+      // nominal; it is not the positive temporal governor. Its authored
+      // instruction stays available to the negative and Duration rules.
+      if (start > 0 && MEAL_TIMING_BY_RELATION.get("with")?.has(when)) {
+        const { prefix } = guardConsequentPrefixAt(context.tokens, start, context.tokens[0].sourceStart);
+        if (prefix?.complement === "activity" && prefix.polarity === AdvicePolarity.Negate) return [];
+      }
       // A direct Immediate has a registered Time nominal as well as its
       // executable event value. Retain that actual lexical argument so a
       // prepared-use mother can select it after an intervening cadence.

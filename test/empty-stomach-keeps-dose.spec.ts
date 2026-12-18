@@ -150,3 +150,11 @@ it.each([
   expect(result.fhir[0].additionalInstruction?.map(value => value.text)).toContain(text);
   expect(result.meta.leftoverText).toBeUndefined();
 });
+
+it.each(["1 tab no food bid", "1 tab no meals daily", "Take 1 tablet no food at bedtime"])(
+  "never reads a negated meal as a time to take the medication in %s", source => {
+    const result = parseSig(source);
+    expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(result.fhir[0].timing?.repeat?.when ?? []).not.toContain("C");
+    expect(result.meta.leftoverText).toContain("no ");
+  });
