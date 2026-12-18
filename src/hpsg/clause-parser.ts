@@ -8,7 +8,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, selectedLocalArgumentOperand, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -12761,8 +12761,11 @@ function groundedSentenceBoundaries(
         let connective = !!cont.instructionRelationMarkers?.length;
         for (const marker of cont.instructionRelationMarkers ?? [])
           if (marker.kind !== AdviceRelation.Then) { connective = false; break; }
+        const localArgument = valence.instructionManners && selectedLocalArgumentOperand(sign)?.localArgument;
+        const witnessedArgument = localArgument?.mode === "operand" &&
+          sourceStart <= localArgument.owner.start && localArgument.owner.end <= sourceEnd;
         if (!valence.patientInstruction && !valence.opaqueInstruction &&
-            (head.method || head.dose || head.schedule && ownedEvent ||
+            (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument ||
              valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
              connective || cont.coordinationMarker?.implicit || terminalDelimiter(sign) || postposedAuthoredText(sign, context)))
           witnessed = Math.max(witnessed, sign.span.end);

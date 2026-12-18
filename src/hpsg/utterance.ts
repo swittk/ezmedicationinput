@@ -23724,12 +23724,37 @@ function retainsPhaseWithLocalAdvice(active: HpsgActiveConstraint | undefined, b
         !adjunct.outerPending && !adjunct.precedingAmount && !adjunct.selectedAdministration);
 }
 
+function observesLocalArgumentAt(context: HpsgClauseContext, boundary: TextRange, dose: TextRange,
+  adjunct: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number): boolean {
+  const port = adjunct.stage === "scalar-source" && adjunct.source.localArgument;
+  return !!port && port.mode === "operand" && boundary.end <= port.owner.start &&
+    port.owner.start <= dose.start && dose.end <= port.argument.start &&
+    port.argument.start === context.tokens[split].sourceStart &&
+    port.argument.end === context.tokens[end - 1].sourceEnd;
+}
+
+function retainsPhaseWithLocalObservation(context: HpsgClauseContext,
+  active: HpsgActiveConstraint | undefined, phase: OpenMeasuredPhase,
+  adjunct: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number): boolean {
+  if (retainsPhaseWithLocalAdvice(active, phase, adjunct)) return true;
+  const state = active as UtteranceConstraint | undefined;
+  return state?.kind === "utterance" && state.members === 1 && state.pending?.kind === "sequence" &&
+    !state.pending.condition && phase.link.start === state.pending.sourceRange.start &&
+    phase.link.end === state.pending.sourceRange.end &&
+    !!phase.dose && observesLocalArgumentAt(context, phase.link, phase.dose, adjunct, split, end);
+}
+
 function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body: OpenMeasuredPhase,
   adjunct: ScalarReceivingRead | undefined, localPrnScope = false): OpenMeasuredPhase | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (!state?.pending || state.members !== 1 || state.pending.kind !== "sequence" ||
       state.pending.sourceRange.start !== body.link.start || state.pending.sourceRange.end !== body.link.end ||
       !adjunct) return;
+  return refineMeasuredPhaseTiming(body, adjunct, localPrnScope);
+}
+
+function refineMeasuredPhaseTiming(body: OpenMeasuredPhase, adjunct: ScalarReceivingRead,
+  localPrnScope = false): OpenMeasuredPhase | undefined {
   // This is an actual feature-free source. It changes source support,
   // not the pending member's selected clinical slots.
   if (adjunct.kind === "empty-marker") return body;
@@ -25937,6 +25962,27 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (left.stage === "closed-directive-pair" &&
+      (left.outerPending ? left.outerPending.kind === "sequence" && !left.outerPending.condition &&
+        equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
+      !left.trailingAlternative && !left.alternativeTail && !left.followingPredicate &&
+      state.members === (left.memberCount ?? 2) &&
+      left.closedPhaseEnd === context.tokens[split - 1].sourceEnd && left.lastMeasuredPhase?.dose) {
+    const phase = left.lastMeasuredPhase, joinEnd = context.tokens[end - 1].sourceEnd;
+    const local = observesLocalArgumentAt(context, phase.link, left.lastMeasuredPhase.dose, right, split, end);
+    const slot = right.stage === "scalar-source" ? right.receiving : undefined;
+    // A compatible typed Clock can refine this final phase, never the
+    // earlier member. This is the same receipt as a still-open phase.
+    const clock = slot?.kind === "scalar-modifier" && slot.independentClock &&
+      slot.dimensions === ScalarModifierDimension.Time && slot.timeFrontier?.clock;
+    const retained = local ? phase : clock && phase.dose.end <= clock.start &&
+      clock.start === context.tokens[split].sourceStart && clock.end === joinEnd
+        ? refineMeasuredPhaseTiming(phase, slot) : undefined;
+    if (retained) return { ...left, closedPhaseEnd: joinEnd, lastMeasuredPhase: retained,
+      key: "closed-directive-pair:local:" + state.members + ":" + joinEnd + ":" + openMeasuredPhaseQuery(retained).key +
+        (left.outerPending ? ":outer:" + left.outerPending.sourceRange.start + ":" + left.outerPending.sourceRange.end : "") };
+  }
+
   if (!state.pending && state.members === 1 && left.stage === "scope-predicate" &&
       left.source.marked && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-administration") {
@@ -27826,7 +27872,7 @@ export function utteranceCurrentQuery(
                 ? right.selectedAdministration ?? right.precedingTiming?.phaseRead : right.receiving);
           if (body) return openMeasuredPhaseQuery(body);
         }
-        if (left.stage === "open-measured-phase" && retainsPhaseWithLocalAdvice(active, left, right))
+        if (left.stage === "open-measured-phase" && retainsPhaseWithLocalObservation(context, active, left, right, split, end))
           return left;
         if (left.stage === "open-measured-phase" && right.stage === "scope-predicate") {
           const body = refineInheritedPhasePredicate(context, active, left, right, split, end);
@@ -28094,7 +28140,7 @@ export function utteranceCurrentQuery(
                 ? right.selectedAdministration ?? right.precedingTiming?.phaseRead : right.receiving);
           if (body) return body;
         }
-        if (left.stage === "open-measured-phase" && retainsPhaseWithLocalAdvice(active, left, right))
+        if (left.stage === "open-measured-phase" && retainsPhaseWithLocalObservation(context, active, left, right, split, end))
           return left;
         if (left.stage === "open-measured-phase" && right.stage === "scope-predicate") {
           const body = refineInheritedPhasePredicate(context, active, left, right, split, end);

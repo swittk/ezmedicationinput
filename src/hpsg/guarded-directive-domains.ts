@@ -3400,7 +3400,7 @@ function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint |
 
 /** The existing Manner daughter names both its exact slot and its
  * originating Action. It cannot be an independent Action or a Dose. */
-function selectedLocalArgumentOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+export function selectedLocalArgumentOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem, rows = valence.instructionManners;
   if (sign.type !== "instruction-sign" || rows?.length !== 1 ||
       valence.instructions?.length !== 1 || valence.instructions[0] !== rows[0].instruction ||
