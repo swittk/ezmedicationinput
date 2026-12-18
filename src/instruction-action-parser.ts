@@ -7,7 +7,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import type { MedicationDateListMatch } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme, negatesConditionLead } from "./medication-condition";
-import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, sequenceConnectorEnd, isPerDoseMarker, DURATION_COMPLETION_LEADS, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, RESULT_STATE_MAX_WORDS, sequenceConnectorEnd, isPerDoseMarker, DURATION_COMPLETION_LEADS, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -6147,11 +6147,14 @@ const DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       ? partIndexForAbsoluteSourceStart(parts, duration.span.start, c.offset) : segmentEnd;
     // A state predicates a completed direct noun. A linker or the next
     // directive cannot fill that noun, even for a homographic adjective.
-    // A registered state can be two words, as in "in place". The longer
-    // registered state owns its words before a one-word reading is tried.
-    const stateStart = end === undefined ? undefined
-      : end > argumentStart + 2 && RESULT_STATE_I18N.has(`${key(parts[end - 2])} ${key(parts[end - 1])}`) ? end - 2
-      : end > argumentStart + 1 && RESULT_STATE_I18N.has(key(parts[end - 1])) ? end - 1 : undefined;
+    // A registered state can span several words, as in "in place". The
+    // longest registered suffix owns its words before a shorter one is tried.
+    let stateStart: number | undefined;
+    if (end !== undefined) {
+      for (let width = Math.min(RESULT_STATE_MAX_WORDS, end - argumentStart - 1); width >= 1 && stateStart === undefined; width--) {
+        if (RESULT_STATE_I18N.has(parts.slice(end - width, end).map(key).join(" "))) stateStart = end - width;
+      }
+    }
     if (end !== undefined && stateStart !== undefined &&
         !actionAtDirectiveBoundary(parts, stateStart) && !INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[stateStart - 1])) &&
         !resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options)) {
