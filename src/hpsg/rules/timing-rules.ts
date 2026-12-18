@@ -2854,11 +2854,26 @@ export function measuredDurationAt(tokens: readonly Token[], lead: number, limit
     ? durationNominalAt(tokens, lead, limit) : undefined;
 }
 
-/** A lead whose measure words introduce a stated length or occurrence total. */
+/** Article attachment belongs to the selected occurrence governor. */
+function courseOccurrenceBoundStart(tokens: readonly Token[], lead: number): number {
+  const start = lead + 1;
+  return tokens[start] && EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(tokens[start])) &&
+    durationBoundAt(tokens, start) ? start + 1 : start;
+}
+
+/** A lead selects an actual duration or occurrence daughter, not just
+ * words that could start one. An unfilled head cannot suppress PRN. */
 export function measuredCourseAt(context: QuantityLexicalContext, lead: number): boolean {
-  return !!durationBoundAt(context.tokens, lead + 1) ||
-    !!measuredDurationAt(context.tokens, lead, context.limit) ||
-    !!durationMeasureLength(context.tokens, lead + 1) && !!markedCountNominalAt(context, lead);
+  if (measuredDurationAt(context.tokens, lead, context.limit) ||
+      durationMeasureLength(context.tokens, lead + 1) && markedCountNominalAt(context, lead)) return true;
+  const bound = durationBoundAt(context.tokens, lead + 1);
+  if (!bound) return false;
+  const start = courseOccurrenceBoundStart(context.tokens, lead);
+  if (maximumOccurrenceAt(context, start)?.headStart === start) return true;
+  // A measured amount after the bound is not a treatment duration or
+  // a reason. Without a registered denominator leave it as authored text.
+  const amount = medicationAmountAt(context, bound.end);
+  return !!amount?.unit;
 }
 
 export function durationNominalAt(
@@ -3311,9 +3326,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     // The existing FOR relation selects a complete bounded occurrence count,
     // just as it selects an exact count below. Its marker cannot become PRN.
     // "for a maximum of 14 doses": the article belongs to the bound's lead.
-    const boundArticle = durationRelation === AdviceRelation.For && !!durationBoundAt(context.tokens, start + 1) &&
-      EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(context.tokens[start + 1]));
-    const maximumStart = durationRelation === AdviceRelation.For ? start + (boundArticle ? 2 : 1) : start;
+    const maximumStart = durationRelation === AdviceRelation.For ? courseOccurrenceBoundStart(context.tokens, start) : start;
     const maximumLower = maximumStart === start ? lower : context.tokens[maximumStart] &&
       normalizeTokenLower(context.tokens[maximumStart]);
     const maximumHead = maximumLower && (MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(maximumLower) ||
