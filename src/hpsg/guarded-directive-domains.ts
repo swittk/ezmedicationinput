@@ -3533,7 +3533,7 @@ function composeScalarConstraintFields(
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
         schema.construction.headSide !== "left") return;
-    const traits = left.traits | (right.traits & (SIGN_TRAIT_BITS.schedule | SIGN_TRAIT_BITS.prn));
+    const traits = left.traits;
     const value = scalarConstraint(schema.motherType, traits, false, left.schedule || right.schedule, left.prn || right.prn,
       false, left.clause, 1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
     return procedureSiteScalar(value, "closed", left.siteBoundary);
