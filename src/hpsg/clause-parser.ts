@@ -62,7 +62,7 @@ import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, 
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
-import { eventOffsetQuantityAt } from "./event-lexicon";
+import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
@@ -18256,6 +18256,13 @@ function isVerbMealState(relation: AdviceRelation | undefined): boolean {
   return relation === AdviceRelation.On || relation === AdviceRelation.Without;
 }
 
+/** A registered "with" relation opens the next constituent, so a companion
+ * phrase can still take the measured head with its cadence or time. */
+function companionFollows(context: HpsgClauseContext, next: number): boolean {
+  const token = context.tokens[next];
+  return !!token && mealRelationFromToken(normalizeTokenLower(token)) === "with";
+}
+
 export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   daughterPorts(context) {
     // Membership in an exterior source domain can distinguish signs
@@ -18400,9 +18407,13 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       }
       const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) &&
         (right.type === "event-coordination-phrase" ||
-         right.type === "schedule-sign" && (right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
+         right.type === "schedule-sign" && ((right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
+           // A cadence directly after the Amount, so the companion that follows can join the pair.
+           !left.synsem.head.schedule && companionFollows(context, right.span.end) &&
+           (right.synsem.head.schedule?.frequency !== undefined || right.synsem.head.schedule?.period !== undefined)) ||
          right.type === "event-complement-phrase" &&
-           (!!left.synsem.head.schedule ||
+           (!!left.synsem.head.schedule || right.synsem.cont.eventSelections?.[0]?.representation === "schedule" &&
+           !right.synsem.cont.eventSelections[0].coordination && companionFollows(context, right.span.end) ||
            // A verb and Amount also take a following "on" or "without" meal state.
            isVerbMealState(scalarMealStateAdvice(right.synsem, context)?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
