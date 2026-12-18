@@ -108,7 +108,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
-import { weekdayNominalAt, weekdayRangeAt, singleOccurrencePhraseAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule, measuredActionEventEnd } from "./timing-rules";
+import { measuredDurationAt, weekdayNominalAt, weekdayRangeAt, singleOccurrencePhraseAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule, measuredActionEventEnd } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { selectedAnchoredSites } from "./site-rules";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
@@ -1529,6 +1529,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         ? normalizeTokenLower(next)
         : undefined;
       if (prnBoundAt(context, start, leadLower)) return [];
+      // "for a total of 7 days" measures the course; it names no indication.
+      if (measuredDurationAt(context.tokens, start, context.limit)) return [];
       if (!nextLower || next?.kind === LexKind.Number || next?.kind === LexKind.NumberRange ||
           prnReasonBoundary(nextLower, context) && !negatedPrnStateAt(context, start + 1)) {
         return [];

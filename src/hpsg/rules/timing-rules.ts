@@ -72,6 +72,7 @@ import {
   OPEN_ENDED_MARKERS,
   OPEN_ENDED_COURSE_END_CONDITIONS,
   OPEN_ENDED_COURSE_END_LEADS,
+  DURATION_MEASURE_PREFIXES,
   ALTERNATE_EVENT_CADENCES,
   CALENDAR_EXCLUSION_TOKENS,
   CLOCK_LEAD_TOKENS,
@@ -2830,6 +2831,17 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
  * @param start First token of the duration daughter.
  * @param limit Exclusive end of the containing constituent.
  */
+function durationMeasureLength(tokens: readonly Token[], at: number): number {
+  return DURATION_MEASURE_PREFIXES.find(words => words.every((word, i) =>
+    tokens[at + i] !== undefined && normalizeTokenLower(tokens[at + i]) === word))?.length ?? 0;
+}
+
+/** A Duration whose lead also owns measure words, as in "for a total of 7
+ * days". Those words cannot be read separately as anything else. */
+export function measuredDurationAt(tokens: readonly Token[], lead: number, limit = tokens.length): HpsgSign | undefined {
+  return durationMeasureLength(tokens, lead + 1) ? durationNominalAt(tokens, lead, limit) : undefined;
+}
+
 export function durationNominalAt(
   tokens: readonly Token[],
   start: number,
@@ -2907,6 +2919,9 @@ export function durationNominalAt(
     "hpsg.lex.schedule.duration.continuation", 18 + continuation.end - start
   );
   let cursor = head + (headed || marked ? 1 : 0);
+  // "for a total of 7 days": the measure words belong to the Duration and
+  // must not be left to read as an indication after "for".
+  if (headed) cursor += durationMeasureLength(tokens, cursor);
   const article = tokens[cursor];
   const hasArticle = Boolean(article && EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(article)));
   const articleModifiesCount = Boolean(hasArticle &&
