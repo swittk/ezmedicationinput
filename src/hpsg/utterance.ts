@@ -26059,6 +26059,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // The value equation still binds it to the actual recipient; preserve
     // the alternative cue without choosing which member owns the modifier.
     return left;
+  if (left.stage === "closed-directive-pair" && left.groupedAlternative && left.outerPending &&
+      equalStructuredValues(state.pending, left.outerPending) && state.members === left.memberCount &&
+      right.stage === "scope-predicate" && right.source.clinical && right.source.executable &&
+      !right.source.leadingDelimiter && !left.followingPredicate)
+    // This local predicate is distinct from the outer alternative cue.
+    // Keep its own source on the original scope equation.
+    return { ...left, followingPredicate: right.source,
+      key: left.key + ":local-predicate:" + right.source.key + ":" + context.tokens[split].sourceStart +
+        ":" + context.tokens[end - 1].sourceEnd };
   if (!state.pending && left.stage === "scalar-source" && left.source.kind === "guarded-scalar" &&
       left.source.measuredClinicalScope && left.receiving?.kind === "scalar-administration" &&
       left.receiving.bound && left.receiving.doseRange &&
