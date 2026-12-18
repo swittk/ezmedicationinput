@@ -3941,16 +3941,20 @@ function sourceTerminalRestriction(context: HpsgClauseContext, starts: LexicalBo
     hold.args[0].role === AdviceArgumentRole.Object && (hold.args[1].role === AdviceArgumentRole.Site ||
       held.target.hasUnconsumedSource && held.target.site?.text) &&
     (held.target.site || held.target.members?.length && held.target.members.every(t => t.site)) ? held.target : undefined;
-  const target = named && hold.args.length === (guard ? 1 : 2) &&
-    hold.args[0].role === AdviceArgumentRole.Object && boundary && held.target.when?.length ? held.target.when : undefined;
-  if ((target || anatomy) && !guard && starts[guardStart - 1]?.length !== 1) return;
-  const time = hold.args[anatomy ? 2 : target ? 1 : 0];
-  if (time && (!target && !anatomy && hold.args.length !== 1 || time.role !== AdviceArgumentRole.Time || time.relation !== AdviceRelation.On ||
+  const namedObject = named && hold.args.length === (guard ? 1 : 2) &&
+    hold.args[0].role === AdviceArgumentRole.Object && boundary;
+  const target = namedObject && held.target.when?.length ? held.target.when : undefined;
+  const clockTarget = namedObject && !guard && !target && held.target.timeOfDay?.length === 1 &&
+    !held.target.dose && !held.target.site && !held.target.clockRanges?.length
+    ? held.target.timeOfDay[0] : undefined;
+  if ((target || clockTarget || anatomy) && !guard && starts[guardStart - 1]?.length !== 1) return;
+  const time = hold.args[anatomy ? 2 : target || clockTarget ? 1 : 0];
+  if (time && (!target && !clockTarget && !anatomy && hold.args.length !== 1 || time.role !== AdviceArgumentRole.Time || time.relation !== AdviceRelation.On ||
       time.span?.end !== hold.span.end) || !time && !guard) return;
   const rule = time && starts[guardStart - 1]?.[0].sign, weekdays = rule?.synsem.head.schedule?.dayOfWeek;
   if (time && (rule?.type !== "schedule-sign" || rule.span.end !== guardStart || weekdays?.length !== 1 ||
       rule.tokens[0].sourceStart !== time.span?.start)) return;
-  return { end, after, cut, terminal, boundary, hold, origin, guard, time, weekdays, guardSign, target, anatomy, rule };
+  return { end, after, cut, terminal, boundary, hold, origin, guard, time, weekdays, guardSign, target, clockTarget, anatomy, rule };
 }
 
 /** Keep the actual transfer, both selected procedure owners and the
@@ -4738,13 +4742,67 @@ function completeSelectedSharedCourse(context: HpsgClauseContext, starts: Lexica
   return selected;
 }
 
+/** An ordered lexical Clock vector and its original weekday daughters
+ * can close on the same Amount before a named Clock is withheld. */
+function closedClockRecipient(context: HpsgClauseContext, starts: LexicalBoundaries,
+  method: HpsgSign, owner: AdviceFrame, end: number): HpsgSign | undefined {
+  const amount = sole(starts[method.span.end], sign => !!sign.synsem.head.dose?.unit && sign.type === "dose-sign");
+  const binding = amount?.synsem.head.dose?.actionBinding;
+  if (!amount || !binding || binding.preparation || selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner)) return;
+  const clock = sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    !!sign.synsem.head.schedule?.timeOfDay?.length && !sign.synsem.head.schedule.when?.length);
+  if (!clock || clock.span.end >= end) return;
+  for (let at = method.span.start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+    if (!sign) continue;
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    const marker = cont.instructionRelationMarkers?.[0], coordinate = cont.coordinationMarker;
+    const localClockSeparator = sign.type === "connector-sign" && clock.span.start < at && sign.span.end < clock.span.end &&
+      cont.instructionRelationMarkers?.length === 1 && marker?.kind === AdviceRelation.Then && marker.implicit &&
+      coordinate?.coordination === "conjunction" && coordinate.implicit &&
+      coordinate.sourceRange?.start === marker.sourceRange.start && coordinate.sourceRange.end === marker.sourceRange.end;
+    if (sign.span.end > end || sign.warnings?.length || nonlocal?.scopeRequirements?.length ||
+        head.route && sign !== method || head.dose && sign !== amount || head.method && sign !== method ||
+        valence.site || valence.prn || valence.instructionCondition || valence.instructionReferences?.length ||
+        cont.guard || cont.condition || cont.clinicalAdjunct || cont.instructionRelationMarkers?.length && !localClockSeparator ||
+        cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction" ||
+        valence.instructionActions?.some(frame => selectedActionOrigin(frame) !== selectedActionOrigin(owner))) return;
+    const timing = head.schedule;
+    if (timing && (timing.frequency !== undefined || timing.duration !== undefined || timing.occurrenceCap ||
+        timing.timingReference || timing.eventAlternatives?.length || timing.when?.length)) return;
+  }
+  const positions = clock.synsem.head.schedule!.timeOfDay!, ends: number[] = [];
+  const days = measuredWeekdayComplement(starts, clock.span.end, end, { single: true, ends });
+  if (!days || positions.length < 2 || new Set(positions).size !== positions.length ||
+      new Set(days).size !== days.length) return;
+  const combine = orderedRightOperands(UNIFY_ADJACENT, context, "port").combine;
+  const measured = combine(method, amount);
+  const timed = measured && combine(measured, clock);
+  const governor = sole(starts[clock.span.end], sign => isCalendarGovernor(sign.synsem.cont.eventSyntax));
+  const first = governor && sole(starts[governor.span.end], sign => sign.type === "schedule-sign" && sign.span.end === ends[0]);
+  if (!timed || !governor || !first) return;
+  let current = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, first);
+  for (let i = 1; current && i < ends.length; i++) {
+    const at = coordinationEnd(starts, ends[i - 1], "conjunction");
+    const mark = at && sole(starts[ends[i - 1]], sign => sign.type === "connector-sign" && sign.span.end === at);
+    const next = at && sole(starts[at], sign => sign.type === "schedule-sign" && sign.span.end === ends[i]);
+    const pending = mark && combine(current, mark);
+    current = pending && next ? combine(pending, next) : undefined;
+  }
+  const closed = current && combine(timed, current);
+  const selected = closed?.synsem.head.schedule;
+  if (!closed || closed.span.end !== end || !selected || !selectedDirectiveClosure(closed).closed ||
+      closed.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+      !equalStructuredValues(selected.timeOfDay, positions) || !equalStructuredValues(selected.dayOfWeek, days)) return;
+  return closed;
+}
+
 /** Test whether the actual terminal restriction consumes a complete
  * native measured program without changing any of its positions. */
 function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBoundaries,
   fronted?: ReturnType<typeof selectedFrontedCourse>): HpsgSign | undefined {
   const actual = sourceTerminalRestriction(context, starts, true);
   if (!actual?.boundary) return;
-  const { after, boundary, cut, terminal, target, anatomy, rule: day } = actual;
+  const { after, boundary, cut, terminal, target, clockTarget, anatomy, rule: day } = actual;
   let recipient: HpsgSign | undefined, restriction = actual.guardSign;
   if (day) {
     const start = day.span.start - 1;
@@ -4753,11 +4811,11 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     if (!on) return;
     restriction = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, on, day);
   }
-  const whole = day && !target && !anatomy && actual.hold.args.length === 1;
+  const whole = day && !target && !clockTarget && !anatomy && actual.hold.args.length === 1;
   if (anatomy || whole) {
     if (!day || !restriction || anatomy && actual.hold.args[1].span?.end !== context.tokens[restriction.span.start - 1]?.sourceEnd) return;
     recipient = measuredRecipients(context, starts, cut, !!anatomy);
-  } else if (target?.length) {
+  } else if (target?.length || clockTarget) {
     const entry = fronted?.marker.span.end ?? 0;
     const method = starts[entry]?.length === 1 ? starts[entry]![0].sign : undefined;
     const action = method?.synsem.valence.instructionActions?.[0];
@@ -4771,16 +4829,20 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     for (let i = after + 1; i < at; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign || sign.span.end > at || sign.warnings?.length ||
           sign.type !== "event-nominal-sign" && sign.type !== "event-modifier-sign" &&
-          !(sign.type === "schedule-sign" && sign.synsem.head.schedule?.when?.every(t => target.indexOf(t) >= 0))) return;
+          !(sign.type === "schedule-sign" && (target && sign.synsem.head.schedule?.when?.every(t => target.indexOf(t) >= 0) ||
+            clockTarget && sign.synsem.head.schedule?.timeOfDay?.length === 1 && sign.synsem.head.schedule.timeOfDay[0] === clockTarget))) return;
     }
-    recipient = completeSelectedSharedCourse(context, starts, cut, fronted) ??
+    if (clockTarget) {
+      if (entry) return;
+      recipient = closedClockRecipient(context, starts, method, action, cut);
+    } else recipient = completeSelectedSharedCourse(context, starts, cut, fronted) ??
       measuredPhaseDomains({ ...context, limit: cut }, starts, UTTERANCE_RULE, UNIFY_ADJACENT)?.product ??
       measuredSupport(context, starts, UNIFY_ADJACENT, method, action, cut);
     if (!recipient?.synsem.cont.utterance) {
       if (entry) return;
-      const times = recipient?.synsem.head.schedule?.when;
+      const times = clockTarget ? recipient?.synsem.head.schedule?.timeOfDay : recipient?.synsem.head.schedule?.when;
       if (!times || times.length < 2 || new Set(times).size !== times.length ||
-          times.filter(t => target.indexOf(t) >= 0).length !== 1) return;
+          times.filter(t => clockTarget ? clockTarget === t : target!.indexOf(t as EventTiming) >= 0).length !== 1) return;
     }
   } else {
     if (!context.clinicalCache.explicitPhaseSequence || !actual.guard || actual.time) return;
@@ -4789,15 +4851,16 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
   const prefix = recipient, guardSign = restriction;
   if (!guardSign || !prefix || prefix.span.end !== cut) return;
   const preceding = prefix.synsem.cont.utterance;
-  if (!target && (!preceding || preceding.pending)) return;
+  if (!target && !clockTarget && (!preceding || preceding.pending)) return;
   const candidates: HpsgSign[] = [];
   const headFields = ["dose", "schedule", "method", "route"] as const;
-  const suffixRules = day || target ? [UNIFY_ADJACENT] : [UNIFY_ADJACENT, UTTERANCE_RULE];
+  const suffixRules = day || target || clockTarget ? [UNIFY_ADJACENT] : [UNIFY_ADJACENT, UTTERANCE_RULE];
   const rows: { sign: HpsgSign }[] = [];
   for (const { sign: hold } of starts[after] ?? []) {
     const row = hold?.synsem.valence.instructionWithholding;
     if (!hold || row?.length !== 1 ||
-        selectedActionOrigin(row[0].frame) !== actual.origin || target && !equalStructuredValues(row[0].target.when, target)) return;
+        selectedActionOrigin(row[0].frame) !== actual.origin || target && !equalStructuredValues(row[0].target.when, target) ||
+        clockTarget && (row[0].target.timeOfDay?.length !== 1 || row[0].target.timeOfDay[0] !== clockTarget)) return;
     if (whole && (Object.keys(row[0].target).length || row[0].adviceOnly || row[0].calendarAdviceOnly ||
         row[0].requiresNegation || hold.selectedScheduleDaughters?.some(slot =>
           !equalStructuredValues(slot.tokenIndices, guardSign.consumedTokenIndices)))) return;
@@ -4811,7 +4874,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
           hold.consumedTokenIndices.length !== guardSign.span.start - after ||
           hold.tokens[hold.tokens.length - 1].sourceEnd !== context.tokens[guardSign.span.start - 1].sourceEnd) return;
     } else if (hold.span.end !== guardSign.span.start) {
-      if (target && hold.span.end < guardSign.span.start) continue;
+      if ((target || clockTarget) && hold.span.end < guardSign.span.start) continue;
       return;
     }
     rows.push({ sign: hold });
@@ -4850,26 +4913,29 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
     }
     // A single restriction selects just its matching position. The
     // other positions keep the Amount and the same coordinated Event.
-    if (target) {
-      const measured = prefix.synsem, times = measured.head.schedule?.when;
+    if (target || clockTarget) {
+      const measured = prefix.synsem, times = clockTarget ? measured.head.schedule?.timeOfDay : measured.head.schedule?.when;
       const event = measured.cont.eventSelections?.[0];
-      if (!times || !event) return false;
+      if (!times || !event && !clockTarget) return false;
       const authoredDays = measured.head.schedule?.dayOfWeek;
       const removedDays = new Set(actual.weekdays);
       const remainingDays = authoredDays?.filter(value => !removedDays.has(value));
-      let i = 0;
+      // A matched position can sit between two unaffected siblings.
+      // Grouping those siblings does not reorder their actual Times.
+      const pending = new Set<string>(times);
+      if (pending.size !== times.length) return false;
       for (const member of course.members) {
-        const { head, cont, valence } = member.synsem, local = head.schedule?.when;
+        const { head, cont, valence } = member.synsem, local = clockTarget ? head.schedule?.timeOfDay : head.schedule?.when;
         if (member.choice || member.phase || !local?.length ||
             head.dose?.actionBinding?.argument !== measured.head.dose?.actionBinding?.argument ||
-            !cont.eventSelections?.length) return false;
+            (!clockTarget && !cont.eventSelections?.length || clockTarget && cont.eventSelections?.length)) return false;
         // Adjacent partitions may both export the same selected Event.
         // The repeated reference is one authored daughter, not a new
         // position, role or attachment. A distinct Event still competes.
-        for (const selected of cont.eventSelections) if (selected !== event) return false;
+        for (const selected of cont.eventSelections ?? []) if (selected !== event) return false;
         for (const point of local) {
-          if (times[i++] !== point) return false;
-          const held = target.indexOf(point) >= 0;
+          if (!pending.delete(point)) return false;
+          const held = clockTarget ? point === clockTarget : target!.indexOf(point as EventTiming) >= 0;
           if (actual.guard) {
             const predicate = cont.clinicalAdjunct?.condition;
             const owns = valence.instructionActions?.some(a => selectedActionOrigin(a) === actual.origin);
@@ -4891,7 +4957,7 @@ function restrictedMeasuredProgram(context: HpsgClauseContext, starts: LexicalBo
           if (!restriction || !equalStructuredValues(cont.clinicalAdjunct?.excludedWeekdays, actual.weekdays)) return false;
         }
       }
-      return i === times.length;
+      return pending.size === 0;
     }
     if (!preceding || preceding.members.length !== course.members.length) return false;
     let retained = false, group = preceding.members.length - 1;

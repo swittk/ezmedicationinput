@@ -170,3 +170,31 @@ it.each([
       expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: expected.length * 5, unit: "mL" });
     }
   });
+
+it.each([
+  ["08:00, 13:00 and 21:00", "08:00", ["08:00", "13:00", "21:00"]],
+  ["08:00, 13:00 and 21:00", "13:00", ["08:00", "13:00", "21:00"]],
+  ["08:00, 13:00 and 21:00", "21:00", ["08:00", "13:00", "21:00"]],
+  ["07:30, 11:45, 16:10 and 20:30", "16:10", ["07:30", "11:45", "16:10", "20:30"]]
+])("excludes %s only at the selected clock and weekday", (authored, target, clocks) => {
+  const parsed = parseSig("Take 5 mL at " + authored +
+    " on Tuesdays and Thursdays. Hold the " + target + " dose on Tuesday.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z", tuesday = "2027-01-05T", thursday = "2027-01-07T";
+  const expected = [
+    ...clocks.filter(clock => clock !== target).map(clock => tuesday + clock + ":00+00:00"),
+    ...clocks.map(clock => thursday + clock + ":00+00:00")
+  ];
+  const query = { from, orderedAt: from, timeZone: "UTC", limit: expected.length,
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(view)) as typeof view;
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    const held = rows.find(row => row.excludedWeekdays?.length);
+    expect(held?.schedule?.recurrence?.clocks).toEqual([target + ":00"]);
+    expect(held?.excludedWeekdays).toEqual(["tue"]);
+    expect(nextDueDoses(wire, query)).toEqual(expected);
+    expect(calculateTotalUnits({ dosage: wire, ...query })).toMatchObject({ unit: "mL", totalUnits: expected.length * 5 });
+  }
+});
