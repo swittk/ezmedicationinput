@@ -266,6 +266,25 @@ describe("authored metric total under selective anatomical withholding", () => {
         .toMatchObject({ totalUnits: 3, unit: "g" });
     }
   });
+
+  it.each(["to", "on the", "on"])(
+    "keeps independent Site amounts executable through %s", link => {
+      const source = "Apply 2 g " + link + " left knee daily and 3 g " + link +
+        " right knee daily; skip the left knee dose if dizzy";
+      const parsed = parseSig(source);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(row => [row.amounts?.[0]?.quantity?.value, row.target?.coding?.[0]?.code]))
+          .toEqual([[2, "82169009"], [3, "6757004"]]);
+        for (const dizzy of [true, false]) {
+          const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy });
+          expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d", evaluateCondition }))
+            .toMatchObject({ totalUnits: dizzy ? 3 : 5, unit: "g" });
+        }
+      }
+    });
 });
 
 

@@ -22597,9 +22597,22 @@ function selectedMeasuredSiteRange(sign: HpsgSign): TextRange | undefined {
   if (range.end > amount.start && amount.end > range.start) return;
   if (site.actionOwner) {
     if (selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(owner)) return;
-    if (owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
-        arg.span.end === range.end)) return range;
-    return;
+    // The selected Site argument can own its grammatical governor or
+    // determiner as well as the same coded anatomical head. Its inner
+    // lexical range remains the receiving extent; no other Action or
+    // nested Site becomes eligible just by overlapping the text.
+    let covering = false;
+    for (const arg of owner.args) {
+      if (arg.role !== AdviceArgumentRole.Site || arg.span?.end !== range.end) continue;
+      if (arg.span.start === range.start) return range;
+      if (arg.span.start < range.start && arg.coding?.code === site.coding.code &&
+          arg.coding.system === site.coding.system &&
+          !(arg.span.start < amount.end && amount.start < arg.span.end)) {
+        if (covering) return;
+        covering = true;
+      }
+    }
+    return covering ? range : undefined;
   }
   // A native anatomical adjunct may be compiled directly into the
   // administration Site valence, without a second Action Site argument.
