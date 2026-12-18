@@ -1452,6 +1452,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly measuredRelativeActivity?: true;
   readonly localProcedureScopeTarget?: true;
+  readonly warningPredicateTarget?: true;
   readonly localMeasuredAdviceTarget?: true;
   readonly calendarExclusion?: true;
   readonly courseQualifier?: true;
@@ -3093,9 +3094,14 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   if (owned === undefined || !selectedDirectiveClosure(sign).closed ||
       frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       !warning && hasDirectiveGovernor(valence.instructionActions)) return;
-  const value = withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-    cont.clauseKind, 1, owned, false, sign.tokens.length, false), "ancillary");
-  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent || warning),
+  const source = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false);
+  if (warning) {
+    const key = source.key + "|warning-predicate-target";
+    return { ...source, key, countFreeKey: key, localProcedureScopeTarget: true, warningPredicateTarget: true };
+  }
+  const value = withDirectiveCoordination(source, "ancillary");
+  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent),
     safety);
 }
 
@@ -3647,7 +3653,8 @@ export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
       independentAdviceOperand(value) || localProcedureScopeTarget(value) || value.scopeOwner && !value.preparationBinding &&
       !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) &&
       !(value.traits & SIGN_TRAIT_BITS.condition)),
-    scalarUnification: !scopePredicate && !value.directiveScope && !value.relativeTime && !value.directiveCoordination
+    scalarUnification: !scopePredicate && !value.directiveScope && !value.relativeTime && !value.directiveCoordination &&
+      !value.warningPredicateTarget
   };
 }
 
@@ -3684,6 +3691,7 @@ export function composeScopePredicateConstraint(
   // away from the preceding medication's already typed predicate.
   if (advice && !predicate.executable &&
       !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
+  if (target.warningPredicateTarget && !predicate.executable) return;
   if (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, true);
   if (!selected || selected.construction.operation !== "scope" ||

@@ -1990,8 +1990,8 @@ function closedScopedAdvice(sign: HpsgSign): boolean {
        object.role === AdviceArgumentRole.Amount && !!object.quantity);
     if (owners.current(scope.frames[i]) !== action || action.predicate.semanticClass === "administration" &&
         !literalAdvice && !(procedure && selectedActionOwnsMethod(action, procedure)) ||
-        action.polarity || action.modality ||
-        action.force !== AdviceForce.Sequence && action.force !== AdviceForce.Instruction) return false;
+        !independentSafetyAdvice(action) && (action.polarity || action.modality ||
+          action.force !== AdviceForce.Sequence && action.force !== AdviceForce.Instruction)) return false;
     independent ||= !isFollowUpAction(action);
   }
   return independent;
