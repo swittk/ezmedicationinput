@@ -1480,6 +1480,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Intrinsic Hold owns a named measured target without syntactic negation. */
   readonly measuredWithholdTarget?: true;
   readonly positionedWithholdTarget?: true;
+  readonly unboundWithholdTarget?: true;
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
@@ -2877,6 +2878,11 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   if (pendingEnd === undefined ? !closure.closed : closure.heads.length !== 1) return;
   const target = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingEnd, "target", action.polarity === AdvicePolarity.Negate ? true : undefined);
+  if (pendingEnd === undefined && !dose && !hold.adviceOnly && !action.polarity && !action.modality &&
+      hold.frame.predicate.semanticClass === "withhold-administration" && !Object.keys(hold.target).length) {
+    const key = target.key + "|unbound-withhold";
+    return { ...target, key, countFreeKey: key, unboundWithholdTarget: true };
+  }
   if (!dose) return withPositionedWithhold(target, pendingEnd === undefined &&
     !hold.adviceOnly && !hold.requiresNegation && !action.modality &&
     !!(hold.target.when?.length || hold.target.timeOfDay?.length));
@@ -3583,6 +3589,10 @@ export function composeScopePredicateConstraint(
   if (directive) {
     original = withPositionedWithhold(original, !!target.positionedWithholdTarget);
     if (target.signedAlternative === "closed-action") original = signedAlternativeScope(original, "closed-action");
+  }
+  if (directive && !leftPredicate && target.unboundWithholdTarget) {
+    const key = original.key + "|unbound-withhold";
+    original = { ...original, key, countFreeKey: key, unboundWithholdTarget: true };
   }
   if (directive && target.measuredWithholdTarget) {
     const key = original.key + "|measured-withhold-target";

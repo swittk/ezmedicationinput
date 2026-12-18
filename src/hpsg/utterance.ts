@@ -24019,7 +24019,8 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly followUp?: true;
   readonly signedTarget?: true;
   readonly precedingTime?: TextRange;
-  readonly precedingTiming?: { readonly range: TextRange; readonly dimensions: number; readonly phaseRead?: ScalarModifierReceivingRead };
+  readonly precedingTiming?: { readonly range: TextRange; readonly dimensions: number; readonly phaseRead?: ScalarModifierReceivingRead;
+    readonly observed?: { readonly source: UtteranceScalarSourceQuery; readonly end: number } };
   readonly precedingAmount?: DetachedAmountObservation;
   readonly signedMemberMarker?: ScalarCoordinationReceivingRead["marker"];
   readonly followingPredicate?: ScopePredicateConstraint;
@@ -26177,15 +26178,17 @@ function retainSignedMember(observation: TerminalDirectiveObservation, featureBo
   return { ...value, precedingTime, precedingTiming: timing, scopedTail: observation.scopedTail, outerPending,
     independentAdvice: observation.independentAdvice,
     positiveProcedure: observation.positiveProcedure, frontedProcedure: observation.frontedProcedure,
-    selectedAdministration: observation.selectedAdministration,
+    selectedAdministration: observation.selectedAdministration, postposedHold: observation.postposedHold,
     signedMemberMarker: marker, precedingAmount: observation.precedingAmount,
     alternativeAmount: amount, alternativeEnd, trailingAlternative: trailing,
     key: value.key + timeKey + markerKey + (observation.precedingAmount ? ":" + observation.precedingAmount.key : "") +
       (observation.independentAdvice ? ":advice" : "") +
       (timing ? ":timing:" + timing.dimensions + ":" + timing.range.start + ":" + timing.range.end +
-        (timing.phaseRead ? ":" + timing.phaseRead.key : "") : "") +
+        (timing.phaseRead ? ":" + timing.phaseRead.key : "") +
+        (timing.observed ? ":" + timing.observed.end + ":" + timing.observed.source.key : "") : "") +
       (amount ? ":amount:" + amount.start + ":" + amount.end + ":" + (alternativeEnd ?? "") : "") +
       (trailing ? ":trailing:" + trailing.key : "") + (observation.scopedTail ? ":scoped-tail" : "") +
+      (observation.postposedHold ? ":postposed-hold" : "") +
       (observation.positiveProcedure ? ":procedure" : "") + (observation.frontedProcedure ? ":fronted-procedure" : "") +
       (observation.selectedAdministration ? ":administration:" + observation.selectedAdministration.key : "") +
       (outerPending ? ":outer:" + outerPending.kind + ":" + outerPending.sourceRange.start + ":" +
@@ -26512,12 +26515,68 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         key: "closed-directive-pair:amount-procedure-conjunction" };
   }
   if (!state.pending && left.stage === "terminal-directive-observation" && left.positiveProcedure &&
-      right.stage === "closed-directive-pair" && right.lastMeasuredRecipient && right.outerPending?.implicit &&
-      right.outerPending.kind === "independent" && right.outerPending.sourceRange.start === context.tokens[split].sourceStart &&
-      state.members === (right.memberCount ?? 2)) {
-    return { ...right, outerPending: undefined,
-      key: "fronted-preparation:" + left.key + ":" + right.lastMeasuredRecipient.body.key };
+      right.stage === "closed-directive-pair" && right.outerPending?.implicit &&
+      right.outerPending.kind === "independent" && right.outerPending.sourceRange.start === context.tokens[split].sourceStart) {
+    const measured = right.lastMeasuredRecipient && state.members === (right.memberCount ?? 2);
+    const held = right.lastSelectedAdministration?.guarded && right.lastSelectedAdministration.doseRange &&
+      !right.trailingAlternative && right.outerPending.sourceRange.end <= right.lastSelectedAdministration.doseRange.start &&
+      right.memberCount !== undefined && (state.members === right.memberCount || state.members === right.memberCount + 1);
+    if (measured || held) return { ...right, outerPending: undefined, memberCount: state.members,
+      key: "fronted-preparation:" + left.key + ":" + (held ? right.key : right.lastMeasuredRecipient!.body.key) };
   }
+  if (right.stage === "terminal-directive-observation" && right.postposedHold && !right.selectedAdministration &&
+      !right.outerPending && !right.prefix && right.precedingTiming?.observed && left.stage === "closed-directive-pair" &&
+      left.lastMeasuredRecipient && !left.trailingAlternative && equalStructuredValues(state.pending, left.outerPending) &&
+      state.members === (left.memberCount ?? 2) + 1) {
+    const observation = right.precedingTiming.observed;
+    const body = refineSelectedMeasuredBody(context, producer, left.lastMeasuredRecipient, observation.source, split, observation.end);
+    const selected = body?.receiving;
+    if (body && selected?.kind === "scalar-administration" && selected.directiveClosed && !selected.guarded &&
+        selected.doseRange && !selected.requiredSite && selected.doseRange.end <= right.precedingTiming.range.start) {
+      const guarded = scalarAdministrationReceiving(context, { ...selected, guarded: true }, start, end);
+      return { ...left, memberCount: state.members, lastSelectedAdministration: guarded,
+        lastMeasuredRecipient: { start: left.lastMeasuredRecipient.start, body: scalarSourceQuery(body.source,
+          body.memberRead.fields, guarded) }, key: left.key + ":closed-local-timing-hold:" + right.key + ":" + guarded.key };
+    }
+  }
+  const foldedHold = right.stage === "marked-directive-observation" && right.postposedHold;
+  const terminalHold = right.stage === "terminal-directive-observation" && right.postposedHold &&
+    !right.selectedAdministration && !right.precedingTiming && !right.outerPending && !right.prefix;
+  const bareHold = right.stage === "scalar-source" && right.source.kind === "guarded-scalar" &&
+    right.source.unboundWithholdTarget && right.source.directiveScope === "postposed" && right.source.members === 1;
+  if (bareHold || foldedHold || terminalHold) {
+    const pair = left.stage === "closed-directive-pair" && !left.trailingAlternative &&
+      equalStructuredValues(state.pending, left.outerPending) ? left : undefined;
+    const read = pair?.lastSelectedAdministration ?? (left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined);
+    if ((pair || !state.pending) && state.members === (pair?.memberCount ?? 1) + (bareHold || terminalHold ? 1 : 0) && read?.bound && read.directiveClosed &&
+        !read.guarded && !read.requiredSite && read.doseRange && read.doseRange.end <= context.tokens[split].sourceStart) {
+      const guarded = scalarAdministrationReceiving(context, { ...read, guarded: true }, start, end);
+      const measured = pair?.lastMeasuredRecipient;
+      const lastMeasuredRecipient = measured ? { start: measured.start, body: scalarSourceQuery(measured.body.source,
+        "memberRead" in measured.body ? measured.body.memberRead.fields : measured.body.memberFields, guarded) } : undefined;
+      return { ...pair, stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        lastSelectedAdministration: guarded, lastMeasuredRecipient,
+        key: "closed-directive-pair:unbound-hold:" + (pair?.key ?? "") + ":" + guarded.key + ":" + right.key };
+    }
+  }
+  if (right.stage === "closed-directive-pair" && !right.outerPending && !right.trailingAlternative &&
+      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+      left.pending.implicit && left.pending.kind === "independent" && !left.pending.condition &&
+      equalStructuredValues(state.pending, left.pending) && state.members === (right.memberCount ?? 2)) {
+    const target = right.lastSelectedAdministration;
+    // The existing connective may retain a closed group without inheriting
+    // its Amount. An observed local hold retains its exact selected Dose.
+    if ((!right.hasAmountSource && !right.alternativeTail) ||
+        target?.guarded && target.doseRange && left.pending.sourceRange.end <= target.doseRange.start)
+      return { ...right, outerPending: state.pending,
+        key: right.key + ":outer:" + left.pending.sourceRange.start + ":" + left.pending.sourceRange.end };
+  }
+  if (left.stage === "closed-directive-pair" && left.lastSelectedAdministration?.guarded &&
+      left.lastSelectedAdministration.directiveClosed && right.stage === "implicit-delimiter" &&
+      right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition &&
+      state.members === (left.memberCount ?? 2) && equalStructuredValues(state.pending, left.outerPending) &&
+      isSentenceBoundaryChar(context.state.input, context.tokens[split].sourceStart))
+    return left;
   const frontDelimiter = right.stage === "pending-scalars" && (right.marker.stage === "conjunction-marker"
     ? right.marker.receiving?.marker.implicit && right.marker.receiving.marker.sourceRange
     : right.marker.stage === "implicit-then-marker" ? right.marker.pending.sourceRange : undefined);
@@ -27791,6 +27850,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (left.stage === "marked-directive-observation" && right.stage === "implicit-delimiter" &&
       !state.pending && end === context.limit) {
     const read = terminalDirectiveBound(left.featureBound, undefined, undefined, undefined, undefined, left.signedTarget);
+    if (left.postposedHold) return { ...read, postposedHold: true, key: read.key + ":postposed-hold" };
     return left.independentAdvice ? { ...read, independentAdvice: true, key: read.key + ":advice" } : read;
   }
   if (!state.pending && left.stage === "instruction-text" && right.stage === "terminal-directive-observation")
@@ -27828,7 +27888,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       // medication recipient, not to the independently signed adjunct.
       const precedingTiming = { range: { start: first.start, end: prior?.range.end ?? last.end },
         dimensions: observed | (prior?.dimensions ?? 0),
-        phaseRead: !prior && right.independentAdvice && !right.precedingAmount && !right.outerPending ? modifier : undefined };
+        phaseRead: !prior && right.independentAdvice && !right.precedingAmount && !right.outerPending ? modifier : undefined,
+        observed: !prior && right.postposedHold ? { source: scalarSourceQuery(left.source,
+          "memberRead" in left ? left.memberRead.fields : left.memberFields, modifier), end: split } : undefined };
       return retainSignedMember({ ...right, precedingTiming }, left.source.features + right.featureBound + 4,
         right.precedingTime, right.signedMemberMarker);
     }
