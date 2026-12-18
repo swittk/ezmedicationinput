@@ -70,7 +70,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { remainingDosePositions, selectHpsgClauseDefaults } from "./defaults";
 import { singleClockTargetDomain, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, timingCodeFrequency, dailyEventCountConflict, namedDailyEventCount } from "../timing-summary";
-import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES, clockOperandEndsAt, CLOCK_LEAD_TOKENS } from "./lexical-classes";
+import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES, clockOperandEndsAt, CLOCK_LEAD_TOKENS, isPerDoseMarker } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -22454,6 +22454,21 @@ function fixedScalarDose(dose: NonNullable<HpsgSynsem["head"]["dose"]>): number 
     ? dose.value : undefined;
 }
 
+/** Keep the actual local Site and Amount correlated on their native
+ * Action. Independent or wider Site alternatives have a different port. */
+function selectedMeasuredSiteRange(sign: HpsgSign): TextRange | undefined {
+  const { head, valence } = sign.synsem;
+  const { site } = valence, binding = head.dose?.actionBinding;
+  const owner = binding?.administration ?? binding?.frame;
+  if (!site?.coding?.code || !site.range || !site.actionOwner || site.coordination || site.restrictions?.length ||
+      !owner || !binding?.argument.span ||
+      selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(owner)) return;
+  const range = site.range;
+  if (owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
+      arg.span.end === range.end) && (range.end <= binding.argument.span.start || binding.argument.span.end <= range.start))
+    return range;
+}
+
 function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, guarded = false,
   bound?: true): ScalarAdministrationReceivingRead | undefined {
   const dose = sign.synsem.head.dose;
@@ -22532,6 +22547,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   }
   const literalAmount = fixedScalarDose(dose);
   const read = scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound, incoming, outgoing, literalAmount,
+    unmeasuredSite: bound ? selectedMeasuredSiteRange(sign) : undefined,
     lastDayStart: bound && sign.synsem.head.schedule?.dayOfWeek?.length && timing?.constraints?.length === 1
       ? timing.constraints[0].sourceRange.start : undefined,
     boundCadence: cadence, boundPrn: need ?? prn,
@@ -22640,7 +22656,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
             sign.synsem.head.method.sourceRange !== undefined &&
             !!sign.synsem.head.schedule?.sourceRanges?.some(range =>
               sign.synsem.head.method!.sourceRange!.end <= range.start && range.end <= (doseSource(sign)?.start ?? -1))) &&
-        !sign.synsem.valence.site)
+        (!sign.synsem.valence.site || selectedMeasuredSiteRange(sign)))
       return scalarAdministrationRead(context, sign, source.kind === "guarded-scalar", true);
     if (source.kind === "scalar-unification") return unmeasuredAdministrationRead(context, sign);
     return;
@@ -24436,6 +24452,7 @@ interface DetachedAmountObservation extends HpsgActiveConstraint {
   readonly measuredNominal?: TextRange;
   readonly methodHeadEnd?: number;
   readonly directObjectEnd?: number;
+  readonly precedingSite?: TextRange;
 }
 
 function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | undefined {
@@ -24466,13 +24483,21 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
   const owner = binding.administration ?? binding.frame;
   const ownerRange = owner.span;
   const directObjectEnd = measuredNominal ? undefined : selectedDoseObjectEnd(owner, binding.argument);
-  return { stage: "detached-amount", doseRange: range, literalAmount: value, directObjectEnd,
+  let precedingSite: TextRange | undefined;
+  if (!measuredNominal && directObjectEnd === undefined) for (const arg of owner.args) {
+    if (arg.role !== AdviceArgumentRole.Site || !arg.coding?.code || !arg.span ||
+        arg.span.end > range.start) continue;
+    if (precedingSite) { precedingSite = undefined; break; }
+    precedingSite = arg.span;
+  }
+  return { stage: "detached-amount", doseRange: range, literalAmount: value, directObjectEnd, precedingSite,
     interval: intervalKey && interval?.low !== undefined && interval.high !== undefined
       ? { low: interval.low, high: interval.high } : undefined, ownerRange, measuredNominal, methodHeadEnd,
     key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? value) +
       ":" + ownerRange.start + ":" + ownerRange.end + (measuredNominal ?
         ":nominal:" + observed.start + ":" + observed.end + ":" + methodHeadEnd :
-        directObjectEnd !== undefined ? ":object:" + directObjectEnd : "") };
+        directObjectEnd !== undefined ? ":object:" + directObjectEnd : "") +
+      (precedingSite ? ":site:" + precedingSite.start + ":" + precedingSite.end : "") };
 }
 
 /** The observed scope retains the original selected recipient forest.
@@ -24743,7 +24768,13 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
     if (left.type !== "method-sign" || context.tokens[split - 1]?.sourceEnd !== amount.methodHeadEnd ||
         left.pendingEnd !== undefined && left.pendingEnd !== owner.end) return;
   } else if (left.traits & SIGN_TRAIT_BITS.site) {
-    if (left.type !== "head-complement-phrase" || left.pendingEnd !== owner.end) return;
+    const marker = context.tokens[split - 1], site = amount.precedingSite;
+    const measuredLink = site && source.traits & SIGN_TRAIT_BITS.site && marker &&
+      site.end <= marker.sourceStart && isPerDoseMarker(normalizeTokenLower(marker));
+    // This original marker licenses the exact Amount already bound to
+    // the Site's Action. It does not supply a second Site or a coordinator.
+    if (left.pendingEnd !== owner.end || left.type !== "head-complement-phrase" &&
+        (left.type !== "head-marker-phrase" || !measuredLink)) return;
   } else if (amount.directObjectEnd !== undefined) {
     if (left.type !== "head-complement-phrase" || left.pendingEnd !== owner.end ||
         context.tokens[split - 1]?.sourceEnd !== amount.directObjectEnd) return;
@@ -24751,7 +24782,10 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
       context.tokens[split - 1]?.sourceEnd !== owner.end) return;
   const openDirectiveEnd = source.pendingEnd;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound: true,
-    doseRange: range, literalAmount: amount.literalAmount, openDirectiveEnd, directiveClosed: openDirectiveEnd === undefined,
+    doseRange: range, literalAmount: amount.literalAmount,
+    unmeasuredSite: (left.traits & SIGN_TRAIT_BITS.site) && (source.traits & SIGN_TRAIT_BITS.site)
+      ? amount.precedingSite : undefined,
+    openDirectiveEnd, directiveClosed: openDirectiveEnd === undefined,
     left: UtteranceRole.Pending | UtteranceRole.TreatmentIndex | UtteranceRole.Juxtaposition |
       UtteranceRole.Terminal | UtteranceRole.Following,
     right: 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning,

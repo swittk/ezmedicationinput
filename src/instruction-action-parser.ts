@@ -3542,7 +3542,10 @@ function measuredDirectSite(c: ActionArgumentParseContext, start: number, end: n
   if (first < span.start && span.end === last) {
     const index = partIndexForAbsoluteSourceStart(parts, span.start, offset);
     if (index === undefined || index <= start || index >= end) return;
-    high = index;
+    // The registered per-dose introducer governs the selected Amount.
+    // Resolve the actual Site before it, never the Site plus its marker.
+    high = isPerDoseMarker(key(parts[index - 1])) ? index - 1 : index;
+    if (high <= low) return;
   } else if (allowPostposed && span.start === first && span.end < last &&
       !definition.argumentParserConfig?.directObjectRole && !definition.argumentParserConfig?.directObjectCategory) {
     while (low < end && offset + parts[low].sourceEnd < span.end) low++;
