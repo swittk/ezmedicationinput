@@ -468,7 +468,7 @@ function ownsTime(sign: HpsgSign, reading: HpsgSynsem): boolean {
 }
 
 function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSynsem, parallel = false,
-    group?: readonly HpsgUtteranceMember[], groupedAlternative = false): boolean {
+    group?: readonly HpsgUtteranceMember[], groupedAlternative = false, sharedReferenceAllowance = false): boolean {
   const governor = group?.[0].synsem ?? synsem;
   if (part.modifier) {
     const guard = part.modifier.synsem.valence.instructionConditionAntecedents?.[0];
@@ -496,7 +496,7 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
   const ranges = part.amount?.synsem.valence.temporal?.doseRanges;
   if (synsem.cont.utterance || synsem.cont.coordinationMarker || synsem.nonlocal?.scopeRequirements?.length ||
       !schedule && (part.timings.length || part.bounds.length)) return false;
-  if (part.reference && part.allowance) {
+  if (part.reference && part.allowance && !sharedReferenceAllowance) {
     const bound = part.allowance.synsem.head.schedule!;
     if (!schedule || schedule.count !== bound.count || schedule.countMax !== bound.countMax ||
         !ownsTime(part.allowance, synsem)) return false;
@@ -2590,8 +2590,15 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           // Coordinated positions share the actual signed Amount. Each
           // position still owns its distinct Time and the common bound.
           const first = pos - 1;
-          if (member.administrationGroup) while (pos < members.length && members[pos].phase === i &&
-              members[pos].authored !== false && members[pos].administrationGroup === member.administrationGroup) pos++;
+          const referenceAllowance = part.reference && part.allowance && member.allowance?.sameAdministration
+            ? member.allowance : undefined;
+          if (referenceAllowance) {
+            while (pos < members.length && members[pos].phase === i && members[pos].authored !== false &&
+                members[pos].allowance?.groupId === referenceAllowance.groupId) pos++;
+          } else if (member.administrationGroup) {
+            while (pos < members.length && members[pos].phase === i &&
+                members[pos].authored !== false && members[pos].administrationGroup === member.administrationGroup) pos++;
+          }
           // A weekday choice completes inside this phase. Each branch
           // keeps its own Calendar and the same measured Action.
           if (part.weekdayChoice || localChoice && part.alternatives?.length && member.choice) {
@@ -2636,12 +2643,30 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
                   m.synsem.head.dose?.actionBinding?.argument === binding.argument)) return false;
           }
           const groupedAlternative = localChoice && !!group?.every(m => m.choice);
+          let sharedReferenceAllowance = false;
+          if (referenceAllowance && group && part.allowance) {
+            const source = part.allowance, bound = source.synsem.head.schedule!;
+            const selected = member.synsem.head.dose?.actionBinding;
+            // One authored bound is shared by the actual projections of
+            // this Action, not reintroduced on each inherited Time.
+            if (!selected || selected.argument !== part.amount?.synsem.head.dose?.actionBinding?.argument) return false;
+            for (const position of group) {
+              const allowance = position.allowance, binding = position.synsem.head.dose?.actionBinding;
+              if (!allowance?.sameAdministration || allowance.groupId !== referenceAllowance.groupId ||
+                  allowance.count !== bound.count || allowance.countMax !== bound.countMax ||
+                  binding?.argument !== selected.argument ||
+                  selectedActionOrigin(binding.frame) !== selectedActionOrigin(selected.frame) ||
+                  !ownsTime(source, position.synsem)) return false;
+            }
+            sharedReferenceAllowance = true;
+          }
           for (let j = first; j < pos; j++) {
             const position = members[j], time = times?.[j - first];
             if (time && (!equalStructuredValues(position.synsem.head.schedule?.when, time.synsem.head.schedule?.when) ||
                 position.synsem.head.schedule?.offset !== time.synsem.head.schedule?.offset)) return false;
             if (position.sourceRange.start < member.sourceRange.start || position.sourceRange.end > end ||
-                !phaseReading(time ? { ...part, timings: [time] } : part, position.synsem, undefined, false, group, groupedAlternative)) return false;
+                !phaseReading(time ? { ...part, timings: [time] } : part, position.synsem, undefined, false, group,
+                  groupedAlternative, sharedReferenceAllowance)) return false;
           }
           last = i;
         }
