@@ -12718,3 +12718,25 @@ describe("displaced activity followed by an independent finite course", () => {
     }
   });
 });
+
+describe("registered event offsets before an independent finite course", () => {
+  it.each([
+    ["Take 1 tablet 30 minutes before dinner for 7 days", "ACV", 30, 7, "d"],
+    ["Take 1 capsule 15 minutes after breakfast for 2 weeks", "PCM", 15, 2, "wk"],
+  ] as const)("preserves the amount and both distinct timing arguments: %s", (source, anchor, offset, duration, unit) => {
+    const parsed = parseBatch(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const value of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const stages = importCanonicalCourse(value).stages;
+      expect(stages).toHaveLength(1);
+      expect(stages[0].administrations).toHaveLength(1);
+      const member = stages[0].administrations[0];
+      expect(member.amounts[0].quantity.value).toBe(1);
+      expect(member.schedule?.recurrence).toMatchObject({ anchors: [anchor], offset });
+      const course = member.schedule?.recurrence?.courseLength;
+      expect(course?.value).toBe(duration);
+      expect(course?.code ?? course?.unit).toBe(unit);
+    }
+  });
+});

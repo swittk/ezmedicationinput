@@ -2331,6 +2331,23 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           continue;
         }
       }
+      // The actual measured Time remains the first open daughter when
+      // the lexical Action extends through an independently registered Course.
+      if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
+          binding.argument.span?.end === end && pending?.role === AdviceArgumentRole.Time &&
+          pending.span && pending.span.end < action.span.end &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) {
+        const displacement = eventOffsetQuantityAt(context, sign.span.end);
+        if (displacement?.minutes !== undefined &&
+            hasSelectedEventNominal(context, displacement.next, pending, hold.target.when)) {
+          const boundary = exactSourceTokenIndex(context.tokens, "ends", pending.span.end);
+          const course = boundary >= sign.span.end
+            ? durationNominalAt(context.tokens, boundary + 1, context.limit)?.synsem.valence.temporal?.durations
+            : undefined;
+          if (course?.length === 1 && course[0].kind === "duration" && course[0].relation === AdviceRelation.For &&
+              course[0].sourceRange.end === action.span.end) continue;
+        }
+      }
       if (pending?.span?.end !== action.span.end) return;
       if (!guarded && binding && !binding.preparation && binding.argument.span?.end === end &&
           !head.schedule && context?.clinicalCache.immediateSuccessors?.has(sign.span.start) &&
