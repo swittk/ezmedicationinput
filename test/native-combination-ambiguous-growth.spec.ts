@@ -159,3 +159,39 @@ it.each([". ", "; "])("keeps each local coordinated prescription bounded across 
     previous = run.totalAttempted;
   }
 });
+
+it("factors repeated governed provider aliases without extra work for unrelated declarations", () => {
+  const left = "left ocular port", right = "right ocular port";
+  const siteCodeMap: NonNullable<Parameters<typeof parseSig>[1]>["siteCodeMap"] = {
+    "clinic-left": { aliases: [left], coding: { system: "urn:clinic:case", code: "L", display: left } },
+    "clinic-right": { aliases: [right], coding: { system: "urn:clinic:case", code: "R", display: right } }
+  };
+  const enlarged = { ...siteCodeMap };
+  for (let i = 0; i < 128; i++) {
+    const name = "unrelated defined anatomy " + i;
+    enlarged[name] = { coding: { system: "urn:clinic:case", code: String(i), display: name } };
+  }
+  let previous = 0;
+  for (const n of [2, 4, 8]) {
+    const source = Array<string>(n).fill("Instill 1 drop in " + left + " and 2 drops in " + right +
+      " every 4 hours max 3 doses daily").join("; ");
+    const ordinary = observeStrategyWork(() => parseSig(source, { locale: "en", siteCodeMap }));
+    const extended = observeStrategyWork(() => parseSig(source, { locale: "en", siteCodeMap: enlarged }));
+    expect(extended.attempted).toEqual(ordinary.attempted);
+    expect(extended.totalAttempted).toBeGreaterThan(0);
+    if (previous) expect(extended.totalAttempted).toBeLessThanOrEqual(previous * 3);
+    previous = extended.totalAttempted;
+    expect(extended.result.meta.leftoverText).toBeFalsy();
+    for (const form of [extended.result.meta.canonical.course!, JSON.parse(JSON.stringify(extended.result.fhir)),
+      JSON.parse(JSON.stringify(extended.result.fhirNext))]) {
+      const doses = importCanonicalCourse(form).stages.flatMap(stage => stage.administrations);
+      expect(doses).toHaveLength(2 * n);
+      for (let i = 0; i < doses.length; i++) {
+        expect(doses[i].target?.coding?.[0]?.code).toBe(i % 2 ? "R" : "L");
+        expect(doses[i].amounts?.[0]?.quantity?.value).toBe(i % 2 ? 2 : 1);
+        expect(doses[i].schedule?.recurrence).toMatchObject({ period: 4, periodUnit: "h",
+          occurrenceCap: { max: 3, period: 1, periodUnit: "d" } });
+      }
+    }
+  }
+});
