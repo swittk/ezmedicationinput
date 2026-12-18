@@ -1391,6 +1391,8 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
 }
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
+  readonly closedInstructionAdjunct?: true;
+  readonly attachedInstructionAdjunct?: true;
   readonly signedAlternative?: "governor" | "connector" | "marked";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
@@ -3136,6 +3138,10 @@ function composeScalarConstraintFields(
   const members = left.members || right.members;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
   if (!selected) return;
+  if (left.closedInstructionAdjunct || right.closedInstructionAdjunct &&
+      (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
+        left.pendingEnd !== undefined || !(left.traits & SIGN_TRAIT_BITS.dose) ||
+        selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   const operation = selected.construction.operation;
   if (supply && (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
@@ -3199,6 +3205,10 @@ function composeScalarConstraintFields(
   let result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  if (right.closedInstructionAdjunct) {
+    const key = result.key + "|attached-instruction-adjunct";
+    return { ...result, attachedInstructionAdjunct: true, key, countFreeKey: key };
+  }
   if (selected.construction.kind === "head-marker" && traits & SIGN_TRAIT_BITS.site &&
       !!left.siteConjunction !== !!right.siteConjunction) result = withSiteConjunction(result);
   if (demand && !supply) return withBoundedEventMeasure(result, demand);
@@ -3300,8 +3310,37 @@ export function guardedScalarConstraint(sign: HpsgSign, context?: HpsgClauseCont
   return value && guardedScalarDescriptor(value);
 }
 
+/** Project the existing non-executable Event relation as a local
+ * instruction adjunct, keeping its selected argument on the native source. */
+function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const items = valence.instructions, event = cont.eventSelections?.[0], syntax = cont.eventSyntax;
+  if (items?.length !== 1 || !event || cont.eventSelections?.length !== 1 || syntax?.kind !== "phrase" ||
+      syntax.selection !== event || !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructions"]) ||
+      !onlyProcedureFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+  const item = items[0], owned = scalarSourceOwned(sign);
+  if (owned === undefined || item.attachment !== "administration" || event.representation !== "instruction" ||
+      event.instruction !== item || event.owner || event.administration || event.timing || event.condition ||
+      event.initialActivity || event.start !== sign.span.start || event.end !== sign.span.end ||
+      event.source.start !== sign.tokens[0].sourceStart ||
+      event.source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  // A typed Activity can be observed as advice without guessing a
+  // Time, calendar owner, or material from the rest of an opaque phrase.
+  // Those other Event families stay on their respective typed ports.
+  let activity = false;
+  for (const daughter of event.daughters) {
+    if (daughter.unresolved || daughter.quantity?.bound || !daughter.relation) return;
+    if (daughter.nominal.kind === "activity" && daughter.nominal.action) activity = true;
+  }
+  if (!activity) return;
+  const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
+    0, owned, true, sign.tokens.length, false);
+  const key = body.key + "|closed-instruction-adjunct";
+  return { ...body, closedInstructionAdjunct: true, key, countFreeKey: key };
+}
+
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? ancillaryDirectiveOperand(sign, options);
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? explicitProhibitionSource(sign, context) ?? ancillaryDirectiveOperand(sign, options) ?? closedInstructionOperand(sign);
 }
 
 /** Named candidate roles for this descriptor union only. The registered

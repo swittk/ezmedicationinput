@@ -24349,6 +24349,20 @@ function guardedStandaloneNeedSource(active: HpsgActiveConstraint | undefined,
     return source;
 }
 
+/** Keep the same measured recipient for the closed native Event adjunct.
+ * The Event retains its own original relation in the selected payload. */
+function closedInstructionReceiving(context: HpsgClauseContext,
+  source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  if (!source?.attachedInstructionAdjunct) return;
+  const owner = left.stage === "bound-amount-owner" ? left.read :
+    left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
+  if (!owner?.doseRange || owner.guarded || owner.requiredSite || owner.openDirectiveEnd) return;
+  if (right.stage !== "scalar-source" || !right.source.closedInstructionAdjunct) return;
+  return scalarAdministrationReceiving(context, owner, start, end);
+}
+
 function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   methodFields: number): number {
   let fields = source.traits & SIGN_TRAIT_BITS.dose ? ProcedureMemberField.Dose :
@@ -27964,6 +27978,8 @@ export function utteranceCurrentQuery(
           key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
       if (cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right);
+      const instruction = closedInstructionReceiving(context, scalar, left, right, start, end);
+      if (instruction && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), instruction);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return scalarSourceQuery(scopedProcedure, 0);
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
@@ -28198,6 +28214,9 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = producer === independentActions
         ? scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right) : undefined;
+      const instruction = closedInstructionReceiving(context, scalar, left, right, start, end);
+      if (instruction && scalar) return { stage: "scalar-source", source: scalar, receiving: instruction,
+        memberRead: { fields: scalarProcedureFields(scalar, 0) } };
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return { stage: "scalar-source", source: scopedProcedure, memberRead: { fields: 0 } };
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
