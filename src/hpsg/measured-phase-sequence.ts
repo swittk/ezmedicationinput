@@ -682,7 +682,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const start = part.amount.span.end;
     const end = bound?.span.start ?? (starts[part.end - 1]?.some(({ sign }) =>
       sign?.span.end === part.end && terminalDelimiter(sign)) ? part.end - 1 : part.end);
-    return buildLocalEventProductAt(start, end);
+    return (part.alternatives?.length ? closedEventHeadList(start, end, part.alternatives) : undefined) ??
+      buildLocalEventProductAt(start, end);
   }
   function buildLocalEventProductAt(start: number, end: number): HpsgSign | undefined {
     let ambiguous = false;
@@ -1295,6 +1296,46 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       return postings;
     }
+    // The right-hand nominal may be a conjunction in its own domain.
+    // Finish that registered Event operand before the head alternatives
+    // see it. A local nominal with another viable receiving view stays open.
+    function commonNominal(at: number): HpsgSign | undefined {
+      const direct = select(at, end, "nominal");
+      if (direct) return direct;
+      let right: HpsgSign | undefined;
+      for (const { sign } of starts[at] ?? []) {
+        const syntax = sign?.synsem.cont.eventSyntax;
+        if (!sign || sign.span.end >= end || syntax?.kind !== "nominal" ||
+            !syntax.nominal.event && syntax.nominal.kind !== "qualified-meal") continue;
+        if (right) return;
+        right = sign;
+      }
+      if (!right) return;
+      while (right.span.end < end) {
+        let next: HpsgSign | undefined;
+        for (const { sign: edge } of starts[right.span.end] ?? []) {
+          const syntax = edge?.synsem.cont.eventSyntax;
+          if (!edge || syntax?.kind !== "connector" || syntax.coordination !== "conjunction") continue;
+          for (const { sign: noun } of plan(edge, starts[edge.span.end])) {
+            const reading = noun.synsem.cont.eventSyntax;
+            if (noun.span.end > end || reading?.kind !== "nominal" ||
+                !reading.nominal.event && reading.nominal.kind !== "qualified-meal") continue;
+            const tail = plan.combine(edge, noun);
+            const joined = tail && plan.combine(right, tail);
+            const result = joined?.synsem.cont.eventSyntax;
+            if (!joined || result?.kind !== "phrase" || result.selection.kind !== "coordination" ||
+                result.selection.coordination !== "conjunction" ||
+                !result.selection.daughters.every(d => d.bare && !d.relation && !d.quantity)) continue;
+            if (next && (!equalStructuredValues(next.synsem, joined.synsem) ||
+                plan.right(next) !== plan.right(joined))) return;
+            if (!next || next.score < joined.score) next = joined;
+          }
+        }
+        if (!next) return;
+        right = next;
+      }
+      return right;
+    }
     const first = heads(start, links[0].span.start).get(links[0].span.start);
     if (!first) return;
     const operands = [first], edges: HpsgSign[] = [];
@@ -1321,7 +1362,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       let final: HpsgSign | undefined, nominal: HpsgSign | undefined;
       for (const [cut, value] of heads(source.span.end, end)) {
         if (!value || cut >= end) continue;
-        const noun = select(cut, end, "nominal");
+        const noun = commonNominal(cut);
         if (!noun) continue;
         if (final) return;
         final = value;
@@ -2033,7 +2074,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         member = selected;
         sawSchedule = true;
       }
-      const markers = part.alternatives;
+      const markers = local?.synsem.head.schedule?.eventAlternatives?.length ? undefined : part.alternatives;
       if (markers?.length) {
         // A source-complete choice can retain its native group rather
         // than re-opening it at each later phase boundary. Use the same
