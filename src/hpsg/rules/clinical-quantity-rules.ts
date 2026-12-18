@@ -34,6 +34,7 @@ import {
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
   SITE_TRAILING_INSTRUCTION_WORDS
 } from "../lexical-classes";
+import { courseTotalAmountAt } from "./timing-rules";
 import {
   HpsgClinicalQuantityFeature,
   HpsgInstructionFeature,
@@ -1001,6 +1002,7 @@ function matchClinicalQuantity(context: HpsgClauseContext, start: number): HpsgS
   const plainNumber = qualified || rangedNumber ? undefined :
     plainClinicalNumberAt(context, phraseStart, compactMillion ?? markedNumber);
   const numericStart = rangedNumber?.numericIndex ?? qualified?.numericIndex ?? plainNumber?.numericIndex ?? phraseStart;
+  if (courseTotalAmountAt(context, phraseStart)) return [];
   // The general lower-case normalizer strips leading punctuation, but a
   // leading dot is a significant decimal point in '.1mcg/kg/min'. Trim
   // trailing sentence punctuation only; never turn .1 into 1.

@@ -1,3 +1,4 @@
+import { courseTotalAmountAt } from "./timing-rules";
 import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
 import { parseClockAt, clockOperandEndsAt, clockOperandStartBefore, clockRangeAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
@@ -2442,6 +2443,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     ];
   };
   return lexicalRule("hpsg.lex.dose", (context, start) => {
+    if (courseTotalAmountAt(context, start)) return [];
     const signs = match(context, start);
     let alternatives: HpsgSign[] | undefined;
     for (const sign of signs) {

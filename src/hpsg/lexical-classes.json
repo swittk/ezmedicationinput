@@ -791,6 +791,7 @@
     { "comparator": ">=", "words": ["minimum", "of"] }
   ],
   "durationMeasurePrefixes": [["a", "total", "of"], ["total", "of"], ["a", "period", "of"], ["a", "full"]],
+  "headedCourseMeasurePrefixes": [["total"]],
   "pairedDoseScopeMarkers": [
     { "targetCount": 2, "homograph": "give", "siteSuffix": "ข้างละ", "parts": ["ให้", "ครบ", "ทั้ง", "สอง", "ข้าง"] }
   ],

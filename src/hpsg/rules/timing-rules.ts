@@ -2841,8 +2841,10 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
  * @param start First token of the duration daughter.
  * @param limit Exclusive end of the containing constituent.
  */
-function durationMeasureLength(tokens: readonly Token[], at: number): number {
-  return DURATION_MEASURE_PREFIXES.find(words => words.every((word, i) =>
+const HEADED_COURSE_MEASURE_PREFIXES = [...DURATION_MEASURE_PREFIXES, ...lexicalClasses.headedCourseMeasurePrefixes];
+
+function durationMeasureLength(tokens: readonly Token[], at: number, headedCourse = false): number {
+  return (headedCourse ? HEADED_COURSE_MEASURE_PREFIXES : DURATION_MEASURE_PREFIXES).find(words => words.every((word, i) =>
     tokens[at + i] !== undefined && normalizeTokenLower(tokens[at + i]) === word))?.length ?? 0;
 }
 
@@ -2859,7 +2861,7 @@ function durationBoundAt(tokens: readonly Token[], at: number) {
 /** A Duration whose lead also owns measure words, as in "for a total of 7
  * days". Those words cannot be read separately as anything else. */
 export function measuredDurationAt(tokens: readonly Token[], lead: number, limit = tokens.length): HpsgSign | undefined {
-  return durationMeasureLength(tokens, lead + 1) || durationBoundAt(tokens, lead + 1)
+  return durationMeasureLength(tokens, lead + 1, true) || durationBoundAt(tokens, lead + 1)
     ? durationNominalAt(tokens, lead, limit) : undefined;
 }
 
@@ -2870,19 +2872,45 @@ function courseOccurrenceBoundStart(tokens: readonly Token[], lead: number): num
     durationBoundAt(tokens, start) ? start + 1 : start;
 }
 
+/** A course total can use a cardinal from the Count inventory before
+ * a registered medication unit, without broadening the scalar Dose lexicon. */
+function statedCourseAmount(context: QuantityLexicalContext, at: number): boolean {
+  if (medicationAmountAt(context, at)?.unit) return true;
+  return quantityTokenAvailable(context, at) && exactCountCardinalValue(context.tokens[at]) !== undefined &&
+    !!directDoseUnitAfter(context, at + 1)?.unit;
+}
+
 /** A lead selects an actual duration or occurrence daughter, not just
  * words that could start one. An unfilled head cannot suppress PRN. */
 export function measuredCourseAt(context: QuantityLexicalContext, lead: number): boolean {
-  if (measuredDurationAt(context.tokens, lead, context.limit) ||
-      durationMeasureLength(context.tokens, lead + 1) && markedCountNominalAt(context, lead)) return true;
+  if (measuredDurationAt(context.tokens, lead, context.limit)) return true;
+  const measure = durationMeasureLength(context.tokens, lead + 1, true);
+  if (measure && (markedCountNominalAt(context, lead) ||
+      statedCourseAmount(context, lead + 1 + measure))) return true;
   const bound = durationBoundAt(context.tokens, lead + 1);
   if (!bound) return false;
   const start = courseOccurrenceBoundStart(context.tokens, lead);
   if (maximumOccurrenceAt(context, start)?.headStart === start) return true;
   // A measured amount after the bound is not a treatment duration or
   // a reason. Without a registered denominator leave it as authored text.
-  const amount = medicationAmountAt(context, bound.end);
-  return !!amount?.unit;
+  return statedCourseAmount(context, bound.end);
+}
+
+/** The course's measured total is not the amount of one administration.
+ * Both quantity consumers use the original registered measure and Amount. */
+export function courseTotalAmountAt(context: QuantityLexicalContext, at: number): boolean {
+  const tokens = context.tokens;
+  for (const parts of HEADED_COURSE_MEASURE_PREFIXES) {
+    const lead = at - parts.length - 1;
+    if (lead < 0 || resolveActionRelationSurface(normalizeTokenLower(tokens[lead])) !== AdviceRelation.For) continue;
+    let matches = true;
+    for (let i = 0; i < parts.length; i++) if (normalizeTokenLower(tokens[lead + 1 + i]) !== parts[i]) {
+      matches = false;
+      break;
+    }
+    if (matches) return statedCourseAmount(context, at);
+  }
+  return false;
 }
 
 export function durationNominalAt(
@@ -2971,7 +2999,7 @@ export function durationNominalAt(
   let cursor = head + (headed || marked ? 1 : 0);
   // "for a total of 7 days": the measure words belong to the Duration and
   // must not be left to read as an indication after "for".
-  if (headed) cursor += durationMeasureLength(tokens, cursor);
+  if (headed) cursor += durationMeasureLength(tokens, cursor, true);
   const stated = headed ? durationBoundAt(tokens, cursor) : undefined;
   if (stated) {
     const value = clinicalDurationAt({ tokens, limit }, stated.end, true, courseDurationUnit);
