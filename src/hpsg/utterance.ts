@@ -21554,8 +21554,17 @@ interface UtteranceMeasuredTime {
   readonly extent: number;
   readonly members: number;
 }
+interface UtterancePositionedTail {
+  readonly stage: "positioned-measured-tail";
+  readonly site?: TextRange;
+  readonly clock?: TextRange;
+  readonly marker?: ScalarCoordinationReceivingRead["marker"];
+  readonly detached?: DetachedAmountObservation;
+  readonly predecessor?: ScalarAdministrationReceivingRead;
+  readonly successor: ScalarAdministrationReceivingRead;
+}
 type UtteranceTimeAttachment = UtterancePostposedTime | UtteranceUnmeasuredTime | UtteranceUnmeasuredTimePair |
-  UtteranceRecipientMarker | UtteranceMeasuredTime;
+  UtteranceRecipientMarker | UtteranceMeasuredTime | UtterancePositionedTail;
 type UtteranceTimeAttachmentQuery = UtteranceTimeAttachment & HpsgActiveConstraint;
 
 
@@ -21652,6 +21661,9 @@ function timeAttachmentQuery(time: UtteranceTimeAttachment): UtteranceTimeAttach
     return { ...time, key: time.stage + ":" + time.range.start + ":" + time.range.end };
   if (time.stage === "measured-time-continuation")
     return { ...time, key: time.stage + ":" + time.receiving.key + ":" + time.extent + ":" + time.members };
+  if (time.stage === "positioned-measured-tail")
+    return { ...time, key: time.stage + ":" + [time.site?.start,time.site?.end,time.clock?.start,time.clock?.end,
+      time.marker?.sourceRange?.start,time.marker?.sourceRange?.end,time.predecessor?.key,time.detached?.key,time.successor.key].join(":") };
   if (time.stage === "unmeasured-time-pair") {
     const { antecedent, anchor, link, recipient, bound } = time;
     return { ...time, key: "unmeasured-time-pair:" +
@@ -24704,9 +24716,19 @@ function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): Ut
       selectedActionOwnsMethod(actions[0], method) &&
       selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(actions[0]) &&
       actions[0].span.start === sign.tokens[0]?.sourceStart &&
-      actions[0].span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd && selectedDirectiveClosure(sign).closed) {
+      selectedDirectiveClosure(sign).closed) {
     const read = scalarAdministrationRead(context, sign, false, true);
-    if (read?.doseRange && read.directiveClosed && !read.openDirectiveEnd &&
+    const end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+    const timer = read?.clockRange ?? read?.ownedEventRange;
+    const exactLocalTime = !!timer && timer.end === end && read?.doseRange &&
+      read.doseRange.end <= timer.start && !read.requiredTime && !read.requiredSite && !read.eventChoiceRange &&
+      (!!read.clockRange && valence.temporal?.clocks?.length === 1 &&
+        valence.temporal.clocks[0].selectedScope === "administration" &&
+        (!valence.temporal.clocks[0].owner ||
+          selectedActionOrigin(valence.temporal.clocks[0].owner) === selectedActionOrigin(actions[0])) ||
+       !!read.ownedEventRange && cont.eventSelections?.length === 1 &&
+        selectedActionOrigin(cont.eventSelections[0].owner ?? actions[0]) === selectedActionOrigin(actions[0]));
+    if ((actions[0].span.end === end || exactLocalTime) && read?.doseRange && read.directiveClosed && !read.openDirectiveEnd &&
         !read.incoming && !read.outgoing && !read.guarded)
       return { stage: "bound-amount-owner", read, fields: procedureMemberRead(sign.synsem).fields };
   }
@@ -26357,9 +26379,67 @@ function closeRetainedAdministrationClock(context: HpsgClauseContext,
 function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrentConstraint>(
   context: HpsgClauseContext, producer: HpsgRestrictedProduction<HpsgClauseContext>, active: HpsgActiveConstraint | undefined,
   left: P, right: P, start: number, split: number, end: number
-): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
+): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | UtterancePositionedTail | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && state.members === 1 && left.stage === "scalar-source" && right.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-recipient" && right.receiving?.kind === "scalar-administration") {
+    const { siteRange: site, clockRange: clock, coordinationMarker: leftMarker } = left.receiving;
+    const successor = right.receiving, after = successor.doseRange;
+    const marker = leftMarker ?? successor.incoming;
+    const link = marker?.sourceRange;
+    if (site && after && (!clock || site.end <= clock.start) &&
+        (!leftMarker || !successor.incoming) &&
+        (marker ? marker.coordination === "conjunction" && link && !marker.implicit &&
+          (clock?.end ?? site.end) <= link.start && link.end <= after.start :
+          !clock && left.source.type === "site-sign" && site.end <= after.start) &&
+        !successor.guarded && !successor.outgoing && !successor.openDirectiveEnd &&
+        successor.timed && !successor.unmeasured && right.source.pendingEnd === undefined)
+      return { stage: "positioned-measured-tail", site, clock, marker, successor };
+  }
+  if (!state.pending && state.members === 1 && right.stage === "scalar-source" &&
+      right.source.members === 0 && right.source.pendingEnd === undefined &&
+      right.receiving?.kind === "scalar-administration" && right.receiving.incoming?.coordination === "conjunction" &&
+      !right.receiving.incoming.implicit && right.receiving.incoming.sourceRange && right.receiving.doseRange &&
+      !right.receiving.guarded && !right.receiving.outgoing && !right.receiving.openDirectiveEnd) {
+    const predecessor = scalarAmountRead(left);
+    const marker = right.receiving.incoming, link = marker.sourceRange!;
+    if (predecessor?.doseRange && !predecessor.guarded && !predecessor.incoming && !predecessor.outgoing &&
+        predecessor.doseRange.end <= link.start && link.end <= right.receiving.doseRange.start)
+      return { stage: "positioned-measured-tail", predecessor, marker, successor: right.receiving };
+  }
+  if (!state.pending && right.stage === "positioned-measured-tail") {
+    if (!right.detached && !right.predecessor && state.members === 1 && left.stage === "detached-amount" &&
+        left.ownerRange && left.ownerRange.start < left.doseRange.start &&
+        left.doseRange.end <= (right.site?.start ?? right.marker?.sourceRange?.start ?? -1) &&
+        right.successor.doseRange && right.successor.doseRange.start < left.ownerRange.end)
+      return { ...right, detached: left };
+    if (right.detached?.ownerRange && state.members === 2 && left.stage === "scalar-source" &&
+        left.source.type === "method-sign" && left.source.traits & SIGN_TRAIT_BITS["administration-head"] &&
+        !left.source.signedNegative && !left.source.directiveScope &&
+        right.detached.ownerRange.start === context.tokens[start].sourceStart &&
+        right.detached.doseRange.start >= context.tokens[split - 1].sourceEnd)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        lastSelectedAdministration: right.successor,
+        key: "closed-directive-pair:detached-positioned:" + right.detached.key + ":" +
+          (right.site?.start ?? "") + ":" + (right.clock?.start ?? "") + ":" + right.successor.key };
+    const head = scalarAmountRead(left);
+    if (!right.predecessor && head?.doseRange && head.doseRange.end <= (right.site?.start ?? right.marker?.sourceRange?.start ?? -1) &&
+        !head.guarded && !head.incoming && !head.outgoing && state.members === 1)
+      return { ...right, predecessor: head };
+    const earlier = right.predecessor && left.stage === "scalar-source" && left.source.type === "method-sign" &&
+      left.source.traits & SIGN_TRAIT_BITS["administration-head"] &&
+      right.predecessor.doseRange && context.tokens[split - 1].sourceEnd <= right.predecessor.doseRange.start
+      ? right.predecessor : head;
+    if (earlier?.doseRange && earlier.doseRange.end <= (right.site?.start ?? right.marker?.sourceRange?.start ?? -1) && !earlier.guarded &&
+        !earlier.incoming && !earlier.outgoing && state.members === 2 && right.marker?.sourceRange &&
+        right.marker.sourceRange.end <= right.successor.doseRange!.start)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        firstSelectedAdministration: earlier, lastSelectedAdministration: right.successor,
+        key: "closed-directive-pair:two-positioned:" + earlier.key + ":" + (right.site?.start ?? "") + ":" +
+          (right.clock?.start ?? "") + ":" + right.successor.key };
+  }
+
   if (state.members > 1 && left.stage === "conditional-link" && left.pending.kind === "alternative" &&
       (state.pending ? equalStructuredValues(state.pending, left.pending) :
         context.tokens[start].sourceStart < left.pending.sourceRange.start) &&
@@ -28165,6 +28245,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     }
     return right;
   }
+  if (right.stage === "implicit-delimiter" && end === context.limit && !state.pending &&
+      state.members === 1 && left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
+      left.receiving.incoming?.sourceRange && left.receiving.doseRange && !left.receiving.outgoing &&
+      !left.receiving.guarded && left.receiving.incoming.sourceRange.end <= left.receiving.doseRange.start &&
+      left.source.pendingEnd === undefined && left.receiving.openDirectiveEnd === undefined)
+    // Terminal punctuation carries no ownership; the original incoming
+    // linker still needs its actual left-hand measured recipient.
+    return left;
   if (right.stage === "implicit-delimiter" && end === context.limit && complete(left)) return left;
   if (!state.pending && right.stage === "terminal-directive-observation" && right.prefix) {
     const prefix = right.prefix;
@@ -28581,7 +28669,7 @@ export function utteranceCurrentQuery(
       if (current.stage === "anatomical-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
           current.stage === "procedure-program-observation" || current.stage === "measured-repeat") return current;
-      if (current.stage === "measured-time-continuation" || current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
+      if (current.stage === "measured-time-continuation" || current.stage === "positioned-measured-tail" || current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
       if (current.stage === "implicit-delimiter")
         return { ...current, key: "utterance-current-delimiter:" + current.end };
       if (current.stage === "open-measured-phase") return openMeasuredPhaseQuery(current);
@@ -28736,7 +28824,7 @@ export function utteranceCurrentQuery(
             right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
         if (consumesPartialPhaseOrigin(context, left, right, split, end)) return undefined;
         const directive = transportDirectiveReceipt(context, independentActions, active, left, right, start, split, end);
-        if (directive) return directive;
+        if (directive) return directive.stage === "positioned-measured-tail" ? timeAttachmentQuery(directive) : directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
             (left.marker.stage === "conjunction-marker" || pendingWeekdayClock(active, left, right.receiving) ||
               pendingChoiceCourse(active, left, right.receiving))) {
@@ -29256,6 +29344,16 @@ export function utteranceCurrentQuery(
                (query.receiving.unmeasured && !!(query.receiving.unmeasuredSite || query.receiving.unmeasuredObject) ||
                 !state.pending && end === context.limit && query.receiving.bound && query.receiving.directiveClosed && query.receiving.doseRange)))
           return { ...state, featureBound: query.source.features };
+        if (state.members === 1 && !state.pending && query.stage === "scalar-source" &&
+            query.source.members === 0 && query.source.pendingEnd === undefined &&
+            query.receiving?.kind === "scalar-administration" && query.receiving.incoming?.sourceRange &&
+            !query.receiving.outgoing && !query.receiving.guarded && query.receiving.doseRange &&
+            query.receiving.incoming.sourceRange.end <= query.receiving.doseRange.start &&
+            query.receiving.openDirectiveEnd === undefined && end === context.limit)
+          // The native constructor preserved an overt incoming conjunct
+          // through terminal punctuation. Its existing query still needs
+          // the left recipient; this exports no unguarded executable head.
+          return state;
         if (state.members === 1 && !state.pending &&
             query.stage === "scalar-source" &&
             (scalarAmountRead(query) || query.receiving?.kind === "scalar-administration" &&
@@ -29264,6 +29362,7 @@ export function utteranceCurrentQuery(
             context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart) };
         if (!state.pending && query.stage === "measured-time-continuation" && state.members === query.members)
           return state;
+        if (!state.pending && state.members === 1 && query.stage === "positioned-measured-tail") return state;
         if (!state.pending && (query.stage === "unmeasured-time" && state.members === 1 ||
             query.stage === "unmeasured-time-pair" && state.members === 2))
           return { ...state, featureBound: query.bound };
