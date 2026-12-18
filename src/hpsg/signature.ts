@@ -1134,7 +1134,7 @@ export interface HpsgRestrictedProduction<TContext> {
       retain?: (unchanged: (from: number) => boolean, source?: HpsgNativeRankSource) => void): number | undefined;
     /** A retained suffix proof may outlive a blocked replacement only
      * when its previous member contribution is unchanged. */
-    sameMemberRankInput?(prior: HpsgSign, next: HpsgSign, context: TContext, bound: number): boolean;
+    sameMemberRankInput?(prior: HpsgSign, next: HpsgSign, context: TContext, bound: number | undefined): boolean;
     /** A distributed argument may project onto several leaf spans. Such a
      * domain can require every edge of each demanded source/feature tier. */
     sharedSources?(signs: readonly HpsgSign[], memberFeatures?: number): readonly TextRange[] | undefined;

@@ -5287,7 +5287,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             throw new TypeError("Missing original native rank publication index for " + rule.id);
           // Replacements inside the unread suffix belong to the suffix proof.
           if (change.index >= rankThrough) continue;
-          if (!change.next || features === undefined ||
+          // An unavailable bound is itself an original rank observation.
+          // The provider can certify that the replacement preserves it.
+          if (!change.next ||
               ranking.sameMemberRankInput?.(change.previous, change.next, context, features) !== true)
             throw new TypeError("Missing original native rank replacement proof for " + rule.id);
         }
@@ -5540,7 +5542,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (deferredLeaves?.replaceBlocked) {
         const source = deferredLeaves, move = source.replaceBlocked!;
         replaceBlocked = (prior, next) => source.has(prior) &&
-          (!unchangedRank || production.ranking!.sameMemberRankInput?.(prior, next, context, features!) === true) &&
+          (!unchangedRank || production.ranking!.sameMemberRankInput?.(prior, next, context, features) === true) &&
           (!retainedSource || retainedSource.sameInput(prior, next)) &&
           move(prior, next);
       }

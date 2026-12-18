@@ -20888,7 +20888,7 @@ function governedCalendarDomain(context: HpsgClauseContext, signs: readonly Hpsg
 // A preferred derivation of an excluded sign can still change the
 // rank input. Compare the contribution of this one position, including
 // the selected origins observed across different positions.
-function sameMemberRankInput(prior: HpsgSign, next: HpsgSign, context: HpsgClauseContext, bound: number): boolean {
+function sameMemberRankInput(prior: HpsgSign, next: HpsgSign, context: HpsgClauseContext, bound: number | undefined): boolean {
   if (prior.type !== next.type || !equalStructuredValues(prior.synsem, next.synsem) ||
       !equalStructuredValues(prior.consumedTokenIndices, next.consumedTokenIndices)) return false;
   if (bound === 4 || bound === 5) return true;
