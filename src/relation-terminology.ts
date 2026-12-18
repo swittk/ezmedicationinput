@@ -23,6 +23,8 @@ export interface RelationLocaleLexeme {
   splitPrefix?: boolean;
   /** Preferred semantic relation when a locale surface is lexically ambiguous. */
   defaultForAmbiguousSurface?: boolean;
+  /** A multi-word surface that is this relation only before one of these words. */
+  onlyBefore?: string[];
 }
 
 
@@ -586,13 +588,13 @@ export function getRelationLocaleSuggestionLexemes(locale: string): RelationLoca
   return result;
 }
 
-export function getRelationLocalePhrases(locale: string): Array<{ parts: string[]; canonical: string }> {
-  const phrases: Array<{ parts: string[]; canonical: string }> = [];
+export function getRelationLocalePhrases(locale: string): Array<{ parts: string[]; canonical: string; onlyBefore?: string[] }> {
+  const phrases: Array<{ parts: string[]; canonical: string; onlyBefore?: string[] }> = [];
   for (const [surface, candidates] of localeLexemeIndex(locale)) {
     if (!/\s/u.test(surface)) continue;
     const canonicals = Array.from(new Set(candidates.map((candidate) => candidate.canonical)));
     if (canonicals.length !== 1) continue;
-    phrases.push({ parts: surface.split(/\s+/u), canonical: canonicals[0] });
+    phrases.push({ parts: surface.split(/\s+/u), canonical: canonicals[0], onlyBefore: candidates[0].onlyBefore });
   }
   return phrases.sort((left, right) => right.parts.length - left.parts.length);
 }

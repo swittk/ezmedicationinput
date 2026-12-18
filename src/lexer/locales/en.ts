@@ -70,7 +70,7 @@ export function compactClockLink(
   return [left, part(boundary, boundary + 1), right];
 }
 
-const RELATION_PHRASES = new Map<string, Array<{ parts: string[]; canonical: string }>>();
+const RELATION_PHRASES = new Map<string, ReturnType<typeof getRelationLocalePhrases>>();
 for (const phrase of getRelationLocalePhrases("en")) {
   const entries = RELATION_PHRASES.get(phrase.parts[0]);
   if (entries) entries.push(phrase);
@@ -85,6 +85,7 @@ export function englishRelationPhraseAt(
 ): { token: LexToken; length: number } | undefined {
   const token = tokens[cursor];
   const phrase = RELATION_PHRASES.get(token.canonical ?? token.lower)?.find(candidate =>
+    (!candidate.onlyBefore || candidate.onlyBefore.indexOf(tokens[cursor + candidate.parts.length]?.lower ?? "") !== -1) &&
     candidate.parts.every((part, offset) => {
       const member = tokens[cursor + offset];
       return member?.kind === LexKind.Word && (member.canonical ?? member.lower) === part;

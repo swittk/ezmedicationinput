@@ -56,6 +56,10 @@
         "without"
       ],
       "localeLexemes": {
+        "en": [
+          { "surface": "with no", "canonical": "without", "onlyBefore": ["food", "meal", "meals"] },
+          { "surface": "not with", "canonical": "without", "onlyBefore": ["food", "meal", "meals"] }
+        ],
         "th": [
           {
             "surface": "โดยไม่",

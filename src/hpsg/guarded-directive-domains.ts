@@ -1690,10 +1690,10 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
       event.condition || event.initialActivity || event.daughters.length !== 1 ||
       event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
       event.arguments?.length !== 1 || !arg || !(isPositiveMealState(arg) ||
-        // "without" a meal state is its own advice directly after the Amount.
+        // A registered Without meal daughter is administration advice.
+        // Its selected native owner can have an intervening Route or Schedule.
         arg.role === AdviceArgumentRole.MealState && !!arg.conceptId && arg.relation === AdviceRelation.Without &&
-        // Qualified advice closes its own Event; a later typed schedule may still bind the same Amount.
-        followsDoseAmount(context, event.source.start)) ||
+        !!context) ||
       // An "on" state needs its own governor; a bare nominal is a partial reading.
       arg.relation === AdviceRelation.On && !(arg.span && event.source.start < arg.span.start) ||
       arg.role !== AdviceArgumentRole.MealState && !followsDoseAmount(context, event.source.start) ||

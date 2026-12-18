@@ -107,3 +107,26 @@ it.each([
   expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take without food");
   expect(result.meta.leftoverText).toBeUndefined();
 });
+
+it.each([
+  ["1 tab with no food", undefined],
+  ["Take 1 tablet with no food at bedtime", { when: ["HS"] }],
+  ["1 tab with no meals daily", { frequency: 1, period: 1, periodUnit: "d" }],
+  ["Take 1 tablet not with food", undefined],
+  ["1 tab not with food bid", { frequency: 2, period: 1, periodUnit: "d" }]
+])("reads '%s' as without a meal, not with one", (source, repeat) => {
+  const result = parseSig(source);
+  expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(result.fhir[0].timing?.repeat).toEqual(repeat);
+  expect(result.fhir[0].additionalInstruction?.[0]?.text).toMatch(/^Take without /);
+  expect(result.meta.leftoverText).toBeUndefined();
+});
+
+it.each(["1 tab po bid without food", "Take 1 tablet by mouth twice daily without food", "Take 1 capsule by mouth twice daily without food", "1 tab bid po without food"])(
+  "keeps 'without food' after a route in '%s'", source => {
+    const result = parseSig(source);
+    expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(result.fhir[0].timing?.repeat).toEqual({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take without food");
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
