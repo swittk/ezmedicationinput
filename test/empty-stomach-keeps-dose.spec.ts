@@ -139,3 +139,14 @@ it.each([["1 tab without alcohol bid", "alcohol"], ["1 tab without milk bid", "m
     expect(result.fhir[0].additionalInstruction?.map(item => item.text)).toContain("Take without " + substance);
     expect(result.meta.leftoverText).toBeUndefined();
   });
+
+it.each([
+  ["1 tab without food or alcohol bid", "Take without food or alcohol"],
+  ["1 tab without alcohol or milk bid", "Take without alcohol or milk"]
+])("keeps the cadence and full exclusion in %s", (source, text) => {
+  const result = parseSig(source);
+  expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  expect(result.fhir[0].timing?.repeat).toEqual({ frequency: 2, period: 1, periodUnit: "d" });
+  expect(result.fhir[0].additionalInstruction?.map(value => value.text)).toContain(text);
+  expect(result.meta.leftoverText).toBeUndefined();
+});

@@ -18427,11 +18427,22 @@ function independentActionBoundPayload(context: HpsgClauseContext,
   return operation;
 }
 
-/** A measured head that already took its own "on" or "without" meal state can still take the cadence after it. */
-function carriesVerbMealState(sign: HpsgSign): boolean {
-  return !!sign.synsem.cont.eventSelections?.some(event => event.kind === "complement" &&
-    event.arguments?.length === 1 && event.arguments[0].role === AdviceArgumentRole.MealState &&
-    isVerbMealState(event.arguments[0].relation));
+/** Cadence can follow a selected advice complement whose operands do not
+ * occupy a schedule slot. A coordinated exclusion obeys the same relation. */
+function carriesVerbAccompaniment(sign: HpsgSign): boolean {
+  for (const event of sign.synsem.cont.eventSelections ?? []) {
+    const args = event.arguments;
+    if (event.kind === "complement" && args?.length === 1 &&
+        args[0].role === AdviceArgumentRole.MealState && isVerbMealState(args[0].relation)) return true;
+    if (event.kind !== "coordination" || event.representation !== "instruction" ||
+        !args?.length || !event.daughters.length || event.condition || event.timing || event.owner &&
+        (!sign.synsem.head.method || !selectedActionOwnsMethod(event.owner, sign.synsem.head.method))) continue;
+    let exclusion = true;
+    for (const part of event.daughters) if (part.relation !== "without" || part.unresolved || part.quantity ||
+        part.nominal.action || part.nominal.actionSynsem) { exclusion = false; break; }
+    if (exclusion) return true;
+  }
+  return false;
 }
 
 function isVerbMealState(relation: AdviceRelation | undefined): boolean {
@@ -18605,7 +18616,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         (right.type === "event-coordination-phrase" ||
          right.type === "schedule-sign" && ((right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
            // A cadence directly after the Amount, so the companion that follows can join the pair.
-           (companionFollows(context, right.span.end) || carriesVerbMealState(left)) &&
+           (companionFollows(context, right.span.end) || carriesVerbAccompaniment(left)) &&
            // The cadence or the course that closes it, whichever precedes the companion.
            (right.synsem.head.schedule?.frequency !== undefined || right.synsem.head.schedule?.period !== undefined ||
             right.synsem.head.schedule?.duration !== undefined)) ||
