@@ -19,7 +19,7 @@ import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } fr
 import { applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
-import { NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
+import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
 import { overlapKeys } from "./daughter-relation";
 import { WithholdingSources } from "./withholding-source";
 import { getDoseUnitKind, getDoseUnitSemantics } from "../unit-lexicon";
@@ -3154,6 +3154,81 @@ export function selectedUtteranceOutput(
 ): HpsgSynsem | undefined {
   return temporalChoiceSynsem(value, left, right, context) ??
     (!value.pending && !sequenceExtension(value, context) && value.members.length === 1 ? value.members[0].synsem : undefined);
+}
+
+export function localSharedScheduleWitness(sign: HpsgSign): HpsgUtteranceAdjunct | undefined {
+  const original = sign.synsem.cont.utterance;
+  if (!original?.adjuncts) return;
+  let authored: HpsgUtteranceAdjunct | undefined;
+  for (const scope of original.adjuncts) {
+    if (!scope.boundaryPending || scope.from !== 0 || scope.to !== original.members.length - 1 ||
+        !scope.synsem.head.schedule || scope.synsem.valence.prn || scope.synsem.cont.clinicalAdjunct ||
+        scope.synsem.cont.guard || scope.synsem.cont.condition) continue;
+    if (authored) return;
+    authored = scope;
+  }
+  return authored;
+}
+
+/** A complete selected shared modifier can dominate its own incomplete
+ * distribution, but cannot replace another timing, target or Action.
+ * Compare all remaining native meaning after proving these projections. */
+export function refinesLocalSchedule(authored: HpsgUtteranceAdjunct, preferred: HpsgSign, other: HpsgSign): boolean {
+  const selected = preferred.synsem.cont.utterance, competing = other.synsem.cont.utterance;
+  if (!selected || !competing || selected.members.length !== competing.members.length) return false;
+  const supplied = authored.synsem.head.schedule!;
+  const temporal = authored.synsem.valence.temporal;
+  const rangeKey = (range: TextRange) => range.start + ":" + range.end;
+  const suppliedRanges = new Set(supplied.sourceRanges?.map(rangeKey));
+  const members: HpsgUtteranceMember[] = [];
+  for (let i = 0; i < selected.members.length; i++) {
+    const a = selected.members[i].synsem, b = competing.members[i].synsem;
+    const full = a.head.schedule, partial = b.head.schedule;
+    if (!full || !partial) return false;
+    for (const name of new Set([...Object.keys(full), ...Object.keys(partial)])) {
+      const key = name as keyof HpsgScheduleFeature;
+      if (key === "sourceRanges") continue;
+      if (equalStructuredValues(full[key], partial[key])) continue;
+      if (partial[key] !== undefined ||
+          (key === "attachmentClass" ? full[key] !== "administration" :
+            supplied[key] === undefined || !equalStructuredValues(supplied[key], full[key]))) return false;
+    }
+    const fullRanges = new Set(full.sourceRanges?.map(rangeKey));
+    const partialRanges = new Set(partial.sourceRanges?.map(rangeKey));
+    for (const part of partialRanges) if (!fullRanges.has(part)) return false;
+    for (const part of fullRanges) if (!partialRanges.has(part) && !suppliedRanges.has(part)) return false;
+    const rich = a.valence.temporal, lean = b.valence.temporal;
+    for (const name of new Set([...Object.keys(rich ?? {}), ...Object.keys(lean ?? {})])) {
+      const key = name as keyof NonNullable<HpsgSynsem["valence"]["temporal"]>;
+      if (equalStructuredValues(rich?.[key], lean?.[key])) continue;
+      if (lean?.[key] !== undefined || !temporal ||
+          temporal[key] === undefined || !equalStructuredValues(temporal[key], rich?.[key])) return false;
+    }
+    const member = competing.members[i];
+    members.push({ ...member, synsem: { ...b,
+      head: { ...b.head, schedule: full }, valence: { ...b.valence, temporal: rich } } });
+  }
+  return equalSynsemMeaning(preferred.synsem, { ...other.synsem,
+    cont: { ...other.synsem.cont, utterance: { ...competing, members } } });
+}
+
+/** Complete an already selected utterance at an independently proved
+ * local source boundary, using the same native dependency reductions as
+ * the ordinary complete mother. */
+export function completeLocalUtterance(sign: HpsgSign, context: HpsgClauseContext): HpsgSign | undefined {
+  const value = sign.synsem.cont.utterance;
+  if (!value || value.pending || value.members.length < 2 ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
+  const selected = composeUtteranceDaughters(value, context, true);
+  if (!selected) return;
+  const closed = closeUtteranceDependencies(selected, context, true);
+  if (closed.pending) return;
+  const synsem = { ...sign.synsem, cont: { ...sign.synsem.cont, utterance: closed } };
+  const result: HpsgSign = { ...sign, synsem,
+    fs: { ...sign.fs, features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+  const source = motherSources.get(sign);
+  if (source) motherSources.set(result, source);
+  return result;
 }
 
 function makeMother(

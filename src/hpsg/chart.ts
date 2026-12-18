@@ -19,7 +19,7 @@ import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose, ownsDeclaredAccompaniment, independentApplicationChoice, provisionalAmountObject, selectedSpatialApplication } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues } from "../stable-structure";
-import { equalEventComplement, NativePacking } from "./native-relation-admission";
+import { equalEventComplement, equalSynsemMeaning, NativePacking } from "./native-relation-admission";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { Token } from "../parser-state";
 import {
@@ -47,6 +47,7 @@ interface LiveDaughter {
   agendaIndex: number;
   sign?: HpsgSign;
 }
+type ProductInventory = readonly (readonly Pick<LiveDaughter, "sign">[] | undefined)[];
 
 interface HpsgChartRankReceipt {
   readonly limit: number;
@@ -122,12 +123,14 @@ interface LocalChartDomains {
   /** End of the independent member owning each token. Adjacent
    * daughters must fit one member until the first product decision. */
   memberEnds?: Int32Array;
+  /** Exact locally closed operands of the original staged production. */
+  localOperandSpans?: readonly { start: number; end: number }[];
   /** A product may need the ordered native daughters of a winning
    * sign. Index only this pass, by the actual realized mother. */
   retainDaughters?(sign: HpsgSign, left: HpsgSign, right: HpsgSign): void;
-  completeProduct?(inventory: readonly (readonly LiveDaughter[] | undefined)[],
+  completeProduct?(inventory: ProductInventory,
     uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined,
-    rankOperand: (readings: HpsgSign[], end: number, marker?: HpsgSign) => HpsgSign | undefined): HpsgSign | HpsgSign[] | undefined;
+    rankOperand: (readings: HpsgSign[], end: number, marker?: HpsgSign, start?: number) => HpsgSign | undefined): HpsgSign | HpsgSign[] | undefined;
   admits(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
   deferred?: ReadonlySet<HpsgSign>;
   admitsStaged?(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
@@ -5230,9 +5233,25 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           external = coverage.blocked();
         }
       }
+      let productOperands: ProductInventory = byStart;
+      if (!releasedProduct && !external && staged && sections?.completeProduct && sections.localOperandSpans) {
+        const rows: (Pick<LiveDaughter, "sign">[] | undefined)[] = byStart.slice();
+        const copied = new Set<number>();
+        selectBest(sections, false, undefined, limit, undefined, forest => {
+          forest.readLocalOperands(sections.localOperandSpans!, sign => {
+            const at = sign.span.start;
+            if (!copied.has(at)) {
+              rows[at] = (rows[at] ?? []).slice();
+              copied.add(at);
+            }
+            rows[at]!.push({ sign });
+          });
+        });
+        productOperands = rows;
+      }
       const alternatives = !releasedProduct && sections?.completeProduct && !external &&
-        sections.completeProduct(byStart, uniqueIndependentMaximum,
-          (roots, end, marker) => selectBest(sections, true, roots, end, marker).best);
+        sections.completeProduct(productOperands, uniqueIndependentMaximum,
+          (roots, end, marker, start) => selectBest(sections, true, roots, end, marker, undefined, start).best);
       // Alternative roots from a closed product retain their ordered
       // native competition, including ties and source ownership.
       const product = Array.isArray(alternatives)
@@ -5454,7 +5473,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
 
   function selectBest(sections?: typeof domains, requireComplete = false, completedReadings?: HpsgSign[],
     end = limit, marker?: HpsgSign,
-    receiver?: (forest: ReturnType<typeof constraintForest<TContext>>) => void): HpsgChartParseResult {
+    receiver?: (forest: ReturnType<typeof constraintForest<TContext>>) => void,
+    operandStart?: number): HpsgChartParseResult {
     let best: HpsgSign | undefined;
     const sourceCoverage = nativeCoverage ?? new Map<HpsgSign, number>();
     const ownedSource = (sign: HpsgSign): number => {
@@ -5480,6 +5500,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       return isBetterSign(candidate, incumbent, ownedSource, featureCount, limit, options.preferWholeActionProgram === true);
     };
     if (completedReadings) {
+      let tiedLocal = false;
       // A marked operand is closed on the right. Its only open link
       // is the actual incoming coordinator shared by every candidate.
       for (const sign of completedReadings) {
@@ -5490,10 +5511,23 @@ function runChartAgenda<TContext extends HpsgChartContext>(
               !u.pending || u.pending.condition || u.pending.sourceRange.start !== marker.tokens[0].sourceStart ||
               u.pending.sourceRange.end !== marker.tokens[marker.tokens.length - 1].sourceEnd ||
               sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenActionDose(sign.synsem)) continue;
-        } else if (!closedRoot(sign, end)) continue;
-        if (prefer(sign, best)) best = sign;
+        } else if (operandStart === undefined ? !closedRoot(sign, end) :
+          sign.span.start !== operandStart || sign.span.end !== end ||
+          sign.consumedTokenIndices.length !== end - operandStart || !closedSelection(sign)) continue;
+        if (operandStart === undefined) {
+          if (prefer(sign, best)) best = sign;
+          continue;
+        }
+        const operandWidth = end - operandStart;
+        if (isBetterSign(sign, best, ownedSource, featureCount, operandWidth)) {
+          best = sign;
+          tiedLocal = false;
+        } else if (best && !isBetterSign(best, sign, ownedSource, featureCount, operandWidth) &&
+            !equalSynsemMeaning(best.synsem, sign.synsem)) tiedLocal = true;
       }
-      return { signs: completedReadings, best };
+      // A genuine equal-rank local alternative still belongs to the
+      // original native relation, never an arbitrary ordinal here.
+      return { signs: completedReadings, best: tiedLocal ? undefined : best };
     }
     const fragmentDomain = lexicalClosure?.fragmentDomain;
     // A closed full reading beats every shorter sign before any

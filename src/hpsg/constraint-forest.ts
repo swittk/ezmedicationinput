@@ -7822,7 +7822,23 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
     }
   }
-  return { nativeChanged, bindNativeSource, prepareBoundary, requestSources, ordinary: receiveOrdinary, get stats() { return stats; }, get completeInterfaces() { return completeInterfaces; }, get replaceBlocked() { return replaceBlocked; }, get extendClosed() { return extendClosed; }, get closedThrough() { return through; }, get output() {
+  function readLocalOperands(intervals: readonly { start: number; end: number }[],
+    publish: (sign: HpsgSign) => void): void {
+    drainCarrier();
+    requestGraphGoals(intervals, true);
+    drainCarrier(true);
+    requireInterfaces();
+    const requests: ConstraintRequest[] = [];
+    for (const span of intervals) for (const node of boundaryStarts[span.start] ?? []) {
+      if (node.end === span.end && !isNativeNode(node)) requests.push({ node });
+    }
+    if (!requests.length) return;
+    const reader = requestSources(requests, publish);
+    try { while (reader.take()) { /* original ordered Work */ } }
+    finally { reader.close(); }
+  }
+
+  return { nativeChanged, bindNativeSource, prepareBoundary, requestSources, readLocalOperands, ordinary: receiveOrdinary, get stats() { return stats; }, get completeInterfaces() { return completeInterfaces; }, get replaceBlocked() { return replaceBlocked; }, get extendClosed() { return extendClosed; }, get closedThrough() { return through; }, get output() {
       requireInterfaces();
       if (families.length === 1) return families[0].publishOutput();
       const values: HpsgSign[] = [];

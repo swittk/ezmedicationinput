@@ -131,3 +131,31 @@ it("ambiguous event alternatives retain both choices with real registered receiv
   expect(run.attempted.querySourceDelta).toBeGreaterThan(0);
   expect(run.totalAttempted).toBeLessThanOrEqual(source.length * 4);
 });
+
+it.each([". ", "; "])("keeps each local coordinated prescription bounded across %j", separator => {
+  const local = "Instill 1 drop in left eye and 2 drops in right eye every 4 hours max 3 doses daily";
+  let previous = 0;
+  for (const count of [2, 4, 8]) {
+    const source = Array<string>(count).fill(local).join(separator);
+    const run = observeStrategyWork(() => parseSig(source));
+    expect(run.result.meta.leftoverText).toBeFalsy();
+    for (const form of [run.result.meta.canonical.course!,
+      JSON.parse(JSON.stringify(run.result.fhir)), JSON.parse(JSON.stringify(run.result.fhirNext))]) {
+      const members = importCanonicalCourse(form).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2 * count);
+      for (let i = 0; i < members.length; i++) {
+        expect(members[i].amounts?.[0]?.quantity?.value).toBe(i % 2 + 1);
+        expect(members[i].schedule?.recurrence).toMatchObject({
+          period: 4, periodUnit: "h", occurrenceCap: { max: 3, period: 1, periodUnit: "d" }
+        });
+        expect(members[i].target?.coding?.[0]?.code).toBeTruthy();
+      }
+    }
+    // Test actual registered work, not wall time or parse tree arrangement.
+    // Increasing the input doubles the local groups, not the set of
+    // candidate bracketing products across independent sentences.
+    expect(run.totalAttempted).toBeGreaterThan(0);
+    if (previous) expect(run.totalAttempted).toBeLessThanOrEqual(previous * 3);
+    previous = run.totalAttempted;
+  }
+});
