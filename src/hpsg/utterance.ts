@@ -23996,6 +23996,7 @@ interface OpenDirectivePrefix {
 }
 
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
+  readonly postposedHold?: true;
   readonly independentAuthoredScope?: true;
   readonly stage: "terminal-directive-observation";
   readonly independentAdvice?: true;
@@ -24096,6 +24097,7 @@ function postposedLimitObservation(sign: HpsgSign): PostposedLimitObservation | 
 }
 
 interface MarkedDirectiveObservation extends HpsgActiveConstraint {
+  readonly postposedHold?: true;
   readonly stage: "marked-directive-observation";
   readonly independentAdvice?: true;
   readonly featureBound: number;
@@ -24204,7 +24206,15 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
     quantity?.unit && !quantity.comparator && (quantity.range
       ? Number.isFinite(quantity.range.low) && Number.isFinite(quantity.range.high)
       : Number.isFinite(quantity.value)) ? true : undefined;
-  return markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned || calendarAmount || measured);
+  const result = markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned || calendarAmount || measured);
+  const anchor = target?.sourceActionRanges?.[0], antecedent = valence.instructionConditionAntecedents[0];
+  if (!result.signedTarget && pendingConditionalTarget(sign.synsem) && target &&
+      target.sourceActionRanges?.length === 1 && anchor?.start === action.span.start && anchor.end === action.span.end &&
+      !target.hasUnconsumedSource && !target.dose && !target.site && !target.when?.length && !target.timeOfDay?.length &&
+      antecedent.targetStart === action.span.start && antecedent.targetEnd === action.span.end &&
+      actions.length === 1 && action.predicate.semanticClass === "withhold-administration")
+    return { ...result, postposedHold: true, key: result.key + ":postposed-hold" };
+  return result;
 }
 
 function markedDirectiveBound(featureBound: number, selectedPosition?: true, signedTarget?: true): MarkedDirectiveObservation {
@@ -24712,7 +24722,14 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   // A Route and its independently bound scalar qualifiers can first
   // arrive as one complement. The original head-complement equation
   // owns Route agreement; this reader still checks each real qualifier.
-  const routeWithQualifiers = source.type === "head-complement-phrase" &&
+  const event = time.timeFrontier?.event;
+  // The same admitted Route and local Event may arrive as one adjunct
+  // when the Event itself closes the measured Action's selected extent.
+  const closesSelectedRouteEvent = source.type === "head-adjunct-phrase" &&
+    source.pendingEnd === undefined && event && !owner.read.ownedEventRange &&
+    owner.read.openDirectiveEnd === event.end &&
+    event.end === context.tokens[end - 1].sourceEnd;
+  const routeWithQualifiers = (source.type === "head-complement-phrase" || closesSelectedRouteEvent) &&
     source.route && source.schedule && time.route && !time.procedureSchedule &&
     !time.coordinationMarker && !pending;
   if (!routeWithQualifiers && (source.type !== "head-adjunct-phrase" || time.route)) return;
@@ -24747,7 +24764,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   const joinsTime = eventChoice && owner.read.clockRange && !owner.read.eventChoiceRange &&
     !clock && marker?.sourceRange && !marker.implicit &&
     owner.read.clockRange.end <= marker.sourceRange.start && marker.sourceRange.end <= eventChoice.start;
-  const event = time.timeFrontier?.event, activity = time.timeFrontier?.activity;
+  const activity = time.timeFrontier?.activity;
   const priorEvent = owner.read.ownedEventRange;
   const immediateModifier = owner.read.immediateEventOwner && priorEvent && event && priorEvent.end <= event.start &&
     (!marker || marker.sourceRange && !marker.implicit && event.end <= marker.sourceRange.start);
@@ -25867,7 +25884,14 @@ function refineSelectedMeasuredBody(context: HpsgClauseContext,
   const localProduct = before.bound && position.productRoute && position.route && !position.coordinationMarker &&
     !position.procedureSchedule && observesPendingScalarTiming({ ...position, route: false });
   const requiredEnd = body.source.pendingEnd;
-  if (requiredEnd !== undefined && (!localProduct || requiredEnd < context.tokens[split].sourceStart ||
+  const route = position.route && before.bound && !position.coordinationMarker && !position.procedureSchedule;
+  const qualifierEnd = context.tokens[end - 1].sourceEnd;
+  const routeBridge = route && !position.dimensions && requiredEnd !== undefined && qualifierEnd < requiredEnd;
+  const routeCompletes = route && requiredEnd === qualifierEnd &&
+    observesPendingScalarTiming({ ...position, route: false });
+  const timingCompletes = requiredEnd === qualifierEnd && observesPendingScalarTiming(position);
+  if (requiredEnd !== undefined && !routeBridge && !routeCompletes && !timingCompletes &&
+      (!localProduct || requiredEnd < context.tokens[split].sourceStart ||
       requiredEnd > (position.selectedCadenceRange?.start ?? position.timeFrontier?.clock?.start ?? 0))) return;
   const index = position.selectedPhaseIndexStart, activity = position.timeFrontier?.activity;
   const phaseOrigin = incomingSequence && position.independentPhaseOrigin &&
@@ -25884,16 +25908,20 @@ function refineSelectedMeasuredBody(context: HpsgClauseContext,
     before.doseRange.end <= activity.start && activity.end === context.tokens[end - 1].sourceEnd;
   // A closed local Route, alone or with witnessed scalar timing, still
   // goes through the original typed constructor and Dose-range comparison.
-  const localRoute = requiredEnd === undefined && position.route && before.bound &&
-    !position.coordinationMarker && !position.procedureSchedule &&
+  const localRoute = routeBridge || routeCompletes || requiredEnd === undefined && route &&
     (!position.dimensions || observesPendingScalarTiming({ ...position, route: false }));
   if (!localRoute && !localProduct && !phaseOrigin && !localActivity && !observesPendingScalarTiming(position) &&
       (!(position.dimensions & ScalarModifierDimension.Division) || position.coordinationMarker ||
         position.route || position.procedureSchedule ||
         fields && !observesPendingScalarTiming({ ...position, dimensions: fields }))) return;
   const source = scalarProcedureSource(producer.compose(context, body.source, modifier.source, start, split, end));
-  if (source?.kind !== "scalar-unification" || requiredEnd !== undefined && source.pendingEnd !== undefined) return;
-  const receiving = transferScalarReceiving(context, source, before, modifier.receiving, start, split, end);
+  if (source?.kind !== "scalar-unification" || requiredEnd !== undefined &&
+      source.pendingEnd !== (routeBridge ? requiredEnd : undefined)) return;
+  // The receiver can predate the selected native Action's pending frontier.
+  // Transport only that Action's original extent after the constructor admits the merge.
+  const inherited = requiredEnd !== undefined && before.openDirectiveEnd === undefined
+    ? { ...before, openDirectiveEnd: requiredEnd } : before;
+  const receiving = transferScalarReceiving(context, source, inherited, modifier.receiving, start, split, end);
   if (receiving?.kind !== "scalar-administration" ||
       receiving.doseRange?.start !== before.doseRange.start || receiving.doseRange.end !== before.doseRange.end) return;
   return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source, 0) } };
@@ -26662,6 +26690,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.lastSelectedAdministration && state.members === (left.memberCount ?? 2)) {
     const read = left.lastSelectedAdministration;
     if (right.stage === "implicit-delimiter" && end === context.limit && read.directiveClosed) return left;
+
     if (left.lastMeasuredRecipient && right.stage === "scalar-source") {
       const selected = left.lastMeasuredRecipient;
       const body = refineSelectedMeasuredBody(context, producer, selected, right, split, end);
@@ -26670,6 +26699,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         return { ...left, lastMeasuredRecipient: { start: selected.start, body: next },
           lastSelectedAdministration: body.receiving,
           key: "closed-directive-pair:amount-front-procedure:" + state.members + ":" + next.key +
+            (left.firstSelectedAdministration ? ":first:" + left.firstSelectedAdministration.key : "") +
             (left.outerPending ? ":outer:" + left.outerPending.kind + ":" + left.outerPending.sourceRange.start + ":" +
               left.outerPending.sourceRange.end : "") };
       }
@@ -26982,6 +27012,27 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
           right.stage === "closed-directive-pair" ? right.lastMeasuredPhase && openMeasuredPhaseQuery(right.lastMeasuredPhase) : undefined;
       return { stage: "closed-directive-pair", hasAmountSource: true, independentAuthoredScope: true, memberCount: state.members,
         lastMeasuredPhase: phase, key: "closed-directive-pair:independent-measured:" + state.members + ":" + (phase?.key ?? "") };
+    }
+  }
+
+  if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
+      left.postposedHold && !left.outerPending && left.selectedAdministration?.guarded &&
+      left.selectedAdministration.doseRange && right.stage === "pending-scalars" && right.hasAmountSource &&
+      right.marker.stage === "implicit-then-marker" && right.marker.pending.kind === "independent" &&
+      !right.marker.pending.condition) {
+    const link = right.marker.pending.sourceRange, next = right.measured?.body.receiving;
+
+    if (right.measured && next?.kind === "scalar-administration" && next.doseRange && !next.guarded &&
+        left.selectedAdministration.doseRange.end <= link.start &&
+        link.start === context.tokens[split].sourceStart && link.end <= next.doseRange.start)
+    {
+      const { start: memberStart, body } = right.measured;
+      const selected = scalarSourceQuery(body.source,
+        "memberRead" in body ? body.memberRead.fields : body.memberFields, next);
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 2,
+        firstSelectedAdministration: left.selectedAdministration, lastSelectedAdministration: next,
+        lastMeasuredRecipient: { start: memberStart, body: selected },
+        key: "closed-directive-pair:held-then-independent:" + left.selectedAdministration.key + ":" + selected.key };
     }
   }
 
@@ -27851,6 +27902,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       right.stage === "marked-directive-observation" && !state.pending) {
     const receipt = receivedDirective(state, left.source, right);
     const read = left.receiving;
+    if (receipt && right.postposedHold && read?.kind === "scalar-administration" &&
+        read.bound && read.directiveClosed && !read.guarded && !read.requiredSite && read.doseRange &&
+        read.doseRange.end <= context.tokens[split].sourceStart) {
+      const selectedAdministration = scalarAdministrationReceiving(context, { ...read, guarded: true }, start, end);
+      return { ...receipt, selectedAdministration, postposedHold: true,
+        key: receipt.key + ":local-hold:" + selectedAdministration.key };
+    }
     if (receipt && right.authoredScope && read?.kind === "scalar-administration" &&
         read.doseRange && read.doseRange.end <= right.authoredScope.start)
       return { ...receipt, authoredScope: right.authoredScope,
@@ -28410,6 +28468,7 @@ export function utteranceCurrentQuery(
 
 
 
+
       if (producer === utteranceProduction) {
         // A left scalar adjunct without an Action member does not add or
         // replace the sole member of a constructed utterance.
@@ -28691,6 +28750,7 @@ export function utteranceCurrentQuery(
 
 
 
+
       if (producer === utteranceProduction) {
         const anatomicalScope = anatomicalCalendarScopeObservation(active);
         if (anatomicalScope) return anatomicalScope;
@@ -28927,6 +28987,7 @@ export function utteranceCurrentQuery(
     },
     project(producer, active, queryInput, start, end) {
       const query = queryInput as UtteranceCurrentConstraint;
+
       if (producer === independentActions && query.stage === "instruction-text" &&
           query.courseEnd && scalarProcedureSource(active)?.courseResult)
         // A lexical stopping result has no independent Utterance role.
