@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   calculateTotalUnits, FhirPeriodUnit, formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
-  toFhirR5Dosages, type ParseOptions
+  getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, toFhirR5Dosages, type ParseOptions
 } from "../src";
 
 const from = "2027-01-01T00:00:00Z";
@@ -488,5 +488,38 @@ it("retains the full counted interval on an independent measured administration"
     expect(rows[1].asNeeded).toBeTruthy();
     expect(rows[1].schedule?.recurrence).toMatchObject({ frequency: 2, period: 6, periodUnit: "h",
       courseLength: { value: 3 } });
+  }
+});
+
+it("keeps the selected modal Repeat when a provider changes only displayed wording", () => {
+  const source = "1 tablet now, may repeat 2 tablets as needed every 6 hours for pain";
+  const stock = getInstructionActionLocaleAdapter("en");
+  const semantics = () => views(source).map(view => {
+    const member = importCanonicalCourse(view).stages[0].administrations[0];
+    return {
+      amounts: member.amounts?.map(amount => amount.quantity), prn: member.asNeeded,
+      recurrence: member.schedule?.recurrence, unresolved: member.unresolvedFollowUpDose,
+      action: member.syntax?.instructionGraph?.actions.find(action => action.predicate.semanticClass === "repeat"),
+      due: nextDueDoses(view, query)
+    };
+  });
+  const expected = semantics();
+  try {
+    for (const sentinel of [undefined, "Review before repeating: "]) {
+      let repeatCalls = 0;
+      registerInstructionActionLocaleAdapter({ ...stock,
+        applyPositiveModality(text, frame, modalityText) {
+          const displayed = stock.applyPositiveModality(text, frame, modalityText);
+          if (frame.predicate.semanticClass !== "repeat") return displayed;
+          repeatCalls++;
+          return (sentinel ?? "") + displayed;
+        }
+      });
+      expect(semantics()).toEqual(expected);
+      formatSig(parseSig(source), "long", { locale: "en", realizationMode: "normalized" });
+      expect(repeatCalls).toBeGreaterThan(0);
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(stock);
   }
 });

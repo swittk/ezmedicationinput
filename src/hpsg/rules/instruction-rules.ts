@@ -1,3 +1,4 @@
+import { hasRegisteredInstructionActionWording } from "../../instruction-locale-providers";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
@@ -1890,7 +1891,7 @@ function matchProceduralActionAt(
       // An advice head can itself express a warning or direct instruction.
       // Its selected frame owns the row without a modal or negative marker.
       // An ordinary procedural sequence still belongs to its action graph.
-      const directiveInstructions: CanonicalAdditionalInstructionExpr[] =
+      const directiveInstructions: HpsgInstructionFeature[] =
         frame.polarity === AdvicePolarity.Negate || frame.modality
           ? [{
             ...selectAdditionalInstructionFromFrames(text, directiveFrames),
@@ -1958,9 +1959,14 @@ function matchProceduralActionAt(
           if (sourceI18n) {
             instruction.text = text;
             instruction.i18n = { ...sourceI18n, ...instruction.i18n };
-          } else instruction.text = frame.modality && directiveFrames.length === 1 ? realizeSelectedInstructionAction(frame, "en")
-            : initial.toLowerCase() === text.charAt(0).toLowerCase()
-              ? initial + text.slice(1) : text;
+          } else if (frame.modality && directiveFrames.length === 1) {
+            if (!instruction.coding?.code && !instruction.i18n &&
+                !hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate)) {
+              instruction.text = frame.sourceText;
+              instruction.wordingIntent = "selected-action";
+            } else instruction.text = realizeSelectedInstructionAction(frame, "en");
+          } else instruction.text = initial.toLowerCase() === text.charAt(0).toLowerCase()
+            ? initial + text.slice(1) : text;
           // A complete, uncoded prohibition may already be the registered
           // source label. Preserve the selected row's own initial casing.
           if (!frame.modality && !instruction.coding?.code && directiveFrames.length === 1 &&

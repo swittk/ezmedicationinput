@@ -23,7 +23,7 @@ import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTi
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { registeredMethodFeature } from "./method-lexicon";
 import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, ParseOptions, TextRange } from "../types";
-import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
+import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionFeature, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
@@ -2921,8 +2921,8 @@ export function publishSelectedActionOccurrences(
     const row = selectedLocalEventInstruction(event);
     if (row) localRows.add(row);
   }
-  const rowChanges = new Map<CanonicalAdditionalInstructionExpr, CanonicalAdditionalInstructionExpr>();
-  const row = (value: CanonicalAdditionalInstructionExpr): CanonicalAdditionalInstructionExpr => {
+  const rowChanges = new Map<HpsgInstructionFeature, HpsgInstructionFeature>();
+  const row = (value: HpsgInstructionFeature): HpsgInstructionFeature => {
     if (localRows.has(value)) return value;
     const previous = rowChanges.get(value);
     if (previous) return previous;
@@ -2937,8 +2937,10 @@ export function publishSelectedActionOccurrences(
         frames[0].predicate.semanticClass === "repeat" && bindings.get(frames[0])?.localPrn &&
         frames[0].span.end > value.frames![0].span.end && frames[0].sourceText &&
         !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en") &&
-        (value.text === value.frames![0].sourceText || value.text === realizeSelectedInstructionAction(value.frames![0], "en")))
-      next = { ...next, text: frames[0].sourceText };
+        (value.wordingIntent || value.text === value.frames![0].sourceText)) {
+      const { wordingIntent, ...rest } = next;
+      next = { ...rest, text: frames[0].sourceText };
+    }
     // Rebinding can complete a generated row with either a measured trailing
     // Activity or a preceding verbal Activity. A local or supplied row keeps
     // its own wording. The retained argument must belong to this occurrence.
@@ -2958,7 +2960,7 @@ export function publishSelectedActionOccurrences(
       if ((measured || fronted) && value.evidence?.some(proof => proof.lexicalCategory === "instruction" &&
           proof.spans.length === 1 && proof.spans[0].start === prior.span.start &&
           proof.spans[0].end === prior.span.end && proof.spans[0].text === prior.sourceText))
-        next = { ...next, text: realizeSelectedInstructionAction(frame, "en") || frame.sourceText };
+        next = { ...next, text: frame.sourceText, wordingIntent: "selected-action-or-source" };
     }
     // The lexical warning was complete before the Action selected its Event.
     // Recheck just its composition-only code when the new Activity changes

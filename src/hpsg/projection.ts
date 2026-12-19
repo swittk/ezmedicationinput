@@ -692,7 +692,8 @@ function materializeInstructionWording(
     }
     if (!selected) selected = rows.slice(0, index);
     const { wordingIntent, ...rest } = row;
-    selected.push({ ...rest, text: presentation.renderSelectedInstruction(row.frames[0]) });
+    const rendered = presentation.renderSelectedInstruction(row.frames[0]);
+    selected.push({ ...rest, text: wordingIntent === "selected-action-or-source" ? rendered || row.text : rendered });
   }
   return selected ?? rows;
 }
