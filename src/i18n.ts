@@ -1975,7 +1975,10 @@ function formatSiteThai(
     return undefined;
   }
   if (placement && !perTarget) {
-    const label = localizedValue(clause.site?.coding?.i18n, wordingLocale) ?? placement;
+    const codingTranslation = localizedValue(clause.site?.coding?.i18n, wordingLocale);
+    const bareAnatomy = Boolean(codingTranslation && codingBaseTranslation &&
+      codingTranslation.trim() === codingBaseTranslation.trim());
+    const label = !bareAnatomy && codingTranslation ? codingTranslation : placement;
     if (!translated.includes(label)) translated = label.includes(translated) ? label : translated + " (" + label + ")";
   }
   if (wording && explicitPair && perTarget) {

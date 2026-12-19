@@ -116,7 +116,9 @@ function temporalInstructionPosition(instruction: CanonicalAdditionalInstruction
 }
 
 function hasImmediateEventQualification(schedule: CanonicalScheduleExpr, event: EventTiming): boolean {
-  return (schedule.when?.indexOf(event) ?? -1) >= 0 && timingEventHasDirectionalRelation(event) &&
+  const effectiveWhen = schedule.when?.length ? schedule.when
+    : schedule.timingCode ? timingPreviewDescriptor(schedule.timingCode)?.when : undefined;
+  return (effectiveWhen?.indexOf(event) ?? -1) >= 0 && timingEventHasDirectionalRelation(event) &&
     (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined ||
       (schedule.offset === undefined || schedule.offset === 0) && schedule.offsetMin === 0 && schedule.offsetMax === 0);
 }

@@ -286,9 +286,14 @@ function applySiteDefinition(
   const requestLaterality = internal.siteLookupRequest?.canonical
     ? splitBodySiteLaterality(internal.siteLookupRequest.canonical) : undefined;
   const codingHasLaterality = Boolean(coding?.display && splitBodySiteLaterality(coding.display));
+  const requestModifiers = internal.siteLookupRequest?.nominalModifiers;
+  const codingWords = requestModifiers?.length && coding?.display
+    ? new Set(lexInput(coding.display).map(token => token.canonical ?? token.lower)) : undefined;
+  const missingCodingModifiers = Boolean(requestModifiers?.length &&
+    (!codingWords || !requestModifiers.every(modifier => codingWords.has(modifier))));
   const broaderCoding = Boolean(
     (suppliedI18n && definition.i18n && suppliedI18n === definition.i18n) &&
-    requestLaterality && !codingHasLaterality
+    (requestLaterality && !codingHasLaterality || missingCodingModifiers)
   );
   internal.siteCoding = coding?.code
     ? {

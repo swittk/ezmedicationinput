@@ -3715,7 +3715,9 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     condition.aspect === "worsens" ? undefined : selectedForm ?? (suppliedDisplay ? undefined : registeredForm),
     condition.aspect === "persists");
   return condition.aspect === "worsens"
-    ? adapter.renderConditionWorsening?.(text) || (retainSourceWording ? condition.text.trim() : undefined)
+    ? adapter.renderConditionWorsening?.(text) ||
+      (retainSourceWording && condition.text.trim() ? condition.text.trim() : undefined) ||
+      (!adapter.renderConditionWorsening && text ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined)
     : text;
 }
 
@@ -4050,6 +4052,10 @@ function localizeConditionRelationText(
   if (body) {
     const lead = localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
     return targetAdapter.joinConditionLead(lead, extra ? joinLocalizedTokens(targetLocale, [body, extra]) : body);
+  }
+  if (!text && separate) {
+    const timingOnly = separate.relation ? extra : realizeConditionTiming({ ...separate, relation: relation.kind }, targetLocale);
+    if (timingOnly) return timingOnly;
   }
   return text ? { authored: extra ? joinLocalizedTokens(targetLocale, [text, extra]) : text } : undefined;
 }
@@ -4401,12 +4407,15 @@ function coveredConditionSupplement(
     }
     return "(" + guard + ")";
   }
-  const needsTiming = timing && (!body || !conditionWordingCoversTime(body, timing, wordingLocale)) ? timing : undefined;
+  const coversTiming = (phrase: string, time: AdviceArgument, loc: string) =>
+    conditionWordingCoversTime(phrase, time, loc) &&
+    (!time.clockAlternatives?.length || coversClockWindows(phrase, time.clockAlternatives, loc));
+  const needsTiming = timing && (!body || !coversTiming(body, timing, wordingLocale)) ? timing : undefined;
   if (needsTiming && (!terminal || !body)) {
     let guard = instructionGraphCondition(
       { ...relation, conditionTiming: undefined }, target, sourceLocale, targetLocale)?.text;
     if (!guard) return null;
-    if (!conditionWordingCoversTime(guard, needsTiming, targetLocale)) {
+    if (!coversTiming(guard, needsTiming, targetLocale)) {
       const time = realizeConditionTiming(needsTiming, targetLocale);
       if (!time) return null;
       guard = joinLocalizedTokens(targetLocale, [guard, time]);

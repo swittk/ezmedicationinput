@@ -915,7 +915,7 @@ function composeParsedStates(
       (graphOrigins ??= new Map()).set(states[scope.to], graphOrigins?.get(states[scope.from]) ?? segments[scope.from].start);
   }
   scopeTrailingSharedDuration(states, segments);
-  scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input);
+  scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input, graphOrigins);
   let regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
   // Delayed targets inherit the complete source donor before its anchors split.
   if (regimenGraph.administrationDependencies)

@@ -237,7 +237,8 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
   if (missingUnitQualification(companion, locale)) return true;
   // A unit code identifies the measure but cannot translate a supplied
   // qualification of the delivery or collection site.
-  if (!measure?.unit?.trim() && missingCompanionWording(companion, locale)) return true;
+  const companionFallback = !measure?.unit?.trim() ? missingCompanionWording(companion, locale)?.trim() : undefined;
+  if (companionFallback && untranslatedVerbatimUnitLabel(companionFallback, locale)) return true;
   return !!text && untranslatedDurationEndpoint(measure, locale);
 }
 

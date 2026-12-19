@@ -2710,8 +2710,11 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       const alternateEndpoint = endpoint === doseAndRate.doseRange.low
         ? doseAndRate.doseRange.high : doseAndRate.doseRange.low;
       const wordingLocale = resolveSigWordingLocale(options?.locale, options?.i18n);
+      const endpointUnit = getDoseQuantityUnit(endpoint);
+      const alternateUnit = getDoseQuantityUnit(alternateEndpoint);
+      const sameEndpointUnit = !endpointUnit || !alternateUnit || endpointUnit === alternateUnit;
       const translatedUnit = getPrimitiveTranslation(endpoint?._unit, wordingLocale) ??
-        getPrimitiveTranslation(alternateEndpoint?._unit, wordingLocale);
+        (sameEndpointUnit ? getPrimitiveTranslation(alternateEndpoint?._unit, wordingLocale) : undefined);
       clause.dose = {
         range: extracted.range,
         unit: translatedUnit?.trim() ? translatedUnit : extracted.unit ?? firstTranslationContent(endpoint?._unit)

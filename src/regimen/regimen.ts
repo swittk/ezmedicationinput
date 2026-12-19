@@ -1403,7 +1403,10 @@ function expandSelectedAdjustments(
           target.period === undefined && target.periodUnit === undefined && target.frequency === undefined) {
         target.period = source.period;
         target.periodUnit = source.periodUnit;
-        target.frequency = source.frequency ?? days.length;
+        const singlePosition = target.timeOfDay?.length === 1 || !target.timeOfDay?.length && target.when?.length === 1;
+        const donorPositions = source.timeOfDay?.length || source.when?.length || 1;
+        target.frequency = singlePosition && donorPositions > 1 && source.frequency === days.length * donorPositions
+          ? days.length : source.frequency ?? days.length;
       }
     }
   };

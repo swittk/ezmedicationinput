@@ -422,7 +422,9 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
       displacementRange: (x, y) => sameDurationRange(x, y, state, comparisonPath(state, path, "displacementRange")),
       anchor: resolved ? false : undefined, contextCode: resolved ? false : () => {
         // Extra site-specific codings do not make the phase name redundant.
-        if (a.anchor === "treatment-start" && ((a.contextCode?.coding?.length ?? 0) > 1 ||
+        const namedPhase = a.anchor === "treatment-start" || a.anchor === "previous-phase-end" ||
+          a.anchor === "previous-phase-next-day" || a.anchor === "treatment-day-start";
+        if (namedPhase && ((a.contextCode?.coding?.length ?? 0) > 1 ||
             (b.contextCode?.coding?.length ?? 0) > 1) && !sameConcept(a.contextCode, b.contextCode)) return false;
         const exact = state?.policy.unknownContent === "exact";
         const first = boundaryMeaning(a, exact), second = boundaryMeaning(b, exact);
@@ -1557,7 +1559,18 @@ function unmodeledConditions(source: ReturnType<typeof conditionSources>, other:
       const independent = (label: string) => label !== otherDetails?.text?.trim() &&
         !firstTranslationContent(otherDetails?._text, otherLabel => otherLabel === label) &&
         !conditionLogicCoversWording(native, label);
-      const extra = wording && independent(wording) ? wording : firstTranslationContent(details._text, independent);
+      let extra = wording && independent(wording) ? wording : firstTranslationContent(details._text, independent);
+      if (!extra && exactMode && details._text) {
+        const own = getPrimitiveTranslations(details._text);
+        const otherMap = getPrimitiveTranslations(otherDetails?._text);
+        if (own) for (const lang of Object.keys(own)) {
+          const val = own[lang]?.trim();
+          if (val && val !== otherMap?.[lang]?.trim() && !conditionLogicCoversWording(native, val)) {
+            extra = val;
+            break;
+          }
+        }
+      }
       if (extra) (qualifiers ??= [])[index] = extra;
     }
     if (native?.kind === "text" || condition.modifierExtension?.length) return true;

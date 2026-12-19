@@ -1494,10 +1494,15 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
         : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity, relation) : undefined;
+      const suppliedDurationCtx = supplied && supplied !== anchor && suppliedAnchor === undefined
+        ? suppliedTimeContext(supplied, suppliedLocale) : undefined;
+      const suppliedDuration = suppliedDurationCtx ? clinicalDurationAt(suppliedDurationCtx, 0, true) : undefined;
+      const suppliedHasSelectedRelation = Boolean(suppliedDuration && suppliedDurationCtx &&
+        suppliedDuration.end < suppliedDurationCtx.tokens.length &&
+        resolveActionRelationSurface(normalizeTokenLower(suppliedDurationCtx.tokens[suppliedDuration.end]), ["temporal"]) === relation);
       const qualifiedDurationOnly = Boolean(
-        supplied && supplied !== anchor && suppliedAnchor === undefined &&
-        clinicalDurationAt(suppliedTimeContext(supplied, suppliedLocale), 0, true) &&
-        !conditionWordingCoversTime(supplied, selected, suppliedLocale)
+        suppliedDuration && !suppliedHasSelectedRelation &&
+        !conditionWordingCoversTime(supplied!, selected, suppliedLocale)
       );
       let rendered: string | undefined;
       if (supplied && supplied !== anchor && suppliedAnchor === undefined && !qualifiedDurationOnly) rendered = supplied;
@@ -1750,15 +1755,29 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
     !selected && resolveMedicationInstructionConcept(value)?.role === AdviceArgumentRole.Time;
 }
 
+function directRelativeTimeLabel(
+  supplied: string | undefined, selected: AdviceArgument, relation: AdviceRelation, locale: string
+): { complete?: string; anchor?: string } {
+  const defaultAnchor = localizedTimeArgument(selected.normalized!, locale) ??
+    (CLOCK_ARGUMENT.test(selected.normalized!) ? selected.normalized : undefined);
+  if (!supplied || supplied === defaultAnchor || supplied === selected.normalized) return { anchor: supplied ?? defaultAnchor };
+  const suppliedAnchor = suppliedTimeAnchor(supplied, selected.normalized!, locale, selected.quantity!, relation);
+  if (suppliedAnchor !== undefined) return { anchor: suppliedAnchor };
+  const ctx = suppliedTimeContext(supplied, locale);
+  const dur = clinicalDurationAt(ctx, 0, true);
+  const hasRelation = Boolean(dur && dur.end < ctx.tokens.length &&
+    resolveActionRelationSurface(normalizeTokenLower(ctx.tokens[dur.end]), ["temporal"]) === relation);
+  const durationOnly = Boolean(dur && !hasRelation && !conditionWordingCoversTime(supplied, selected, locale));
+  if (!durationOnly) return { complete: supplied };
+  return { anchor: defaultAnchor };
+}
+
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
-    const supplied = localizedValue(selected.i18n, locale);
-    const anchor = (supplied && supplied !== selected.normalized
-      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) : undefined) ??
-      supplied ?? localizedTimeArgument(selected.normalized, locale) ??
-      (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
-    if (anchor) return ENGLISH_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
+    const resolved = directRelativeTimeLabel(localizedValue(selected.i18n, locale), selected, relation, locale);
+    if (resolved.complete) return resolved.complete;
+    if (resolved.anchor) return ENGLISH_COURSE.relativeEvent(time, resolved.anchor, relation === AdviceRelation.Before);
   }
   if (selected?.conceptId === "usual-regimen-time") return "at the usual time";
   if (selected?.conceptId === "remembered-dose-time" && !relation) return time;
@@ -1972,12 +1991,9 @@ function thaiTimeHead(time: string): string | undefined {
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
-    const supplied = localizedValue(selected.i18n, locale);
-    const anchor = (supplied && supplied !== selected.normalized
-      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) : undefined) ??
-      supplied ?? localizedTimeArgument(selected.normalized, locale) ??
-      (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
-    if (anchor) return THAI_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
+    const resolved = directRelativeTimeLabel(localizedValue(selected.i18n, locale), selected, relation, locale);
+    if (resolved.complete) return resolved.complete;
+    if (resolved.anchor) return THAI_COURSE.relativeEvent(time, resolved.anchor, relation === AdviceRelation.Before);
   }
   if (selected?.conceptId === "usual-regimen-time") return "ตามเวลาปกติ";
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {

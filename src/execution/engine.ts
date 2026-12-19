@@ -4644,9 +4644,38 @@ function* treatmentStepWindows(
         // any intervening NEXT. Let the first fixed stage own its whole tail.
         if (!clipped) return;
         nextStageIndex = restartIndex;
+        let resumedFromVisit: AcceptedStageCompletion | undefined;
         for (let visit = firstVisit; visit < nextStageIndex; visit++) {
-          yield* independentAppointments(course, step, visit, anchor, timeZone, sourceClock, options,
-            deferFiniteCompletion, capContext, cycleEnd, detail, replacementEnd);
+          let visitCompletion: AcceptedStageCompletion | undefined;
+          for (const yielded of independentAppointments(course, step, visit, anchor, timeZone, sourceClock, options,
+              deferFiniteCompletion, capContext, cycleEnd, detail, replacementEnd)) {
+            const visitAccepted = yield yielded;
+            const member = yielded.window.administrations[0];
+            const visitEnd = visitAccepted?.end ?? member?.completionEnd;
+            const visitPoint = visitAccepted?.point ?? member?.completionPoint;
+            if (visitEnd && yielded.window.administrations.length === 1 &&
+                member?.administration.schedule?.explicitEvents?.length && !member.unlocatedVisitDate) {
+              visitCompletion = {
+                end: visitEnd,
+                point: visitPoint,
+                ...(visitAccepted?.clinicalEndKnown === false ? { clinicalEndKnown: false as const } : {})
+              };
+            }
+          }
+          if (visitCompletion && visit + 1 < stopBeforeStage &&
+              isPreviousPhaseAnchor(course.stages[visit + 1].start?.anchor)) {
+            resumedFromVisit = visitCompletion;
+            index = visit;
+            break;
+          }
+        }
+        if (resumedFromVisit) {
+          previousEnd = resumedFromVisit.end;
+          predecessorPoint = resumedFromVisit.point;
+          previousEndKnown = resumedFromVisit.clinicalEndKnown !== false;
+          predecessorClock = predecessorPoint ? getTimeParts(predecessorPoint, timeZone) : sourceClock;
+          pendingUnlocatedVisits = undefined;
+          break;
         }
         if (!canRestart) return;
         previousEnd = predecessorPoint = undefined;
@@ -7110,7 +7139,7 @@ function requiresPreludeCalendarAdmission(administration: CanonicalAdministratio
 function independentPreludePointProjection(
   members: ReadonlyArray<ResolvedAdministrationWindow>, start: Date,
   completion: AcceptedStageCompletion, zone: string, config: NextDueDoseConfig
-): ((origin: Date) => AcceptedStageCompletion) | undefined {
+): ((origin: Date) => AcceptedStageCompletion | undefined) | undefined {
   if (!completion.point) return undefined;
   let basis: "civil" | "elapsed" | undefined;
   let usesOriginClock = true;
@@ -7138,7 +7167,13 @@ function independentPreludePointProjection(
   const distance = basis === "civil" ? getLocalDayNumber(point, zone) - getLocalDayNumber(start, zone)
     : point.getTime() - start.getTime();
   const exclusive = completion.end.getTime() - point.getTime();
+  const startSameDay = basis === "civil" && !usesOriginClock ? addCalendarDaysAtClock(start, 0, zone, clock) : undefined;
+  const startKeptClock = Boolean(startSameDay && start.getTime() <= startSameDay.getTime());
   return origin => {
+    if (startKeptClock) {
+      const originSameDay = addCalendarDaysAtClock(origin, 0, zone, clock);
+      if (originSameDay && origin.getTime() > originSameDay.getTime()) return undefined;
+    }
     const moved = basis === "civil" ? addCalendarDaysAtClock(origin, distance, zone, clock)
       : new Date(origin.getTime() + distance);
     if (!moved) throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The preceding count completion cannot be resolved for this cycle.");
@@ -7215,7 +7250,7 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
           : treatmentRelativeInstant(sourceStart, at, zone, rootClock)
         : priorResolved ? (_at: Date, preceding?: AcceptedStageCompletion) => preceding!.point ?? preceding!.end
           : window.start.getTime() === anchor.getTime() ? (at: Date) => at : undefined;
-      let ordinary: ((at: Date, preceding?: AcceptedStageCompletion) => AcceptedStageCompletion) | undefined;
+      let ordinary: ((at: Date, preceding?: AcceptedStageCompletion) => AcceptedStageCompletion | undefined) | undefined;
       if (window.end && window.completionPoint && startFrom?.(anchor, predecessor)?.getTime() === window.start.getTime()) {
         const point = independentPreludePointProjection(window.administrations, window.start,
           { end: window.end, point: window.completionPoint }, zone,
@@ -7279,9 +7314,10 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
                 repetitionClosed: true, clock: preceding.prelude.clock } };
           }
           let completion = structural ? undefined : ordinary?.(at, preceding);
+          const replayMovedClock = !structural && Boolean(ordinary && !completion);
           let moved: TreatmentStepWindow | undefined, context: TreatmentStepRepetition | undefined;
           const retained: Array<AcceptedStageCompletion | undefined> = stage.administrations.map(() => undefined);
-          if (structural || needsRepetitionContext) {
+          if (structural || needsRepetitionContext || replayMovedClock) {
             context = repeated ? preceding?.prelude?.repetition
               : { course, anchor: at, clock: undefined, civil: false };
             if (!context)
@@ -7298,6 +7334,7 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
                 preludeConfig ??= resolveExecutionConfig(options, zone));
               const result = project ? project(origin)
                 : advancePreludeInterval(first, latest, interval, zone, owner.capClock);
+              if (!result) return undefined;
               retained[sourceIndex] = result;
               return result;
             };
@@ -7319,7 +7356,7 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
                 (finiteCompletionCount(member.administration.schedule?.recurrence) === undefined &&
                  !member.administration.schedule?.explicitEvents?.length && end ? { end, point: member.completionPoint } : undefined);
             }
-            if (structural) completion = { end: moved.end, point: moved.completionPoint };
+            if (structural || replayMovedClock) completion = { end: moved.end, point: moved.completionPoint };
           }
           completion ??= advancePreludeInterval(initial, current, interval, zone, window.capClock);
           let nextRepetition: TreatmentStepRepetition | undefined;
@@ -7475,7 +7512,7 @@ function prnMemberForExecution(
         period !== 1 || repeat.periodUnit !== DurationUnit.Day) return member;
     const selected = maximumSupply ? undefined : prepareBestEffortTiming(member).schedule?.recurrence;
     if (selected && (selected.periodUnit !== DurationUnit.Day || (selected.period ?? 1) !== 1)) return member;
-    max = repeat.clocks?.length ? upper : positiveInteger(selected?.frequency) ?? upper;
+    max = repeat.clocks?.length || repeat.anchors?.length ? upper : positiveInteger(selected?.frequency) ?? upper;
   } else {
     max = repeat.frequency !== undefined && period === 1 && repeat.periodUnit === DurationUnit.Day
       ? positiveInteger(repeat.frequency) : compatibleDailyCount(timing, repeat);

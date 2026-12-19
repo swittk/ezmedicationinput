@@ -900,7 +900,8 @@ function inheritInstructionRelations(
   donor: NonNullable<CanonicalSigClause["instructionGraph"]>,
   inherited: readonly CanonicalAdditionalInstructionExpr[],
   offset: number,
-  sourceText: string
+  sourceText: string,
+  graphOffset = offset
 ): void {
   const selected = new Map<number, AdviceFrame>();
   for (const instruction of inherited) {
@@ -928,10 +929,10 @@ function inheritInstructionRelations(
   graph.sourceProjectionVerified = false;
   const indices = new Map<number, number>();
   for (const [donorIndex, frame] of selected) {
-    let index = graph.actions.findIndex(action => sameSourceAction(action, frame));
+    let index = graph.actions.findIndex(action => sameSourceAction(frame, action, graphOffset - offset));
     if (index < 0) {
       index = graph.actions.length;
-      const action = cloneAdviceFrame(donor.actions[donorIndex], offset);
+      const action = cloneAdviceFrame(donor.actions[donorIndex], graphOffset);
       action.sequenceIndex = index;
       graph.actions.push(action);
     }
@@ -946,9 +947,9 @@ function inheritInstructionRelations(
       toActionIndex: indices.get(relation.toActionIndex)!,
       ...(relation.fromActionIndex !== undefined
         ? { fromActionIndex: indices.get(relation.fromActionIndex)! } : {}),
-      ...(relation.span ? { span: shiftedRange(relation.span, offset) } : {}),
-      ...(relation.condition ? { condition: cloneInstructionCondition(relation.condition, offset) } : {}),
-      ...(relation.conditionTiming ? { conditionTiming: cloneAdviceArgument(relation.conditionTiming, offset) } : {})
+      ...(relation.span ? { span: shiftedRange(relation.span, graphOffset) } : {}),
+      ...(relation.condition ? { condition: cloneInstructionCondition(relation.condition, graphOffset) } : {}),
+      ...(relation.conditionTiming ? { conditionTiming: cloneAdviceArgument(relation.conditionTiming, graphOffset) } : {})
     });
   }
   graph.coverage = {
@@ -1410,7 +1411,8 @@ export function scopeTrailingSharedNegativeInstructions(
   states: readonly ParserState[],
   plan: BoundaryPlan,
   segments: readonly { start: number; end: number }[],
-  source: string
+  source: string,
+  graphOrigins?: ReadonlyMap<ParserState, number>
 ): void {
   if (states.length < 2) return;
   const donorIndex = states.length - 1;
@@ -1511,8 +1513,10 @@ export function scopeTrailingSharedNegativeInstructions(
       ...(targetClause.additionalInstructions ?? []),
       ...inherited
     ];
+    const graphOrigin = graphOrigins?.get(states[recipientIndex]) ?? segments[recipientIndex].start;
+    const graphDonorOffset = segments[donorIndex].start - graphOrigin;
     inheritInstructionRelations(targetClause, donorClause.instructionGraph!, inherited,
-      donorOffset, source.slice(segments[recipientIndex].start));
+      donorOffset, source.slice(graphOrigin), graphDonorOffset);
     if (sharedGuard?.condition) {
       const clinical = targetClause.clinicalAdjuncts ?? (targetClause.clinicalAdjuncts = {});
       composeMedicationCondition(clinical, sharedGuard.condition!, Boolean(sharedGuard.calendarDayCondition &&

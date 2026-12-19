@@ -388,7 +388,8 @@ export function boundaryContextCoding(boundary: CanonicalBoundary | undefined, l
   for (const coding of codings) {
     const translated = getPrimitiveTranslation(coding._display, locale) || localizedValue(coding.i18n, locale);
     const label = translated || coding.display?.trim();
-    if (label && boundary?.anchor === "treatment-start" && namesOnlyTreatmentStart(label, locale)) {
+    if (label && (boundary?.anchor === "treatment-start" && namesOnlyTreatmentStart(label, locale) ||
+        boundary?.anchor === "treatment-day-start" && namesOnlyTreatmentDayStart(label, locale))) {
       // A stock anchor wording yields to any label naming a particular start.
       if (!anchorOnly || translated) anchorOnly = coding;
     } else if (translated) return coding;
@@ -400,6 +401,12 @@ export function boundaryContextCoding(boundary: CanonicalBoundary | undefined, l
 
 function namesOnlyTreatmentStart(label: string, locale?: string): boolean {
   return genericTreatmentStartLabel(label, resolveCourseLanguage(locale ?? inferMedicationLocale(label)).treatmentStart);
+}
+
+function namesOnlyTreatmentDayStart(label: string, locale?: string): boolean {
+  const key = label.trim().toLowerCase();
+  const stock = resolveCourseLanguage(locale ?? inferMedicationLocale(label)).treatmentDayStart?.toLowerCase();
+  return key === "start of treatment day" || key === stock;
 }
 
 /** Select whole-boundary wording independently of its executable position. */
@@ -422,9 +429,11 @@ function calendarBoundaryNote(
   const named = (getPrimitiveTranslation(coding?._display, locale) ?? localizedValue(coding?.i18n, locale) ??
     coding?.display)?.trim();
   const display = coding?.display?.trim();
-  if (boundary.anchor === "treatment-start" && context && namesOnlyTreatmentStart(context, locale)) {
-    if (named && !namesOnlyTreatmentStart(named, locale)) context = named;
-    else if (display && !namesOnlyTreatmentStart(display, locale)) context = display;
+  const isStockAnchor = boundary.anchor === "treatment-start" ? namesOnlyTreatmentStart
+    : boundary.anchor === "treatment-day-start" ? namesOnlyTreatmentDayStart : undefined;
+  if (isStockAnchor && context && isStockAnchor(context, locale)) {
+    if (named && !isStockAnchor(named, locale)) context = named;
+    else if (display && !isStockAnchor(display, locale)) context = display;
   }
   const event = context && !timing.toLowerCase().includes(context.toLowerCase()) ? context : undefined;
   const note = point && boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");

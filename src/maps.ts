@@ -68,6 +68,11 @@ export const ROUTE_BY_SNOMED = objectFromEntries(
   ROUTE_SNOMED_ENTRIES.map(([routeCode, meta]) => [meta.code, routeCode])
 ) as Record<SNOMEDCTRouteCodes, RouteCode>;
 
+const IV_REFINEMENT_ROUTES = new Set<RouteCode>([
+  RouteCode["Intravenous central route (qualifier value)"],
+  RouteCode["Intravenous peripheral route (qualifier value)"]
+]);
+
 /** Prefer the first explicitly identified route; keep a systemless legacy fallback. */
 export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code">[] | undefined): RouteCode | undefined {
   let selected: RouteCode | undefined;
@@ -77,7 +82,10 @@ export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6C
     const route = ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes];
     if (!route) continue;
     if (coding.system === SNOMED_SYSTEM) {
-      if (coding.code !== "47625008") return route;
+      if (coding.code !== "47625008") {
+        if (!selected || IV_REFINEMENT_ROUTES.has(route)) return route;
+        continue;
+      }
       selected ??= route;
       continue;
     }
@@ -166,16 +174,25 @@ export function retainedRouteQualification(
   for (const coding of codings) {
     const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
       ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
-    if (coded && route && coded !== route) continue;
+    const compatibleGeneralIv = Boolean(coded === RouteCode["Intravenous route"] && route && IV_REFINEMENT_ROUTES.has(route));
+    if (coded && route && coded !== route && !compatibleGeneralIv) continue;
+    const codingIndependent = compatibleGeneralIv
+      ? (content: string) => {
+          const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
+          return !(alias && alias.code !== route && alias.code !== coded ||
+            stockRouteLabel(route!, candidate) || stockRouteLabel(coded!, candidate));
+        }
+      : independent;
     const display = coding.display?.trim();
-    const selected = getPrimitiveTranslation(coding._display, locale, independent) ??
+    const selected = getPrimitiveTranslation(coding._display, locale, codingIndependent) ??
       localizedValue(coding.i18n, locale);
-    const translated = selected !== undefined && independent(selected);
-    if (display && independent(display)) {
+    const translated = selected !== undefined && codingIndependent(selected);
+    if (display && codingIndependent(display)) {
       if (translated) return { text: selected, translated: true };
       fallback ??= { text: display, scalar: coding._display };
       continue;
     }
+    if (compatibleGeneralIv) continue;
     const phrase = firstTranslationContent(coding._display, independent) ?? (translated ? selected : undefined);
     if (!phrase) continue;
     // A generic scalar can have a qualified primitive companion, such as
