@@ -73,7 +73,8 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { exactSourceTokenIndex } from "./source-ranges";
 import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
@@ -8392,6 +8393,21 @@ function composeAdjunct(
         clinicalAdjunct: { ...pending, conditionTarget: current } } };
   }
   const actions = targetDaughter.valence.instructionActions;
+  // A clock before a signed instruction cannot reach through its closed
+  // sentence to a later measured Method. That Method keeps all its own
+  // alternatives; the other derivation still binds Time at the local head.
+  const measured = head.synsem.head.method?.sourceRange;
+  const directives = head.synsem.valence.instructionDirectives;
+  if (!conditional && headSide === "right" && adjunct.span.end === head.span.start &&
+      measured && head.synsem.head.dose?.actionBinding && adjunct.synsem.head.schedule?.timeOfDay?.length && directives?.length) {
+    for (const d of directives) {
+      if (!d.explicit || d.dependent || d.complementRelation || d.frame.polarity !== AdvicePolarity.Negate ||
+          d.frame.span.end > measured.start || sourceRange(adjunct).end > d.frame.span.start) continue;
+      if (beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", measured.start)) &&
+          unboundConjunctiveClockPositions(adjunct.synsem)) return;
+      break;
+    }
+  }
   // The signed head has no executable administration. An independent
   // Time can modify that head only by filling its own signed argument.
   if (!conditional && headSide === "right" && clockFragmentBody(adjunct.synsem) &&
@@ -8452,7 +8468,12 @@ function composeAdjunct(
   const left = headSide === "left" ? head : adjunct, right = headSide === "left" ? adjunct : head;
   // The selected target daughter owns this scope operation with or without
   // an authored delimiter. Ordinary adjacency must not reuse its open target.
-  const targetScope = markedWeekdayHold(adjunct.synsem) || linkedCalendar || adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
+  // A shared recipient arrives through extendSelectedScope with its original
+  // daughter; first attachment instead needs the actual independent boundary.
+  const preposedScope = headSide === "right" && measured && head.synsem.head.dose?.actionBinding &&
+    signedProcedureClock(adjunct) && (inherited || adjunct.span.end === head.span.start &&
+      beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", measured.start)));
+  const targetScope = preposedScope || markedWeekdayHold(adjunct.synsem) || linkedCalendar || adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
     // An initial prohibition also selects its recipient through the
     // utterance. Its own weekday cannot license an administration.
     unmarkedCalendarAdjunct(adjunct) || !!adjunct.synsem.cont.clinicalAdjunct?.programBoundary && hasSelectedCalendarRecipient(adjunct);
@@ -13520,7 +13541,9 @@ function extendSelectedScope(
   const shareAdvice = conditional && independentTargetAdvice(adjunct.synsem);
   const pairedSite = from < scope.from && target ? pairedConditionalSite(adjunct) : undefined;
   for (let index = from; index <= to; index++) {
-    if (scope.from <= index && index <= scope.to) continue;
+    // The old interval already received this very daughter. Jump over it
+    // rather than walking the whole prefix whenever one alternative joins.
+    if (scope.from <= index && index <= scope.to) { index = scope.to; continue; }
     const original = memberSigns.get(members[index])!;
     if (scope.alternativeGroup) {
       const selected = scopeAlternativeMember(members[index], adjunct, context);
@@ -13537,12 +13560,15 @@ function extendSelectedScope(
     // Late left siblings need the selected target daughter as well as the
     // predicate. An empty target list would retain advice without its guard.
     if (pairedSite && !eventCalendarTargetMatches(pairedSite, members[index], false, adjunct.synsem)) continue;
+    const fronted = scope.sourceRange.end <= members[index].sourceRange.start;
     const recipient = targets
       ? scopedRecipient(original, adjunct, inheritCalendarAdjunct(original, adjunct, targets, context))
       : pairedSite
         ? scopedRecipient(original, adjunct, composeAdjunct(original, adjunct, context, "left", [pairedSite], false, false, false, true))
-        : selectedDaughter(context, original, adjunct, "recipient", 0, () =>
-            scopedRecipient(original, adjunct, composeSharedAdjunct(original, adjunct, context)));
+        : selectedDaughter(context, original, adjunct, "recipient", Number(fronted), () =>
+            scopedRecipient(original, adjunct, fronted && signedProcedureClock(adjunct)
+              ? composeSharedAdjunct(original, adjunct, context, "right", undefined, false, false, false, true)
+              : composeSharedAdjunct(original, adjunct, context)));
     if (!recipient) return undefined;
     members[index] = changedMember(members[index], recipient.synsem, recipient);
   }
@@ -17618,6 +17644,23 @@ function markedInstructionWarning(sign: HpsgSign): boolean {
     !!sign.synsem.cont.clinicalAdjunct?.programBoundary && negativeAdjunct(sign);
 }
 
+/** These Clock daughters already selected the prohibited procedure. They
+ * cannot become a schedule or delimiter on the independent positive head.
+ * Keep the original clause as its scope so later alternatives can share it. */
+function signedProcedureClock(sign: HpsgSign): boolean {
+  const { head, valence } = sign.synsem;
+  const clocks = valence.temporal?.clocks, actions = valence.instructionActions;
+  if (head.dose || head.schedule?.attachmentClass !== "procedure" || !head.schedule.timeOfDay?.length ||
+      !clocks?.length || !actions?.length || !closed(sign)) return false;
+  for (const action of actions) if (action.polarity !== AdvicePolarity.Negate) return false;
+  let owners: Set<AdviceFrame> | undefined;
+  for (const clock of clocks) {
+    if (clock.selectedScope !== "procedure" || !clock.owner) return false;
+    if (clock.owner !== actions[0] && !(owners ??= new Set(actions)).has(clock.owner)) return false;
+  }
+  return true;
+}
+
 /** Shared eligibility for the fronted preparation daughter and its classifier. */
 function completeAffirmedPreparation(sign: HpsgSign): boolean {
   const s = sign.synsem, actions = s.valence.instructionActions;
@@ -17878,7 +17921,7 @@ function applyExtendPendingRight(
   // It must not also introduce a relation on the adjacent Method.
   const bind = !(guarded || preparationWarning || frontedSchedule || frontedInstruction || frontedHold ||
     calendarWarning || sequencedWarning ||
-    markedInstructionWarning(adjunct));
+    markedInstructionWarning(adjunct) || pending.kind === "independent" && signedProcedureClock(adjunct));
   const marked = markedMember(context, connector, target, frontedWarning
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
     ? "hpsg.cx.utterance.fronted-instruction-delimiter" : frontedSchedule
@@ -18838,7 +18881,8 @@ function extendCore(
     target.sourceActionRanges?.length === 1 &&
     target.sourceActionRanges[0].start === selectedCondition.boundWithholdingActions[0].span.start &&
     target.sourceActionRanges[0].end === selectedCondition.boundWithholdingActions[0].span.end;
-  const entirePhrase = !localAdvice && (measuredCalendarRecipient !== undefined || earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || markedCalendar && anatomical ||
+  const entirePhrase = !localAdvice && (headSide === "right" && signedProcedureClock(adjunct) ||
+    measuredCalendarRecipient !== undefined || earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || markedCalendar && anatomical ||
     adjunct.type === "utterance-adjunct-phrase" && !indicated && !boundedPosition || !!namedRecipientScope ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate));
   // A preposed calendar modifier belongs to its actual adjacent Amount.
