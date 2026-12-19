@@ -25405,7 +25405,14 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
     Number.isFinite(interval.low) && Number.isFinite(interval.high) &&
     interval.low === quantity.range.low && interval.high === quantity.range.high
     ? "interval:" + interval.low + ":" + interval.high + ":" + dose.unit : undefined;
-  if (value === undefined && !intervalKey) return;
+  // A comparison observed on both the sign and its selected Action argument
+  // is a measured Amount, but its boundary is not an exact scalar dose.
+  const comparisonKey = dose.comparator && !interval && quantity && !quantity.range &&
+    quantity.comparator === dose.comparator && dose.unit === quantity.unit &&
+    !dose.defaulted && !dose.unresolvedAmount && !dose.clinicalQuantity &&
+    !dose.divisionCount && !dose.occurrenceMaximum && Number.isFinite(dose.value) &&
+    dose.value === quantity.value ? dose.comparator + ":" + dose.value + ":" + dose.unit : undefined;
+  if (value === undefined && !intervalKey && !comparisonKey) return;
   const owner = binding.administration ?? binding.frame;
   const ownerRange = owner.span;
   const directObjectEnd = measuredNominal ? undefined : selectedDoseObjectEnd(owner, binding.argument);
@@ -25418,7 +25425,7 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
   return { stage: "detached-amount", doseRange: range, literalAmount: value, directObjectEnd, precedingSite,
     interval: intervalKey && interval?.low !== undefined && interval.high !== undefined
       ? { low: interval.low, high: interval.high } : undefined, ownerRange, measuredNominal, methodHeadEnd,
-    key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? value) +
+    key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? comparisonKey ?? value) +
       ":" + ownerRange.start + ":" + ownerRange.end + (measuredNominal ?
         ":nominal:" + observed.start + ":" + observed.end + ":" + methodHeadEnd :
         directObjectEnd !== undefined ? ":object:" + directObjectEnd : "") +

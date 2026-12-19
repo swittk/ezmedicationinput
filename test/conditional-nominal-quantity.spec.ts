@@ -29,17 +29,27 @@ describe("conditional dose reference with an approximate or bounded amount", () 
       }
     });
 
-  it.each(["0.5 g", "500 mg"])("does not equate a limit to a prescribed scalar of %s", target => {
-    const p = parseSig("Take less than 0.5 g at breakfast and 0.25 g at dinner; hold the " + target + " dose if dizzy");
-    for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+  function assertUnresolvedLimit(operator: string, comparator: string, target: string) {
+    const p = parseSig("Take " + operator + " 0.5 g at breakfast and 0.25 g at dinner; hold the " + target + " dose if dizzy");
+    for (const view of [p.meta.canonical.course!, p.fhir, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
       const input = JSON.parse(JSON.stringify(view)), before = JSON.stringify(input);
       const members = importCanonicalCourse(input).stages[0].administrations;
-      expect(members[0].amounts?.[0].quantity).toMatchObject({ comparator: "<", value: 0.5, unit: "g" });
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ comparator, value: 0.5, unit: "g" });
       expect(members.map(member => member.predicate)).toEqual([undefined, undefined]);
       expect(members.filter(member => member.conditionAllocationUnresolved)).toHaveLength(1);
       expect(() => calculateTotalUnits({ ...query, dosage: input, evaluateCondition: () => false }))
-        .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        .toThrow(expect.objectContaining({ code: comparator === ">" || comparator === ">="
+          ? "dose-amount-lower-bound" : "condition-allocation-unresolved" }));
       expect(JSON.stringify(input)).toBe(before);
     }
+  }
+
+  it.each(["0.5 g", "500 mg"])("does not equate a limit to a prescribed scalar of %s", target => {
+    assertUnresolvedLimit("less than", "<", target);
   });
+
+  it.each([["more than", ">"], ["at least", ">="], ["≤", "<="]])(
+    "keeps %s as a boundary (%s) rather than an exact target", (operator, comparator) => {
+      assertUnresolvedLimit(operator, comparator, "500 mg");
+    });
 });
