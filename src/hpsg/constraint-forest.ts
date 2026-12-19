@@ -250,8 +250,8 @@ interface IncidenceRequests {
   ownership?: NativeIncidenceOwnership<IncidenceActivation>;
   /** Actual changes to this original edge ownership publication. */
   ownershipVersion: number;
-  readonly left: WeakMap<Operand, IncidencePosting>;
-  readonly right: WeakMap<Operand, IncidencePosting>;
+  left?: WeakMap<Operand, IncidencePosting>;
+  right?: WeakMap<Operand, IncidencePosting>;
   leftOrder?: NativePostingSupport<Operand>;
   rightOrder?: NativePostingSupport<Operand>;
 }
@@ -2870,8 +2870,26 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     return found;
   }
+  // Registration records the original scope and its chronology. Build the
+  // paired-support index only when a proof, posting or selector first reads
+  // it. Until then no activations could have been lost: every such path
+  // obtains this same index before publishing its first point.
+  function demandedOwnership(clauses: IncidenceRequests): NativeIncidenceOwnership<IncidenceActivation> {
+    if (clauses.ownership) return clauses.ownership;
+    const ownership = clauses.ownership = new NativeIncidenceOwnership<IncidenceActivation>(stats);
+    for (const incidence of clauses.clauses) {
+      const first = incidence.history[0];
+      ownership.register(incidence, first, !first.inputs.left, !first.inputs.right);
+    }
+    return ownership;
+  }
+  function selectableOwnership(clauses: IncidenceRequests): NativeIncidenceOwnership<IncidenceActivation> | undefined {
+    const first = clauses.clauses[0].history[0].inputs;
+    // An original whole source contains every later observation.
+    return first.left || first.right ? demandedOwnership(clauses) : undefined;
+  }
   function incidencePosting(clauses: IncidenceRequests, proof: Operand, left: boolean): IncidencePosting {
-    const side = left ? clauses.left : clauses.right;
+    const side = left ? clauses.left ??= new WeakMap() : clauses.right ??= new WeakMap();
     stats.requestActivationReads++;
     let posting = side.get(proof);
     if (!posting) {
@@ -2907,7 +2925,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const entry = history[low];
     posting.members.add(incidence);
     stats.requestActivationWrites++;
-    clauses.ownership!.activate(incidence, left, posting.id, entry);
+    demandedOwnership(clauses).activate(incidence, left, posting.id, entry);
     incidence.ownershipPending = true;
     stats.requestActivationWrites++;
   }
@@ -2916,7 +2934,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     stats.requestOwnershipChecks++;
     if (clauses.clauses.length === 1) return true;
     const ap = incidencePosting(clauses, left, true), bp = incidencePosting(clauses, right, false);
-    return clauses.ownership!.owns(incidence, ap.id, bp.id);
+    return demandedOwnership(clauses).owns(incidence, ap.id, bp.id);
   }
   const postingLifetime: NativePostingLifetime<Operand> = {
     live(value) { return value.live; },
@@ -2947,8 +2965,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (!incidence) return;
     const clauses = incidenceRequests.get(incidence.edge)!;
     stats.requestOwnershipChecks++;
-    if (!clauses.ownership) return;
-    const ownership = clauses.ownership;
+    const ownership = selectableOwnership(clauses);
+    if (!ownership) return;
     let classify: NativePostingPairSelection<Operand>["classify"] =
       (left, right) => ownership.classify(incidence!, left, right);
     if (clauses.clauses.length === 1) {
@@ -2968,8 +2986,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (!incidence) return;
     const clauses = incidenceRequests.get(incidence.edge)!;
     stats.requestOwnershipChecks++;
-    if (!clauses.ownership) return;
-    const ownership = clauses.ownership;
+    const ownership = selectableOwnership(clauses);
+    if (!ownership) return;
     let witness: Operand | undefined, selector: NativeIncidenceSelector | undefined;
     function current(): NativeIncidenceSelector {
       const actual = fixed.witness ?? fixed;
@@ -3072,14 +3090,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     attach(incidence);
     let all = incidenceRequests.get(edge);
     if (!all) incidenceRequests.set(edge, all = {
-      clauses: [], leftCount: 0, rightCount: 0, ownershipVersion: 0, left: new WeakMap(), right: new WeakMap()
+      clauses: [], leftCount: 0, rightCount: 0, ownershipVersion: 0
     });
     all.clauses.push(incidence);
     // A sole whole source contains every later arm and needs no ownership index.
     // Every competing or restricted source registers its same original event.
-    if (arm.left || arm.right || all.ownership) {
-      (all.ownership ??= new NativeIncidenceOwnership<IncidenceActivation>(stats))
-        .register(incidence, incidence.history[0], !arm.left, !arm.right);
+    if (arm.left || arm.right || all.clauses.length > 1) {
+      all.ownership?.register(incidence, incidence.history[0], !arm.left, !arm.right);
       all.ownershipVersion++;
       stats.requestActivationWrites++;
     }
