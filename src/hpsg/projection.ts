@@ -26,7 +26,9 @@ import { instructionOccurrenceSpan } from "./unification";
 import { ParserState, Token } from "../parser-state";
 import {
   AdviceArgumentRole,
+  AdviceForce,
   type AdviceFrame,
+  AdvicePolarity,
   AdviceRelation,
   EventTiming,
   FhirDayOfWeek,
@@ -987,6 +989,33 @@ export function projectEventAlternativeClause(
   return { ...clause, instructionGraph: { ...graph, actions } };
 }
 
+/** A targeted procedure can itself be the scheduled row. Its exact clock
+ * and anatomy must both belong to the selected Action, not a nearby dose. */
+function scheduledProcedureOwner(sign: HpsgSign, actions: readonly AdviceFrame[]): AdviceFrame | undefined {
+  const { head, valence } = sign.synsem, schedule = head.schedule, site = valence.site;
+  if (schedule?.attachmentClass !== "procedure" || !schedule.timeOfDay?.length ||
+      site?.attachmentClass !== "procedure" || !site.actionOwner || head.dose ||
+      head.method && head.method.headClass !== "procedure" || actions.length !== 1) return;
+  const frame = actions[0], clocks = valence.temporal?.clocks;
+  if (!clocks?.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.force !== AdviceForce.Sequence && frame.force !== AdviceForce.Instruction ||
+      sign.synsem.cont.guard || sign.synsem.cont.condition || valence.instructionCondition ||
+      valence.temporal?.coordinationRanges?.some(range => range.coordination === "disjunction")) return;
+  // This proof covers the complete point schedule, not a clock extracted
+  // from a restriction, a window or an unresolved choice.
+  for (const field in schedule) if (field !== "attachmentClass" && field !== "timeOfDay" && field !== "sourceRanges" &&
+      schedule[field as keyof HpsgScheduleFeature] !== undefined) return;
+  const owner = selectedActionOrigin(frame), points = new Set<string>();
+  if (selectedActionOrigin(site.actionOwner) !== owner) return;
+  for (const clock of clocks) {
+    if (!clock.owner || selectedActionOrigin(clock.owner) !== owner || clock.selectedScope !== "procedure" ||
+        clock.relation && clock.relation !== AdviceRelation.On || !clock.values.length) return;
+    for (const value of clock.values) points.add(value);
+  }
+  for (const value of schedule.timeOfDay) if (!points.delete(value)) return;
+  if (!points.size) return frame;
+}
+
 export function projectHpsgSignToState(
   sign: HpsgSign,
   state: ParserState,
@@ -1033,8 +1062,11 @@ export function projectHpsgSignToState(
     deps.setRoute(state, route.code, route.text);
   }
 
+  const selectedActions = selectedInstructionActions(sign.synsem);
+  const procedureOwner = scheduledProcedureOwner(sign, selectedActions);
   const site = sign.synsem.valence.site;
-  if (site && site.attachmentClass !== "procedure") {
+  const rowSite = site?.attachmentClass !== "procedure" || !!procedureOwner;
+  if (site && rowSite) {
     if (site.destination) state.siteLookupRequest = selectedSiteRequest(site.lookupRequest);
     else projectSiteToState(site, state);
   }
@@ -1047,7 +1079,6 @@ export function projectHpsgSignToState(
   const dose = sign.synsem.head.dose;
   const unresolvedDivision = dose && dose.attachmentClass !== "procedure" && dose.divisionCount !== undefined &&
     dose.clinicalQuantity?.dividedDoseCount !== dose.divisionCount ? dose.divisionInstruction : undefined;
-  const selectedActions = selectedInstructionActions(sign.synsem);
   if (selectedActions.length) {
     const selected = state.selectedInstructionActions ??= [];
     if (!selected.length && selectedActions.length === 1) selected.push(selectedActions[0]);
@@ -1074,7 +1105,7 @@ export function projectHpsgSignToState(
     technique?.kind === "swish-spit" || technique?.kind === "swish-swallow" ? technique.kind : undefined;
   state.selectedAdministrationHead = state.primaryClause.administrationTechnique ? technique?.head :
     method?.headClass !== "procedure" && method?.actionOwner
-      ? selectedActionOccurrences(selectedActions).current(method.actionOwner) : undefined;
+      ? selectedActionOccurrences(selectedActions).current(method.actionOwner) : procedureOwner;
   const selectedInstructions = sign.synsem.valence.instructions;
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
@@ -1161,15 +1192,16 @@ export function projectHpsgSignToState(
   const points = sign.synsem.valence.temporal?.clocks, originalSchedule = sign.synsem.head.schedule;
   const schedule = originalSchedule?.timeOfDay && points?.some(unownedRelativeClock)
     ? scopeClockSchedule(originalSchedule, points) : originalSchedule;
+  const rowSchedule = schedule?.attachmentClass !== "procedure" || !!procedureOwner;
   // Unresolved explicit quantities retain their selected Time and its evidence
   // for review only. Do not publish a schedule to execution or supply.
   const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
       schedule?.unresolvedClock || schedule?.unresolvedCalendar || selectedUnresolvedEventTiming(sign, selectedActions)) &&
-    schedule && schedule.attachmentClass !== "procedure" ? new ParserState(state.input, tokens) : undefined;
+    schedule && rowSchedule ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);
     state.primaryClause.provisionalSchedule = provisional.primaryClause.schedule;
-  } else if (schedule && schedule.attachmentClass !== "procedure") {
+  } else if (schedule && rowSchedule) {
     applySchedule(state, schedule, deps);
     const temporal = sign.synsem.valence.temporal;
     if (temporal?.recurrenceRanges?.length === 1 && schedule.frequency !== undefined &&
@@ -1270,11 +1302,8 @@ export function projectHpsgSignToState(
     }
   }
 
-  const writeSchedule = schedule?.attachmentClass === "procedure" ? undefined :
-    scheduleEvidenceWriter(provisional ?? state, tokens, schedule);
-  // A procedural Site remains inside its selected Action. Only an
-  // administration Site supplies a separate clause-level governor.
-  const locative = site?.attachmentClass === "procedure" ? undefined : site?.locativeGovernor;
+  const writeSchedule = rowSchedule ? scheduleEvidenceWriter(provisional ?? state, tokens, schedule) : undefined;
+  const locative = rowSite ? site?.locativeGovernor : undefined;
   const siteRange = site?.range;
   let selectedSiteLead: number | undefined;
   const connectorStarts = locative && siteRange ? new Set<number>() : undefined;
