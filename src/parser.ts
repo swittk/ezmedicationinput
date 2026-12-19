@@ -1,3 +1,4 @@
+import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { nativeUnificationContext } from "./hpsg/native-unification-context";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
@@ -349,7 +350,8 @@ function parseTypedClauseSign(
   inheritedAdministration?: true | Readonly<CanonicalSigClause>,
   inheritedSite?: CanonicalSiteExpr
 ) {
-  return parseHpsgClause({
+  const deps = clauseProjectionDependencies(state, options);
+  const selected = parseHpsgClause({
     state,
     tokens: state.tokens,
     rawTokens,
@@ -367,9 +369,19 @@ function parseTypedClauseSign(
     clinicalCache: {},
     inheritedAdministration,
     inheritedSite,
-    deps: clauseProjectionDependencies(state, options),
+    deps,
     project
   });
+  if (project && selected && !selected.synsem.cont.utterance)
+    projectHpsgSignToState(selected, state, state.tokens, deps, clauseProjectionPresentation(options));
+  return selected;
+}
+
+export function clauseProjectionPresentation(options?: ParseOptions) {
+  return {
+    renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
+      resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
+  };
 }
 
 /** Raw typed analysis for grammar/treebank tests; no canonical or FHIR projection. */
@@ -418,7 +430,7 @@ export function projectSelectedClauseSign(
 ): ParserState {
   const state = new ParserState(input, tokens);
   state.selectedHpsgSign = sign;
-  projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options));
+  projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options), clauseProjectionPresentation(options));
   if (repeatedAdministration && !state.selectedAdministrationHead)
     state.selectedAdministrationHead = repeatedAdministration;
   // Evidence uses the original token coordinates; only authored local tokens

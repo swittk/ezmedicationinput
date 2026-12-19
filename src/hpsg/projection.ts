@@ -63,6 +63,10 @@ export interface HpsgProjectionDeps {
   setRoute: (state: ParserState, code: RouteCode, text?: string) => void;
 }
 
+export interface HpsgProjectionPresentation {
+  renderUnresolvedCycle: (reason: string) => string;
+}
+
 /**
  * Locate an instruction by its typed lexical evidence or procedural frames.
  * @param instruction The source-backed instruction whose relative order is needed.
@@ -803,7 +807,8 @@ export function projectHpsgSignToState(
   sign: HpsgSign,
   state: ParserState,
   tokens: Token[],
-  deps: HpsgProjectionDeps
+  deps: HpsgProjectionDeps,
+  presentation: HpsgProjectionPresentation
 ): void {
   if (sign.synsem.cont.regimenAdjustment) {
     state.primaryClause.regimenAdjustment = sign.synsem.cont.regimenAdjustment;
@@ -1053,7 +1058,8 @@ export function projectHpsgSignToState(
   // intact, just like any other unresolvable clinical qualification.
   if (schedule?.unresolvedCalendar) unresolvedClinicalRanges.push(schedule.unresolvedCalendar);
   if (sign.warnings?.length) {
-    for (const warning of sign.warnings) {
+    for (const diagnostic of sign.warnings) {
+      const warning = typeof diagnostic === "string" ? diagnostic : presentation.renderUnresolvedCycle(diagnostic.reason);
       if (state.warnings.indexOf(warning) === -1) {
         state.warnings.push(warning);
       }

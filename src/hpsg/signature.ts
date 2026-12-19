@@ -948,6 +948,8 @@ export interface HpsgSelectedScheduleDaughter {
   tokenIndices: readonly number[];
 }
 
+export type HpsgWarning = string | { kind: "unresolved-cycle"; reason: string };
+
 export interface HpsgSign {
   type: HpsgType;
   span: { start: number; end: number };
@@ -968,7 +970,7 @@ export interface HpsgSign {
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];
-  warnings?: string[];
+  warnings?: HpsgWarning[];
   evidence: HpsgEvidence[];
   score: number;
 }
@@ -1364,7 +1366,7 @@ export function lexicalSign(args: {
   consumedTokenIndices?: number[];
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   siteTokenIndices?: number[];
-  warnings?: string[];
+  warnings?: HpsgWarning[];
   score?: number;
   scheduleFields?: CanonicalScheduleSemanticField[];
 }): HpsgSign {

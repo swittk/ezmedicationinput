@@ -3730,7 +3730,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
       const owner = this.owners.intern([{ kind: "nominal", origin: prohibitedAlternative }]);
       key = Math.imul(key ^ owner.id, 0x01000193);
     }
-    if (warnings) key = Math.imul(key ^ hashStringList(warnings), 0x01000193);
+    if (warnings) key = Math.imul(key ^ hashStructuredValue(warnings), 0x01000193);
     const indices = selectedSiteIndices(source);
     if (indices) key = Math.imul(key ^ selectedIndexHash(indices, this.siteIndexRows), 0x01000193);
     return key;

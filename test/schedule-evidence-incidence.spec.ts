@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseClauseSign, tokenize } from "../src/parser";
+import { clauseProjectionPresentation, parseClauseSign, tokenize } from "../src/parser";
 import { ParserState } from "../src/parser-state";
 import { projectHpsgSignToState } from "../src/hpsg/projection";
 import type { HpsgEvidence, HpsgScheduleFeature } from "../src/hpsg/signature";
@@ -15,7 +15,7 @@ function project(input: string, schedule: HpsgScheduleFeature, evidence: HpsgEvi
   projectHpsgSignToState(sign, state, tokens, {
     addDayOfWeekList() {}, addWhen() {}, markToken() {}, refreshMethodSurface() {}, setRoute() {},
     recordEvidence(_state, rule, start, end) { trace.push(rule + "/" + start + "/" + end); }
-  });
+  }, clauseProjectionPresentation());
   return { clause: state.primaryClause, trace };
 }
 

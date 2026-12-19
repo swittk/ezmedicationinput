@@ -69,7 +69,6 @@ import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ow
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalSubstanceClosure } from "./event-constituents";
-import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
@@ -19748,8 +19747,5 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
     ...defaults.fs, features: { ...defaults.fs.features, SYNSEM: synsemFeatureStructure(synsem) }
   } };
   if (!hasUsefulAnalysis(cover)) return undefined;
-  if (context.project && !cover.synsem.cont.utterance) {
-    projectHpsgSignToState(cover, context.state, context.tokens, context.deps);
-  }
   return cover;
 }

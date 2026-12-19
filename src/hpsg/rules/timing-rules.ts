@@ -6,7 +6,6 @@ import {
 import { predicateOwnsElapsedWindow } from "../constructions";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { hardConditionDelimiter } from "../condition-source";
-import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { weeklyWeekdayFromSurface } from "../lexical-classes";
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
@@ -4832,6 +4831,14 @@ type CycleClauseContext = Pick<HpsgClauseContext, "state" | "options">;
 // Planning and lexical wrappers share one ParserState and its parse options.
 // Preserve the first recognized candidate at each authored source position.
 const CYCLES_BY_STATE = new WeakMap<CycleClauseContext["state"], ReadonlyMap<number, CycleSchedule>>();
+const CYCLE_WARNINGS_BY_STATE = new WeakMap<CycleClauseContext["state"], Map<string, { kind: "unresolved-cycle"; reason: string }>>();
+function cycleWarningForState(state: CycleClauseContext["state"], reason: string) {
+  let entries = CYCLE_WARNINGS_BY_STATE.get(state);
+  if (!entries) { entries = new Map(); CYCLE_WARNINGS_BY_STATE.set(state, entries); }
+  let warning = entries.get(reason);
+  if (!warning) { warning = { kind: "unresolved-cycle", reason }; entries.set(reason, warning); }
+  return warning;
+}
 export function cycleSchedulesForContext(context: CycleClauseContext): ReadonlyMap<number, CycleSchedule> {
   let starts = CYCLES_BY_STATE.get(context.state);
   if (!starts) {
@@ -4881,9 +4888,7 @@ export function cycleScheduleRule() {
           cont: { clauseKind: 'administration' }
         },
         scheduleFields: ['cycleDayConstraint'],
-        warnings: [formatCycleScheduleWarning(cycle.error,
-          resolveCourseLanguage(context.options?.locale, context.options?.i18n,
-            resolveSigLocalization(context.options?.locale, context.options?.i18n)))],
+        warnings: [cycleWarningForState(context.state, cycle.error)],
         score: 30 + tokens.length
       })];
     }

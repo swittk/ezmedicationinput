@@ -13447,7 +13447,7 @@ export function leadingIndependentActionSource(
       kind: selection.construction.kind, operation: selection.construction.operation,
       headSide: selection.construction.headSide, leftType: marker.type, rightType: body.type
     },
-    warnings: appendUnique(marker.traits.warnings, body.traits.warnings)
+    warnings: appendUniqueStructured(marker.traits.warnings, body.traits.warnings)
   };
   let source: MarkedIndependentActionSource;
   const selected = deferSelectedSynsem(() => independentSourceSynsem(source), () => source);
@@ -13599,7 +13599,7 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   const traits: HpsgMotherTraits = {
     construction: { kind: construction.construction.kind, operation: construction.construction.operation,
       headSide: construction.construction.headSide, leftType: leftInput.type, rightType: rightInput.type },
-    warnings: appendUnique(leftSource.traits.warnings, rightSource.traits.warnings)
+    warnings: appendUniqueStructured(leftSource.traits.warnings, rightSource.traits.warnings)
   };
   const a = leftSource.siteIndices ?? leftSource.traits.siteTokenIndices;
   const b = rightSource.siteIndices ?? rightSource.traits.siteTokenIndices;
@@ -13688,7 +13688,7 @@ export function composeNativeConditionScope<TProducing extends HpsgActiveConstra
   const traits: HpsgMotherTraits = {
     construction: { kind: selection.construction.kind, operation: "scope",
       headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
-    warnings: appendUnique(leftSource.traits.warnings, rightSource.traits.warnings)
+    warnings: appendUniqueStructured(leftSource.traits.warnings, rightSource.traits.warnings)
   };
   const a = leftSource.siteIndices ?? leftSource.traits.siteTokenIndices;
   const b = rightSource.siteIndices ?? rightSource.traits.siteTokenIndices;
@@ -13795,7 +13795,7 @@ function selectedPreparedTransferSource<TStage extends "marked" | "administratio
     construction: { kind: selection.construction.kind, operation: selection.construction.operation,
       headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
     siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
-    warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+    warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
   };
   const fs = combineSignFeatureStructures(left.fs, right.fs, selection.motherType,
     selection.construction.headSide, semantic);
@@ -13929,7 +13929,7 @@ export function procedureEventPayload(context: HpsgUnificationContext,
         construction: { kind: selection.construction.kind, operation: selection.construction.operation,
           headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
         siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
-        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+        warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
       };
       const span = { start, end };
       const conditionInput: BoundProcedureEventSource["conditionInput"] = {
@@ -14033,7 +14033,7 @@ export function procedureMethodPayload(context: HpsgUnificationContext,
         construction: { kind: selection.construction.kind, operation: selection.construction.operation,
           headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
         siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
-        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+        warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
       };
       const conditionInput: BoundProcedureMethodSource["conditionInput"] = {
         type: selection.motherType, span, tokens, coverage, synsem: semantic, history,
@@ -14185,7 +14185,7 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
         construction: { kind: selection.construction.kind, operation: selection.construction.operation,
           headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
         siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
-        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+        warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
       };
       let source: NativeProcedureSequenceSource;
       const selected = deferSelectedSynsem(() => procedureSequenceSynsem(source), () => source);
@@ -14337,7 +14337,7 @@ export function independentActionPayload(_context: HpsgUnificationContext,
           kind: selection.construction.kind, operation: selection.construction.operation,
           headSide: selection.construction.headSide, leftType: left.type, rightType: right.type
         },
-        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+        warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
       };
       let source: IndependentActionSource;
       const selected = deferSelectedSynsem(() => independentSourceSynsem(source), () => source);
@@ -15016,7 +15016,7 @@ export function combineSigns(
       rightType: right.type
     },
     siteTokenIndices: appendUnique(left.siteTokenIndices, right.siteTokenIndices),
-    warnings: appendUnique(left.warnings, right.warnings)
+    warnings: appendUniqueStructured(left.warnings, right.warnings)
   };
   if (acceptMother && !acceptMother(selectedConstruction.motherType, start, end, finalized.synsem,
       finalized.consumedCount, score,
