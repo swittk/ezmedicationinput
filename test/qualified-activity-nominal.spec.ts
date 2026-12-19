@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, nextDueDoses, parseSig } from "../src";
+import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
 const week = { durationValue: 7, durationUnit: FhirPeriodUnit.Day };
@@ -9,6 +9,25 @@ function views(parsed: ReturnType<typeof parseSig>) {
 }
 
 describe("A product label with a timed activity", () => {
+  it("keeps a registered Method's product purpose separate from its own dose clock", () => {
+    const options: ParseOptions = { instructionActionMap: { daub: {
+      code: "daub", display: "Daub", semanticClass: "administration", procedural: false,
+      acceptsAmount: true, definesDose: true,
+      administrationMethod: { system: "urn:clinic:method", code: "daub" }
+    } } };
+    const label = "labelled for 11 pm use";
+    const parsed = parseSig("Daub 1 patch " + label + " twice daily.", options);
+    for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const fresh = JSON.parse(JSON.stringify(wire));
+      const members = importCanonicalCourse(fresh).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].method?.coding).toContainEqual(expect.objectContaining({ system: "urn:clinic:method", code: "daub" }));
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "patch" } }]);
+      expect(nextDueDoses(fresh, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase().split(label)).toHaveLength(2);
+    }
+  });
+
   it.each(["labelled for evening use", "labelled for 8 pm use", "marked for morning use only"])(
     "keeps the whole qualification and a single unscheduled dose in %s", label => {
       const parsed = parseSig("Take 1 tablet " + label);

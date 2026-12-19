@@ -1,3 +1,4 @@
+import { selectProductPurpose } from "./action-origin";
 import { argumentPresentation, type ArgumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
@@ -3844,11 +3845,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     rangeFor(parts, qualifiedSite.start, segmentEnd, offset))) };
   const measuredTime = measuredFirstDoseTime(c);
   if (measuredTime) return measuredTime;
-  // A withholding target owns both the qualified Object and its
-  // measured Amount. The event inside the qualification cannot set
-  // the clock of the restriction.
+  // A measured administration or withholding target owns the whole product
+  // purpose as its Object. The nominal’s internal Time is not a dose time.
   if (relation === AdviceRelation.For && c.amount?.span && c.amount.quantity?.unit &&
-      isMedicationWithholdingHeadCandidate(c.definition, c.polarity === AdvicePolarity.Negate) && !duration &&
+      (definitionCanRepresentPrimaryAdministration(c.definition) ||
+        isMedicationWithholdingHeadCandidate(c.definition, c.polarity === AdvicePolarity.Negate)) && !duration &&
       c.amount.span.start === offset + parts[argumentStart].sourceStart &&
       relIndex > argumentStart && c.amount.span.end <= offset + parts[relIndex - 1].sourceEnd) {
     const purpose = timedActivityNominalAt({ tokens: parts, options, limit: segmentEnd }, relIndex + 1);
@@ -3867,7 +3868,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         isMedicationAdministrationMethod(key(parts[purpose.start]), options))
       ? argumentFromParts(parts, from, purpose.end, input, undefined, options) : undefined;
     if (purpose && object && from !== undefined && object.role === AdviceArgumentRole.Object) {
-      const args = [{ ...object, span: rangeFor(parts, from, purpose.end, offset) }, c.amount];
+      const qualifier = selectProductPurpose({ ...object, span: rangeFor(parts, from, purpose.end, offset) });
+      const args = [qualifier, c.amount];
       if (companion) args.push(companion);
       return { args, ownsFrameRelation: true, tailRelationIndex: -1 };
     }
@@ -10436,7 +10438,8 @@ export function instructionActionLexicalCandidates(
         }
       }
       if (argumentRelation === AdviceRelation.For && primaryAmount?.unit && primaryAmount.end <= index &&
-          isMedicationWithholdingHeadCandidate(definition, prefix?.polarity === AdvicePolarity.Negate))
+          (definitionCanRepresentPrimaryAdministration(definition) ||
+            isMedicationWithholdingHeadCandidate(definition, prefix?.polarity === AdvicePolarity.Negate)))
         purpose = timedActivityNominalAt({ tokens: parts, options, limit: end }, index + 1);
       if (relationHasSemanticClass(argumentRelation, "temporal")) activityRelationStart = index;
       if (relationHasSemanticClass(argumentRelation, "accompaniment") ||

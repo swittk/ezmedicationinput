@@ -1,10 +1,10 @@
 import { literalPortKey } from "./port-key";
-import { selectedActionOrigin } from "../action-origin";
+import { isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
 import { isWeekdayTimeArgument } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
-import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner } from "./procedural-context";
+import { actionArgumentsAt, actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner } from "./procedural-context";
 import { directRepeatNominal, closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter, unboundConjunctiveClockPositions } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
@@ -1419,18 +1419,18 @@ interface LocalArgumentPort {
 
 // Index a frame's declared argument frontier once; wider alternatives
 // read the same original argument without walking a growing source prefix.
-const localMannerPorts = new WeakMap<AdviceFrame, ReadonlyMap<number, AdviceFrame["args"][number] | false>>();
-function localMannerAt(owner: AdviceFrame, start: number): AdviceFrame["args"][number] | false | undefined {
-  let index = localMannerPorts.get(owner);
+const localArgumentPorts = new WeakMap<AdviceFrame, ReadonlyMap<number, AdviceFrame["args"][number] | false>>();
+function localDeclaredArgumentAt(owner: AdviceFrame, start: number): AdviceFrame["args"][number] | false | undefined {
+  let index = localArgumentPorts.get(owner);
   if (!index) {
     const entries = new Map<number, AdviceFrame["args"][number] | false>();
     for (const argument of owner.args) {
       const span = argument.span;
-      if (argument.role === AdviceArgumentRole.Manner && span && span.end <= owner.span.end)
+      if ((argument.role === AdviceArgumentRole.Manner || isSelectedProductPurpose(argument)) && span && span.end <= owner.span.end)
         entries.set(span.start, entries.has(span.start) ? false : argument);
     }
     index = entries;
-    localMannerPorts.set(owner, index);
+    localArgumentPorts.set(owner, index);
   }
   return index.get(start);
 }
@@ -2579,10 +2579,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     action = actions[0];
   } else if (directives?.length || valence.instructionCoordinations?.length) return;
   const nextStart = context?.tokens[sign.span.end]?.sourceStart;
-  const pendingManner = !guarded && binding && !binding.preparation && action && nextStart !== undefined &&
+  const pendingLocalArgument = !guarded && binding && !binding.preparation && action && nextStart !== undefined &&
     selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)
-    ? localMannerAt(action, nextStart) : undefined;
-  if (pendingManner === false) return; // The original branch must refine the ambiguous argument before projecting it.
+    ? localDeclaredArgumentAt(action, nextStart) : undefined;
+  if (pendingLocalArgument === false) return; // The original branch must refine the ambiguous argument before projecting it.
   let requiresEventTail = false;
   let eventMeasure: BoundedEventMeasure | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
@@ -2676,7 +2676,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       let pendingWeekdays = true;
       for (const argument of action.args) {
         const span = argument.span;
-        if (!span || span.end <= end || argument === pendingManner) continue;
+        if (!span || span.end <= end || argument === pendingLocalArgument) continue;
         // A qualified meal state is advice on this measured administration.
         // Its adjunct daughter covers it without occupying a target slot.
         if (argument.relation !== AdviceRelation.On && isPositiveMealState(argument) && head.dose?.actionBinding &&
@@ -2934,9 +2934,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (requiresEventTail) return withEventTail(result, "required");
   if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
       fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
-  if (pendingManner?.span && action)
-    return withLocalArgumentPort(result, { mode: "required", role: pendingManner.role,
-      owner: action.span, argument: pendingManner.span });
+  if (pendingLocalArgument?.span && action)
+    return withLocalArgumentPort(result, { mode: "required", role: pendingLocalArgument.role,
+      owner: action.span, argument: pendingLocalArgument.span });
   if (pendingActivity && action)
     return withLocalArgumentPort(result, { mode: "required", role: AdviceArgumentRole.Activity,
       owner: action.span, argument: pendingActivity });
@@ -4414,6 +4414,34 @@ export function selectedLocalArgumentOperand(sign: HpsgSign): ScalarUnificationC
     { mode: "operand", role: argument.role, owner: frame.span, argument: span });
 }
 
+/** The independent lexical instruction must cover precisely the qualified
+ * Object that this measured Action originally selected. It may not donate an
+ * interior Clock, invent a purpose or bind another Action's adjunct. */
+function selectedProductPurposeOperand(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const row = valence.instructions?.[0], evidence = row?.evidence?.[0]?.spans;
+  if (!context || sign.type !== "instruction-sign" || valence.instructions?.length !== 1 ||
+      row?.attachment !== "administration" || row.frames?.length || !row.text || row.evidence?.length !== 1 ||
+      evidence?.length !== 1 || !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructions"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+  const span = evidence[0];
+  if (span.text !== row.text || span.start !== sign.tokens[0]?.sourceStart ||
+      span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
+  let owner: AdviceFrame | undefined;
+  for (const arg of actionArgumentsAt(context, span.start)) {
+    if (!isSelectedProductPurpose(arg) || arg.span?.end !== span.end) continue;
+    const frame = soleActionArgumentOwner(context, arg);
+    if (!frame || frame.polarity || frame.modality || frame.span.start >= span.start) return;
+    if (owner && owner !== frame) return;
+    owner = frame;
+  }
+  const owned = owner && scalarSourceOwned(sign);
+  if (!owner || owned === undefined) return;
+  return withLocalArgumentPort(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 0, owned, true, sign.tokens.length, false),
+    { mode: "operand", role: AdviceArgumentRole.Object, owner: owner.span, argument: span });
+}
+
 /** Match an authored Event to the Action's actual lexical argument.
  * A coincident text range is not enough, and cannot make a schedule. */
 function selectedLocalActivityOperand(sign: HpsgSign, context: HpsgClauseContext | undefined): ScalarUnificationConstraint | undefined {
@@ -4470,7 +4498,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
   }
   return explicitProhibitionSource(sign, context) ?? selectedProhibitionPeer(sign, context) ??
     ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
-    selectedLocalActivityOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign) ??
+    selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign) ??
     signedClockArgumentOwner(sign);
 }
 

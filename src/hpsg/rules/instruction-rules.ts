@@ -1,6 +1,6 @@
 import { retainSiteNominalWording } from "../argument-presentation";
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
-import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
+import { isSelectedProductPurpose, preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification } from "../native-unification-context";
@@ -21,8 +21,9 @@ import { observedOwners, sourceDaughterPort } from "../native-relation-admission
 import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem } from "../unification";
 import { completeWithholdingSign } from "../withholding-source";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
+import { exactSourceTokenIndex } from "../source-ranges";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
-import { selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
+import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
@@ -2112,6 +2113,16 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const daughters = proceduralActionDaughtersAt(context, start);
     const opaque = workflowInstructionAt(context, start, daughters);
     if (opaque) daughters.push(opaque);
+    const first = context.tokens[start];
+    if (first) for (const arg of actionArgumentsAt(context, first.sourceStart)) {
+      if (!arg.span || !isSelectedProductPurpose(arg)) continue;
+      const owner = soleActionArgumentOwner(context, arg);
+      if (!owner || owner.polarity || owner.modality) continue;
+      const end = exactSourceTokenIndex(context.tokens, "ends", arg.span.end);
+      if (end < start || end >= context.limit) continue;
+      const tokens = tokensAvailable(context, start, end + 1 - start);
+      if (tokens) daughters.push(opaqueSourceInstruction(context, tokens, []));
+    }
     return daughters;
   });
 }

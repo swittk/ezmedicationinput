@@ -25794,6 +25794,17 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  const attached = source?.localArgument;
+  if (source && attached?.mode === "attached" && right.stage === "instruction-text" &&
+      right.textEvidence?.start === attached.argument.start && right.textEvidence.end === attached.argument.end &&
+      left.stage === "scalar-source" && left.source.localArgument?.mode === "required" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.doseRange &&
+      !left.receiving.guarded && !left.receiving.requiredSite) {
+    // The admitted equation has matched both the original Action and its
+    // exact local argument. Realizing its wording introduces no dose time.
+    return scalarAdministrationReceiving(context, { ...left.receiving, openDirectiveEnd: source.pendingEnd,
+      directiveClosed: source.pendingEnd === undefined }, start, end);
+  }
   if (source?.materialAttachment && left.stage === "scalar-source" && left.source.materialValence &&
       right.stage === "instruction-text") return measuredMaterialReceiving(context, source, start, end);
   if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparationAmount &&
