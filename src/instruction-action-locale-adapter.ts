@@ -100,7 +100,7 @@ export interface BodySiteRestrictionRealizationInput {
   symptomTranslation?: string;
 }
 
-type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive" |
+export type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive" |
   "another" | "other" | "different" | "proximal";
 
 export interface InstructionActionLocaleAdapter {

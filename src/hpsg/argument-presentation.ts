@@ -1,3 +1,4 @@
+import type { InstructionObjectDeterminer } from "../instruction-action-locale-adapter";
 import type { BodySiteObjectWording } from "../body-site-grammar";
 import type { AdviceArgument, BodySiteRestriction } from "../types";
 
@@ -10,6 +11,9 @@ export type ArgumentPresentation = {
   sourceLocale: string;
   restriction: BodySiteRestriction;
 } | { kind: "english-object"; parts: BodySiteObjectWording }
+  | { kind: "object-determiner"; determiner: InstructionObjectDeterminer;
+      labels?: Readonly<Record<string, string>>; base?: AdviceArgument;
+      source?: { locale: string; text: string }; normalize?: true }
   | { kind: "material-qualifier"; noun: Readonly<Record<string, string>>; modifier: Readonly<Record<string, string>>; sourceLocale: string; source: string }
   | { kind: "condition-resolution"; labels: Readonly<Record<string, string>>; sourceLocale: string; sourceWording?: string }
   | { kind: "incorporated-site"; baseI18n: Readonly<Record<string, string>> }

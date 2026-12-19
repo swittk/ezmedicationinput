@@ -26,6 +26,12 @@ export function selectedArgumentPresenter() {
         daughters.push({ argument: argument(daughter.argument), connector: daughter.connector });
       const i18n = composeNominalLabels(daughters);
       result = { ...rest, normalized: i18n?.en ?? value.text.toLowerCase(), i18n };
+    } else if (site.kind === "object-determiner") {
+      const labels = site.base ? argument(site.base).i18n : site.labels;
+      const i18n = composeLocalizedRecords([labels], ([head], locale) =>
+        getInstructionActionLocaleAdapter(locale).realizeObjectDeterminer?.(head, site.determiner)) ?? {};
+      if (site.source) i18n[site.source.locale] = site.source.text;
+      result = { ...rest, ...(site.normalize ? { normalized: i18n.en ?? value.text } : {}), i18n };
     } else if (site.kind === "material-qualifier") {
       const i18n = composeLocalizedRecords([site.noun, site.modifier], ([noun, modifier], locale) =>
         getInstructionActionLocaleAdapter(locale).materialQualifier?.compose(noun, modifier)) ?? {};

@@ -1,4 +1,4 @@
-import { argumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
+import { argumentPresentation, type ArgumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
 } from "./timing-period";
@@ -2208,20 +2208,31 @@ function unresolvedObjectArgument(argument: AdviceArgument): boolean {
 }
 /** The selected nominal owns its one registered restrictor; realization
  * composes that fact without assigning a code to the authored whole object. */
+type DeterminerPresentation = Extract<ArgumentPresentation, { kind: "object-determiner" }>;
+
+function hasDeterminerWording(labels: Readonly<Record<string, string>> | undefined): boolean {
+  for (const locale of localeKeys(labels)) {
+    if (localizedValue(labels, locale) !== undefined &&
+        getInstructionActionLocaleAdapter(locale).realizeObjectDeterminer) return true;
+  }
+  return false;
+}
+
 function selectedDoseSlotObjectLabels(
   selected: MedicationDoseSlotEventSelection, source: string, preserveSource = true
-): Readonly<Record<string, string>> | undefined {
+): { labels: Readonly<Record<string, string>>; presentation?: DeterminerPresentation } | undefined {
   if (!selected.timing) return undefined;
-  // A directional target keeps its governor. HS already denotes Before Sleep;
-  // other temporal relations are separate daughters, not bare slot labels.
+  // A directional target keeps its governor. HS already denotes Before Sleep.
   if (selected.relation && !relationHasGrammarFeature(selected.relation, "directTimeRealization") &&
       !(selected.relation === AdviceRelation.Before && selected.timing === EventTiming["Before Sleep"])) return undefined;
   const labels = medicationDoseSlotNominalLabels(selected.timing);
-  if (!labels || !selected.restrictive) return labels;
-  const composed = composeLocalizedRecords([labels], ([head], locale) =>
-    getInstructionActionLocaleAdapter(locale).realizeObjectDeterminer?.(head, "restrictive"));
-  if (composed && preserveSource) composed[inferMedicationLocale(source)] = source;
-  return composed;
+  if (!labels) return undefined;
+  if (!selected.restrictive) return { labels };
+  if (!hasDeterminerWording(labels)) return undefined;
+  const locale = inferMedicationLocale(source);
+  return { labels: preserveSource ? { [locale]: source } : labels,
+    presentation: { kind: "object-determiner", determiner: "restrictive", labels,
+      ...(preserveSource ? { source: { locale, text: source } } : {}) } };
 }
 
 function actionComplementHasSelectedMeaning(arg: AdviceArgument): boolean {
@@ -3085,15 +3096,15 @@ function selectDeterminedAdviceObject(
     }
     if (definition.role !== AdviceArgumentRole.Material && definition.role !== AdviceArgumentRole.Theme) return object;
     const noun = argumentFromConceptDefinition(definition, qualifier.head);
-    const i18n = composeLocalizedRecords([noun.i18n], ([head], target) =>
-      getInstructionActionLocaleAdapter(target).realizeObjectDeterminer?.(head, qualifier.determiner));
-    if (!i18n) return object;
-    i18n[language.locale] = object.text;
-    // The product class is the head, not the identity of this separately
-    // selected product. A second application must retain the determiner.
-    return { ...object, role: definition.role, normalized: i18n.en ?? object.text, i18n,
+    if (!hasDeterminerWording(noun.i18n)) return object;
+    // The registered head supplies its role, not the identity of the separately selected product.
+    const determined: PresentationArgument = { ...object, role: definition.role, normalized: object.text,
+      i18n: { [language.locale]: object.text },
+      [argumentPresentation]: { kind: "object-determiner", determiner: qualifier.determiner, labels: noun.i18n,
+        source: { locale: language.locale, text: object.text }, normalize: true },
       components: [{ role: "head", text: noun.text, coding: noun.coding }],
       span: rangeFor(parts, start, end, offset) };
+    return determined;
   }
   const referent = definition?.role === AdviceArgumentRole.Object ||
     definition?.role === AdviceArgumentRole.Site && definition.administrationSiteReference;
@@ -3117,14 +3128,12 @@ function selectDeterminedAdviceObject(
     ? resolveMedicationInstructionConcept(text, options) : undefined;
   const suppliedNominal = definition && complete?.role === definition.role &&
     complete.code === object.conceptId && complete !== getMedicationInstructionConcept(complete.code);
-  if (!suppliedNominal) {
-    const localized = composeLocalizedRecords([selected.i18n], ([head], target) =>
-      getInstructionActionLocaleAdapter(target).realizeObjectDeterminer?.(head, qualifier.determiner));
-    selected.i18n = localized ?? {};
-    selected.i18n[language.locale] = text;
-  }
-  selected.span = { start: offset + from, end: offset + to };
-  return selected;
+  const span = { start: offset + from, end: offset + to };
+  if (suppliedNominal) return { ...selected, span };
+  const determined: PresentationArgument = { ...selected, span, i18n: { [language.locale]: text },
+    [argumentPresentation]: { kind: "object-determiner", determiner: qualifier.determiner, base: selected,
+      source: { locale: language.locale, text } } };
+  return determined;
 }
 
 function terminalMannerArgument(
@@ -3421,14 +3430,16 @@ function refineDefaultDirectObject(
   }
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The complete selected nominal owns its labels, not its contained Time.
-    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot, object.text, !selectedMeasuredDoseSlot);
+    const wording = selectedDoseSlotObjectLabels(selectedDoseSlot, object.text, !selectedMeasuredDoseSlot);
+    const labels = wording?.labels;
     const dose = labels && !selectedDoseSlot.restrictive && !selectedMeasuredDoseSlot &&
       getMedicationInstructionConcept("medication-dose");
     if (labels && (dose || selectedDoseSlot.restrictive || selectedMeasuredDoseSlot)) object = {
       ...(dose ? argumentFromConceptDefinition(dose, object.text) : object),
       normalized: object.normalized, i18n: { ...labels },
+      ...(wording?.presentation ? { [argumentPresentation]: wording.presentation } : {}),
       span: rangeFor(parts, argumentStart, objectEnd, offset)
-    };
+    } as PresentationArgument;
   }
   if (object?.role === AdviceArgumentRole.Object && (c.definition.semanticClass === "medical_advice" ||
       c.definition.applicationVerb && !c.amount?.quantity && !hasAdviceArgumentFacts(object)))
@@ -5004,14 +5015,16 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // The existing nominal walk proved the whole single slot. Preserve its
     // registered labels here; exact configured objects and opaque qualifiers
     // never borrow a contained event for translation.
-    const labels = selectedDoseSlotObjectLabels(selectedDoseSlot, object.text);
+    const wording = selectedDoseSlotObjectLabels(selectedDoseSlot, object.text);
+    const labels = wording?.labels;
     const dose = labels && !selectedDoseSlot.restrictive && getMedicationInstructionConcept("medication-dose");
     if (labels && (dose || selectedDoseSlot.restrictive)) object = {
       ...(dose ? argumentFromConceptDefinition(dose, object.text) : object),
       normalized: selectedDoseSlot.restrictive ? object.normalized : labels.en ?? object.normalized,
       i18n: { ...labels },
+      ...(wording?.presentation ? { [argumentPresentation]: wording.presentation } : {}),
       span: rangeFor(parts, argumentStart, objectEnd, offset)
-    };
+    } as PresentationArgument;
   }
   if (object?.role === AdviceArgumentRole.Object) {
     const nominalEnd = boundedDose?.span && c.boundedDose?.time

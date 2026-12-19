@@ -609,6 +609,11 @@ function equalAdviceArgument(a: AdviceArgument | undefined, b: AdviceArgument | 
         const left = aSite.daughters[i], right = bSite.daughters[i];
         if (left.connector !== right.connector || !equalAdviceArgument(left.argument, right.argument)) return false;
       }
+    } else if (aSite?.kind === "object-determiner" || bSite?.kind === "object-determiner") {
+      if (aSite?.kind !== "object-determiner" || bSite?.kind !== "object-determiner" ||
+          aSite.determiner !== bSite.determiner || aSite.normalize !== bSite.normalize ||
+          !equalStringRecord(aSite.labels, bSite.labels) ||
+          !equalStructuredValues(aSite.source, bSite.source) || !equalAdviceArgument(aSite.base, bSite.base)) return false;
     } else if (!equalStructuredValues(aSite, bSite)) return false;
   }
   if (!equalRange(a.span, b.span)) return false;
@@ -1905,6 +1910,12 @@ export class NativeRelationAdmissionHash {
       if (site.kind === "coordinated-nominal") {
         for (const daughter of site.daughters)
           siteHash = appendArrayHash(siteHash, this.hashAdviceArgument(daughter.argument) ^ hashStr(daughter.connector));
+      } else if (site.kind === "object-determiner") {
+        siteHash = appendArrayHash(siteHash, hashStr(site.determiner));
+        if (site.normalize) siteHash = appendArrayHash(siteHash, hashBool(site.normalize));
+        if (site.labels) siteHash = appendArrayHash(siteHash, hashStringRecord(site.labels));
+        if (site.source) siteHash = appendArrayHash(siteHash, hashStr(site.source.locale) ^ hashStr(site.source.text));
+        if (site.base) siteHash = appendArrayHash(siteHash, this.hashAdviceArgument(site.base));
       } else siteHash = hashStructuredValue(site, this.values);
       hash = (hash + Math.imul(hashKey("argumentPresentation") ^ siteHash, 0x01000193)) >>> 0;
       count++;
