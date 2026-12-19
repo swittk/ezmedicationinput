@@ -772,7 +772,11 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
     const dose = daughter.synsem.head.dose, binding = dose?.actionBinding;
     const source = binding?.argument.span;
     const governor = selectedAmountGovernor(daughter);
-    if (!binding || !source || !governor || !doseBindingAcceptsMethod(dose, owner.synsem.head.method) ||
+    // An instruction without a Method governs only its own registered
+    // preparation Amount. It cannot stand in for the Method on an
+    // independently measured administration of the same lexical Action.
+    if (!binding || !source || !governor || !owner.synsem.head.method && (!binding.preparation || binding.administration) ||
+        !doseBindingAcceptsMethod(dose, owner.synsem.head.method) ||
         owner.span.end > daughter.span.start ||
         !owner.synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === governor)) return;
     // Preserve the neutral introductory nominal as a daughter of this
