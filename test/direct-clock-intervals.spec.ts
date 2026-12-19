@@ -1122,3 +1122,40 @@ describe("Direct clock intervals and independent amounts", () => {
     }
   });
 });
+
+it.each([
+  ["Take 3 tablets daily.", "between 8 am and 10 am", 3, 21],
+  ["Take 1 tablet at 9 pm.", "between 8 am and 10 am", 1, 7],
+  ["Take 1 tablet daily.", "at 8 to 10 pm", 1, undefined]
+] as const)("allocates the signed window only to its measured peer: %s %s", (standing, interval, dose, total) => {
+  const result = parseSig(standing + " No water or taking 1 tablet daily " + interval + ".");
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const output of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(output));
+    const members = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const row = members[0];
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: dose, unit: "tab" });
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions).toHaveLength(2);
+    expect(graph.actions[0]).toMatchObject({ polarity: "negate", predicate: { lemma: "drink" },
+      args: [{ role: "substance", normalized: "water" }] });
+    expect(graph.actions[1]).toMatchObject({ polarity: "negate", predicate: { lemma: "take" }, args: [
+      { role: "amount", quantity: { value: 1, unit: "tab" } }, { role: "time", normalized: "QD" },
+      { role: "time", text: interval }
+    ] });
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({ coordination: "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }));
+    if (total === undefined) {
+      expect(row.conditionTarget).toMatchObject({ dose: { value: 1, unit: "tab" },
+        incompleteClockWindow: true, allocationUnresolved: true });
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(wire, query)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...query, dosage: wire })).toThrowError(error);
+    } else {
+      expect(row.conditionTarget).toBeUndefined();
+      expect(nextDueDoses(wire, { ...query, limit: 2 })).toHaveLength(2);
+      expect(calculateTotalUnits({ ...query, dosage: wire }).totalUnits).toBe(total);
+    }
+  }
+});

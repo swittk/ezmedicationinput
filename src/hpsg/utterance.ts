@@ -2388,7 +2388,9 @@ export function markedAdjunctRule(
           if (candidate?.clinicalCondition && !candidate.prnReading) { absent = false; break; }
         }
       }
-      if (absent) {
+      // A selected nominal Directive is an original signed governor too,
+      // even if the preparatory verb inventory contains no negative head.
+      if (absent && !context.clinicalCache.signedCoordinationIncoming?.size) {
         let signedOrLocal = false;
         for (const { frame } of prepareInstructionCandidates(context).actions)
           if (frame.polarity === AdvicePolarity.Negate || independentProcedureNominal(frame, context.options, true)) {

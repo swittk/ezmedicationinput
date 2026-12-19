@@ -1518,6 +1518,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly boundedRecurrence?: true;
   readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
+  /** A complete registered clock interval, including an explicitly unresolved one. */
+  readonly clockIntervalOperand?: true;
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureAdjunctEnd?: number;
@@ -2991,6 +2993,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (!calendarExclusion && timing?.duration !== undefined && valence.temporal?.durations?.length === 1 &&
       valence.temporal.durations[0].kind === "duration" && !timing.timingReference && boundedRecurrenceBody(result))
     result = boundedRecurrenceSource(result);
+  const intervalSource = (timing?.clockWindow || timing?.unresolvedClock) &&
+    timing.sourceRanges?.length === 1 && timing.sourceRanges[0];
+  if (intervalSource && sign.type === "schedule-sign" &&
+      !result.members && !action && intervalSource.start === sign.tokens[0].sourceStart &&
+      intervalSource.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+    const suffix = "|clock-interval";
+    result = { ...result, clockIntervalOperand: true, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+  }
   if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
       timing.calendarEvents?.length || timing.eventAlternatives?.length)) result = positionedCalendarSource(result);
   if (!action && !site && !head.method && !head.dose && timing?.timeOfDay?.length && valence.temporal?.clocks?.length === 1) {
@@ -3815,8 +3825,12 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   const selected = selectSchema(a.traits | (rightMarked ? 0 : marked),
     b.traits | (rightMarked ? marked : 0), undefined, undefined, false);
   if (selected?.construction.operation !== "coordinate-actions") return;
-  const traits = (a.traits | b.traits) & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose |
+  const cadencedPeer = b.signedAlternative === "peer" && b.procedureCadence === "bound";
+  // The marked group keeps the measured peer's original administration
+  // head for its local adjunct, but is not itself a positive Dose.
+  let traits = (a.traits | b.traits) & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose |
     SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS["method-specialization"]);
+  if (cadencedPeer) traits |= b.traits & SIGN_TRAIT_BITS["administration-head"];
   const coordinated = withDirectiveCoordination(scalarConstraint(selected.motherType, traits,
     false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, true,
     a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "coordinated");
@@ -3824,6 +3838,7 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   // The completed coordination can receive the next original coordinator.
   const signed = signedAlternativeScope(coordinated, "closed-action");
   const result = a.calendarHold === "direct-target" ? calendarState(signed, "direct-target") : signed;
+  if (cadencedPeer) return procedureCadenceState(result, "bound");
   if (b.localMeasuredAdviceTarget) {
     const key = result.key + "|measured-prohibition:bare";
     return { ...result, key, countFreeKey: key, measuredProhibition: "bare" };
@@ -4167,6 +4182,19 @@ function composeScalarConstraintFields(
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
+  // Native coord(A, measured+B cadence) still owns the last recipient:
+  // the original adjunct attaches the interval to B, not to both Actions.
+  if (left.signedAlternative === "closed-action" && left.procedureCadence === "bound" &&
+      right.clockIntervalOperand && right.schedule && !right.members && !right.prn && !right.cycle) {
+    const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
+        schema.construction.headSide !== "left") return;
+    const scoped = scalarConstraint(schema.motherType, left.traits, false, false, false, false, left.clause,
+      left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
+      undefined, undefined, "target", true);
+    const key = scoped.key + "|measured-prohibition:time";
+    return signedAlternativeScope({ ...scoped, measuredProhibition: "time", key, countFreeKey: key }, "closed-action");
+  }
   if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle &&
       (right.schedule && !right.prn && right.type === "schedule-sign" ||
        right.prn && !right.schedule && right.type === "prn-sign"))
@@ -4298,7 +4326,11 @@ function composeScalarConstraintFields(
   if (left.measuredPeerTime && (left.pendingEnd === undefined || left.pendingEnd === sourceEnd) &&
       right.schedule && !right.members && !right.cycle && !right.prn && !left.schedule && !left.prn &&
       selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" &&
-      pendingEnd === undefined && pendingStart === undefined) result = signedAlternativeScope(result, "peer");
+      pendingEnd === undefined && pendingStart === undefined) {
+    result = signedAlternativeScope(result, "peer");
+    if (left.localMeasuredAdviceTarget && right.procedureCadence === "operand")
+      result = procedureCadenceState(result, "bound");
+  }
   if (!members && left.eventTail === "whole" && right.eventTail === "whole") result = withEventTail(result, "whole");
   if (right.closedInstructionAdjunct) {
     const key = result.key + "|attached-instruction-adjunct";
@@ -5893,7 +5925,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // An open Time selects its Event. A measured prohibition can instead
         // bind a schedule to its own signed Action.
         // Bare guarded and measured operands never enter that join.
-        const pendingTime = state.directiveScope === "target" && (state.pendingEnd !== undefined || state.measuredProhibition);
+        const pendingTime = state.directiveScope === "target" && (state.pendingEnd !== undefined || state.measuredProhibition ||
+          state.procedureCadence === "bound" && state.signedAlternative === "closed-action");
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
