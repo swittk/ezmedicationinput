@@ -2075,7 +2075,7 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0): boolean {
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
   const action = actions[0];
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    (isFollowUpAction(action) || ownsGroundedMaterial(action) && valence.instructions?.some(row =>
+    (isFollowUpAction(action) || ownsGroundedMaterial(action) && !!valence.instructions?.some(row =>
       row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
