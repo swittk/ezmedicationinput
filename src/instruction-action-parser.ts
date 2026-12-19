@@ -10285,6 +10285,24 @@ export function instructionActionLexicalCandidates(
         break;
       }
       const argumentRelation = actionArgumentRelation(key(parts[index]));
+      // A delimited, complete native limit is not part of the preceding
+      // lexical Time nominal. Close its actual measured Method before the
+      // existing adjunct rule decides the limit's local or shared scope.
+      if (primary && primaryAmount?.unit && index > primaryAmount.end &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          parts[index - 1].original === "," && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index]))) {
+        const limit = maximumConstituentAt({ tokens: parts, options, limit: end }, index);
+        if (limit && !limit.comparative && (limit.kind !== "quantity" || !limit.rateDenominator) &&
+            limit.tokens[limit.tokens.length - 1].sourceEnd === parts[end - 1].sourceEnd) {
+          const stop = index - 1;
+          const local = closedMeasuredTimePrefix(stop, stop);
+          if (local) {
+            completedValence = local;
+            end = stop;
+            break;
+          }
+        }
+      }
       // A prepared dose can close only after its own medium. A vehicle
       // quantity is not itself a dose limit or an Activity offset.
       if (definition.argumentParser === "mix-substance") {
