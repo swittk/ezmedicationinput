@@ -10989,6 +10989,57 @@ export function instructionActionLexicalCandidates(
       directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
+    // Retain the source Method and Amount if the initial native Time
+    // actually has a compatible adjacent named qualifier. A separate
+    // conjunct or an inherited Time is not evidence for this extra view.
+    if (primaryAmount?.unit && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+        built.frame.span.end > parts[primaryAmount.end - 1].sourceEnd && primaryAmount.end < end &&
+        (CLOCK_LEAD_TOKENS.has(key(parts[primaryAmount.end])) ||
+          relationHasGrammarFeature(actionArgumentRelation(key(parts[primaryAmount.end])), "timeComplement"))) {
+      let previous: AdviceArgument | undefined, qualifiedTime = false;
+      for (const nextArgument of built.frame.args) {
+        if (nextArgument.role !== AdviceArgumentRole.Time || !nextArgument.span ||
+            nextArgument.span.start < parts[primaryAmount.end].sourceEnd) continue;
+        const initial = previous;
+        previous = nextArgument;
+        if (!initial?.span || initial.span.end > nextArgument.span.start) continue;
+        const first = partIndexForAbsoluteSourceStart(parts, initial.span.start, 0);
+        const last = first === undefined ? undefined : partIndexAfterAbsoluteSourceEnd(parts, initial.span.end, 0, first);
+        const next = partIndexForAbsoluteSourceStart(parts, nextArgument.span.start, 0);
+        const clock = isClockTimeArgument(initial) ? initial : isClockTimeArgument(nextArgument) ? nextArgument : undefined;
+        const daypart = clock === initial ? nextArgument : initial;
+        const domain = daypart.normalized && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(daypart.normalized as EventTiming);
+        if (!domain || !clock || !clockHourInRange(Number(clock.normalized.slice(0, 2)), domain) ||
+            last === undefined || next === undefined || last !== next &&
+            (last + 1 !== next || !relationHasGrammarFeature(actionArgumentRelation(key(parts[last])), "timeComplement"))) continue;
+        qualifiedTime = true;
+        break;
+      }
+      // A wider lexical Action can already have folded the qualifier into
+      // the Clock, so its Time arguments need not show both original
+      // daughters. Observe the exact adjacent original Event there too.
+      if (!qualifiedTime) for (const arg of built.frame.args) {
+        if (!isClockTimeArgument(arg) || !arg.span) continue;
+        let at = partIndexAfterAbsoluteSourceEnd(parts, arg.span.end, 0, primaryAmount.end);
+        if (at === undefined || at >= end) continue;
+        if (relationHasGrammarFeature(actionArgumentRelation(key(parts[at])), "timeComplement")) at++;
+        while (at < end && EVENT_ARTICLE_TOKENS.has(key(parts[at]))) at++;
+        const event = eventTimingExpressionAt(parts, at);
+        const domain = event && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event.timing);
+        if (domain && parts[at + event!.length - 1]?.sourceEnd <= built.frame.span.end &&
+            clockHourInRange(Number(arg.normalized.slice(0, 2)), domain)) {
+          qualifiedTime = true;
+          break;
+        }
+      }
+      if (qualifiedTime) {
+        const local = buildActionFrame(parts, start, primaryAmount.end, argumentStart, sourceText,
+          0, 0, options, prefix, measuredReference, undefined, undefined, match, routeEndAt);
+        if (local?.frame.span.end === parts[primaryAmount.end - 1].sourceEnd && local.frame.args.length === 1 &&
+            local.frame.args[0].role === AdviceArgumentRole.Amount &&
+            local.frame.args[0].quantity?.unit === primaryAmount.unit) candidates.push(local);
+      }
+    }
     let shorterResult: AdviceFrame | undefined;
     if (alternativeResultEnd !== undefined && alternativeResultEnd < end) {
       const alternative = buildActionFrame(parts, start, alternativeResultEnd, argumentStart, sourceText,

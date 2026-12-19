@@ -23270,6 +23270,36 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   return read;
 }
 
+/** Read the exact adjoining Clock/daypart on the original scalar
+ * adjunct. A compatible qualifier supplies no extra occurrence. */
+function qualifiedClockReceiving(context: HpsgClauseContext, left: ScalarModifierReceivingRead,
+  right: ScalarModifierReceivingRead, start: number, split: number, end: number): ScalarModifierReceivingRead | undefined {
+  const a = left.timeFrontier, b = right.timeFrontier;
+  const first = a?.clock ?? a?.event, second = b?.clock ?? b?.event;
+  const clock = a?.clock ? left : right, daypart = a?.clock ? right : left;
+  const occupied = ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course;
+  const dimensions = left.dimensions | right.dimensions;
+  if (!first || !second || !clock.timeFrontier?.clock || !daypart.timeFrontier?.event ||
+      clock.timeFrontier.event || daypart.timeFrontier.clock || left.eventChoice || right.eventChoice ||
+      left.coordinationMarker || right.coordinationMarker || left.leadingMarker || right.leadingMarker ||
+      left.route || right.route || left.procedureSchedule || right.procedureSchedule ||
+      dimensions & ~occupied || (left.dimensions & right.dimensions) !== ScalarModifierDimension.Time ||
+      first.end !== context.tokens[split - 1].sourceEnd || second.start !== context.tokens[split].sourceStart) return;
+  const time = clock.position?.time;
+  const period = daypart.position?.time;
+  const domain = period && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(period as EventTiming);
+  if (!domain || typeof time !== "string" || !clockHourInRange(Number(time.slice(0, 2)), domain)) return;
+  const cadence = left.selectedCadenceRange ?? right.selectedCadenceRange;
+  const course = left.selectedCourseRange ?? right.selectedCourseRange;
+  if (dimensions & ScalarModifierDimension.Cadence && !cadence || dimensions & ScalarModifierDimension.Course && !course) return;
+  return scalarModifierReceivingAt(context, { ...clock, dimensions,
+    recurring: left.recurring || right.recurring, cadenceNeutral: left.cadenceNeutral && right.cadenceNeutral,
+    cadenceRange: left.cadenceRange ?? right.cadenceRange, selectedCadenceRange: cadence,
+    initialCadenceRange: left.initialCadenceRange ?? right.initialCadenceRange,
+    selectedCourseRange: course, frontedCourse: left.frontedCourse || right.frontedCourse,
+    courseStartOnly: left.courseStartOnly || right.courseStartOnly }, start, end);
+}
+
 function transferScalarReceiving(context: HpsgClauseContext | undefined,
   source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
@@ -23822,6 +23852,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         (left.selectedCourseResult || right.selectedCourseResult))) return;
   if (left.selectedCourseResult && right.selectedCourseResult &&
       !equalStructuredValues(left.selectedCourseResult, right.selectedCourseResult)) return;
+  const qualifierRead = qualifiedClockReceiving(context, left, right, start, split, end);
+  if (qualifierRead) return qualifierRead;
   const dimensions = left.dimensions | right.dimensions;
   let coordinationMarker = left.coordinationMarker ?? right.coordinationMarker;
   const markerRange = coordinationMarker?.sourceRange;
@@ -23942,8 +23974,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     overlap === ScalarModifierDimension.Time &&
     !(left.route && !left.productRoute || right.route && !right.productRoute ||
       left.procedureSchedule || right.procedureSchedule) &&
-    (left.eventCadence || source.kind === "scalar-unification" && source.positionedTime &&
-      dimensions === ScalarModifierDimension.Time && !!coordinationMarker &&
+    (left.eventCadence || source.kind === "scalar-unification" && source.positionedTime && !!coordinationMarker &&
+      !(dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) &&
+      left.dimensions === ScalarModifierDimension.Time &&
+      (!(right.dimensions & ScalarModifierDimension.Cadence) || !!right.selectedCadenceRange) &&
+      (!(right.dimensions & ScalarModifierDimension.Course) || !!right.selectedCourseRange) &&
       left.eventFragment && !left.hasClock && right.independentClock && !right.eventFragment &&
       !left.eventChoice && !right.eventChoice) &&
     !!leftTime?.event && !!rightTime?.clock && leftTime.event.end <= rightTime.clock.start;
