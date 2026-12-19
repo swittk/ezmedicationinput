@@ -3368,7 +3368,10 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
         marker.sourceRange.start === sign.tokens[0]?.sourceStart &&
         marker.sourceRange.end <= sign.tokens[sign.tokens.length - 1].sourceEnd)
       result = withScopeCoordination(result, "leading");
-    else if (!marker && result.members) result = withScopeCoordination(result, "target");
+    // A prepared Amount has its own postposed indication port. It does
+    // not introduce the general condition target of a leading marker.
+    else if (!marker && result.members && !result.preparationBinding)
+      result = withScopeCoordination(result, "target");
   }
   const value = result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
     (result.type === "connector-sign" || !!(result.traits & SIGN_TRAIT_BITS.site))
@@ -4518,15 +4521,12 @@ function composeScalarConstraintFields(
   // A following unmarked modifier of the same single owner cannot supply it.
   // Do not propagate it through coordination, scope or a second owner.
   const { kind, headSide } = selected.construction;
-  if (kind === "head-marker" && headSide === "right" && left.type === "connector-sign" &&
-      left.scopeCoordination === "leading" && right.scopeCoordination === "target") {
+  const retainsScope = headSide === "left" && (kind === "head-complement" || kind === "head-adjunct" || kind === "head-marker") &&
+    left.members === 1 && !left.prn && !left.preparationBinding && !right.members && !right.prn && !right.scopeCoordination &&
+    !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"]));
+  if (left.scopeCoordination === "leading" && (retainsScope ||
+      kind === "head-marker" && headSide === "right" && left.type === "connector-sign" && right.scopeCoordination === "target"))
     result = withScopeCoordination(result, "leading");
-  } else if (headSide === "left" && (kind === "head-complement" || kind === "head-adjunct" || kind === "head-marker") &&
-      left.scopeCoordination && left.members === 1 && !left.prn && !left.preparationBinding &&
-      !right.members && !right.prn && !right.scopeCoordination &&
-      !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"]))) {
-    result = withScopeCoordination(result, left.scopeCoordination);
-  }
   if (left.measuredPeerTime && (left.pendingEnd === undefined || left.pendingEnd === sourceEnd) &&
       right.schedule && !right.members && !right.cycle && !right.prn && !left.schedule && !left.prn &&
       selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" &&
@@ -4582,17 +4582,26 @@ function composeScalarConstraintFields(
       !(left.repeatModifier & right.repeatModifier) &&
       boundedRepeatSchedule(left.repeatModifier | right.repeatModifier))
     return withRepeatModifier(result, left.repeatModifier | right.repeatModifier);
-  // A pure Calendar+Clock phrase keeps its nominal Day. The composed
-  // phrase is not itself proof of a governor at the outer boundary.
+  // A generic marker retains a nominal Day, without claiming the
+  // registered Calendar governor. A Clock can share that nominal.
   if (!members && result.schedule && !result.route && !result.prn && !result.cycle &&
-      (left.positionedTime || right.positionedTime) && (left.calendarDay || right.calendarDay))
+      (left.calendarDay || right.calendarDay) && (left.positionedTime || right.positionedTime ||
+        kind === "head-marker" && headSide === "right" && left.type === "connector-sign" && !left.schedule))
     result = calendarDaySource(result, "nominal");
   if (left.positionedTime || right.positionedTime) {
-    const positioned = positionedCalendarSource(result);
-    return left.immediate || right.immediate ? immediateSource(positioned) : positioned;
+    result = positionedCalendarSource(result);
+    if (!members && !(traits & (SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"])) &&
+        !!left.localClockIdentity !== !!right.localClockIdentity)
+      result = withLocalClockIdentity(result, (left.localClockIdentity ?? right.localClockIdentity)!);
   }
-
-  return left.immediate || right.immediate ? immediateSource(result) : result;
+  if (left.immediate || right.immediate) result = immediateSource(result);
+  // Preserve the plain target on its original head, after the local
+  // timing observations, in the same order as concrete classification.
+  if (headed.scopeCoordination === "target" && !headed.preparationBinding && (retainsScope ||
+      !(modifier.traits & (SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked)) &&
+      (kind === "head-complement" || kind === "head-adjunct")))
+    return withScopeCoordination(result, "target");
+  return result;
 }
 
 /** Preserve the existing public scalar equation and its strict input kind.
