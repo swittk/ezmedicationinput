@@ -22957,7 +22957,7 @@ function authoredScalarQualifier(sign: HpsgSign): TextRange | undefined {
       !onlyDefinedFields(schedule, ["attachmentClass", "sourceRanges"]) ||
       schedule.attachmentClass !== "administration" || schedule.sourceRanges?.length !== 1 ||
       notes?.length !== 1 || notes[0].attachment !== "administration" ||
-      !notes[0].unresolvedMaximum || notes[0].frames?.length || !notes[0].text) return;
+      !(notes[0].unresolvedMaximum || notes[0].textualMaximum) || notes[0].frames?.length || !notes[0].text) return;
   return schedule.sourceRanges[0];
 }
 

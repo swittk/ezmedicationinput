@@ -64,6 +64,23 @@ describe("textual maximum ownership", () => {
       expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" })).toThrow();
     }
   });
+  it("keeps a review-only range on its own measured stage across both wire versions", () => {
+    const text = "max 3–5 doses per day";
+    const p = parseSig("Take 1 tablet every 6 hours for 2 days then 2 tablets every 8 hours " + text);
+    for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const stages = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages;
+      expect(stages).toHaveLength(2);
+      const first = stages[0].administrations[0], second = stages[1].administrations[0];
+      expect(first.amounts?.[0].quantity?.value).toBe(1);
+      expect(first.limits?.length ?? 0).toBe(0);
+      expect(second.amounts?.[0].quantity?.value).toBe(2);
+      expect(second.limits).toEqual([expect.objectContaining({ scope: "period", valueAsText: "count", text })]);
+      expect(second.limits?.[0].count).toBeUndefined();
+      expect(second.safety?.requiresReview).toBe(true);
+    }
+    expect(p.meta.leftoverText).toBe(text);
+  });
+
   it("retains the numeric API for an exact count in a civil window", () => {
     const text = "maximum 3 doses in any day";
     const p = parseSig("Take 1 tablet every 6 hours for 3 days, " + text);

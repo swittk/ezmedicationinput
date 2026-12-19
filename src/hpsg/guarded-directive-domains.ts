@@ -1934,19 +1934,38 @@ function scalarScheduleEvents(synsem: HpsgSynsem, owner: AdviceFrame | undefined
 /** The existing scalar source bound counts the actual complete token
  * support. It bounds clinical ownership; it is not an assertion that every
  * character survives as an owned clinical field. */
-function scalarSourceOwned(sign: HpsgSign): number | undefined {
+function scalarSourceOwned(sign: HpsgSign, retainedAdjuncts = false): number | undefined {
   if (!sign.tokens.length || sign.tokens.length !== sign.span.end - sign.span.start ||
-      sign.consumedTokenIndices.length !== sign.tokens.length || sign.fs.type !== sign.type ||
-      !sign.fs.features.SYNSEM) return;
-  let owned = 0, previousEnd = -Infinity;
+      sign.fs.type !== sign.type || !sign.fs.features.SYNSEM) return;
+  // Source retained for review need not claim executable tokens. Each
+  // omission must be licensed twice on this very Sign: by its attached
+  // note's exact evidence and by the corresponding original Schedule.
+  let retained: Map<number, number> | undefined;
+  if (sign.consumedTokenIndices.length !== sign.tokens.length) {
+    const ranges = sign.synsem.head.schedule?.sourceRanges, notes = sign.synsem.valence.instructions;
+    if (!retainedAdjuncts || !notes?.length || !ranges?.length) return;
+    const scheduled = new Set<string>();
+    for (const range of ranges) scheduled.add(range.start + ":" + range.end);
+    for (const note of notes) {
+      if (note.attachment !== "administration" || !note.text || note.frames?.length ||
+          note.evidence?.length !== 1 || note.evidence[0].spans?.length !== 1) continue;
+      const span = note.evidence[0].spans[0];
+      if (span.text !== note.text || !scheduled.has(span.start + ":" + span.end)) continue;
+      (retained ??= new Map()).set(span.start, Math.max(span.end, retained?.get(span.start) ?? span.end));
+    }
+    if (!retained) return;
+  }
+  let owned = 0, consumed = 0, previousEnd = -Infinity, retainedEnd = -Infinity;
   for (let index = 0; index < sign.tokens.length; index++) {
     const token = sign.tokens[index];
-    if (token.index !== sign.span.start + index || sign.consumedTokenIndices[index] !== token.index ||
-        token.sourceStart < previousEnd) return;
+    if (token.index !== sign.span.start + index || token.sourceStart < previousEnd) return;
+    if (retained) retainedEnd = Math.max(retainedEnd, retained.get(token.sourceStart) ?? -Infinity);
+    if (sign.consumedTokenIndices[consumed] === token.index) consumed++;
+    else if (token.sourceEnd > retainedEnd) return;
     owned += token.sourceEnd - token.sourceStart;
     previousEnd = token.sourceEnd;
   }
-  return owned;
+  return consumed === sign.consumedTokenIndices.length ? owned : undefined;
 }
 
 /** The original positive owner may still owe its Amount and ordered
@@ -2514,7 +2533,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       manner.argument.role === AdviceArgumentRole.Manner && !!manner.argument.span &&
       manner.argument.span.start >= sign.tokens[0].sourceStart &&
       manner.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd);
-  const owned = scalarSourceOwned(sign);
+  const owned = scalarSourceOwned(sign, true);
   if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
