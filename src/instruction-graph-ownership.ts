@@ -1,3 +1,4 @@
+import { statedFrameRelationOwner } from "./typed-action-relation";
 import { bodySiteCodingTargetCount } from "./body-site-selection";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
@@ -121,9 +122,8 @@ export function sourceBackedTimeExtension(
 export function defaultActionArguments(frame: AdviceFrame) {
   let explicitAccompaniment: AdviceArgument | undefined, unmarkedMaterials = 0;
   let additionalAccompaniments: AdviceArgument[] | undefined;
-  let frameRelationOwner: AdviceArgument | undefined;
+  const frameRelationOwner = statedFrameRelationOwner(frame);
   for (const arg of frame.args) {
-    if (arg.relation && arg.relation === frame.relation) frameRelationOwner ??= arg;
     if ((arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
         !arg.relation) unmarkedMaterials++;
     if ((arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||

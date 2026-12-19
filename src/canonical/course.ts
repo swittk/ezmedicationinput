@@ -13,6 +13,7 @@
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { additionalInstructionHasAdministrationAmount } from "../advice-coding";
+import { statedFrameRelationOwner } from "../typed-action-relation";
 import { isCadenceArgument } from "../timing-coding";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { codingSystemWithSnomedDefault } from "../snomed";
@@ -83,6 +84,12 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
   if (!action) return undefined;
   let before: AdviceClockLimit[] | undefined, after: AdviceClockLimit[] | undefined;
   let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;
+  const frameRelation = action.relation;
+  const owner = statedFrameRelationOwner(action);
+  // An interchange author can state the relation on the selected action.
+  // A different explicit owner excludes that relation from this clock.
+  const frameClockRelation = (!owner || owner.role === AdviceArgumentRole.Time) &&
+    (frameRelation === AdviceRelation.Before || frameRelation === AdviceRelation.After) ? frameRelation : undefined;
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
     // The producer or decoder already classified the clinical constraints.
@@ -96,7 +103,7 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
         !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
     // The canonical producer states a Time's relation; this consumer
     // does not derive one from the frame's grammar.
-    const relation = arg.relation;
+    const relation = arg.relation ?? frameClockRelation;
     if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
       const limit: AdviceClockLimit = { relation, time: arg.normalized, quantity: arg.quantity };
       if (relation === AdviceRelation.Before) (before ??= []).push(limit);

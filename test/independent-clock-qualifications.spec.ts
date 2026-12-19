@@ -178,3 +178,35 @@ describe("supplied clock alternatives on a procedure", () => {
       .toBe("different");
   });
 });
+
+it.each(["clock", "different-argument"] as const)(
+  "preserves an explicitly encoded action relation only for its %s owner across the clinical and wire inputs",
+  owner => {
+    const sourceText = "Reinsert one ring";
+    const course = importCanonicalCourse([{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "ring" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    }]);
+    const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en",
+      primaryOwnership: { administrationActionIndex: 0 }, actions: [{
+        force: AdviceForce.Sequence, predicate: { lemma: "reinsert", display: "Reinsert" },
+        relation: AdviceRelation.Before, sourceText, span: { start: 0, end: sourceText.length },
+        args: [
+          ...(owner === "different-argument" ? [{ role: AdviceArgumentRole.Activity,
+            text: "Exercise", relation: AdviceRelation.Before }] : []),
+          { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00:00" }
+        ]
+      }] };
+    const graphRow = { ...projectCanonicalCourse(course).fhir[0], extension: [buildInstructionGraphExtension(graph)!] };
+    const canonical = importCanonicalCourse([graphRow]);
+    const projection = projectCanonicalCourse(canonical);
+    const from = "2027-01-01T00:00:00Z";
+    const query = { from, orderedAt: from, timeZone: "UTC", limit: 1,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
+    for (const v of [canonical, [graphRow], projection.fhir, projection.fhirNext]) {
+      const detached = JSON.parse(JSON.stringify(v));
+      if (owner === "clock") expect(() => nextDueDoses(detached, query)).toThrow(/round/i);
+      else expect(nextDueDoses(detached, query)).toEqual(["2027-01-01T09:00:00+00:00"]);
+    }
+  }
+);
