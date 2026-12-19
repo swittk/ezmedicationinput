@@ -24,3 +24,21 @@ describe("a written sequence word before a prohibition keeps the dose", () => {
     expect(item.fhir.timing?.repeat?.timeOfDay).toBeUndefined();
   });
 });
+
+describe("a standalone positive warning beside the dose", () => {
+  it.each([
+    "Take 1 tablet. Avoid food for 30 minutes",
+    "Take 1 tablet, avoid food for 30 minutes",
+    "Take 1 tablet then avoid food for 30 minutes",
+    "Avoid food for 30 minutes. Take 1 tablet"
+  ])("keeps the dose: %s", (input) => {
+    const result = parseSig(input);
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1]);
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
+
+  it.each(["Avoid coffee.", "Avoid alcohol."])("keeps a shared indication on both doses before %s", (warning) => {
+    const result = parseSig(`Take 2 tablets at 06:00 and take 2 tablets at 07:00 if dizzy. ${warning}`);
+    expect(result.items.map((item) => item.fhir.asNeededFor?.[0]?.text)).toEqual(["dizziness", "dizziness"]);
+  });
+});

@@ -2255,7 +2255,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // administration and cannot discharge on the next method to its right.
   const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
     ? "head-marker-phrase" : "utterance-adjunct-phrase";
-  return { type, boundary: Boolean(anatomical || negative), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
+  // A standalone warning closes the earlier clauses as a prohibition does.
+  return { type, boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
         : localSafety ? "hpsg.cx.utterance.scoped-safety-instruction"
@@ -17412,7 +17413,7 @@ function independentInstructionHead(sign: HpsgSign, warning: boolean): boolean {
 function independentWarningAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   const actions = valence.instructionActions, rows = valence.instructions;
-  if (actions?.length !== 1 || !rows?.length || head.dose || head.method?.headClass === "administration" ||
+  if (actions?.length !== 1 || head.dose || head.method?.headClass === "administration" ||
       head.schedule && head.schedule.attachmentClass !== "procedure" ||
       valence.prn || valence.instructionWithholding?.length || cont.condition || cont.guard ||
       cont.clinicalAdjunct || cont.utterance) return false;
@@ -17422,6 +17423,9 @@ function independentWarningAdvice(sign: HpsgSign): boolean {
       !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   for (const event of cont.eventSelections ?? [])
     if (event.owner !== owner || event.representation !== "instruction") return false;
+  // A native daughter can precede its instruction row. Its one Action has
+  // already been shown above to own the whole closed operand.
+  if (!rows?.length) return true;
   for (const row of rows)
     if (row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === owner) return true;
   return false;
