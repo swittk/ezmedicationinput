@@ -21288,15 +21288,29 @@ interface ClockRankFacts {
   hasMethod: boolean;
 }
 
+/** The Clock and distributed-Time rank families license only affirmative administrations. */
+function rankAdministration(frame: AdviceFrame): boolean {
+  return frame.predicate.semanticClass === "administration" && frame.force === AdviceForce.Sequence && !frame.polarity;
+}
+function rankClinicalPredicate(s: HpsgSynsem): boolean {
+  if (s.valence.instructionCondition) return true;
+  const actions = s.valence.instructionActions;
+  if (actions) for (const frame of actions) if (!rankAdministration(frame)) return true;
+  return false;
+}
+function rankAdministrationCandidate(s: HpsgSynsem): boolean {
+  return !!(s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
+    s.cont.utterance || s.cont.condition || s.valence.instructionCondition || s.valence.prn);
+}
+
 function actionClockFeatureBound(
   context: HpsgClauseContext, signs: readonly HpsgSign[], facts: ClockRankFacts, from: number
 ): 6 | 7 | false | undefined {
   let { single, origin, hasAction, hasMethod } = facts;
   const owner = (frame: AdviceFrame): boolean => {
     if (!onlyDefinedFields(frame, ["predicate", "force", "args", "span", "sourceText", "polarity", "relation", "sequenceIndex"]) ||
-        frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
-        frame.relation && frame.relation !== AdviceRelation.On ||
-        frame.polarity || frame.args.some(argument => argument.role !== AdviceArgumentRole.Object &&
+        !rankAdministration(frame) || frame.relation && frame.relation !== AdviceRelation.On ||
+        frame.args.some(argument => argument.role !== AdviceArgumentRole.Object &&
           argument.role !== AdviceArgumentRole.Amount && argument.role !== AdviceArgumentRole.Time)) return false;
     if (single) {
       const selected = selectedActionOrigin(frame);
@@ -21411,8 +21425,7 @@ function distributedTimeFamily(
   // recipient or predicate. Keep their position agreement open.
   let { general, owner, days, clock, event, inRelation, measured } = facts;
   const admits = (frame: AdviceFrame): boolean => {
-    if (frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
-        frame.polarity || frame.relation && frame.relation !== AdviceRelation.On && frame.relation !== AdviceRelation.In ||
+    if (!rankAdministration(frame) || frame.relation && frame.relation !== AdviceRelation.On && frame.relation !== AdviceRelation.In ||
         !onlyDefinedFields(frame, ["predicate", "force", "args", "span", "sourceText", "relation", "sequenceIndex"])) return false;
     for (const arg of frame.args) {
       if (arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time) continue;
@@ -21723,9 +21736,7 @@ function utteranceMemberRankBound(
   if (context.clinicalCache.closedProcedureCover) {
     function administrationCandidate(from: number): boolean {
       for (let i = from; i < signs.length; i++) {
-        const s = signs[i].synsem;
-        if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
-            s.cont.utterance || s.cont.condition || s.valence.instructionCondition || s.valence.prn) return true;
+        if (rankAdministrationCandidate(signs[i].synsem)) return true;
       }
       return false;
     }
@@ -21749,11 +21760,13 @@ function utteranceMemberRankBound(
   // consume an utterance-phrase sign (meal-pattern lexical utterances or
   // event-constituent before/after/without/activity-connector heads).
   let utterances = 0, eventHeads = 0, eventConnectors = 0, activityDirectives = 0;
-  let connectors = 0, conditions = 0;
-  function generalContribution(sign: HpsgSign, change: number): void {
+  let connectors = 0, clinicalPredicates = 0, administrations = 0;
+  function generalContribution(sign: HpsgSign, change: number,
+    predicate = !!retain && rankClinicalPredicate(sign.synsem), administration = !!retain && rankAdministrationCandidate(sign.synsem)): void {
     const s = sign.synsem;
     if (sign.type === "connector-sign") connectors += change;
-    if (s.valence.instructionCondition) conditions += change;
+    if (predicate) clinicalPredicates += change;
+    if (administration) administrations += change;
     if (s.cont.utterance) utterances += change;
     const ev = s.cont.eventSyntax;
     if (ev?.kind === "head") {
@@ -21797,23 +21810,23 @@ function utteranceMemberRankBound(
   const times: DistributedTimeFacts = {};
   let distributed = distributedTimeFamily(context, signs, false, times);
   const bound = distributed || 12;
-  // An actual condition input contradicts every finite input certificate
-  // and satisfies the closed-procedure administration premise. Its retained
-  // presence therefore proves the GENERAL representation independently of
-  // whether outgoing consumers currently allow this family to be ranked.
-  // The same original fold owns these counts; publication reads only the
-  // supplied members and never revisits its native inventory.
+  // A condition or Action outside affirmative administration contradicts every finite
+  // input family. A distinct daughter can supply the administration
+  // witness for the closed-procedure test. Neither fact depends on
+  // whether a later native product makes GENERAL temporarily ineligible.
   const source: HpsgNativeRankSource | undefined = retain && bound === 12 &&
-    clocks === false && distributed === false && conditions > 0 ? {
+    clocks === false && distributed === false && clinicalPredicates && administrations ? {
       get bound() { return connectors && generalValid() ? 12 : undefined; },
       publish(previous, next) {
         if (previous === next) return;
-        const remaining = conditions - (previous?.synsem.valence.instructionCondition ? 1 : 0) +
-          (next?.synsem.valence.instructionCondition ? 1 : 0);
-        if (!remaining)
+        const oldPredicate = !!previous && rankClinicalPredicate(previous.synsem);
+        const newPredicate = !!next && rankClinicalPredicate(next.synsem);
+        const oldAdmin = !!previous && rankAdministrationCandidate(previous.synsem);
+        const newAdmin = !!next && rankAdministrationCandidate(next.synsem);
+        if (clinicalPredicates === 1 && oldPredicate && !newPredicate || administrations === 1 && oldAdmin && !newAdmin)
           throw new TypeError("Missing original Utterance finite-mode counterexample after rank publication");
-        if (previous) generalContribution(previous, -1);
-        if (next) generalContribution(next, 1);
+        if (previous) generalContribution(previous, -1, oldPredicate, oldAdmin);
+        if (next) generalContribution(next, 1, newPredicate, newAdmin);
       }
     } : undefined;
   // A contradictory daughter remains in the prefix. A missing witness
