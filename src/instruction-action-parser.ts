@@ -10996,13 +10996,17 @@ export function instructionActionLexicalCandidates(
       const timeEnd = parts[timeBoundary - 1].sourceEnd;
       if (local?.frame.span.end !== parts[boundary - 1].sourceEnd) return;
       let measured = false, closedTime = false;
+      let firstTimeEnd: number | undefined, independentlySelectedTimeList = false;
       // The full chart already has separate ports for selected Time choices.
       // A lexical Time extent is not proof that a choice inside it closed:
       // the frame can carry the original words while neither value was read.
       for (const arg of local.frame.args) {
         if (arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit === primaryAmount.unit &&
             arg.span?.end === amountEnd) measured = true;
-        if (arg.role !== AdviceArgumentRole.Time || arg.span?.end !== timeEnd) continue;
+        if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.span.end > timeEnd) continue;
+        if (firstTimeEnd === undefined) firstTimeEnd = arg.span.end;
+        else if (firstTimeEnd !== arg.span.end) independentlySelectedTimeList = true;
+        if (arg.span.end !== timeEnd) continue;
         closedTime = true;
         if (arg.clockAlternatives?.length || arg.relationAlternatives?.length) return;
         let first = timeBoundary - 1;
@@ -11016,7 +11020,10 @@ export function instructionActionLexicalCandidates(
         if (sharedCourse && parts[first + 1].sourceStart === arg.span.start &&
             weekdayNominalAt({ tokens: parts, options, limit: timeBoundary }, first + 1)?.end === timeBoundary) return;
       }
-      return measured && closedTime ? local : undefined;
+      // One Time already has the ordinary measured-member port. Publish
+      // an additional shared-Course reading only when the first member owns
+      // sibling Time daughters that otherwise disappear into its wider source.
+      return measured && closedTime && (!sharedCourse || independentlySelectedTimeList) ? local : undefined;
     }
     // The extra lexical reading has a concrete receiving Course requirement.
     // A bare pair can already use the original native Amount and Time roles.
