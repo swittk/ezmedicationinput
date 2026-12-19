@@ -1,3 +1,4 @@
+import { normalizeClock, pad, parseClockParts, type ClockParts } from "../civil-clock";
 import { FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS } from "../timing-period";
 import { bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-selection";
 import { equalStructuredValues } from "../stable-structure";
@@ -8,10 +9,6 @@ import { singleClockTargetDomain, namedDailyEventCount, measuredClockPoint, meas
  * happens in adapters/canonical-course. Calendar, count, phase and supply
  * calculations operate on native clinical facts, never FHIR storage markers. */
 import {
-  pad,
-  normalizeClock,
-  parseClockParts,
-  ClockParts,
   getTimeParts,
   getOffset,
   calendarOffsetTransition,

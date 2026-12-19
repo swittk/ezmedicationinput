@@ -1,4 +1,4 @@
-import { normalizeClock } from "../execution/calendar";
+import { normalizeClock } from "../civil-clock";
 import {
   DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic, conditionLogicCoversWording,
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,

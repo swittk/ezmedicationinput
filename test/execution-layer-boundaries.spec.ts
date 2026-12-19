@@ -41,10 +41,10 @@ function runtimeImports(filename: string): string[] {
   return files;
 }
 
-function checkNoParserRuntime(relative: string): void {
+function checkRuntimeBoundary(relative: string, directories: string[], modules: string[] = []): void {
   const entry = resolve(source, relative);
-  const forbiddenDirectories = ["hpsg", "lexer", "adapters"].map(name => resolve(source, name) + sep);
-  const forbiddenModules = ["parser.ts", "parser-state.ts", "instruction-graph-fhir.ts"].map(name => resolve(source, name));
+  const forbiddenDirectories = directories.map(name => resolve(source, name) + sep);
+  const forbiddenModules = modules.map(name => resolve(source, name));
   const seen = new Set([entry]), agenda = [entry];
   for (let i = 0; i < agenda.length; i++) for (const dependency of runtimeImports(agenda[i])) {
     expect(forbiddenDirectories.some(folder => dependency.startsWith(folder)) ||
@@ -54,9 +54,17 @@ function checkNoParserRuntime(relative: string): void {
     agenda.push(dependency);
   }
 }
+const parserDirectories = ["hpsg", "lexer", "adapters"];
+const parserModules = ["parser.ts", "parser-state.ts", "instruction-graph-fhir.ts"];
+
 it("keeps the execution kernel independent of parser and interchange runtime modules", () => {
-  checkNoParserRuntime("execution/engine.ts");
+  checkRuntimeBoundary("execution/engine.ts", parserDirectories, parserModules);
 });
 it("reads authored Action occurrences without loading parser and interchange runtime modules", () => {
-  checkNoParserRuntime("instruction-occurrence.ts");
+  checkRuntimeBoundary("instruction-occurrence.ts", parserDirectories, parserModules);
+});
+it("keeps clock normalization out of the execution dependency of comparison and projection", () => {
+  checkRuntimeBoundary("canonical/dosage-agreement.ts", ["execution"]);
+  checkRuntimeBoundary("timing-summary.ts", ["execution"]);
+  checkRuntimeBoundary("fhir.ts", ["execution"]);
 });

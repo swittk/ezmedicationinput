@@ -10,7 +10,7 @@ import {
   EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6RelativeTime, NextDueDoseOptions,
   FhirPeriodUnit, FhirDayOfWeek
 } from "../src/types";
-import { normalizeClock } from "../src/execution/calendar";
+import { normalizeClock } from "../src/civil-clock";
 import { lexInput } from "../src/lexer/lex";
 import { parseClauseState } from "../src/parser";
 import { createBoundaryPlan } from "../src/regimen/planner";

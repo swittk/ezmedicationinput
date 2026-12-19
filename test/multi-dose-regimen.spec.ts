@@ -97,7 +97,7 @@ import type { ParseOptions } from "../src/types";
 import type { MedicationDateResolver } from "../src/types";
 import { RouteCode } from "../src/types";
 import type { FhirR6Dosage } from "../src/types";
-import { normalizeClock } from "../src/execution/calendar";
+import { normalizeClock } from "../src/civil-clock";
 import { lexInput } from "../src/lexer/lex";
 import { anchoredScheduleDurationEnd } from "../src/schedule-duration";
 import { courseToR5 } from "../src/adapters/canonical-course";

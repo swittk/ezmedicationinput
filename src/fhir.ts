@@ -16,7 +16,7 @@ import {
   reconcileDerivedTimingCode,
 } from "./dosage-course";
 import type { ParseOptions } from "./types";
-import { normalizeClock } from "./execution/calendar";
+import { normalizeClock } from "./civil-clock";
 import type { HpsgClinicalQuantityFeature } from "./hpsg/signature";
 import {
   buildAdditionalInstructionFramesFromCoding,

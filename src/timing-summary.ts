@@ -12,7 +12,7 @@ import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYS
 export { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYSTEM,
   hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
 import { equalStructuredValues } from "./stable-structure";
-import { normalizeClock, parseClockParts } from "./execution/calendar";
+import { normalizeClock, parseClockParts } from "./civil-clock";
 
 /** The Event names on a broad daypart are its declared Clock-domain family.
  * An additional Event qualifier or another range is a different target. */

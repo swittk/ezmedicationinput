@@ -16,7 +16,7 @@ import {
 import {
   buildRegimenGraph
 } from "../src/regimen/regimen";
-import { normalizeClock } from "../src/execution/calendar";
+import { normalizeClock } from "../src/civil-clock";
 import { lexInput } from "../src/lexer/lex";
 import { anchoredScheduleDurationEnd } from "../src/schedule-duration";
 import { clauseForAdministration } from "../src/canonical/compile";
