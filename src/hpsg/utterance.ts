@@ -29659,7 +29659,7 @@ export function utteranceCurrentQuery(
               pendingChoiceCourse(active, left, right.receiving))) {
           const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
           return body ? pendingTimeQuery(scalarSourceQuery(body.source, body.memberRead.fields, body.receiving),
-            left.marker, left.memberStart) : null;
+            left.marker, left.memberStart) : undefined;
         }
         if (left.stage === "scalar-members" && right.stage === "pending-member" &&
             isConstructedUtterance(active))
@@ -29927,7 +29927,7 @@ export function utteranceCurrentQuery(
             (left.marker.stage === "conjunction-marker" || pendingWeekdayClock(active, left, right.receiving) ||
               pendingChoiceCourse(active, left, right.receiving))) {
           const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
-          return body ? { stage: "pending-time", body, marker: left.marker, memberStart: left.memberStart } : null;
+          return body ? { stage: "pending-time", body, marker: left.marker, memberStart: left.memberStart } : undefined;
         }
         if ((left.stage === "scalar-amount" || left.stage === "scalar-members") &&
             right.stage === "pending-member" && isConstructedUtterance(active)) return undefined;
