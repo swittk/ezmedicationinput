@@ -44,6 +44,17 @@ it.each([
   }
 });
 
+it("does not move the first action’s eight-hour interval onto the next site", () => {
+  for (const input of views("Apply 2 g to the wound every 8 hours apply 3 g to the arm at bedtime.")) {
+    const daily = nextDueDosesDetailed(input, query).filter(d => d.time < "2027-01-05");
+    expect(daily.map(d => [d.time.slice(11, 16), d.administration.target?.text,
+      d.administration.amounts?.[0]?.quantity?.value])).toEqual([
+      ["00:00", "wound", 2], ["08:00", "wound", 2], ["16:00", "wound", 2], ["22:15", "arm", 3]
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(36);
+  }
+});
+
 it("retains an explicit choice between measured sites", () => {
   for (const input of views("Apply 1 g to the arm twice daily or apply 2 g to the leg at noon.")) {
     const rows = importCanonicalCourse(input).stages[0].administrations;

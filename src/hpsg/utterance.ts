@@ -26053,7 +26053,9 @@ function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): Ut
       selectedDirectiveClosure(sign).closed) {
     const read = scalarAdministrationRead(context, sign, false, true);
     const end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
-    const timer = read?.clockRange ?? read?.ownedEventRange;
+    // An independently selected recurrence is also a measured Action adjunct;
+    // its original source range must close this constituent, not the next one.
+    const timer = read?.clockRange ?? read?.ownedEventRange ?? read?.boundCadence;
     const exactLocalTime = !!timer && timer.end === end && read?.doseRange &&
       read.doseRange.end <= timer.start && !read.requiredTime && !read.requiredSite && !read.eventChoiceRange &&
       (!!read.clockRange && valence.temporal?.clocks?.length === 1 &&
@@ -26061,7 +26063,8 @@ function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): Ut
         (!valence.temporal.clocks[0].owner ||
           selectedActionOrigin(valence.temporal.clocks[0].owner) === selectedActionOrigin(actions[0])) ||
        !!read.ownedEventRange && cont.eventSelections?.length === 1 &&
-        selectedActionOrigin(cont.eventSelections[0].owner ?? actions[0]) === selectedActionOrigin(actions[0]));
+        selectedActionOrigin(cont.eventSelections[0].owner ?? actions[0]) === selectedActionOrigin(actions[0]) ||
+       timer === read.boundCadence && actions[0].span.end <= timer.start);
     if ((actions[0].span.end === end || exactLocalTime) && read?.doseRange && read.directiveClosed && !read.openDirectiveEnd &&
         !read.incoming && !read.outgoing && !read.guarded)
       return { stage: "bound-amount-owner", read, fields: procedureMemberRead(sign.synsem).fields };
