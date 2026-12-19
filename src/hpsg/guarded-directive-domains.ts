@@ -1,3 +1,4 @@
+import { conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
 import { literalPortKey } from "./port-key";
 import { selectedActionOrigin } from "../action-origin";
 import { isWeekdayTimeArgument } from "../action-complements";
@@ -1496,6 +1497,8 @@ function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): bool
 }
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
+  /** The plain target can receive a new marker; a leading one still needs its left operand. */
+  readonly scopeCoordination?: "target" | "leading";
   readonly closedInstructionAdjunct?: true;
   readonly attachedInstructionAdjunct?: true;
   readonly eventTail?: "required" | "whole";
@@ -3246,13 +3249,28 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
       undefined, 0, owned, false, sign.tokens.length, false);
   }
   const interruption = sign.synsem.cont.clinicalAdjunct?.treatmentPause && localTreatmentInterruption(sign, context);
-  const result = interruption ?? completeCalendarGuardTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
+  let result = interruption ?? completeCalendarGuardTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
+  if (result && plainScopeTarget(sign.synsem)) {
+    // Only a real explicit coordinator occupying the left source boundary
+    // is an outstanding left dependency through a following head refinement.
+    if (marker && !marker.implicit && marker.sourceRange &&
+        marker.sourceRange.start === sign.tokens[0]?.sourceStart &&
+        marker.sourceRange.end <= sign.tokens[sign.tokens.length - 1].sourceEnd)
+      result = withScopeCoordination(result, "leading");
+    else if (!marker && result.members) result = withScopeCoordination(result, "target");
+  }
   return result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
     (result.type === "connector-sign" || !!(result.traits & SIGN_TRAIT_BITS.site))
     ? withSiteConjunction(result) : result;
+}
+
+function withScopeCoordination(value: ScalarUnificationConstraint,
+  scopeCoordination: "target" | "leading"): ScalarUnificationConstraint {
+  const key = value.key + "|scope-coordination:" + scopeCoordination;
+  return { ...value, scopeCoordination, key, countFreeKey: key };
 }
 
 function withSiteConjunction(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
@@ -4225,6 +4243,19 @@ function composeScalarConstraintFields(
     result = withMaterialAttachment(result, left.materialAttachment.role, left.materialAttachment.amount);
   if (owner?.materialValence && pendingEnd === owner.materialValence.end && sourceEnd < owner.materialValence.start)
     result = withMaterialValence(result, owner.materialValence);
+  // A prefix coordinator has no left operand inside the head it introduces.
+  // A following unmarked modifier of the same single owner cannot supply it.
+  // Do not propagate it through coordination, scope or a second owner.
+  const { kind, headSide } = selected.construction;
+  if (kind === "head-marker" && headSide === "right" && left.type === "connector-sign" &&
+      left.scopeCoordination === "leading" && right.scopeCoordination === "target") {
+    result = withScopeCoordination(result, "leading");
+  } else if (headSide === "left" && (kind === "head-complement" || kind === "head-adjunct" || kind === "head-marker") &&
+      left.scopeCoordination && left.members === 1 && !left.prn && !left.preparationBinding &&
+      !right.members && !right.prn && !right.scopeCoordination &&
+      !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"]))) {
+    result = withScopeCoordination(result, left.scopeCoordination);
+  }
   if (left.measuredPeerTime && (left.pendingEnd === undefined || left.pendingEnd === sourceEnd) &&
       right.schedule && !right.members && !right.cycle && !right.prn && !left.schedule && !left.prn &&
       selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" &&
@@ -4287,6 +4318,7 @@ export function composeScalarUnificationConstraint(
  * no selected target, semantic payload or closed scope witness. */
 export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly kind: "scope-predicate";
+  readonly localPredicate: boolean;
   readonly clinical?: true;
   /** The existing lexical guard declares an executable clinical predicate. */
   readonly executable?: true;
@@ -4337,9 +4369,11 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   const traits = signTraits(sign), sourceWidth = sign.tokens.length;
   const medicationOccurrence = isMedicationOccurrenceCondition(predicate.predicate);
   const occurrenceAdvice = clinical && !executable && medicationOccurrence;
+  const localPredicate = sign.tokens[0].sourceStart <= predicate.sourceStart &&
+    predicate.sourceStart < sign.tokens[sign.tokens.length - 1].sourceEnd;
   const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable),
-    Number(occurrenceAdvice), Number(medicationOccurrence)].join("|");
-  return { kind: "scope-predicate", clinical: clinical ? true : undefined,
+    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate)].join("|");
+  return { kind: "scope-predicate", localPredicate, clinical: clinical ? true : undefined,
     executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined,
     medicationOccurrence: medicationOccurrence ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
     owned, key, countFreeKey: key };
@@ -4567,7 +4601,9 @@ export function composeScopePredicateConstraint(
       !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
   if (target.warningPredicateTarget && !predicate.executable) return;
   if (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
-  const selected = selectSchema(left.traits, right.traits, undefined, undefined, true);
+  const markerPrecedes = target.scopeCoordination === "leading" && predicate.localPredicate ? !leftPredicate : undefined;
+  const scopePossible = conditionCanCloseMarker(!predicate.clinical, markerPrecedes);
+  const selected = selectSchema(left.traits, right.traits, undefined, undefined, scopePossible);
   if (!selected || selected.construction.operation !== "scope" ||
       selected.construction.headSide !== (leftPredicate ? "right" : "left")) return;
   let traits = target.traits &
@@ -6034,7 +6070,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const traits = a.traits | SIGN_TRAIT_BITS.marked;
         const sourceWidth = a.sourceWidth + b.sourceWidth, owned = a.owned + b.owned;
         const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.clinical),
-          Number(!!a.executable), Number(!!a.occurrenceAdvice)].join("|");
+          Number(!!a.executable), Number(!!a.occurrenceAdvice), Number(a.localPredicate)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
       }
       // The unmarked calendar is an argument of a following clinical predicate.

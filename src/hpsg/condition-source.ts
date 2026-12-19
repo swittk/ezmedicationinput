@@ -2,7 +2,7 @@ import { hasAdviceArgumentFacts } from "../advice";
 import { selectedActionOrigin } from "../action-origin";
 import { AdviceArgumentRole, type CanonicalInstructionCondition, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
-import type { HpsgSign } from "./signature";
+import type { HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgConditionInput } from "./condition-input";
 import type { NativePayloadSource } from "./unification";
 import { nativeSourceIdentity, SourceCursor, type SourceVector } from "./source-history";
@@ -527,11 +527,20 @@ function projectConditionDelimiters(sign: HpsgConditionInput, first: number, res
   }
 }
 
+/** Plain scope observes an outstanding coordination marker without changing it.
+ * Rates, selected Conditions and Events instead have their own preselection. */
+export function plainScopeTarget(synsem: HpsgSynsem): boolean {
+  return !synsem.valence.instructionCondition && !synsem.cont.condition && !synsem.cont.eventSyntax &&
+    synsem.head.dose?.clinicalQuantity?.representation !== "rate-quantity";
+}
+
 /** Open coordination on a target needs a postposed indication to close
  * it. A native marked Amount or rate can consume that marker before
  * scope; its construction must not use this unchanged-marker proof. */
-export function conditionCanCloseMarker(
-  sourceStart: number, indication: boolean, markerEnd: number | null | undefined
-): boolean {
-  return markerEnd === undefined || markerEnd !== null && indication && markerEnd <= sourceStart;
+export function conditionCanCloseMarker(indication: boolean, markerPrecedesPredicate: boolean | undefined): boolean {
+  return markerPrecedesPredicate === undefined || indication && markerPrecedesPredicate;
+}
+
+export function markerPrecedesPredicate(markerEnd: number | null | undefined, predicateStart: number): boolean | undefined {
+  return markerEnd === undefined ? undefined : markerEnd !== null && markerEnd <= predicateStart;
 }
