@@ -421,7 +421,8 @@ function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"],
   if (closedLiteralInstructionOperand(sign)) return true;
   if (scheduledNominalAction(sign) ||
       (link.kind === "independent" && link.implicit || link.kind === "sequence") &&
-        (closedIndependentProcedure(sign, context.options) || closedLocalSiteQualifier(sign))) return true;
+        (closedIndependentProcedure(sign, context.options) || closedLocalSiteQualifier(sign) ||
+          closedElapsedProcedureStep(sign, context))) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
   if (sign.span.start !== 0) return false;
   if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
@@ -19797,23 +19798,28 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
   if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
   if (closedIndependentProcedure(sign) || closedLocalSiteQualifier(sign))
     slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
-  if (timedAdministrationStep(sign)) slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence |
+  if (closedElapsedProcedureStep(sign, context)) slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence |
     UtteranceRole.BeforeImplicitCoordination;
   return slots;
 }
-/** A procedural administration head can be a complete undosed step when its
- * one Action owns a measured Duration. That Duration is the Action's own
- * argument, so no dose or schedule is left open for the following clause. */
-function timedAdministrationStep(sign: HpsgSign): boolean {
+/** A procedural administration or instruction is a complete undosed step
+ * when its original Action has already selected the actual elapsed quantity.
+ * Both representations enter the same ordered-member receiver. The following
+ * Dose can close only on its own original Method. */
+function closedElapsedProcedureStep(sign: HpsgSign, context: HpsgClauseContext): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
-  if (sign.span.start || head.method?.headClass !== "administration" || !head.method.procedureHead ||
-      head.dose || head.schedule || valence.prn || cont.utterance || cont.guard || cont.condition ||
+  if (head.dose || head.schedule || valence.prn || cont.utterance || cont.guard || cont.condition ||
       cont.clinicalAdjunct || actions?.length !== 1) return false;
   const owner = actions[0];
-  return owner.polarity !== AdvicePolarity.Negate && !owner.modality &&
-    owner.args.some(argument => argument.role === AdviceArgumentRole.Duration && !!argument.quantity) &&
-    owner.span.start === sign.tokens[0].sourceStart &&
-    owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+  if (owner.polarity || owner.modality || owner.span.start !== sign.tokens[0].sourceStart ||
+      owner.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+  if (!owner.args.some(argument => argument.role === AdviceArgumentRole.Duration && !!argument.quantity &&
+      !!argument.span && argument.span.start >= owner.span.start && argument.span.end <= owner.span.end)) return false;
+  if (!head.method) {
+    const definition = frameActionDefinition(owner, context.options);
+    return !!definition?.procedural && !!closedProcedureActionObservation(sign, "closed-arguments", context);
+  }
+  return head.method.headClass === "administration" && !!head.method.procedureHead &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
@@ -30774,8 +30780,7 @@ export function utterancePhraseRule(
         if (selected) return makeMother(left, right, selected, context, this.id, acceptMother);
       }
     }
-    if (pending && (administration(left) || timedAdministrationStep(left) ||
-        leadingProcedureOperand(left, pending, context))) {
+    if (pending && (administration(left) || leadingProcedureOperand(left, pending, context))) {
       const grounded = groundedGuardJoin(left, right, context);
       if (grounded) return makeMother(left, right, grounded, context, this.id, acceptMother, true);
       if (pending.implicit && pending.kind === "independent" && !pending.condition &&

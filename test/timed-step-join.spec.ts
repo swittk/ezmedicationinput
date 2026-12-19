@@ -41,3 +41,45 @@ describe("a timed undosed step before a dosed command", () => {
     expect(items[0].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
   });
 });
+
+it.each([
+  ["Rinse for 10 minutes then take 1 tablet", "rinse", [1]],
+  ["Rinse for 10 minutes, then take 1 tablet", "rinse", [1]],
+  ["Rinse for 10 minutes. Then take 1 tablet.", "rinse", [1]],
+  ["Wait for 10 minutes then take 1 tablet", "wait", [1]],
+  ["Leave on for 10 minutes then take 1 tablet", "leave", [1]],
+  ["Shake for 10 minutes then take 1 tablet", "shake", [1]],
+  ["Wash for 10 minutes then take 1 tablet", "wash", [1]],
+  ["ล้าง 10 นาที แล้วกิน 1 เม็ด", "wash", [1]],
+  ["Take 2 tablets, then rinse for 10 minutes then take 1 tablet", "rinse", [2, 1]]
+] as const)("retains the elapsed Action before the separately authored Dose: %s", (input, lemma, expected) => {
+  const parsed = parseSig(input);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const members = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(members.flatMap(member => member.amounts?.flatMap(amount => amount.quantity ? [amount.quantity.value] : []) ?? []))
+      .toEqual(expected);
+    const steps = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+      .filter(action => action.predicate.lemma === lemma);
+    expect(steps).toHaveLength(1);
+    expect(steps[0].args).toContainEqual(expect.objectContaining({ role: "duration", quantity: expect.objectContaining({ value: 10 }) }));
+    expect(members.filter(member => member.amounts?.length).every(member => !member.schedule?.recurrence)).toBe(true);
+  }
+});
+
+it("lets a registered provider's elapsed procedure enter the same Then relation", () => {
+  const parsed = parseSig("Blot the area for 10 minutes then take 1 tablet", {
+    instructionActionMap: { blot: { code: "clinic-blot", display: "Blot", semanticClass: "procedure",
+      procedural: true, argumentParser: "object-duration" } }
+  });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.flatMap(row => row.amounts ?? []).map(amount => amount.quantity?.value)).toEqual([1]);
+    const procedures = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    expect(procedures).toContainEqual(expect.objectContaining({ predicate: expect.objectContaining({ lemma: "clinic-blot" }),
+      args: expect.arrayContaining([expect.objectContaining({ role: "duration", quantity: expect.objectContaining({ value: 10 }) })]) }));
+  }
+});
