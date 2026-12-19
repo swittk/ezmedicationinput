@@ -1440,9 +1440,54 @@ function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalA
   return { ...source, localArgument: port, key, countFreeKey: key };
 }
 
+/** Several still-open arguments of one original measured Action may be
+ * covered by one complete Event phrase. Independent measures, recipients,
+ * modal/alternative readings and scope obligations retain their own ports. */
+function openEventArguments(frame: AdviceFrame, end: number): boolean {
+  let through = end;
+  for (const argument of frame.args) {
+    const span = argument.span;
+    if (span && span.end <= end) continue;
+    if (!span || span.start < through || argument.quantity || argument.asNeeded ||
+        argument.conditionDomain || argument.administrationSiteReference || argument.administrationTargetCount ||
+        argument.clockAlternatives || argument.relationAlternatives ||
+        (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Time &&
+         argument.role !== AdviceArgumentRole.MealState && argument.role !== AdviceArgumentRole.Activity)) return false;
+    through = span.end;
+  }
+  return through === frame.span.end;
+}
+
+/** The receipt is a finite interface bit, not a list of valence
+ * alternatives. The caller retains original Event features for materialization. */
+function withEventTail(source: ScalarUnificationConstraint, eventTail: "required" | "whole"): ScalarUnificationConstraint {
+  const key = source.key + "|event-tail:" + eventTail;
+  return { ...source, eventTail, key, countFreeKey: key };
+}
+
+/** No other constituent may ride on an Event by inheriting one trait.
+ * Every token of the operand belongs to the original adjacent Event(s). */
+function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): boolean {
+  const events = sign.synsem.cont.eventSelections;
+  if (!events?.length) return false;
+  let nextStart = sign.tokens[0].sourceStart;
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i];
+    if (event.owner || event.condition || event.initialActivity || event.kind !== "complement" ||
+        event.source.start !== nextStart) return false;
+    if (i === events.length - 1) return event.source.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+    if (!context) return false;
+    const endToken = exactSourceTokenIndex(context.tokens, "ends", event.source.end);
+    if (endToken < sign.span.start || endToken + 1 >= sign.span.end) return false;
+    nextStart = context.tokens[endToken + 1].sourceStart;
+  }
+  return false;
+}
+
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedInstructionAdjunct?: true;
   readonly attachedInstructionAdjunct?: true;
+  readonly eventTail?: "required" | "whole";
   readonly nestedAdministration?: { readonly bound?: true; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly localArgument?: LocalArgumentPort;
@@ -2405,13 +2450,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)
     ? localMannerAt(action, nextStart) : undefined;
   if (pendingManner === false) return; // The original branch must refine the ambiguous argument before projecting it.
+  let requiresEventTail = false;
   let eventMeasure: BoundedEventMeasure | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
   let pendingActivity: TextRange | undefined;
   // The installed lexical reader retains the positive owner's latent target.
   // A completed target needs no source completion and cannot select a clinical
   // withholding operation without negating this same administration Action.
-  for (const hold of valence.instructionWithholding ?? []) {
+  withholding: for (const hold of valence.instructionWithholding ?? []) {
     if (prepared || !action ||
         action.predicate.semanticClass !== "administration" &&
           (!method || method.headClass !== "administration" || method.procedureHead && !binding || method.doseReference) ||
@@ -2507,7 +2553,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             (!head.dose || pending.role !== AdviceArgumentRole.Time &&
                !(pending.role === AdviceArgumentRole.Site && hold.target.dose && !hasFollowingAuthoredClause(context, sign.span.end) &&
                  !action.polarity) ||
-             argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
+             argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) {
+          if (!pending || guarded || !binding || binding.preparation || binding.argument.span?.end !== end ||
+              !hold.target.dose || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action) ||
+              !openEventArguments(action, end)) return;
+          requiresEventTail = true;
+          continue withholding;
+        }
         if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
         pending = argument;
       }
@@ -2729,6 +2781,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (requiresEventTail) return withEventTail(result, "required");
+  if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
+      fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
   if (pendingManner?.span && action)
     return withLocalArgumentPort(result, { mode: "required", role: pendingManner.role,
       owner: action.span, argument: pendingManner.span });
@@ -3593,6 +3648,8 @@ type ScalarConstraintFields = Omit<ScalarUnificationConstraint, "kind" | "key" |
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | undefined {
+  if (right.eventTail === "required" || left.eventTail === "required" &&
+      (left.pendingEnd !== sourceEnd || right.eventTail !== "whole")) return;
   // An authored elapsed point and an earlier Immediate are different
   // scheduling origins. They cannot both modify one measured head;
   // the existing Utterance relation joins the corresponding members.
@@ -3783,6 +3840,8 @@ function composeScalarConstraintFields(
         selected.construction.headSide !== "left") return;
   }
   const operation = selected.construction.operation;
+  if (left.eventTail === "required" && (operation !== "unify" ||
+      selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   if (supply && (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
   // A recurrence-wide Calendar and a Calendar on one selected Time have
@@ -3849,6 +3908,7 @@ function composeScalarConstraintFields(
       right.schedule && !right.members && !right.cycle && !right.prn && !left.schedule && !left.prn &&
       selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" &&
       pendingEnd === undefined && pendingStart === undefined) result = signedAlternativeScope(result, "peer");
+  if (!members && left.eventTail === "whole" && right.eventTail === "whole") result = withEventTail(result, "whole");
   if (right.closedInstructionAdjunct) {
     const key = result.key + "|attached-instruction-adjunct";
     return { ...result, attachedInstructionAdjunct: true, key, countFreeKey: key };
