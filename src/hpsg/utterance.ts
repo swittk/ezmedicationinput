@@ -25456,6 +25456,11 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   }
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
+  // A closed warning selects its occurrence through its original calendar
+  // target; the preceding weekday or delimiter does not own this restriction.
+  if (cont.clinicalAdjunct?.conditionTarget && valence.instructionWithholding?.length &&
+      unmarkedCalendarAdjunct(sign))
+    return terminalDirectiveBound(2 * sign.tokens.length + 4, undefined, undefined, undefined, undefined, true);
   if (closedTerminalInstruction(sign) || context && closedLocalProcedureBody(sign, context) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
       action.span.start === sign.tokens[0]?.sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
