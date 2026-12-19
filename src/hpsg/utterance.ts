@@ -23716,6 +23716,16 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // Native unification verified this displaced argument belongs to the selected
     // body, not its schedule. The original measured receiver can still take Then.
     return scalarAdministrationReceiving(context, right, start, end);
+  // A successfully bound native relative-Activity equation closes its own Event
+  // on the existing measured head; it does not introduce a second administration.
+  if (source.measuredRelativeActivity && left?.kind === "scalar-administration" && left.bound &&
+      left.doseRange && !left.guarded && !left.requiredSite && !left.activityRange && !right) {
+    const activityRange = { start: context.tokens[split].sourceStart, end: context.tokens[end - 1].sourceEnd };
+    if (left.doseRange.end <= activityRange.start)
+      return scalarAdministrationReceiving(context, { ...left, activityRange, hasEventSelection: true,
+        dimensions: left.dimensions | ScalarModifierDimension.ActivityTime,
+        openDirectiveEnd: source.pendingEnd, directiveClosed: source.pendingEnd === undefined }, start, end);
+  }
   if (source.localArgument?.mode === "attached" && left?.kind === "scalar-administration" &&
       left.doseRange && !left.guarded && !left.requiredSite && !right &&
       source.localArgument.argument.start === context.tokens[split].sourceStart &&
@@ -23732,6 +23742,15 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     if (left?.kind === "scalar-administration") return scalarAdministrationReceiving(context, left, start, end);
   }
   if (source.localProcedureActivity === "marked" && right?.kind === "coordination-marker") return right;
+  if (source.kind === "scalar-unification" && source.type === "head-adjunct-phrase" &&
+      source.members === 1 && source.scopeOwner && source.pendingEnd === undefined && !source.preparationBinding &&
+      left?.kind === "scalar-administration" && left.bound && left.doseRange && left.directiveClosed &&
+      !left.requiredSite && !left.requiredTime && !left.incoming && !left.outgoing && !left.guarded &&
+      right?.kind === "scalar-modifier" && !right.dimensions && !right.coordinationMarker &&
+      right.authoredQualifier?.start === context.tokens[split].sourceStart &&
+      right.authoredQualifier.end === context.tokens[end - 1].sourceEnd && left.doseRange.end <= right.authoredQualifier.start)
+    // Review-only evidence attaches to this administration without introducing an executable dimension.
+    return scalarAdministrationReceiving(context, left, start, end);
   if (source.calendarHold === "attached" && left?.kind === "scalar-administration" && left.bound && left.doseRange)
     return scalarAdministrationReceiving(context, left, start, end);
   const administration = left?.kind === "scalar-administration" ? left :
