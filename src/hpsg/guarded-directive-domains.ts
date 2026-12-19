@@ -5,7 +5,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner } from "./procedural-context";
-import { closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter, unboundConjunctiveClockPositions } from "./action-scope";
+import { directRepeatNominal, closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter, unboundConjunctiveClockPositions } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -5028,7 +5028,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304, OpenNominal = 8388608, Origin = 16777216
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304, OpenNominal = 8388608, Origin = 16777216, SelectedObject = 33554432
 }
 
 /** Independent occurrence limits and courses refine an actual cadence.
@@ -5108,9 +5108,13 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   // bearer of one scalar may be discharged by a later cadence.
   const numeric = span && !measured && !action.args[0].conceptId && !action.args[0].coding &&
     exactRepeatScalar(context, span);
+  // A Repeat may already own its whole Object. Its words are not a
+  // separate medication Amount, even when an inner span is a measure.
+  const selectedObject = !!span && !numeric && !measured && span.end === end &&
+    action.args[0].role === AdviceArgumentRole.Object && directRepeatNominal(action) === action.args[0];
   return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0) |
-      (numeric || measured ? RepeatFields.ScalarNominal : 0) |
+      (numeric || measured ? RepeatFields.ScalarNominal : 0) | (selectedObject ? RepeatFields.SelectedObject : 0) |
       (span && open && !numeric && !measured && action.args[0].role === AdviceArgumentRole.Object
         ? RepeatFields.OpenNominal : 0) |
       (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : 0) |
@@ -5203,7 +5207,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     b.repeatSlots && (b.repeatSlots & RepeatFields.Need ||
       b.repeatSlots & RepeatFields.OpenNominal && b.repeatSlots & RepeatFields.Cadence) ? a.sequence : undefined;
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Head &&
-      !(b.repeatSlots & (RepeatFields.Marked | RepeatFields.OpenAmount))) {
+      !(b.repeatSlots & RepeatFields.Marked) && (!(b.repeatSlots & RepeatFields.OpenAmount) ||
+        a.kind === "predicate-boundary" && b.repeatSlots & RepeatFields.SelectedObject)) {
     const width = a.kind === "predicate-boundary" || a.kind === "conjunction-marker" && b.repeatSlots & RepeatFields.Antecedent
       ? a.sourceWidth : sequence?.relation === AdviceRelation.Then && b.repeatSlots & RepeatFields.Antecedent
         ? sequence.spanEnd - sequence.spanStart : undefined;
