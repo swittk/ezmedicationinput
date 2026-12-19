@@ -11127,7 +11127,23 @@ export function instructionActionLexicalCandidates(
     // The extra lexical reading has a concrete receiving Course requirement.
     // A bare pair can already use the original native Amount and Time roles.
     if (!measuredTimeBeforeEllipsis) {
-      const local = positionedCalendarMember ??
+      const peer = sharedClockMember;
+      let displacedTime: ReturnType<typeof buildActionFrame>;
+      if (peer) {
+        const marker = parts[peer.stop].sourceStart;
+        const amountEnd = parts[peer.amountEnd - 1].sourceEnd;
+        // An opaque wide nominal cannot stand in for both the first
+        // recipient's Time and a separately written peer's Amount. Recover
+        // the narrower source only if its original selected Time is present.
+        for (const argument of built.frame.args) {
+          if (!argument.span || argument.role !== AdviceArgumentRole.Object ||
+              argument.span.start >= marker || argument.span.end < amountEnd) continue;
+          const local = closedMeasuredTimePrefix(peer.stop, peer.stop);
+          if (local?.frame.args.some(isClockTimeArgument)) displacedTime = local;
+          break;
+        }
+      }
+      const local = positionedCalendarMember ?? displacedTime ??
         (sharedCourseSelected && sharedClockMember && parts[sharedClockMember.stop - 1].sourceEnd < built.frame.span.end
           ? closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.stop, true) : undefined);
       if (local && local.frame.span.end < built.frame.span.end) {
