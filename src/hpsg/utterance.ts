@@ -12,7 +12,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { RepeatFields, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -30605,9 +30605,7 @@ export function utterancePhraseRule(
     project(context, producer, active, start, end, inputs?: HpsgDaughterProjectionInputs) {
       const scalar = active as ScalarUnificationConstraint | GuardedScalarConstraint;
       if (producer === independentActions && (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
-          scalar.preparationBinding && scalar.members === 2 && scalar.scopeOwner && !scalar.directiveScope &&
-          (scalar.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.site)) ===
-            (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.site)) {
+          measuredPreparationRecipient(scalar) && (scalar.traits & SIGN_TRAIT_BITS.site)) {
         if (scalar.pendingStart !== undefined || scalar.pendingEnd !== undefined) return undefined;
         // The actual prepared amount and receiving Method jointly license one
         // administration. Their two Action owners are not two dose members.

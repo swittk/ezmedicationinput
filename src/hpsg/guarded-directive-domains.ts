@@ -3943,6 +3943,14 @@ function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedS
     (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget === true);
 }
 
+/** The scalar unifier retains the exact prepared Amount and its selected
+ * consuming Method as two Actions but one administration. */
+export function measuredPreparationRecipient(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  const required = SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"];
+  return value.preparationBinding && value.members === 2 && value.scopeOwner && !value.directiveScope &&
+    (value.traits & required) === required;
+}
+
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   scopePredicate: boolean; scopeTarget: boolean; scalarUnification: boolean;
 } {
@@ -3953,6 +3961,9 @@ export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
       independentAdviceOperand(value) || localProcedureScopeTarget(value) || value.scopeOwner && !value.preparationBinding &&
       !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) &&
       !(value.traits & SIGN_TRAIT_BITS.condition)),
+    preparedNeedTarget: value.kind === "scalar-unification" && measuredPreparationRecipient(value) && !value.prn &&
+      value.pendingStart === undefined && value.pendingEnd === undefined &&
+      !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) && !(value.traits & SIGN_TRAIT_BITS.condition),
     scalarUnification: !scopePredicate && !value.directiveScope && !value.relativeTime && !value.directiveCoordination &&
       !value.warningPredicateTarget
   };
@@ -3981,7 +3992,12 @@ export function composeScopePredicateConstraint(
   const target = left.kind === "scope-predicate" ? right : left;
   if (predicate.kind !== "scope-predicate" || target.kind === "scope-predicate" ||
       predicate.leadingDelimiter && (leftPredicate || !target.members || !(target.traits & SIGN_TRAIT_BITS.dose) ||
-        target.directiveScope || target.signedNegative) || !scalarScopeReceivingRoles(target).scopeTarget) return;
+        target.directiveScope || target.signedNegative)) return;
+  const roles = scalarScopeReceivingRoles(target);
+  // The preparation does not acquire generalized guard scope. Only the
+  // following nonclinical indication can qualify its closed recipient.
+  if (!roles.scopeTarget && !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
+      !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
   const directive = target.directiveScope === "target";
   const advice = independentAdviceOperand(target);
   const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !!predicate.occurrenceAdvice;
@@ -4190,7 +4206,7 @@ const LocalProcedureActivityRole = 1 << 23;
 const SignedTimeScopeRole = 8192;
 const GovernedActivityRole = 1 << 30;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
-const LocalMeasureDelimiter = 1 << 28, RepeatPredicateRole = 1 << 29;
+const PreparedNeedRole = 1 << 27, LocalMeasureDelimiter = 1 << 28, RepeatPredicateRole = 1 << 29;
 const DirectiveConjunctLeft = 65536, DirectiveConjunctRight = 131072;
 
 type IndependentActionInput = PredicateBoundaryConstraint | IndependentActionConstraint | MarkedIndependentActionConstraint | ImplicitThenConstraint |
@@ -5019,7 +5035,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
       if (state.kind === "scope-predicate")
         return { left: scalar | RepeatPredicateRole | (!state.marked ? PredicateBoundaryRole : 0),
-          right: state.leadingDelimiter ? scalar | RepeatModifier : state.marked ? 0 : scalar | RepeatModifier | (!state.clinical ? PredicateBoundaryRole : 0) };
+          right: state.leadingDelimiter ? scalar | RepeatModifier : state.marked ? 0 : scalar | RepeatModifier |
+            (!state.clinical ? PredicateBoundaryRole | PreparedNeedRole : 0) };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
         if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole, right: 0 };
@@ -5052,7 +5069,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
         const activityGovernor = governedActivityReceiver(state);
-        return { left: (state.signedAlternative === "closed-action" ? SignedAlternativeMarkerRole : 0) |
+        return { left: (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
+            (state.signedAlternative === "closed-action" ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: scalar | sparse.right | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
