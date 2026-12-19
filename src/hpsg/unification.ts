@@ -13603,16 +13603,26 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
     // A lexical head beside the boundary is only a candidate. The actual
     // native Clock must survive on that selected Action and consume its own
     // punctuation, not become a free schedule or migrate to another member.
-    const point = leftInput.synsem.valence.temporal?.clocks?.[0]?.arguments?.[0];
+    const clocks = leftInput.synsem.valence.temporal?.clocks, bound = semantic.valence.temporal?.clocks;
     const body = rightInput.synsem.valence.instructionActions;
-    const edge = leftInput.synsem.cont.coordinationMarker?.sourceRange;
-    if (!point || !edge || body?.length !== 1) return;
-    const sameBoundary = (range?: TextRange) => range?.start === edge.start && range.end === edge.end;
+    if (!clocks?.length || !bound?.length || body?.length !== 1) return;
+    const edge = leftSource.lastToken;
+    const sameBoundary = (range?: TextRange) => range?.start === edge.sourceStart && range.end === edge.sourceEnd;
     if (sameBoundary(semantic.cont.coordinationMarker?.sourceRange) ||
-        semantic.cont.instructionRelationMarkers?.some(link => sameBoundary(link.sourceRange)) ||
-        !semantic.valence.temporal?.clocks?.some(clock => clock.arguments?.[0] === point &&
-          clock.selectedScope === "procedure" && clock.owner &&
-          selectedActionOrigin(clock.owner) === selectedActionOrigin(body[0]))) return;
+        semantic.cont.instructionRelationMarkers?.some(link => sameBoundary(link.sourceRange))) return;
+    const owner = selectedActionOrigin(body[0]);
+    // Clock arguments retain their source order in the registered temporal
+    // graph. Skip clocks already on the body; every fronted point must have
+    // been selected by this very Action, including both disjuncts.
+    let index = 0;
+    for (const clock of bound) {
+      const point = clocks[index].arguments?.[0];
+      if (!point) return;
+      if (clock.arguments?.[0] !== point) continue;
+      if (clock.selectedScope !== "procedure" || !clock.owner || selectedActionOrigin(clock.owner) !== owner) return;
+      if (++index === clocks.length) break;
+    }
+    if (index !== clocks.length) return;
   }
   const fs = combineSignFeatureStructures(leftSource.fs, rightSource.fs, construction.motherType,
     construction.construction.headSide, combinedFeatureSelection(leftInput, rightInput, construction, prepared, finalized, semantic));

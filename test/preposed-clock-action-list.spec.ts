@@ -121,4 +121,44 @@ describe("preposed relative clocks and their action", () => {
       expect(frame.args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
     }
   });
+
+  it("keeps disjunctive offsets on the first procedure through the following Then", () => {
+    for (const order of orders("Two hours after 8 am or before 8 pm, gargle 5 mL for 30 seconds, then spit.")) {
+      const members = importCanonicalCourse(order).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["gargle", "spit"]);
+      expect(graph.relations).toMatchObject([{ kind: "then", fromActionIndex: 0, toActionIndex: 1 }]);
+      expect(graph.actions[0].args.find(a => a.role === AdviceArgumentRole.Time)?.clockAlternatives)
+        .toEqual([{ relation: AdviceRelation.After, time: "08:00:00", quantity: { value: 2, unit: "h" } },
+          { relation: AdviceRelation.Before, time: "20:00:00" }]);
+      expect(graph.actions[1].args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
+    }
+  });
+
+  it("keeps two conjunctive arguments instead of inventing a choice", () => {
+    for (const order of orders("15 minutes before 8 am and before 8 pm, gargle 5 mL for 30 seconds.")) {
+      const member = importCanonicalCourse(order).stages[0].administrations[0];
+      const times = member.syntax!.instructionGraph!.actions[0].args.filter(a => a.role === AdviceArgumentRole.Time);
+      expect(times.map(p => [p.relation, p.normalized, p.quantity, p.clockAlternatives])).toEqual([
+        [AdviceRelation.Before, "08:00:00", { value: 15, unit: "min" }, undefined],
+        [AdviceRelation.Before, "20:00:00", undefined, undefined]
+      ]);
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+    }
+  });
+
+  it("does not convert a later independently scheduled drug into a procedure limit", () => {
+    for (const order of orders("Before 8 am or before 8 pm, gargle 5 mL, then take 1 tablet at 8 pm.")) {
+      const [first, second] = importCanonicalCourse(order).stages;
+      expect(first.administrations).toHaveLength(1);
+      expect(second.administrations).toHaveLength(1);
+      expect(first.administrations[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(first.administrations[0].syntax!.instructionGraph!.actions[0].args.find(a => a.clockAlternatives)?.clockAlternatives)
+        .toEqual(limits);
+      expect(second.administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(second.administrations[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+    }
+  });
 });

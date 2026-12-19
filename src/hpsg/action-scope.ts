@@ -1475,7 +1475,8 @@ export function scopeClockSchedule(
   const otherMeaning = Object.keys(schedule).some(key =>
     ["timeOfDay", "attachmentClass", "sourceRanges", "timingCode"].indexOf(key) < 0 &&
     schedule[key as keyof HpsgScheduleFeature] !== undefined);
-  if (!values.length && !otherMeaning) return { ...schedule, attachmentClass: "procedure" };
+  if (!values.length && !otherMeaning)
+    return schedule.attachmentClass === "procedure" ? schedule : { ...schedule, attachmentClass: "procedure" };
   // The Clock no longer contributes these values. Retaining its envelope
   // here would make an independently scoped cadence look shared.
   const ranges = schedule.sourceRanges?.filter(range => !clocks.some(clock =>

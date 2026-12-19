@@ -1505,7 +1505,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly boundedRecurrence?: true;
   readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
-  readonly displacedClock?: "argument" | "delimited" | "selected";
+  readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "selected";
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time argument occurrence and value: the receiving Clock must match both. */
@@ -2383,6 +2383,41 @@ function completeRelativeClockOperand(sign: HpsgSign): boolean {
     range.start === sign.tokens[0].sourceStart && range.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
 }
 
+function clockSourceRole(source: ScalarUnificationConstraint, role: NonNullable<ScalarUnificationConstraint["displacedClock"]>) {
+  const key = source.key + "|clock:" + role;
+  return { ...source, displacedClock: role, key, countFreeKey: key };
+}
+
+/** Observe only the original temporal nominal and its explicitly registered
+ * connector. Whether it becomes a procedure argument is settled by unification. */
+function observedClockPoint(sign: HpsgSign): "point" | "argument" | undefined {
+  const { head, valence, cont } = sign.synsem;
+  const clocks = valence.temporal?.clocks, schedule = head.schedule;
+  if (!schedule || schedule.timeOfDay?.length !== 1 || !onlyProcedureFields(schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
+      !valence.temporal || !onlyProcedureFields(valence.temporal, ["clocks"]) || clocks?.length !== 1 || cont.coordinationMarker ||
+      head.dose || head.method || valence.site || valence.prn || valence.instructionActions?.length) return;
+  const clock = clocks[0], arg = clock.arguments?.[0];
+  if (clock.owner || clock.selectedScope === "procedure" || clock.values.length !== 1 || clock.values[0] !== schedule.timeOfDay[0] ||
+      clock.sourceRange.start !== sign.tokens[0].sourceStart || clock.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !arg || clock.arguments?.length !== 1 || arg.role !== AdviceArgumentRole.Time || arg.normalized !== clock.values[0]) return;
+  if (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After) return "argument";
+  if (!clock.relation) return "point";
+}
+
+function continuedClockRole(left: ScalarUnificationConstraint, right: ScalarUnificationConstraint, result: ScalarUnificationConstraint) {
+  if (result.members || left.members || right.members) return;
+  const a = left.displacedClock, b = right.displacedClock;
+  if (result.type === "head-marker-phrase") {
+    const point = a === "link" ? b : b === "link" ? a : undefined;
+    if (point === "point" || point === "argument") return point === "argument" ? "open-argument" : "open-point";
+  } else if (result.type === "clause-sign") {
+    const open = a === "open-argument" || a === "open-point" ? a : b;
+    const point = a === open ? b : a;
+    if ((open === "open-argument" || open === "open-point") && (point === "argument" || point === "point"))
+      return open === "open-argument" || point === "argument" ? "argument" : "point";
+  }
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -2807,10 +2842,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
-  if (unheadedClock) {
-    const key = result.key + "|displaced-clock";
-    result = { ...result, displacedClock: "argument", key, countFreeKey: key };
-  }
+  const point = unheadedClock ? "argument" : observedClockPoint(sign);
+  if (point) result = clockSourceRole(result, point);
+  else if (sign.type === "connector-sign" && cont.coordinationMarker && !cont.coordinationMarker.implicit &&
+      !head.method && !head.dose && !head.schedule && !action) result = clockSourceRole(result, "link");
   if (requiresEventTail) return withEventTail(result, "required");
   if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
       fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
@@ -5710,8 +5745,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const closed = composeScalarUnificationConstraint(a, b.scalar, context.tokens[start].sourceStart,
           context.tokens[end - 1].sourceEnd);
         if (closed?.type !== "head-marker-phrase") return;
-        const key = closed.key + "|delimited-clock";
-        return { ...closed, displacedClock: "delimited", key, countFreeKey: key };
+        return clockSourceRole(closed, "delimited");
       }
 
       if (a.kind === "predicate-boundary" &&
@@ -5744,8 +5778,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
             leftScalar.displacedClock === "delimited") {
-          const key = result.key + "|selected-clock";
-          return { ...result, displacedClock: "selected", key, countFreeKey: key };
+          return clockSourceRole(result, "selected");
+        }
+        if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification" &&
+            leftScalar.displacedClock && rightScalar.displacedClock) {
+          const role = continuedClockRole(leftScalar, rightScalar, result);
+          if (role) return clockSourceRole(result, role);
         }
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
             leftScalar.precedingProcedure && rightScalar.kind === "scalar-unification" && !rightScalar.members &&
