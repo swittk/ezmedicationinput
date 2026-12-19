@@ -7413,6 +7413,14 @@ function bindPrnRepeatCadence(left: HpsgSynsem, right: HpsgSynsem, result: HpsgS
     cont: { ...result.cont, scopedAdministrations: [selected] } };
 }
 
+/** A selected period may repeat once per Event; an explicitly counted
+ * daily schedule must instead retain its own authored cardinality. */
+export function dailyCountFromPositions(schedule: HpsgScheduleFeature,
+  temporal: HpsgSynsem["valence"]["temporal"]): boolean {
+  return schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day &&
+    !!(temporal?.dailyFrequencyDefault || temporal?.countCadences?.length && !schedule.timingCode);
+}
+
 /** Bare daily cadences repeat the selected positions. A stated count
  * owns its cardinality. An implicit delimiter does not introduce a
  * separate position, nor does a clock qualifying one Event. */
@@ -7420,8 +7428,7 @@ export function selectedDailyCadence(
   schedule: HpsgScheduleFeature, temporal: NonNullable<HpsgSynsem["valence"]["temporal"]>,
   selections: HpsgSynsem["cont"]["eventSelections"]
 ): HpsgScheduleFeature {
-  if (schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
-      !(temporal.dailyFrequencyDefault || temporal.countCadences?.length && !schedule.timingCode)) return schedule;
+  if (!dailyCountFromPositions(schedule, temporal)) return schedule;
   return selectedPositionCadence(schedule, temporal, selections);
 }
 

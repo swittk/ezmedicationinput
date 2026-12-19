@@ -68,7 +68,7 @@ import { buildDurationScheduleFeature } from "./timing-lexicon";
 import { elapsedDurationInUnit, occurrenceWindowOwns, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
@@ -20908,6 +20908,7 @@ export const positionAgreement = {
 interface UtteranceConstraint extends HpsgActiveConstraint {
   /** Selected projected Route can constrain an adjacent Amount incidence. */
   readonly detachedRoute?: true;
+  selectedPositionCadence?: PositionCadence;
   selectedCalendarScope?: true;
   /** Present only for the pure producer mode realized through makeMother. */
   kind?: "utterance";
@@ -22647,6 +22648,27 @@ interface ScalarTimeFrontier {
   readonly activity?: TextRange;
   readonly authoredTime?: TextRange;
 }
+/** The selected cadence determines whether later positions can each
+ * repeat, or must respect an authored count. Indexed by its actual source. */
+type PositionCadence = "each" | HpsgScheduleFeature;
+interface ScalarCadenceRange extends TextRange { readonly positionCadence?: PositionCadence }
+
+function selectedCadenceSource(sign: HpsgSign, range: TextRange): ScalarCadenceRange {
+  const cadence = sign.synsem.head.schedule, temporal = sign.synsem.valence.temporal;
+  if (!cadence || cadence.period !== 1 || cadence.periodUnit !== FhirPeriodUnit.Day ||
+      cadence.frequencyMax !== undefined || cadence.periodMax !== undefined || cadence.frequencyWithinDay ||
+      cadence.clockWindow || cadence.eventWindow || hasAnchors(cadence)) return range;
+  if (dailyCountFromPositions(cadence, temporal)) return { ...range, positionCadence: "each" };
+  return temporal?.independentFrequency && cadence.frequency !== undefined
+    ? { ...range, positionCadence: cadence } : range;
+}
+
+function positionCadenceKey(range: ScalarCadenceRange | undefined): string {
+  const value = range?.positionCadence;
+  return value === undefined ? "" : "|position-cadence:" +
+    (value === "each" ? value : value.frequency + ":" + (value.timingCode ?? ""));
+}
+
 interface ScalarModifierReceivingRead {
   readonly authoredQualifier?: TextRange;
   readonly civilPhase?: TextRange;
@@ -22687,7 +22709,7 @@ interface ScalarModifierReceivingRead {
   readonly nextDayEvent?: TextRange;
   readonly dayOnset?: TextRange;
   readonly initialCadenceRange?: TextRange;
-  readonly selectedCadenceRange?: TextRange;
+  readonly selectedCadenceRange?: ScalarCadenceRange;
   readonly pairedCadence?: true;
   readonly eventCadence?: true;
   readonly occurrenceBoundRange?: TextRange;
@@ -22732,7 +22754,7 @@ interface ScalarAdministrationReceivingRead {
   // One source offset, independent of the number of coordinated days.
   // Values and frequency remain on the selected schedule.
   readonly lastDayStart?: number;
-  readonly boundCadence?: TextRange;
+  readonly boundCadence?: ScalarCadenceRange;
   readonly boundPrn?: TextRange;
   readonly localPrnOnly?: true;
   readonly boundStandaloneNeed?: true;
@@ -22804,7 +22826,7 @@ interface ScalarRecipientReceivingRead {
   readonly siteRange?: TextRange;
   readonly siteSource?: TextRange;
   readonly clockRange?: TextRange;
-  readonly selectedCadenceRange?: TextRange;
+  readonly selectedCadenceRange?: ScalarCadenceRange;
   readonly selectedPrnRange?: TextRange;
   readonly selectedCourseRange?: TextRange;
   readonly dosePeriodMaxRange?: TextRange;
@@ -22898,6 +22920,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
     (!read.bound && !read.unmeasured && read.clockRange
       ? "|clock:" + read.clockRange.start + ":" + read.clockRange.end : "") +
+    positionCadenceKey(cadence) +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
     (read.selectedCourseOrigin ? "|course-origin:" + read.selectedCourseOrigin.start + ":" + read.selectedCourseOrigin.end : "") +
     (read.boundCourseResult ? "|course-result:" + read.boundCourseResult.start + ":" + read.boundCourseResult.end : "") +
@@ -23126,7 +23149,7 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
       !constraints?.adjunct || constraints.connective || constraints.administration || constraints.terminalBody ||
       constraints.terminal || constraints.juxtaposition || constraints.frontedPendingRight || constraints.acceptsMarker !== acceptsMarker) return;
   const cadence = valence.temporal?.independentCadence && valence.temporal.recurrenceRanges?.length === 1
-    ? valence.temporal.recurrenceRanges[0] : undefined;
+    ? selectedCadenceSource(sign, valence.temporal.recurrenceRanges[0]) : undefined;
   const clocks = valence.temporal?.clocks;
   const clockRange = clocks?.length === 1 && !clocks[0].owner && clocks[0].selectedScope !== "procedure" &&
     !clocks[0].relation && head.schedule?.timeOfDay?.length && !head.schedule.when?.length
@@ -23154,6 +23177,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
       (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
       (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" +
+      positionCadenceKey(read.selectedCadenceRange) +
       (read.selectedPrnRange ? "prn:" + read.selectedPrnRange.start + ":" + read.selectedPrnRange.end + ":" : "") +
       (read.selectedCourseRange?.start ?? "") + ":" + (read.selectedCourseRange?.end ?? "") + ":" +
       (read.dosePeriodMaxRange?.start ?? "") + ":" + (read.dosePeriodMaxRange?.end ?? "") + ":" +
@@ -23366,7 +23390,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     ? timing.clocks[0].sourceRange : undefined;
   const indication = guarded ? indicatedBareAmountSource(sign) : undefined;
   const cadence = (bound || indication) && timing?.independentCadence && hasRecurringTiming(sign.synsem.head.schedule, false, false)
-    && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined;
+    && timing.recurrenceRanges?.length === 1 ? selectedCadenceSource(sign, timing.recurrenceRanges[0]) : undefined;
   const prn = indication ?? (bound && measuredAdministrationOwner(sign.synsem) && sign.synsem.valence.prn?.enabled &&
     !sign.synsem.valence.prn.conditional ? sign.synsem.valence.prn.sourceRange : undefined);
   const antecedents = sign.synsem.valence.instructionConditionAntecedents;
@@ -23478,6 +23502,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     read.initialIndicationRange?.start, read.initialIndicationRange?.end,
     weekdayPositionKey(read.position)].join("|") + (read.statedCount ? "|count:" + read.statedCount.value + ":" +
       read.statedCount.range.start + ":" + read.statedCount.range.end : "") + (read.eventChoice ? "|event-choice" : "") +
+    positionCadenceKey(read.selectedCadenceRange) +
     (read.productRoute ? "|product-route" : "") +
     (read.independentPhaseOrigin ? "|phase-origin:" + (selectedPhaseIndexStart ?? "") : "") +
     (read.relativeStart ? "|relative-start:" + read.relativeStart.start + ":" + read.relativeStart.end : "") +
@@ -23610,7 +23635,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
       constraints.terminal || !constraints.adjunct) return;
   const timing = valence.temporal, ranges = timing?.recurrenceRanges;
   const selectedCadenceRange = timing?.independentCadence && hasRecurringTiming(head.schedule, false, false) &&
-    ranges?.length === 1 ? ranges[0] : undefined;
+    ranges?.length === 1 ? selectedCadenceSource(sign, ranges[0]) : undefined;
   const initialCadenceRange = timing?.independentCadence && timing.independentFrequency &&
     ranges?.length === 1 && scheduleAdjunctBody(sign.synsem) ? ranges[0] : undefined;
   const anchors = timing?.eventAnchors, clocks = timing?.clocks;
@@ -24749,6 +24774,8 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     members: 1, rankMode: 12, actionCount: read.kind === "scalar-administration" && (read.bound || read.unmeasured) ? source.members : 0,
     featureBound: source.features, ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
     detachedRoute: read.kind === "scalar-modifier" && read.route && !source.members ? true : undefined,
+    selectedPositionCadence: read.kind === "scalar-administration" && read.bound && !read.guarded &&
+      read.dimensions === ScalarModifierDimension.Cadence ? read.boundCadence?.positionCadence : undefined,
     nativeConstraints: read.constraints,
     nativeRoles: { left: read.left, right: read.right }, position, scalarTemporal: position ? true : undefined };
 }
@@ -26538,7 +26565,9 @@ function pendingScopedScalarsQuery(
 /** An authored Amount is a member, not an elliptical Time modifier. */
 function ownsScalarAmount(read: ScalarReceivingRead | undefined): boolean {
   return read?.kind === "scalar-administration" && !!read.doseRange &&
-    !read.openDirectiveEnd && !read.withholdingTarget;
+    !read.openDirectiveEnd && (!read.withholdingTarget || !!(read.unsignedWithholdingTarget &&
+      read.bound && read.directiveClosed && !read.guarded && read.constraints.administration &&
+      !read.incoming && !read.outgoing));
 }
 
 function scalarAmountRead(input: UtteranceCurrent | UtteranceCurrentConstraint): ScalarAdministrationReceivingRead | undefined {
@@ -31180,12 +31209,23 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (a && b && exclusivelyAdjunct(context, a, b)) return undefined;
     // The explicit native seed owns the one non-Utterance result mode.
     if (a && b && markedApplicationDaughters(context, a, b)) return undefined;
-    if (a && b && b.synsem.cont.eventSyntax?.kind === "positions" &&
-        (ac?.terminalBody || ac?.administration && displacedEventConflict(a, b.synsem.cont.eventSyntax.shared)))
-      return make(undefined, undefined, 1, undefined);
+    // A positive Amount is also a terminal body. It selects both actual
+    // positions unless its explicit count conflicts; a negative has one
+    // instruction with both temporal dependents.
+    if (b?.synsem.cont.eventSyntax?.kind === "positions") {
+      const shared = b.synsem.cont.eventSyntax.shared;
+      if (a && negativeAdjunct(a)) return make(undefined, undefined, 1, undefined);
+      if (ac?.administration) {
+        const cadence = left.selectedPositionCadence;
+        const size = a ? displacedEventArity(a.synsem.head.schedule, a.synsem.valence.temporal, shared) :
+          cadence === "each" ? 2 : cadence ? statedDisplacedEventArity(cadence, true, shared) : undefined;
+        if (size) return make(undefined, undefined, size, undefined);
+      } else if (a && ac?.terminalBody) {
+        return make(undefined, undefined, 1, undefined);
+      }
+    }
     if (a && b && (preparationDayChoice(a.synsem) && markedConsumer(b) ||
-        clockRecipient(b.synsem) && clockPositionChoice(a.synsem) ||
-        ac?.administration && b.synsem.cont.eventSyntax?.kind === "positions"))
+        clockRecipient(b.synsem) && clockPositionChoice(a.synsem)))
       return make(undefined, undefined, 2, undefined);
     if (bc?.terminal && end === context.limit && (leftComposed || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
@@ -31394,6 +31434,24 @@ function displacedEventConflict(sign: HpsgSign, adjunct: HpsgSynsem): boolean {
     dailyEventCountConflict(cadence, cadence.timingCode, adjunct.head.schedule?.when);
 }
 
+/** Count conflict retains one reviewable administration. Matching positions
+ * retain the two original displacements; an incompatible period cannot unify. */
+function statedDisplacedEventArity(cadence: HpsgScheduleFeature, independent: boolean,
+  shared: HpsgSynsem): 1 | 2 | undefined {
+  const events = shared.head.schedule?.when;
+  if (independent && dailyEventCountConflict(cadence, cadence.timingCode, events)) return 1;
+  if (cadence.frequency !== undefined && (cadence.frequency !== events?.length ||
+      cadence.period !== 1 || cadence.periodUnit !== FhirPeriodUnit.Day ||
+      cadence.frequencyMax !== undefined || cadence.periodMax !== undefined || cadence.frequencyWithinDay)) return;
+  return 2;
+}
+
+function displacedEventArity(cadence: HpsgScheduleFeature | undefined,
+  temporal: HpsgSynsem["valence"]["temporal"], shared: HpsgSynsem): 1 | 2 | undefined {
+  return !cadence || dailyCountFromPositions(cadence, temporal) ? 2 :
+    statedDisplacedEventArity(cadence, !!temporal?.independentFrequency, shared);
+}
+
 /** Two displaced Time positions select the same Amount and calendar.
  * Each adjunct must bind independently to its actual administration. */
 function sharedEventPositions(
@@ -31416,16 +31474,14 @@ function sharedEventPositions(
   if (!range || !left.synsem.head.dose || cadence && hasAnchors({ ...cadence, dayOfWeek: undefined })) return;
   // A proven explicit count conflict retains all required Event anchors
   // together for review. Neither displacement applies to the other slot.
-  if (displacedEventConflict(left, syntax.shared)) {
+  const size = displacedEventArity(cadence, left.synsem.valence.temporal, syntax.shared);
+  if (!size) return;
+  if (size === 1) {
     const selected = combineSigns(left, memberWithSynsem(right, syntax.shared), context.deps,
       "hpsg.cx.utterance.displaced-event-conflict");
     return selected && closed(selected) && displacedEventConflict(selected, selected.synsem)
       ? utterance(selected) : undefined;
   }
-  if (cadence?.frequency !== undefined && !left.synsem.valence.temporal?.dailyFrequencyDefault &&
-      (cadence.frequency !== syntax.shared.head.schedule?.when?.length ||
-      cadence.period !== 1 || cadence.periodUnit !== FhirPeriodUnit.Day || cadence.frequencyMax !== undefined ||
-      cadence.periodMax !== undefined || cadence.frequencyWithinDay)) return;
   const group = `administration-${range.start}-${range.end}`;
   const members: HpsgUtteranceMember[] = [];
   for (const modifier of syntax.modifiers) {

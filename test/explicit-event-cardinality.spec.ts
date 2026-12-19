@@ -103,3 +103,37 @@ it.each([
     expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(conflict);
   }
 });
+
+it.each([
+  ["once daily", "breakfast", 1, ["ACM", "PCM"], []],
+  ["twice daily", "breakfast", 2, ["ACM", "PCM"], ["07:30", "09:00"]],
+  ["daily", "breakfast and dinner", 4, ["ACM", "ACV", "PCM", "PCV"], ["07:30", "09:00", "17:30", "19:00"]],
+  ["four times daily", "breakfast and dinner", 4, ["ACM", "ACV", "PCM", "PCV"], ["07:30", "09:00", "17:30", "19:00"]],
+  ["twice daily", "breakfast and dinner", 2, ["ACM", "PCM", "ACV", "PCV"], []]
+] as const)("respects the selected %s count on two measured offsets around %s", (cadence, meals, count, anchors, times) => {
+  const phrase = "30 minutes before and 1 hour after " + meals;
+  const p = parseSig("Take 2 tablets " + cadence + " " + phrase + " for 2 weeks");
+  expect(p.meta.leftoverText).toBeFalsy();
+  const checks = { ...query, limit: times.length || 1, eventClock: { CM: "08:00", CV: "18:00" } };
+  expect(p.warnings.some(w => w.includes(code))).toBe(!times.length);
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext,
+    toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows.every(row => row.schedule?.recurrence?.courseLength?.value === 2 &&
+      (row.schedule.recurrence.courseLength.code ?? row.schedule.recurrence.courseLength.unit) === FhirPeriodUnit.Week)).toBe(true);
+    if (!times.length) {
+      expect(rows).toHaveLength(1);
+      expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: count, anchors });
+      expect(rows[0].schedule?.code?.text).toBe(phrase);
+      expect(() => nextDueDoses(input, checks)).toThrowError(conflict);
+      expect(() => calculateTotalUnits({ ...checks, dosage: input })).toThrowError(conflict);
+    } else {
+      expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([2, 2]);
+      expect(rows.map(row => row.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect(rows.flatMap(row => row.schedule?.recurrence?.anchors ?? [])).toEqual(anchors);
+      expect(nextDueDoses(input, checks).map(date => date.slice(11, 16))).toEqual(times);
+      expect(calculateTotalUnits({ ...checks, dosage: input }).totalUnits).toBe(2 * count);
+    }
+  }
+});
