@@ -1131,8 +1131,10 @@ export interface HpsgRestrictedProduction<TContext> {
   /** Necessary receiving roles of every constructed result from this
    * bound producer. Native seed results remain separately classified leaves.
    * This proof covers the fixed lexical context and every continuation;
-   * undefined leaves both roles unknown, while zero proves exclusion. */
-  constructedRoles?(context: TContext, producer: object): { left: number; right: number } | undefined;
+   * undefined leaves both roles unknown, while zero proves exclusion.
+   * A supplied original state may narrow the union only if all of its
+   * receiving projections preserve the indicated roles. */
+  constructedRoles?(context: TContext, producer: object, state?: HpsgActiveConstraint, end?: number): { left: number; right: number } | undefined;
   /** Optional necessary selection properties of complete, correlated inputs.
    * Zero leaves an obligation open. All derivations of a packed daughter
    * must agree before its property can constrain another daughter. */

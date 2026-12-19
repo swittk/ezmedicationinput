@@ -31051,7 +31051,13 @@ export function utterancePhraseRule(
   ],
   restricted: {
     ...restrictedUtteranceProduction,
-    constructedRoles(_context, producer) {
+    constructedRoles(context, producer, state, end) {
+      // Every interior receiving projection of an original Utterance keeps
+      // its connector and daughter roles; a current query may refine rank,
+      // not replace the connector. Terminal punctuation can additionally
+      // retain the preceding operand's roles, so keep the whole union there.
+      if (producer === rule.restricted && end !== undefined && end < context.limit &&
+          state && isConstructedUtterance(state)) return utteranceRoles(state);
       if (producer === rule.restricted) return {
         left: UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
           UtteranceRole.Pending | UtteranceRole.Juxtaposition,

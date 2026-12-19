@@ -101,7 +101,7 @@ const invocations = new WeakMap<CompiledDaughterPlan["combine"], DaughterInvocat
 export interface CompiledConstraintPlan {
   readonly production: object;
   readonly nativePayload?: HpsgNativePayload;
-  readonly constructedRoles?: (producer: object) => { left: number; right: number } | undefined;
+  readonly constructedRoles?: (producer: object, state?: HpsgActiveConstraint, end?: number) => { left: number; right: number } | undefined;
   classify(sign: HpsgSign, identity: number, rankFeatureLimit?: number,
     sharedSources?: readonly TextRange[]): HpsgActiveConstraint | undefined;
   compose(left: HpsgActiveConstraint, right: HpsgActiveConstraint,
@@ -278,7 +278,7 @@ export function compileDaughterPlan<TContext>(
       },
       project: constraint.project && ((producer, active, start, end, inputs) =>
         constraint.project!(context, producer, active, start, end, inputs)),
-      constructedRoles: constraint.constructedRoles && (producer => constraint.constructedRoles!(context, producer))
+      constructedRoles: constraint.constructedRoles && ((producer, state, end) => constraint.constructedRoles!(context, producer, state, end))
     },
     equations: finalEquations, named, ports, deductions,
     combine(left, right, acceptMother, observation = "port") {

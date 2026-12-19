@@ -4318,7 +4318,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (prior) return prior;
       const active = receiverState(node);
       const roles = active === null
-        ? transition.constructedRoles?.(node.producer!.plan.constraint!.production)
+        ? transition.constructedRoles?.(node.producer!.plan.constraint!.production, node.active, node.end)
         : active ? declaredRoles(node, active) : { left: 0, right: 0 };
       if (!roles) return missingRoles(node);
       const value = { left: roles.left, right: roles.right };
