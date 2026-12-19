@@ -1,3 +1,4 @@
+import { unownedRelativeClock } from "./action-scope";
 import { selectedActionOrigin } from "../action-origin";
 import type { NativeUnificationSource } from "./unification";
 import { completeCoverage, consumedCount, nativeSourceMeaning, SourceCursor, type PhaseList } from "./source-history";
@@ -1532,6 +1533,13 @@ function ownsActivitySite(sign: HpsgSynsem, other: HpsgSynsem): boolean {
  * no medication field at all (an independent instruction tail). */
 function displacesBareTail(dosed: HpsgSign, tail: HpsgSign): boolean {
   const dose = dosed.synsem.head.dose;
+  // An ungoverned temporal argument is not a competing medication clause.
+  // Its lexical points stay on the modifier; the disjoint measured order wins.
+  const source = tail.synsem, clocks = source.valence.temporal?.clocks;
+  if (dose && !dose.defaulted && (dose.value !== undefined || dose.range) &&
+      !source.head.dose && !source.head.method && !source.cont.utterance &&
+      !source.valence.instructionActions?.length && source.head.schedule?.attachmentClass === "procedure" &&
+      clocks?.length && clocks.every(unownedRelativeClock)) return true;
   if (!dose?.unit || dose.value === undefined && !dose.range || dose.actionBinding) return false;
   const { head, valence, cont } = tail.synsem;
   if (head.dose || head.schedule || head.route || head.method || valence.site || valence.prn ||

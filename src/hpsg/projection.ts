@@ -15,7 +15,7 @@ import { getAdviceRelationRealizations, resolveActionRelationSurface } from "../
 import { composeLocalizedRecords } from "../localization";
 import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
-import { selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
+import { scopeClockSchedule, unownedRelativeClock, selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
@@ -1155,7 +1155,11 @@ export function projectHpsgSignToState(
   if (dose?.allocation && dose.attachmentClass !== "procedure" && state.primaryClause.dose)
     state.primaryClause.dose.allocation = dose.allocation;
 
-  const schedule = sign.synsem.head.schedule;
+  // A selected lexical sign need not have passed through binary composition.
+  // Project its temporal valence just as the composed mother would.
+  const points = sign.synsem.valence.temporal?.clocks, originalSchedule = sign.synsem.head.schedule;
+  const schedule = originalSchedule?.timeOfDay && points?.some(unownedRelativeClock)
+    ? scopeClockSchedule(originalSchedule, points) : originalSchedule;
   // Unresolved explicit quantities retain their selected Time and its evidence
   // for review only. Do not publish a schedule to execution or supply.
   const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||

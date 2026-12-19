@@ -1238,11 +1238,11 @@ export function sharedRelativeClockComplements(
  * of which side of the OR was built first. */
 function relativeClockChoice(
   clocks: readonly HpsgClockDaughter[], action: AdviceFrame,
-  marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
+  marker: HpsgSynsem["cont"]["coordinationMarker"],
   links: NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"],
   sourceText: (start: number, end: number) => string
 ): AdviceFrame | undefined {
-  if (!marker.sourceRange || marker.implicit || marker.coordination !== "disjunction" &&
+  if ((!marker?.sourceRange || marker.implicit || marker.coordination !== "disjunction") &&
       !links?.some(edge => edge.coordination === "disjunction")) return;
   const span = { start: clocks[0].sourceRange.start, end: clocks[clocks.length - 1].sourceRange.end };
   // A provisional lexical Time can already cover the whole list. Its
@@ -1255,7 +1255,7 @@ function relativeClockChoice(
     arg.clockAlternatives && arg.span?.start === span.start);
   if (first < 0) return;
   const options: NonNullable<AdviceArgument["clockAlternatives"]> = [];
-  let cursor = first, joined = false;
+  let cursor = first;
   for (let i = 0; i < clocks.length; i++) {
     const clock = clocks[i], range = clock.sourceRange, part = action.args[cursor];
     if (!part || !clock.arguments?.length || clock.arguments.length !== clock.values.length ||
@@ -1275,10 +1275,9 @@ function relativeClockChoice(
     if (i) {
       const previous = clocks[i - 1].sourceRange;
       const between = (r: TextRange) => previous.end <= r.start && r.end <= range.start;
-      const current = between(marker.sourceRange);
+      const current = marker?.sourceRange && between(marker.sourceRange);
       const edge = current ? marker : links?.find(between);
       if (!edge || edge.implicit) return;
-      if (current) joined = true;
       if (edge.coordination === "conjunction") {
         (options[options.length - 1].and ??= []).push(...limits);
         continue;
@@ -1289,7 +1288,7 @@ function relativeClockChoice(
     // inside its disjunct instead of promoting the remaining points.
     options.push(limits.length === 1 ? limits[0] : { ...limits[0], and: limits.slice(1) });
   }
-  if (!joined || options.length < 2) return;
+  if (options.length < 2) return;
   const args = action.args.slice();
   args.splice(first, cursor - first, { role: AdviceArgumentRole.Time, span, authoredPhrase: true,
     clockAlternatives: options, text: sourceText(span.start, span.end) });
@@ -1400,7 +1399,7 @@ export function bindSelectedRelativeClockDaughters(
     });
   }
   const marker = left?.coordinationMarker ?? right?.coordinationMarker;
-  if (sourceText && clocks.length > 1 && marker && !(left?.coordinationMarker && right?.coordinationMarker)) {
+  if (sourceText && clocks.length > 1 && (marker || links?.length) && !(left?.coordinationMarker && right?.coordinationMarker)) {
     for (let index = 0; index < selected.length; index++) {
       const choice = relativeClockChoice(clocks, selected[index], marker, links, sourceText);
       if (!choice) continue;
@@ -1458,6 +1457,11 @@ export function selectClockDaughters(
   });
 }
 
+/** Directional points name a bound, not an exact administration hour. */
+export function unownedRelativeClock(clock: HpsgClockDaughter): boolean {
+  return !clock.owner && (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After);
+}
+
 /** A clock value remains tied to its own lexical daughter when schedules merge. */
 export function scopeClockSchedule(
   schedule: HpsgScheduleFeature | undefined, clocks: readonly HpsgClockDaughter[] | undefined
@@ -1466,7 +1470,7 @@ export function scopeClockSchedule(
   const contributed = new Set<string>(), admitted = new Set<string>();
   for (const clock of clocks) for (const value of clock.values) {
     contributed.add(value);
-    if (clock.selectedScope !== "procedure") admitted.add(value);
+    if (clock.selectedScope !== "procedure" && !unownedRelativeClock(clock)) admitted.add(value);
   }
   const values = schedule.timeOfDay.filter(value => !contributed.has(value) || admitted.has(value));
   if (values.length === schedule.timeOfDay.length)

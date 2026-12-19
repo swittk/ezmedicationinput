@@ -1337,7 +1337,18 @@ function closesSelectedTemporalCoordination(
   // A procedure can select one Time argument containing the connective
   // and both Clock daughters. An executable choice still needs its own
   // administration in each branch.
-  if (alternative) return scope === "procedure" && !!owner && !!clocks && ownsClockAlternative(owner, range, clocks);
+  if (alternative) {
+    // A complete relative Clock nominal owns the internal link before it
+    // finds its Action. Keep that link on Time valence, not in the single
+    // open connector slot that the next grammatical coordination needs.
+    if (!marker.implicit && scope !== "procedure" && !owner && !actions?.length && !left.head.dose && !right.head.dose &&
+        !left.head.method && !right.head.method && !events?.length && clocks?.length &&
+        clocks.every(point => (point.relation === AdviceRelation.Before || point.relation === AdviceRelation.After) &&
+          point.arguments?.length === point.values.length && point.values.length &&
+          point.arguments.every((arg, index) => arg.role === AdviceArgumentRole.Time && arg.relation === point.relation &&
+            arg.normalized === point.values[index]))) return true;
+    return scope === "procedure" && !!owner && !!clocks && ownsClockAlternative(owner, range, clocks);
+  }
   return true;
 }
 
@@ -1887,6 +1898,24 @@ function appendSourceRanges<T extends TextRange>(left: T[] | undefined, right: T
     length++;
   }
   return result === source && length !== source.length ? source.slice(0, length) : result;
+}
+
+type TemporalCoordination = NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"]>;
+
+/** A discharged link belongs between its source operands, independently of
+ * which child closed first. Packing observes this exact vector. Keep the
+ * original edge objects, not one different vector per binary derivation. */
+function insertTemporalCoordination(links: TemporalCoordination | undefined, link: TemporalCoordination[number]): TemporalCoordination {
+  if (!links?.length) return [link];
+  let at = links.length;
+  for (let i = 0; i < links.length; i++) {
+    const edge = links[i];
+    if (edge.start === link.start && edge.end === link.end) return links;
+    if (at === links.length && (edge.start > link.start || edge.start === link.start && edge.end > link.end)) at = i;
+  }
+  const result = links.slice();
+  result.splice(at, 0, link);
+  return result;
 }
 
 function sameOccurrenceCap(
@@ -7513,7 +7542,7 @@ function buildUnifiedSynsem(
   const marker = adjunct?.closedTemporalCoordination;
   if (marker?.sourceRange && temporal) {
     const link = { ...marker.sourceRange, coordination: marker.coordination, ...(marker.implicit ? { implicit: true as const } : {}) };
-    temporal = { ...temporal, coordinationRanges: appendSourceRanges(temporal.coordinationRanges, [link]) };
+    temporal = { ...temporal, coordinationRanges: insertTemporalCoordination(temporal.coordinationRanges, link) };
   }
   if (schedule?.frequency !== undefined && temporal &&
       (schedule.timeOfDay?.length ? schedule.timeOfDay.length > 1 || schedule.when?.length :

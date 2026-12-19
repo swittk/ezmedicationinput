@@ -179,4 +179,46 @@ describe("preposed relative clocks and their action", () => {
         .toEqual(["2027-01-04T22:00:00+00:00", "2027-01-05T22:00:00+00:00"]);
     }
   });
+  it("keeps the internal links of four Clock alternatives before their head is selected", () => {
+    const parsed = parseSig("Before 8 am or before 2 pm or after 4 pm or before 8 pm, gargle 5 mL for 30 seconds.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const order of orders(parsed)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      const frame = rows[0].syntax!.instructionGraph!.actions[0];
+      expect(frame.args.find(p => p.clockAlternatives)?.clockAlternatives).toEqual([
+        { relation: AdviceRelation.Before, time: "08:00:00" }, { relation: AdviceRelation.Before, time: "14:00:00" },
+        { relation: AdviceRelation.After, time: "16:00:00" }, { relation: AdviceRelation.Before, time: "20:00:00" }
+      ]);
+    }
+  });
+  it.each([
+    "Before 8 am or 8 pm.",
+    "Before 8 am or before 2 pm or after 8 pm.",
+    "Before 8 am or before 10 am and after 8 pm.",
+    "Before 8 am and 8 pm."
+  ])("does not let an ungoverned clock choice replace the dose after a period in %s", fragment => {
+    const parsed = parseSig(fragment + " Gargle 5 mL.");
+    for (const order of orders(parsed)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      const start = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(order, { from: start, orderedAt: start, timeZone: "UTC", limit: 2 })).toEqual([]);
+    }
+  });
+  it.each(["Before 8 am.", "Before 8 am or 8 pm.", "Before 8 am and after 8 pm."])(
+    "retains the unresolved relative wording without inventing an exact due time in %s", source => {
+      const parsed = parseSig(source);
+      for (const wire of orders(parsed)) {
+        const [row] = importCanonicalCourse(wire).stages[0].administrations;
+        expect(row.schedule?.recurrence?.clocks).toBeUndefined();
+        const start = "2027-01-04T00:00:00Z";
+        expect(nextDueDoses(wire, { from: start, orderedAt: start, limit: 2, timeZone: "UTC" })).toEqual([]);
+      }
+      expect(parsed.fhir[0].text).toBe(source);
+    }
+  );
 });
