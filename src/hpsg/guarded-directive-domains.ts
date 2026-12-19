@@ -32,7 +32,7 @@ import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
-import { pendingRepeatIndication } from "./rules/prn-rules";
+import { MEDICATION_PURPOSE_RULE, pendingRepeatIndication } from "./rules/prn-rules";
 import { cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
@@ -1496,8 +1496,8 @@ function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): bool
 }
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
-  readonly closedInstructionAdjunct?: true;
-  readonly attachedInstructionAdjunct?: true;
+  readonly closedInstructionAdjunct?: "event" | "purpose";
+  readonly attachedInstructionAdjunct?: "event" | "purpose";
   readonly eventTail?: "required" | "whole";
   readonly nestedAdministration?: { readonly bound?: true; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
@@ -4221,8 +4221,9 @@ function composeScalarConstraintFields(
       pendingEnd === undefined && pendingStart === undefined) result = signedAlternativeScope(result, "peer");
   if (!members && left.eventTail === "whole" && right.eventTail === "whole") result = withEventTail(result, "whole");
   if (right.closedInstructionAdjunct) {
-    const key = result.key + "|attached-instruction-adjunct";
-    return { ...result, attachedInstructionAdjunct: true, key, countFreeKey: key };
+    const attached = right.closedInstructionAdjunct;
+    const key = result.key + (attached === "event" ? "|attached-instruction-adjunct" : "|attached-purpose-nominal");
+    return { ...result, attachedInstructionAdjunct: attached, key, countFreeKey: key };
   }
   if (required) return withLocalArgumentPort(result, { ...required, mode: "attached" });
   // A native source can acquire another selected modifier without losing
@@ -4379,6 +4380,20 @@ function nestedAdministrationOperand(sign: HpsgSign): ScalarUnificationConstrain
 }
 
 function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  // The noun was admitted by the registered purpose production, not by
+  // arbitrary free text. Only its exact lexical extent is this adjunct.
+  const row = sign.synsem.valence.instructions?.[0], span = row?.evidence?.[0]?.spans?.[0];
+  if (sign.type === "instruction-sign" && row && span && !row.frames?.length &&
+      sign.synsem.valence.instructions?.length === 1 && row.attachment === "administration" &&
+      evidenceAt(sign, 0)?.rule === MEDICATION_PURPOSE_RULE && span.start === sign.tokens[0].sourceStart &&
+      span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+    const owned = scalarSourceOwned(sign);
+    if (owned === undefined) return;
+    const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      sign.synsem.cont.clauseKind, 0, owned, true, sign.tokens.length, false);
+    const key = body.key + "|closed-instruction-adjunct:purpose";
+    return { ...body, closedInstructionAdjunct: "purpose", key, countFreeKey: key };
+  }
   const event = closedInstructionEvent(sign);
   if (!event) return;
   const owned = scalarSourceOwned(sign)!;
@@ -4394,7 +4409,7 @@ function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint |
   const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind,
     0, owned, true, sign.tokens.length, false);
   const key = body.key + "|closed-instruction-adjunct";
-  return { ...body, closedInstructionAdjunct: true, key, countFreeKey: key };
+  return { ...body, closedInstructionAdjunct: "event", key, countFreeKey: key };
 }
 
 /** The existing Manner daughter names both its exact slot and its

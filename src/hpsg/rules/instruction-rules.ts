@@ -24,7 +24,7 @@ import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
 import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
-import { medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
+import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { frameActionDefinition, isMedicationAdministrationAdvice } from "../../instruction-graph-ownership";
@@ -1436,7 +1436,7 @@ function matchProceduralActionAt(
           else {
             const governor = context.tokens[edge];
             if (governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal")) {
-              signs.push(opaqueSourceInstruction(context, members, separators, true));
+              signs.push(opaqueSourceInstruction(context, members, separators, { pendingEvent: true }));
               continue;
             }
             // A bare nominal already governed by an Action is its argument,
@@ -3052,7 +3052,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         const range = rangeFromTokens(nominal)!;
         if (!sourceRangeOverlapsContextDate(context, range.start, range.end) &&
             !resolveMedicationInstructionConcept(context.state.input.slice(range.start, range.end), context.options))
-          return [opaqueSourceInstruction(context, nominal, consumed)];
+          return [opaqueSourceInstruction(context, nominal, consumed, { rule: MEDICATION_PURPOSE_RULE })];
       }
     }
     const boundedTemporalNominal = relationHasGrammarFeature(bodyRelation, "includeDuration") &&
@@ -3287,14 +3287,15 @@ function negativeCoordinateTail(context: HpsgClauseContext, first: AdviceFrame,
 export const AUTHORED_PROHIBITION_RULE = "hpsg.lex.instruction.authoredProhibition";
 
 function opaqueSourceInstruction(
-  context: HpsgClauseContext, tokens: Token[], separators: Token[], pendingEvent = false, prohibition = false
+  context: HpsgClauseContext, tokens: Token[], separators: Token[],
+  { pendingEvent, prohibition, rule = "hpsg.lex.instruction" }: { pendingEvent?: boolean; prohibition?: boolean; rule?: string } = {}
 ): HpsgSign {
   const range = rangeFromTokens(tokens)!;
   const text = context.state.input.slice(range.start, range.end);
   const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
     evidence: [{ rule: prohibition && !pendingEvent ? AUTHORED_PROHIBITION_RULE : "hpsg.lex.instruction", lexicalCategory: "instruction",
       ...(pendingEvent ? { clinicalKind: "unresolved" as const } : {}), spans: [{ ...range, text }] }] };
-  return lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+  return lexicalSign({ type: "instruction-sign", rule, lexicalCategory: "instruction",
     tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction],
       ...(pendingEvent ? { opaqueInstruction: { instruction, sourceRange: range } } : {}) },
       cont: { clauseKind: "administration" } }, score: 9 });
@@ -3333,7 +3334,7 @@ function opaqueNegativeDirective(
     if (resolveMedicationInstructionConcept(nominal, context.options) ||
         resolveMedicationInstructionConcept(context.tokens.slice(unknown, end).map(normalizeTokenLower).join(" "), context.options)) continue;
     const instruction = (members: Token[], pendingEvent = false) => {
-      const sign = opaqueSourceInstruction(context, members, separators, pendingEvent, true);
+      const sign = opaqueSourceInstruction(context, members, separators, { pendingEvent, prohibition: true });
       if (disjunct) sign.prohibitedAlternative = disjunct;
       return sign;
     };
@@ -4033,7 +4034,7 @@ function matchLicensedInstructionBody(
     if (disjunct && !hasStructuredInstruction && instructions.length === 1 && !instructions[0].i18n &&
         context.tokens[cursor] && relationHasSemanticClass(
           resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[cursor])), "temporal")) {
-      const pending = opaqueSourceInstruction(context, bodyTokens, consumed, true);
+      const pending = opaqueSourceInstruction(context, bodyTokens, consumed, { pendingEvent: true });
       pending.prohibitedAlternative = disjunct;
       return [pending];
     }

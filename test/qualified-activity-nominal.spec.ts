@@ -914,6 +914,27 @@ describe("A product qualifier on the measured dose", () => {
 });
 
 describe("A punctuated amount after a complete product purpose", () => {
+  it("preserves a provider-selected reason without making the other amount optional", () => {
+    const purpose = "evening use";
+    const source = "Take 1 tablet as needed for evening use, inhale 2 puffs daily.";
+    for (const registered of [false, true]) {
+      const parsed = parseSig(source, registered ? { prnReasonMap: { [purpose]: {
+        text: purpose, coding: { system: "urn:clinic", code: "RX9", display: "Registered indication" }
+      } } } : undefined);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+        const fresh = JSON.parse(JSON.stringify(wire));
+        const rows = importCanonicalCourse(fresh).stages[0].administrations;
+        expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 2]);
+        expect(rows[0].asNeeded).toBe(true);
+        expect(rows[0].syntax?.prn?.reasons?.[0]?.coding?.code).toBe(registered ? "RX9" : undefined);
+        expect(rows[1].asNeeded).not.toBe(true);
+        expect(rows[1].syntax?.prn?.reasons).toBeUndefined();
+        expect(nextDueDoses(fresh, query)).toEqual(["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"]);
+      }
+    }
+  });
+
   it("separates a daily tablet from the as-needed tablet", () => {
     const parsed = parseSig("Take 1 tablet as needed for 8 pm use, 2 tablets daily.");
     expect(parsed.fhir).toHaveLength(2);

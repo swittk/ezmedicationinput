@@ -25793,7 +25793,7 @@ function completedPreparationReceiving(context: HpsgClauseContext, source: Scala
 function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
-  start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  start: number, split: number, end: number): ScalarAdministrationReceivingRead | undefined {
   const attached = source?.localArgument;
   if (source && attached?.mode === "attached" && right.stage === "instruction-text" &&
       right.textEvidence?.start === attached.argument.start && right.textEvidence.end === attached.argument.end &&
@@ -25815,8 +25815,15 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   if (!source?.attachedInstructionAdjunct) return;
   const owner = left.stage === "bound-amount-owner" ? left.read :
     left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
-  if (!owner?.doseRange || owner.guarded || owner.requiredSite || owner.openDirectiveEnd) return;
-  if (right.stage !== "scalar-source" || !right.source.closedInstructionAdjunct) return;
+  if (!owner?.doseRange || owner.requiredSite || owner.openDirectiveEnd) return;
+  if (source.attachedInstructionAdjunct === "purpose") {
+    // A closed purpose following the selected PRN is wording of this
+    // measured dose. Its internal Time and the next Dose are not arguments.
+    if (!source.prn || !owner.bound || !owner.boundPrn || !owner.directiveClosed || owner.guarded || right.stage !== "instruction-text" ||
+        !right.textEvidence || owner.doseRange.end > owner.boundPrn.start ||
+        owner.boundPrn.end !== context.tokens[split - 1].sourceEnd || right.textEvidence.start !== context.tokens[split].sourceStart ||
+        right.textEvidence.end !== context.tokens[end - 1].sourceEnd) return;
+  } else if (owner.guarded || right.stage !== "scalar-source" || right.source.closedInstructionAdjunct !== "event") return;
   return scalarAdministrationReceiving(context, owner, start, end);
 }
 
@@ -30490,7 +30497,7 @@ export function utteranceCurrentQuery(
       if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
         return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
 
-      const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
+      const complement = closedInstructionReceiving(context, scalar, left, right, start, split, end) ??
         adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement ?? undefined);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
@@ -30736,7 +30743,7 @@ export function utteranceCurrentQuery(
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
-      const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
+      const complement = closedInstructionReceiving(context, scalar, left, right, start, split, end) ??
         adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return { stage: "scalar-source", source: scalar, receiving: complement ?? undefined,
         memberRead: { fields: scalarProcedureFields(scalar, 0) } };

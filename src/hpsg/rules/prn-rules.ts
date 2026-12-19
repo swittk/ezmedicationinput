@@ -113,6 +113,8 @@ import { productRouteHint } from "./product-route";
 import { selectedAnchoredSites } from "./site-rules";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
 
+export const MEDICATION_PURPOSE_RULE = "hpsg.lex.instruction.medicationPurpose";
+
 /** The complete qualified medication Activity after a measured dose is
  * a purpose nominal. Only an actual selected indication can compete. */
 export function medicationPurposeEnd(context: HpsgClauseContext, start: number): number | undefined {
