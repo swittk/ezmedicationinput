@@ -14,7 +14,7 @@ import { evidenceAt } from "./evidence-history";
 import { bareConditionOperand, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
-  procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint,
+  procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, inertThenSiteArity, spansSitePair,
   procedureSequenceConstraintForSite, type ProcedureSequenceBoundary, type ProcedureSequenceConstraint,
   type ProcedureSequenceInputConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
@@ -4709,16 +4709,23 @@ function composeLocalSiteCoordination(a: IndependentActionInput, b: IndependentA
     true, a.sourceWidth + covered, false), conjunction ? "marked-conjunct" : "marked-successor");
 }
 
+const SequenceMarker = 256, SingleMember = 512, UnprovedLeftSequence = 1024, UnprovedRightSequence = 2048,
+  EarlierSitePair = 1 << 24;
 function sequenceRoles(value: ProcedureSequenceInputConstraint | undefined): { left: number; right: number } {
   if (!value) return { left: 0, right: 0 };
-  if (value.kind === "procedure-sequence-marker") return { left: 256, right: 256 };
-  const serialLink = value.serial && value.marker?.relation === AdviceRelation.Then;
-  // The normal-form proof is also a posting constraint, so omitted
-  // associations do not reach the expensive producing equation.
-  if (value.markerSide === "leading") return { left: 0, right: serialLink && value.members > 1 ? 2048 : 512 };
-  if (value.markerSide === "trailing") return { left: serialLink ? 1024 : 512, right: 0 };
-  return { left: 256 | 512 | (value.serial ? 0 : 2048),
-    right: 256 | 512 | (!value.serial || value.members === 1 ? 1024 : 0) };
+  if (value.kind === "procedure-sequence-marker") return { left: SequenceMarker, right: SequenceMarker };
+  const sites = inertThenSiteArity(value);
+  // Same finite receiving relation as the native packed Then equation:
+  // any single right member can attach; only an exact right pair can
+  // preserve an earlier odd-position Site. Unknown interfaces keep the
+  // original production, and original Site identities stay in the source.
+  const l = (sites === undefined ? UnprovedLeftSequence : 0) | UnprovedRightSequence | SingleMember |
+    (sites === undefined || sites % 2 ? EarlierSitePair : 0);
+  const r = UnprovedLeftSequence | (sites === undefined ? UnprovedRightSequence : 0) | (value.members === 1 ? SingleMember : 0) |
+    (spansSitePair(value) ? EarlierSitePair : 0);
+  if (value.markerSide === "leading") return { left: 0, right: r };
+  if (value.markerSide === "trailing") return { left: l, right: 0 };
+  return { left: SequenceMarker | l, right: SequenceMarker | r };
 }
 
 function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,

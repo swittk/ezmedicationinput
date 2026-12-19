@@ -2920,6 +2920,20 @@ function joinedSiteArity(left: SiteArity, right: SiteArity): SiteArity {
   return sum <= 2 ? sum as SiteArity : sum % 2 ? 3 : 4;
 }
 
+/** The packed Then equation is unary-indexable where neither endpoint
+ * can form a crossing technique and both original Method domains are
+ * absent. Other feature combinations need the full binary equation. */
+export function inertThenSiteArity(value: ProcedureSequenceConstraint): SiteArity | undefined {
+  const count = value.siteArity;
+  if (count === undefined || count < 2 && !value.neutral ||
+      value.marker && value.marker.relation !== AdviceRelation.Then ||
+      value.method.kind !== "absent-method" || !inertProcedureSequenceTechnique(value.technique)) return;
+  return count;
+}
+export function spansSitePair(value: ProcedureSequenceConstraint): boolean {
+  return value.siteArity === 2 && !!value.beginsWithSite && !!value.endsWithSite;
+}
+
 type ProcedureSequenceFields = Omit<ProcedureSequenceConstraint, "kind" | "key" | "countFreeKey">;
 function sparseProcedureConstraint(fields: ProcedureSequenceFields): ProcedureSequenceConstraint {
   const key = ["procedure-sequence", fields.type, fields.traits, fields.members, fields.directives,
@@ -3125,7 +3139,7 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
       // cancelling the last two Sites together, with their actual
       // intervening zero-Site Actions and the authored ordered links.
       // A Site-specific later recipient still sees every such owner.
-      if (!(siteArity % 2 && right.siteArity === 2 && right.beginsWithSite && right.endsWithSite)) return;
+      if (!(siteArity % 2 && spansSitePair(right))) return;
     } else if (serial || neutral) {
       // The closed neutral relation retains the same source columns and
       // dependencies across associations. Explicit deduction still accepts
