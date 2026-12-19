@@ -43,7 +43,8 @@ it.each([
 it.each([
   ["Take 1 mL at 06:00. Take 2 mL at 08:00. Hold 2 mL on Wednesday. Hold 1 mL on Tuesday.", "en"],
   ["Take 1 mL at 06:00. Take 2 mL at 08:00. Hold 0.001 L on Tuesday. Hold 0.002 L on Wednesday.", "en"],
-  ["กิน 1 เม็ด เวลา 06:00. กิน 2 เม็ด เวลา 08:00. งด 2 เม็ด วันพุธ. งด 1 เม็ด วันอังคาร.", "th"]
+  ["กิน 1 เม็ด เวลา 06:00. กิน 2 เม็ด เวลา 08:00. งด 2 เม็ด วันพุธ. งด 1 เม็ด วันอังคาร.", "th"],
+  ["กิน 1 มล เวลา 06:00 น. กิน 2 มล เวลา 08:00 น. งด 2 มล วันพุธ. งด 1 มล วันอังคาร.", "th"]
 ] as const)("binds each retrospective hold to its authored measured recipient: %s", (source, locale) => {
   const p = parseSig(source, { locale });
   expect(p.meta.leftoverText).toBeFalsy();

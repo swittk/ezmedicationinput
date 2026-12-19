@@ -6333,17 +6333,20 @@ function doseSource(sign: HpsgSign | HpsgSynsem): TextRange | undefined {
  * A preposed restriction has only its local coordination; a postposed one
  * can refer back across implicit independent statements, not a new regimen.
  * Incomparable or duplicate Amounts do not identify an owner. */
-function uniqueTimedCalendarRecipient(value: HpsgUtterance, amount: NonNullable<SelectedCalendarTarget["dose"]>,
-  postposed: boolean): number | undefined {
-  const first = value.members[0];
-  if (value.members.length < 2 || value.links.length !== value.members.length - 1 ||
-      !selectedCalendarAmount(first)) return;
-  for (const link of value.links) {
+function uniqueTimedCalendarRecipient(
+  value: Pick<HpsgUtterance, "members" | "links">, amount: NonNullable<SelectedCalendarTarget["dose"]>,
+  postposed: boolean, from = 0, to = value.members.length - 1
+): number | undefined {
+  const first = value.members[from];
+  if (from >= to || value.links.length !== value.members.length - 1 || !selectedCalendarAmount(first)) return;
+  for (let i = from; i < to; i++) {
+    const link = value.links[i];
+    if (link.from !== i || link.to !== i + 1) return;
     if (postposed && link.kind === "independent" && link.implicit && !link.condition) continue;
     if (link.kind !== "coordination" || link.phaseBoundary || link.condition) return;
   }
   let owner: number | undefined;
-  for (let i = 0; i < value.members.length; i++) {
+  for (let i = from; i <= to; i++) {
     const item = value.members[i], { head, valence, cont } = item.synsem, dose = head.dose;
     if ((!postposed && item.phase !== first.phase) || item.choice || item.allowance || item.daughters?.length ||
         !dose || dose.attachmentClass === "procedure" || dose.comparator || valence.site || valence.prn ||
@@ -13445,7 +13448,7 @@ function dischargedSchedulePort(
 }
 
 function extendSelectedScope(
-  members: HpsgUtteranceMember[], scope: HpsgUtteranceAdjunct,
+  members: HpsgUtteranceMember[], links: HpsgUtteranceLink[], scope: HpsgUtteranceAdjunct,
   from: number, to: number, context: HpsgClauseContext
 ): HpsgUtteranceAdjunct | undefined {
   if (scope.boundaryPending) return movedScope(scope, from, to);
@@ -13456,9 +13459,20 @@ function extendSelectedScope(
     // cannot carry just one half of shared negation to another recipient.
     const recipient = members[scope.from];
     const actions = recipient.synsem.valence.instructionActions;
-    const links = recipient.synsem.valence.instructionCoordinations;
+    const actionLinks = recipient.synsem.valence.instructionCoordinations;
     const scoped = scope.synsem.valence.instructionActions;
     if (scoped?.length && actions?.length && selectedActionOccurrences(actions).current(scoped[0])) {
+      // A late join must respect the same selected nominal as direct attachment.
+      // A locally retained warning cannot then license a copy on its true owner.
+      const target = scope.synsem.cont.clinicalAdjunct?.conditionTarget;
+      const ending = doseSource(memberSigns.get(members[to])!);
+      if (ending && ending.end <= scope.sourceRange.start && target?.dose && !target.members &&
+          !pendingConditionalTarget(adjunct.synsem) && selectedMedicationCalendarTarget(target, adjunct.synsem) &&
+          eventCalendarTargets(adjunct)?.length === 1) {
+        const owner = uniqueTimedCalendarRecipient({ members, links }, target.dose, true, from, to);
+        if (owner !== undefined && eventCalendarTargetMatches(target, members[owner], false, adjunct.synsem))
+          return owner === scope.from ? scope : undefined;
+      }
       const owner = measuredManipulationRecipient(adjunct, members, from, to);
       if (owner === scope.from) return scope;
       // A trailing warning can attach to the group as a whole. A competing
@@ -13466,10 +13480,10 @@ function extendSelectedScope(
       if (owner !== undefined && (scope.from === to && scope.sourceRange.end === members[to].sourceRange.end ||
           scope.from === from && scope.sourceRange.start === members[from].sourceRange.start)) return undefined;
     }
-    if (links?.length && actions && scoped?.length && markedInstructionWarning(adjunct)) {
+    if (actionLinks?.length && actions && scoped?.length && markedInstructionWarning(adjunct)) {
       const selected = selectedActionOccurrences(actions);
       const carried = selectedActionOccurrences(scoped);
-      for (const link of links) {
+      for (const link of actionLinks) {
         const tail = selected.current(link.right);
         if (tail?.polaritySource !== "shared" || tail.polarity !== AdvicePolarity.Negate) continue;
         const head = selected.current(link.left);
@@ -16979,7 +16993,7 @@ function join(
         const position = scope.alternativeGroup ? alternateDomainEnd(b) : firstBIndepFrom ?? b.members.length - 1;
         end = offset + (ends?.[position] ?? position);
       }
-      const selected = extendSelectedScope(members, scope, scope.from, end, context);
+      const selected = extendSelectedScope(members, links, scope, scope.from, end, context);
       if (!selected) return undefined;
       adjuncts.push(selected);
     }
@@ -17042,7 +17056,7 @@ function join(
           if (edge.kind === "independent" && !(pairedSite && edge.implicit) && edge.to > start) start = edge.to;
         }
       }
-      const selected = extendSelectedScope(members, scope, start, scope.to, context);
+      const selected = extendSelectedScope(members, links, scope, start, scope.to, context);
       if (!selected) return undefined;
       adjuncts.push(selected);
     }
