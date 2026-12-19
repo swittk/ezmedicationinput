@@ -6812,7 +6812,7 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
           }]
         },
         {
-          start: { anchor: "previous-phase-end", offset: { value: 1, unit: "d" } },
+          start: { anchor: "previous-phase-end", displacement: { value: 1, unit: "d" } },
           administrations: [{
             kind: "administration",
             amounts: [{ quantity: { value: 2, unit: "tablet" } }],
@@ -6828,7 +6828,13 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
     };
     const dues = nextDueDoses(course, { from: "2027-01-06T00:00:00Z", timeZone: "UTC", limit: 1 });
     expect(dues).toHaveLength(1);
-    expect(dues[0]).toBe("2027-01-06T08:00:00+00:00");
+    expect(dues[0]).toBe("2027-01-07T08:00:00+00:00");
+    const noPause: CanonicalCourse = {
+      ...course,
+      stages: [course.stages[0], { ...course.stages[1], start: { anchor: "previous-phase-end" } }]
+    };
+    const controlDues = nextDueDoses(noPause, { from: "2027-01-06T00:00:00Z", timeZone: "UTC", limit: 1 });
+    expect(controlDues).toEqual(["2027-01-06T08:00:00+00:00"]);
   });
 
   it("does not flag companion-only en-GB left eye siteReference as untranslated in en-US", () => {
@@ -6872,10 +6878,19 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
 
   it("includes leading Thai bilateral markers in the selected site source range", () => {
     const input = "พ่นจมูกทั้งสองข้าง ข้างละ 1 สเปรย์ วันละครั้ง";
-    const parsed = parseSig(input);
+    const requests: any[] = [];
+    const parsed = parseSig(input, {
+      siteCodeResolvers: [request => {
+        requests.push(request);
+        return undefined;
+      }]
+    });
     const site = parsed.meta.canonical.clauses[0].site;
     expect(site?.range).toBeDefined();
-    expect(input.slice(site!.range!.start, site!.range!.end)).toContain("ทั้งสองข้าง");
+    const expectedText = input.slice(site!.range!.start, site!.range!.end);
+    expect(expectedText).toContain("ทั้งสองข้าง");
+    expect(requests.some(r => r.originalText === expectedText &&
+      r.range?.start === site!.range!.start && r.range?.end === site!.range!.end)).toBe(true);
   });
 
   it("preserves oral wording on a fresh default Double action with an Object", () => {

@@ -153,5 +153,6 @@ export const THAI_CLAUSE_TIMING = {
     `เฉพาะช่วงเวลา ${start}–${end}${inclusive ? "" : " (ไม่รวมเวลาสิ้นสุด)"}`,
   offset: (minutes: number) => (minutes < 0 ? "เร็วกว่าเวลาเดิมแต่ละครั้ง " : "ช้ากว่าเวลาเดิมแต่ละครั้ง ") + Math.abs(minutes) + " นาที",
   dayShift: (days: number) => days === 1 ? "ในวันถัดไป" : days === -1 ? "ในวันก่อนหน้า"
-    : (days < 0 ? "ก่อนรอบต้นทาง " : "หลังรอบต้นทาง ") + Math.abs(days) + " วัน"
+    : (days < 0 ? "ก่อนรอบต้นทาง " : "หลังรอบต้นทาง ") + Math.abs(days) + " วัน",
+  provisional: "เวลายังไม่ยืนยัน กรุณาตรวจสอบก่อนใช้"
 };

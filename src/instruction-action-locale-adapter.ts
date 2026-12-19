@@ -1155,7 +1155,9 @@ function qualifiedMeasuredSource(
       if (measure.end + 1 >= label.limit ||
           resolveActionRelationSurface(normalizeTokenLower(label.tokens[measure.end])) !== relation) return undefined;
       const end = selectedTimeAnchorEnd(label, supplied, measure.end + 1, selected, locale, false);
-      if (end === undefined || end < label.limit && !extendsInstructionWording(selected.text.trim(), supplied.trim()))
+      if (end === undefined || end < label.limit &&
+          !extendsInstructionWording(selected.text.trim(), supplied.trim()) &&
+          !translatedCadenceCoversSource(label, end, selected.text.trim(), selected, locale))
         return undefined;
     }
   }

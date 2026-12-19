@@ -105,9 +105,10 @@ function includesMethodHead(
 /** A translated verb alone cannot replace a whole method that also
  * specifies placement or technique. Share the selection with the audit. */
 export function showMethodInDosePreview(method: NonNullable<CanonicalSigClause["method"]>, locale: string): boolean {
-  const text = methodTextWording(method, locale)?.text;
+  const selected = methodTextWording(method, locale);
+  const text = selected?.text;
   if (text && (!method.text || !resolveMedicationInstructionAction(text) &&
-      !!resolveMedicationInstructionAction(method.text))) return true;
+      (!!resolveMedicationInstructionAction(method.text) || Boolean(selected?.retained)))) return true;
   if (method.text && method.text !== method.coding?.display) return false;
   const display = methodDisplayWording(method.coding, locale)?.text;
   return !!display && (!method.coding?.display || !!method.coding._display &&
@@ -1150,8 +1151,11 @@ function formatElapsedOffsetClause(
   const schedule = { ...scheduleOf(clause), administrationOffsetMinutes: undefined };
   // Elapsed displacement is relative to each resolved instant. A preview
   // has no execution date or zone with which to substitute a wall clock.
-  const note = offset === 0 ? administrationTimingNote : administrationTimingNote
+  const baseNote = offset === 0 ? administrationTimingNote : administrationTimingNote
     ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
+  const provisionalCue = !clause.schedule && clause.provisionalSchedule ? native.timing.provisional : undefined;
+  const note = provisionalCue && !(baseNote?.includes(provisionalCue))
+    ? (baseNote ? baseNote + "; " + provisionalCue : provisionalCue) : baseNote;
   return formatNativeCanonicalClause({ ...clause,
     [clause.schedule ? "schedule" : "provisionalSchedule"]: schedule }, style, localization, options,
     authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);

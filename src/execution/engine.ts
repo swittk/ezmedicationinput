@@ -1290,8 +1290,8 @@ function exactTimingEventOccurrences(
     expanded.push(clockEntry(clock, capture));
   }
   // Only a date needs a clock. An explicit timestamp has its own instant.
-  const unresolvedDate = unlocatedVisitDate || hasUnlocatedMeasuredActivity(dosage) ||
-    !expanded.length && !unresolvedOffset && (eventStatus?.requireClock ||
+  const unresolvedDate = hasUnlocatedMeasuredActivity(dosage) ||
+    !expanded.length && !unresolvedOffset && (unlocatedVisitDate || eventStatus?.requireClock ||
       finiteCompletionCount(repeat) !== undefined && timing.explicitEvents.some(value => value.length > 10));
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.

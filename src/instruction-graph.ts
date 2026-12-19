@@ -2928,6 +2928,7 @@ function realizeAction(
   // Discarded generic wording must not claim the Time the warning omits.
   const warningCoversTimeLabel = Boolean(collectiveWarning && timeArg && wordingIncludesLabel(collectiveWarning, timeArg.text));
   if (collectiveWarning) input.timeWasRendered = warningCoversTimeLabel && !missingClockOptions(timeArg!) &&
+    (!timeArg!.quantity || conditionWordingCoversTime(collectiveWarning, timeArg!, locale)) &&
     (!timeArg!.clockAlternatives?.length || coversClockWindows(collectiveWarning, timeArg!.clockAlternatives, locale));
   const realized = collectiveWarning ?? (negated ? adapter.renderNegated(input, genericText ??
       (realizerKey === "mix-substance" || realizerKey === "amount-duration" || realizerKey === "site-relation" ||
@@ -2937,7 +2938,7 @@ function realizeAction(
           relationHasSemanticClass(arg.relation ?? frame.relation, "accompaniment")) ||
         (realizerKey === "relation-duration" || realizerKey === "object-time") && firstArguments[AdviceArgumentRole.Amount]?.quantity
           ? adapter.render(realizerKey, input) : undefined))
-    : untilTime ? DEFAULT_ACTION_REALIZER(input)
+    : untilTime ? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input)
     : genericText ?? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input));
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.

@@ -62,8 +62,9 @@ function excessDailyPositions(member: CanonicalAdministration, resolveEvent?: Da
       // coincides. An unresolved range has no second concrete clock.
       let unplaced = 0;
       for (const event of events) {
+        const effectiveOffset = repeat.offset ?? (repeat.offsetMin === repeat.offsetMax ? repeat.offsetMin : undefined);
         const time = resolveEvent ? resolveEvent(event) :
-          event === EventTiming.Noon && !repeat.offset ? "12:00:00" : undefined;
+          event === EventTiming.Noon && !effectiveOffset ? "12:00:00" : undefined;
         if (time !== undefined) times.add(civilClockPosition(time));
         else if (!(times.size === 1 && events.size === 1 && clocks &&
             isUnshiftedSingleDailyPosition(repeat) && positionQualifiesClock(event, clocks[0]))) unplaced++;

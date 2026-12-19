@@ -1118,7 +1118,9 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
       ...(leading.length ? { administrationTargetCount: pair.administrationTargetCount } : {}),
       text: target.displayText, coding: target.coding, i18n: target.siteI18n ?? target.definition?.i18n,
       source: "text", range: siteRange,
-      lookupRequest: { ...site.lookupRequest, text: lookupText, normalized: lookupText.toLowerCase(),
+      lookupRequest: { ...site.lookupRequest,
+        ...(leading.length ? { originalText: lookupText, sourceText: context.state.input, range: siteRange } : {}),
+        text: lookupText, normalized: lookupText.toLowerCase(),
         canonical: target.resolutionCanonical ?? target.canonical }
     } } } });
   const measured = combineSigns(selected, amounts[0], context.deps, "hpsg.phrase.unify-adjacent");

@@ -1282,8 +1282,13 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       const previous = context.tokens[index - 1];
       // A weekday period continues its list when the next registered weekday
       // or known date is adjacent or reached through declared list connectors.
-      if (token.original !== "." || previous?.sourceEnd !== token.sourceStart ||
-          !hasDayOfWeekMeaning(previous)) return true;
+      if (token.original !== "." || previous?.sourceEnd !== token.sourceStart) return true;
+      if (!hasDayOfWeekMeaning(previous)) {
+        const before = context.tokens[index - 2];
+        const following = context.tokens[index + 1];
+        return !(before && following && following.index < context.limit &&
+          hasDayOfWeekMeaning(following) && parseClockAt([before, previous, token], 0));
+      }
       let next = index + 1;
       while (next < context.tokens.length && context.tokens[next].index < context.limit &&
           (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[next])) ||

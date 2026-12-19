@@ -160,7 +160,8 @@ export const ENGLISH_CLAUSE_TIMING = {
     `only between ${start} and ${end}${inclusive ? "" : " (end excluded)"}`,
   offset: (minutes: number) => Math.abs(minutes) + (minutes < 0 ? " minutes earlier each time" : " minutes later each time"),
   dayShift: (days: number) => days === 1 ? "the following day" : days === -1 ? "the previous day"
-    : Math.abs(days) + (days < 0 ? " days earlier" : " days later")
+    : Math.abs(days) + (days < 0 ? " days earlier" : " days later"),
+  provisional: "unconfirmed timing; review before use"
 };
 
 // These abbreviations are also ordinary English positional words. Only an

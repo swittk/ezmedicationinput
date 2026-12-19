@@ -421,8 +421,11 @@ function calendarBoundaryNote(
   // Stock concept wording does not stand for a Coding naming a particular start.
   const named = (getPrimitiveTranslation(coding?._display, locale) ?? localizedValue(coding?.i18n, locale) ??
     coding?.display)?.trim();
-  if (boundary.anchor === "treatment-start" && context && named && namesOnlyTreatmentStart(context, locale) &&
-      !namesOnlyTreatmentStart(named, locale)) context = named;
+  const display = coding?.display?.trim();
+  if (boundary.anchor === "treatment-start" && context && namesOnlyTreatmentStart(context, locale)) {
+    if (named && !namesOnlyTreatmentStart(named, locale)) context = named;
+    else if (display && !namesOnlyTreatmentStart(display, locale)) context = display;
+  }
   const event = context && !timing.toLowerCase().includes(context.toLowerCase()) ? context : undefined;
   const note = point && boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");
   if (!note || note === context) return event;
