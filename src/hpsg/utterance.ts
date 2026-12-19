@@ -15824,6 +15824,42 @@ function sharedApplicationSchedule(value: HpsgUtterance, support: HpsgUtteranceM
   return { ...value, members };
 }
 
+function measuredWithholdingAdjunct(a: HpsgUtterance, b: HpsgUtterance,
+  predecessor: HpsgUtteranceMember, successor: HpsgUtteranceMember, connector: HpsgSign | undefined,
+  context: HpsgClauseContext): HpsgUtterance | undefined {
+  // A closed measured withholding target is not a second administration.
+  // Its implicit delimiter belongs to the same native adjunct equation
+  // that compares an actual medication and retains unresolved Clock scope.
+  const latestSuccessorSign = memberSigns.get(successor);
+  if (connector && latestSuccessorSign &&
+      b.members.length === 1 && !b.adjuncts?.length && !predecessor.choice && !successor.choice &&
+      !successor.synsem.head.dose && !successor.synsem.head.method &&
+      successor.synsem.valence.instructionActions?.length === 1 &&
+      successor.synsem.valence.instructionWithholding?.length === 1 && closedWithholding(latestSuccessorSign)) {
+    const hold = successor.synsem.valence.instructionWithholding[0], dose = predecessor.synsem.head.dose;
+    const original = memberSigns.get(predecessor);
+    if (original && dose?.actionBinding && hold.target.dose && !hold.adviceOnly &&
+        !hold.requiresNegation && !hold.target.hasUnconsumedSource &&
+        sameScalarTargetDose(hold.target.dose, dose) === true &&
+        selectedActionOrigin(hold.frame) === selectedActionOrigin(successor.synsem.valence.instructionActions[0]) &&
+        hold.frame.span.start === latestSuccessorSign.tokens[0]?.sourceStart &&
+        hold.frame.span.end <= sourceRange(latestSuccessorSign).end) {
+      const head = memberWithSynsem(original, predecessor.synsem);
+      const marked = selectedDaughter(context, connector, latestSuccessorSign, "terminal-source", 0, () =>
+        clauseMother(connector, latestSuccessorSign, latestSuccessorSign.synsem, "hpsg.cx.utterance.marked-procedure-complement"));
+      const attached = marked && composeSharedAdjunct(head, marked, context);
+      const target = attached?.synsem.cont.clinicalAdjunct?.conditionTarget;
+      if (attached && target?.allocationUnresolved && target.sourceActionRanges?.length === 1 &&
+          target.sourceActionRanges[0].start === hold.frame.span.start &&
+          target.sourceActionRanges[0].end === hold.frame.span.end && attached.synsem.head.dose === dose) {
+        const members = a.members.slice();
+        members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
+        return { ...a, members };
+      }
+    }
+  }
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext,
@@ -15895,7 +15931,8 @@ function join(
           !requiresNegation && !adviceOnly && target.clockWindow && target.dose &&
           selectedActionOrigin(frame) === selectedActionOrigin(hold) &&
           hold.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity === target.dose)))
-      return undefined;
+      return !leftValue.pending && prior === leftValue.members[leftValue.members.length - 1]
+        ? measuredWithholdingAdjunct(leftValue, rightValue, prior, next, connectiveSigns.get(connective), context) : undefined;
   }
   // Bind a local preparation to its independently measured consumer
   // before a shared adjunct makes the preparation a second recipient.
@@ -16703,35 +16740,9 @@ function join(
       }
     }
   }
-  // A closed measured withholding target is not a second administration.
-  // Its implicit delimiter belongs to the same native adjunct equation
-  // that compares an actual medication and retains unresolved Clock scope.
-  if (eventEllipsis && connective.kind === "independent" && connective.implicit && !condition && connector &&
-      b.members.length === 1 && !b.adjuncts?.length && !predecessor.choice && !successor.choice &&
-      !successor.synsem.head.dose && !successor.synsem.head.method &&
-      successor.synsem.valence.instructionActions?.length === 1 &&
-      successor.synsem.valence.instructionWithholding?.length === 1 && closedWithholding(latestSuccessorSign)) {
-    const hold = successor.synsem.valence.instructionWithholding[0], dose = predecessor.synsem.head.dose;
-    const original = memberSigns.get(predecessor);
-    if (original && dose?.actionBinding && hold.target.dose && !hold.adviceOnly &&
-        !hold.requiresNegation && !hold.target.hasUnconsumedSource &&
-        sameScalarTargetDose(hold.target.dose, dose) === true &&
-        selectedActionOrigin(hold.frame) === selectedActionOrigin(successor.synsem.valence.instructionActions[0]) &&
-        hold.frame.span.start === latestSuccessorSign.tokens[0]?.sourceStart &&
-        hold.frame.span.end <= sourceRange(latestSuccessorSign).end) {
-      const head = memberWithSynsem(original, predecessor.synsem);
-      const marked = selectedDaughter(context, connector, latestSuccessorSign, "terminal-source", 0, () =>
-        clauseMother(connector, latestSuccessorSign, latestSuccessorSign.synsem, "hpsg.cx.utterance.marked-procedure-complement"));
-      const attached = marked && composeSharedAdjunct(head, marked, context);
-      const target = attached?.synsem.cont.clinicalAdjunct?.conditionTarget;
-      if (attached && target?.allocationUnresolved && target.sourceActionRanges?.length === 1 &&
-          target.sourceActionRanges[0].start === hold.frame.span.start &&
-          target.sourceActionRanges[0].end === hold.frame.span.end && attached.synsem.head.dose === dose) {
-        const members = a.members.slice();
-        members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
-        return { ...a, members };
-      }
-    }
+  if (eventEllipsis && connective.kind === "independent" && connective.implicit && !condition) {
+    const attached = measuredWithholdingAdjunct(a, b, predecessor, successor, connector, context);
+    if (attached) return attached;
   }
   if (eventEllipsis && !boundRepeat && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !localIndicationAlternative && !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
