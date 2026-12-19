@@ -642,7 +642,12 @@ function equalInstructionExpr(a: HpsgInstructionFeature | undefined, b: HpsgInst
     if (typeof leftWording !== "object" || typeof rightWording !== "object") return false;
     if (leftWording.kind === "selected-advice-argument-label") {
       if (rightWording.kind !== leftWording.kind || leftWording.label !== rightWording.label) return false;
-    } else if (rightWording.kind !== leftWording.kind || !equalAdviceFrame(leftWording.source, rightWording.source)) return false;
+    } else {
+      if (rightWording.kind !== leftWording.kind || !equalAdviceFrame(leftWording.source, rightWording.source)) return false;
+      const leftPrior = leftWording.prior, rightPrior = rightWording.prior;
+      if (leftPrior !== rightPrior && (!leftPrior || !rightPrior ||
+          leftPrior.mode !== rightPrior.mode || !equalAdviceFrame(leftPrior.frame, rightPrior.frame))) return false;
+    }
   }
   if (a.unresolvedMaximum !== b.unresolvedMaximum) {
     if (!a.unresolvedMaximum || !b.unresolvedMaximum ||
@@ -1936,9 +1941,13 @@ export class NativeRelationAdmissionHash {
     }
     if (inst.wordingIntent !== undefined) {
       const intent = inst.wordingIntent;
-      const wording = typeof intent === "string" ? hashStr(intent)
+      let wording = typeof intent === "string" ? hashStr(intent)
         : Math.imul(hashStr(intent.kind) ^ (intent.kind === "selected-advice-argument-label"
           ? hashStr(intent.label) : this.hashAdviceFrame(intent.source)), 0x01000193);
+      if (typeof intent !== "string" && intent.kind === "default-accompaniment-if-stock" && intent.prior) {
+        wording = Math.imul(wording ^ hashStr(intent.prior.mode), 0x01000193);
+        wording = Math.imul(wording ^ this.hashAdviceFrame(intent.prior.frame), 0x01000193);
+      }
       hash = (hash + Math.imul(hashKey("wordingIntent") ^ wording, 0x01000193)) >>> 0;
       count++;
     }

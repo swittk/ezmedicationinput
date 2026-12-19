@@ -704,9 +704,15 @@ function materializeInstructionWording(
       let text = row.text;
       if (wordingIntent.kind === "selected-advice-argument-label") {
         text = presentation.renderSelectedAdvice(frame, wordingIntent.label) ?? text;
-      } else if (text && text === presentation.renderDefaultAccompaniment(wordingIntent.source)) {
+      } else {
+        const prior = wordingIntent.prior;
+        if (prior?.mode === "selected-action-or-source")
+          text = presentation.renderSelectedInstruction(prior.frame) || text;
+        else if (prior?.mode === "selected-advice-or-source")
+          text = presentation.renderSelectedAdvice(prior.frame) ?? text;
         // Only stock wording follows the selected accompaniment.
-        text = presentation.renderDefaultAccompaniment(frame) || text;
+        if (text && text === presentation.renderDefaultAccompaniment(wordingIntent.source))
+          text = presentation.renderDefaultAccompaniment(frame) || text;
       }
       selected.push({ ...rest, text });
       continue;

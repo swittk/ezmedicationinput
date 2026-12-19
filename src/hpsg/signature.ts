@@ -470,7 +470,8 @@ export interface HpsgInstructionFeature extends CanonicalAdditionalInstructionEx
   wordingIntent?: "selected-action" | "selected-action-or-source" | "selected-advice-or-source"
     | "apply-selected-modality" | "source-with-selected-advice-initial" | "localized-source-with-selected-advice-initial" | "selected-action-with-locales"
     | { kind: "selected-advice-argument-label"; label: string }
-    | { kind: "default-accompaniment-if-stock"; source: AdviceFrame };
+    | { kind: "default-accompaniment-if-stock"; source: AdviceFrame;
+        prior?: { mode: "selected-action-or-source" | "selected-advice-or-source"; frame: AdviceFrame } };
 }
 
 /** A support method is an actual selected head awaiting its condition daughter.

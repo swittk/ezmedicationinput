@@ -162,7 +162,7 @@ export interface HpsgEventSelection {
     anchors?: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>;
   };
   /** The selected local row travels with this actual event daughter. */
-  instruction?: CanonicalAdditionalInstructionExpr;
+  instruction?: HpsgInstructionFeature;
   owner?: AdviceFrame;
   condition?: HpsgConditionFeature;
   /** An unregistered temporal noun remains open until it selects a directive. */

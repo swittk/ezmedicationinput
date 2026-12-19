@@ -5037,9 +5037,12 @@ function completeEventValue(
       (hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) ||
        hasRegisteredAdviceWording("en"));
     if (!supplied) selectedInstruction.wordingIntent = "selected-action-or-source";
-    else if (instruction.text) selectedInstruction.wordingIntent = {
-      kind: "default-accompaniment-if-stock", source: original
-    };
+    else if (instruction.text) {
+      const mode = instruction.wordingIntent, prior = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
+      selectedInstruction.wordingIntent = { kind: "default-accompaniment-if-stock", source: original,
+        ...(prior && (mode === "selected-action-or-source" || mode === "selected-advice-or-source")
+          ? { prior: { mode, frame: prior } } : {}) };
+    }
   } else if (provisional && instruction.text && frame.predicate.lemma === original.predicate.lemma &&
       frame.force === AdviceForce.Instruction && frame.modality && !original.modality &&
       frame.polarity !== AdvicePolarity.Negate && !event.arguments.some(argument => argument.authoredPhrase) &&
