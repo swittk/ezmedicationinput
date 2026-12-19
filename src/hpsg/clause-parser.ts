@@ -13762,7 +13762,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory: certifyAuthoredText,
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
-      return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
+      return serialProcedureCoverage(context, starts,
+        (start, end) => groundedSentenceRegion(context, starts, start, end, true, true, false, true)) ??
+        scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??
         groundedOrderedCoverage(context, starts) ?? groundedSentenceCoverage(context, starts) ??
         groundedLocalInteriors(context, starts);

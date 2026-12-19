@@ -311,11 +311,12 @@ export function sealOrderedPrefix(limit: number, localEnd: Int32Array,
  * the authored Then incidence crosses a certified cell. Intermediate
  * chains therefore have one continuation interface, their left prefix.
  * Unproved covers retain ordinary native competition. */
-export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inventory) {
+export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inventory,
+  closedTail: (start: number, end: number) => boolean) {
   const { limit } = context;
   const steps: { start: number; end: number; frame: AdviceFrame; link?: ProcedureSequenceMarkerConstraint }[] = [];
   const localEnd = new Int32Array(limit), prefix = new Uint8Array(limit + 1);
-  let at = 0, terminal = false;
+  let at = 0, terminal = false, tailStart: number | undefined;
   while (at < limit) {
     const row = starts[at];
     if (!row) return;
@@ -325,7 +326,11 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
       if (selected) return;
       selected = sign;
     }
-    if (!selected) return;
+    if (!selected) {
+      if (steps.length < 2 || !closedTail(at, limit)) return;
+      tailStart = at;
+      break;
+    }
     const end = selected.span.end, frame = selected.synsem.valence.instructionActions![0];
     if (frame.span.start !== selected.tokens[0].sourceStart ||
         frame.span.end !== selected.tokens[selected.tokens.length - 1].sourceEnd) return;
@@ -386,6 +391,16 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
   if (terminal) {
     const last = steps[steps.length - 1], prior = steps[steps.length - 2];
     splits[limit] = [prior.end, last.start, last.end];
+  }
+  if (tailStart !== undefined) {
+    // The selected preparation Actions only publish their authored Then
+    // links. The exterior has its own complete grounded support. Keep
+    // every interior split of that region and both marker attachments;
+    // only the equivalent bracketings of the serial prefix are sealed.
+    const last = steps[steps.length - 1];
+    localEnd[last.start] = tailStart;
+    localEnd.fill(limit, last.end);
+    prefix.fill(1, tailStart + 1);
   }
   return sealOrderedPrefix(limit, localEnd, splits, prefix);
 }
