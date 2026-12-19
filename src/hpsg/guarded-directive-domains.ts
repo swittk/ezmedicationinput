@@ -1505,7 +1505,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly boundedRecurrence?: true;
   readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
-  readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "delimited-point" | "selected";
+  readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time argument occurrence and value: the receiving Clock must match both. */
@@ -3530,6 +3530,15 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
     }
   }
   if (!observed) return;
+  const owned = completeExplicitProhibition(sign);
+  if (owned === undefined) return;
+  return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    sign.synsem.cont.clauseKind, 1, owned, false, sign.tokens.length, false), "governor");
+}
+
+/** The selected negative head exists independently of an OR or an Amount.
+ * Its lexical directive must be complete on this very source occurrence. */
+function completeExplicitProhibition(sign: HpsgSign): number | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   const first = sign.tokens[0], last = sign.tokens[sign.tokens.length - 1];
@@ -3543,11 +3552,20 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !selectedDirectiveClosure(sign).closed) return;
-  const owned = scalarSourceOwned(sign);
-  if (owned === undefined) return;
-  return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-    cont.clauseKind, 1, owned, false, sign.tokens.length, false), "governor");
+  return scalarSourceOwned(sign);
 }
+
+/** A surfaced Point can select this signed Action; it has no executable
+ * schedule and does not manufacture a withholding dose or a PRN receiver. */
+function signedClockArgumentOwner(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  if (sign.synsem.head.method || sign.synsem.head.route) return;
+  const owned = completeExplicitProhibition(sign);
+  if (owned === undefined) return;
+  return clockSourceRole(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    sign.synsem.cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, undefined,
+    "target", true), "signed-recipient");
+}
+
 function signedAlternativeScope(value: ScalarUnificationConstraint,
   role: NonNullable<ScalarUnificationConstraint["signedAlternative"]>): ScalarUnificationConstraint {
   const key = value.key + "|signed-alternative:" + role;
@@ -3760,6 +3778,7 @@ function prohibitedModifier(left: ScalarConstraintFields, right: ScalarConstrain
   const result = scalarConstraint(selected.motherType, target.traits, false, false, false, false,
     target.clause, 1, left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth,
     false, undefined, undefined, "target", true);
+  if (target.displacedClock === "signed-recipient") return clockSourceRole(result, "signed-argument");
   const measuredProhibition = target.measuredProhibition === "bare" ? slot : "both";
   const key = result.key + "|measured-prohibition:" + measuredProhibition;
   return { ...result, measuredProhibition, key, countFreeKey: key };
@@ -4341,7 +4360,8 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
   }
   return explicitProhibitionSource(sign, context) ?? selectedProhibitionPeer(sign, context) ??
     ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
-    selectedLocalActivityOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign);
+    selectedLocalActivityOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign) ??
+    signedClockArgumentOwner(sign);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
@@ -4448,6 +4468,7 @@ export function composeScopePredicateConstraint(
   if (target.immediate) original = immediateSource(original);
   if (directive) {
     original = withPositionedWithhold(original, !!target.positionedWithholdTarget);
+    if (target.displacedClock === "signed-argument") original = clockSourceRole(original, "signed-argument");
     if (target.signedAlternative === "closed-action") original = signedAlternativeScope(original, "closed-action");
   }
   if (directive && !leftPredicate && target.unboundWithholdTarget) {
@@ -5608,6 +5629,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
+        if (state.displacedClock === "signed-recipient") return { left: 0, right: SignedTimeScopeRole };
         if (state.displacedClock === "delimited-point") return { left: SignedTimeScopeRole, right: 0 };
         if (state.displacedClock === "delimited") return { left: scalar | SignedTimeScopeRole, right: 0 };
         const activityGovernor = governedActivityReceiver(state);
@@ -5857,11 +5879,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // actual native daughters. Only the adjacent selected Action may
       // consume the marked Clock; it never becomes a scheduling point.
       if (a.kind === "scalar-unification" && a.displacedClock === "point" &&
-          b.kind === "scalar-unification" && receivesProhibitionModifier(b))
+          b.kind === "scalar-unification" && (receivesProhibitionModifier(b) || b.displacedClock === "signed-recipient"))
         return prohibitedModifier(a, b, b, "time");
       if (a.kind === "scalar-unification" && (a.displacedClock === "delimited" || a.displacedClock === "delimited-point")) {
         if (b.kind !== "scalar-unification" || b.members !== 1 || !b.scopeOwner) return;
-        if (receivesProhibitionModifier(b)) return prohibitedModifier(a, b, b, "time");
+        if (receivesProhibitionModifier(b) || a.displacedClock === "delimited-point" && b.displacedClock === "signed-recipient")
+          return prohibitedModifier(a, b, b, "time");
         if (a.displacedClock === "delimited-point" || b.directiveScope || !(b.traits & SIGN_TRAIT_BITS["administration-head"])) return;
       }
       if (a.kind === "scalar-unification" && (a.displacedClock === "argument" || a.displacedClock === "point") && b.kind === "predicate-boundary") {

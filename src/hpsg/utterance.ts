@@ -17808,10 +17808,21 @@ function independentPreparationWarning(sign: HpsgSign): boolean {
     independentInstructionHead(sign, true);
 }
 
-/** A completed postposed condition belongs to its measured warning.
- * An explicit sequence can introduce another measured command after it.
- * The existing target agreement still decides which dose the warning names. */
-function completedMeasuredWarning(sign: HpsgSign, context: HpsgClauseContext): boolean {
+/** A displaced Time is an argument of this actual signed head, not the
+ * following administration. This also covers a temporal complement already
+ * consumed into the original Action, with no remaining schedule daughter. */
+function frontedTimeOnDirective(sign: HpsgSign, owner: AdviceFrame): boolean {
+  const directives = sign.synsem.valence.instructionDirectives;
+  const directive = directives?.length === 1 && directives[0], head = directive && directive.head;
+  if (!directive || !head || !directive.explicit || directive.frame !== owner) return false;
+  for (const arg of owner.args) if (arg.role === AdviceArgumentRole.Time && arg.span &&
+      owner.span.start <= arg.span.start && arg.span.end <= head.start) return true;
+  return false;
+}
+
+/** A complete warning can precede a separately measured administration.
+ * The following Then selects that recipient, not the negative Action. */
+function completedSequenceWarning(sign: HpsgSign, context: HpsgClauseContext): boolean {
   const { cont, valence } = sign.synsem;
   const local = cont.clinicalAdjunct, guards = valence.instructionConditionAntecedents;
   // An independent sentence boundary opens a new directive domain. A comma
@@ -17821,18 +17832,20 @@ function completedMeasuredWarning(sign: HpsgSign, context: HpsgClauseContext): b
     const owner = valence.instructionActions![0];
     // A qualified Object can complete the warning without supplying
     // a withholding target for the administration after the sequence.
-    if (!valence.instructionWithholding?.length)
+    if (!valence.instructionWithholding?.length) {
+      if (frontedTimeOnDirective(sign, owner)) return true;
       return owner.args.length === 2 && owner.args.some(a => a.role === AdviceArgumentRole.Object && a.span) &&
         owner.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity);
+    }
     if (valence.instructionWithholding.length !== 1) return false;
     const held = valence.instructionWithholding[0];
     return !held.requiresNegation && !!held.target.dose &&
       selectedActionOrigin(held.frame) === selectedActionOrigin(owner) &&
       owner.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity);
   }
-  if (!cont.scopeClosed || !local?.withholding || !local.conditionTarget?.dose ||
-      guards?.length !== 1 || valence.instructionActions?.length !== 1) return false;
+  if (!cont.scopeClosed || guards?.length !== 1 || valence.instructionActions?.length !== 1) return false;
   const guard = guards[0], owner = valence.instructionActions[0];
+  if (!(local?.withholding && local.conditionTarget?.dose) && !frontedTimeOnDirective(sign, owner)) return false;
   // Fronted conditions have already selected the complete warning as their
   // consequent. They do not govern a separately measured action after Then.
   if (owner.polarity === AdvicePolarity.Negate && owner.force === AdviceForce.Warning &&
@@ -17864,7 +17877,7 @@ function closedFrontedProcedure(sign: HpsgSign, context: HpsgClauseContext): boo
 function allowsFrontedPendingAdjunct(pending: NonNullable<HpsgUtterance["pending"]>, adjunct: HpsgSign, context: HpsgClauseContext): boolean {
   const slots = pendingSlots(pending);
   return !!(slots & (UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination)) ||
-    !!(slots & UtteranceRole.BeforeSequence) && completedMeasuredWarning(adjunct, context) ||
+    !!(slots & UtteranceRole.BeforeSequence) && completedSequenceWarning(adjunct, context) ||
     !!(slots & UtteranceRole.BeforeCalendar) && frontedPendingCalendar(adjunct) ||
     !!(slots & UtteranceRole.BeforeConjunction) && independentPreparationWarning(adjunct);
 }
@@ -17887,8 +17900,8 @@ function applyExtendPendingRight(
   const frontedHold = pending.kind === "independent" && pending.implicit &&
     frontedWithholdingDirective(adjunct);
   const calendarWarning = frontedPendingCalendar(adjunct);
-  const measuredWarning = pending.kind === "sequence" && !calendarWarning && completedMeasuredWarning(adjunct, context);
-  if (measuredWarning) {
+  const sequencedWarning = pending.kind === "sequence" && !calendarWarning && completedSequenceWarning(adjunct, context);
+  if (sequencedWarning) {
     const { head } = value.members[0].synsem, recipient = head.dose?.actionBinding?.frame;
     if (head.method?.headClass !== "administration" || !recipient || head.dose?.defaulted ||
         recipient.polarity === AdvicePolarity.Negate || !selectedActionOwnsMethod(recipient, head.method)) return;
@@ -17898,7 +17911,7 @@ function applyExtendPendingRight(
   const signedWarning = pending.kind === "coordination" && pending.implicit &&
     frontedIndependentWarnings(adjunct);
   if (signedWarning && !measuredAdministrationOwner(value.members[0].synsem)) return;
-  const frontedWarning = signedWarning || guarded || calendarWarning || preparationWarning || measuredWarning || pending.kind === "independent" &&
+  const frontedWarning = signedWarning || guarded || calendarWarning || preparationWarning || sequencedWarning || pending.kind === "independent" &&
     (frontedHold || terminalInstruction(adjunct));
   // A fronted Course or relative interval owns its actual comma before
   // the selected administration. Neither delimiter introduces another phase.
@@ -17943,7 +17956,7 @@ function applyExtendPendingRight(
   // The delimited prohibition already selected its own boundary.
   // It must not also introduce a relation on the adjacent Method.
   const bind = !(guarded || preparationWarning || frontedSchedule || frontedInstruction || frontedHold ||
-    calendarWarning || measuredWarning ||
+    calendarWarning || sequencedWarning ||
     markedInstructionWarning(adjunct));
   const marked = markedMember(context, connector, target, frontedWarning
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
@@ -19229,7 +19242,7 @@ function extendCore(
         head.dose.divisionCount === undefined && head.dose.value !== undefined &&
         !target.allocationUnresolved && !target.incompleteClockWindow &&
         selectedActionOwnsMethod(head.dose.actionBinding.frame, head.method) &&
-        completedMeasuredWarning(adjunct, context))) {
+        completedSequenceWarning(adjunct, context))) {
       const match = sameScalarTargetDose(target.dose, head.dose);
       // Only an already bound weekday target licenses the established
       // distinct-number reading within the same presentation.
@@ -20116,7 +20129,7 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
       terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign) || closedFrontedProcedure(sign, context))
     slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
-  if (completedMeasuredWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;
+  if (completedSequenceWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;
   if (frontedPendingCalendar(sign))
     slots |= UtteranceRole.BeforeCalendar | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
   if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
@@ -24602,12 +24615,12 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
         nativeRoles: { left: UtteranceRole.BeforePhrase | slots | UtteranceRole.Terminal | UtteranceRole.Warning | UtteranceRole.Pending,
           right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
     }
-    if (source.measuredProhibition) {
+    if (source.measuredProhibition || source.displacedClock === "signed-argument") {
       const initial = beginsIndependentDirective(context, start);
       return { key: "foreign-prohibition:" + start + ":" + source.key, members: 1, rankMode: 12,
         actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
         hasExternalRange: false,
-        nativeConstraints: { measuredProhibition: !start, administration: false, juxtaposition: false, terminalBody: true,
+        nativeConstraints: { measuredProhibition: !!source.measuredProhibition && !start, administration: false, juxtaposition: false, terminalBody: true,
           adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: UtteranceRole.BeforeIndependent | (initial ? UtteranceRole.BeforeSequence : 0) },
         nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent | (initial ? UtteranceRole.BeforeSequence : 0) |
           UtteranceRole.Terminal | UtteranceRole.Following | UtteranceRole.Warning | (initial ? UtteranceRole.Pending : 0),
@@ -28458,7 +28471,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         (right.marker.stage !== "conjunction-marker" || !!right.marker.receiving?.marker.implicit)))
     return terminalDirectiveBound(left.featureBound + 2 * width + 4);
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
-      (left.source.measuredProhibition || left.source.calendarHold === "closed") && left.source.pendingEnd === undefined &&
+      (left.source.measuredProhibition || left.source.displacedClock === "signed-argument" || left.source.calendarHold === "closed") && left.source.pendingEnd === undefined &&
       (right.stage === "open-measured-phase" || right.stage === "pending-scalars" && right.hasAmountSource &&
        (right.marker.stage !== "conjunction-marker" || left.source.calendarHold === "closed")))
     return terminalDirectiveBound(left.source.features + 2 * width + 4);
