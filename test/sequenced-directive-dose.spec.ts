@@ -42,3 +42,24 @@ describe("a standalone positive warning beside the dose", () => {
     expect(result.items.map((item) => item.fhir.asNeededFor?.[0]?.text)).toEqual(["dizziness", "dizziness"]);
   });
 });
+
+describe("a warning joined by a written conjunction", () => {
+  it.each([
+    "Take 1 tablet and avoid alcohol",
+    "Take 1 tablet and avoid driving",
+    "Take 1 tablet and do not drive",
+    "Take 1 tablet and do not eat for 30 minutes",
+    "Take 1 tablet daily and avoid alcohol",
+    "กินยา 1 เม็ด และงดแอลกอฮอล์",
+    "กินยา 1 เม็ด และห้ามขับรถ"
+  ])("is read beside the dose: %s", (input) => {
+    const result = parseSig(input);
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1]);
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
+
+  it("does not strand the warning's own cadence", () => {
+    const result = parseSig("Dissolve 1 sachet in water and do not drink twice daily");
+    expect(result.meta.leftoverText).toBe("and do not drink twice daily");
+  });
+});

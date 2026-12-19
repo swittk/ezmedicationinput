@@ -1982,6 +1982,10 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
   return !!(s.valence.instructionCoordinations?.length || pendingConditionalTarget(s) ||
     schedule && LIMITS.some(key => schedule[key] !== undefined));
 }
+/** One complete warning, affirmative or negated, with its own predicate. */
+function standaloneWarning(sign: HpsgSign): boolean {
+  return independentWarningAdvice(sign) || independentInstructionHead(sign, true);
+}
 function adjunctLink(sign: HpsgSign): HpsgUtterance["pending"] {
   const link = utteranceLink(sign);
   return link?.kind === "independent" || link?.kind === "coordination" || link?.kind === "sequence" ? link : undefined;
@@ -2007,6 +2011,8 @@ interface MarkedAdjunctSelection {
   rule: string;
   boundary?: boolean;
   standaloneAdvice?: boolean;
+  /** A shorter warning cannot strand its own trailing qualifier. */
+  clauseFinal?: boolean;
 }
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
 
@@ -2022,6 +2028,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   }
   if (!selected || selected.standaloneAdvice && context &&
       intrinsicConditionMarkerAt(context, right.span.end)) return;
+  if (selected.clauseFinal && context && right.span.end < context.limit &&
+      !/^[.;,!]$/.test(context.tokens[right.span.end].original)) return;
   // The shared decision may nominate a boundary, but the actual edge
   // supplies its real typed relation and antecedent witness.
   const markers = selected.boundary && left.synsem.cont.instructionRelationMarkers;
@@ -2114,7 +2122,9 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
       closedRecipientAdvice(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
-  if (!implicit && !overtAdjunctOperand(right)) return;
+  // A written conjunction can also join one complete warning of its own.
+  const ownWarning = standaloneWarning(right);
+  if (!implicit && !ownWarning && !overtAdjunctOperand(right)) return;
   // An alternative marker can first take its punctuation while still
   // waiting for the antecedent. In particular, withholding advice has no
   // administration head with which to build a pending utterance.
@@ -2136,8 +2146,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     ? scopedSafetyInstruction(right) ||
         negative && (sharedProhibition(right) || independentInstructionHead(right, true)) ||
         independentWarningAdvice(right)
-    : coordination && negative && sharedProhibition(right) &&
-        right.synsem.valence.instructionActions?.some(frame => frame.args.some(isCadenceArgument));
+    : coordination && (ownWarning || negative && sharedProhibition(right) &&
+        right.synsem.valence.instructionActions?.some(frame => frame.args.some(isCadenceArgument)));
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
   // executable calendar target. Its selected Action owns the whole daughter.
@@ -2256,7 +2266,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
     ? "head-marker-phrase" : "utterance-adjunct-phrase";
   // A standalone warning closes the earlier clauses as a prohibition does.
-  return { type, boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
+  return { type, clauseFinal: !implicit && !overtAdjunctOperand(right),
+    boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
         : localSafety ? "hpsg.cx.utterance.scoped-safety-instruction"
@@ -2406,7 +2417,7 @@ export function markedAdjunctRule(
     { left: sign => {
       const link = adjunctLink(sign);
       return link?.kind === "coordination" && !link.implicit;
-    }, right: overtAdjunctOperand }
+    }, right: sign => overtAdjunctOperand(sign) || standaloneWarning(sign) }
   ],
   daughterRelation: markedAdjunctDaughterRelation,
   daughterPorts: markedAdjunctPorts,
