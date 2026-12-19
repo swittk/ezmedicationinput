@@ -15,7 +15,7 @@ import {
   preservesAdviceCodings,
   preservesAdviceComponents
 } from "./advice";
-import { DEFAULT_BODY_SITE_SNOMED, EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
@@ -541,14 +541,8 @@ function argumentCoveredByCanonicalText(
 export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefined {
   if (arg.role !== AdviceArgumentRole.Time || !arg.normalized) return undefined;
   if (KNOWN_EVENT_TIMINGS.has(arg.normalized)) return arg.normalized as EventTiming;
-  const normalized = normalizeActionSurface(arg.normalized);
-  const direct = EVENT_TIMING_TOKENS[normalized];
-  if (direct) return direct;
-  // A selected Time nominal may keep its registered article in normalized
-  // wording. Require the same complete expression proof used for one event.
-  const words = normalized.split(/\s+/u).filter(word => word && !EVENT_ARTICLE_TOKENS.has(word));
-  const expression = resolveEventTimingExpression(words);
-  return expression?.length === words.length ? expression.timing : undefined;
+  // The producer selects the registered concept. Wording is never re-read here.
+  return arg.conceptId ? getMedicationInstructionConcept(arg.conceptId)?.eventTiming : undefined;
 }
 
 function eventSpecifiesRelation(timing: EventTiming, relation: AdviceRelation | undefined): boolean {

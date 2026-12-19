@@ -1729,6 +1729,8 @@ export interface MedicationInstructionActionInput
 export interface MedicationInstructionConceptDefinition {
   /** An instruction-owned Object retains its own temporal complements. */
   localInstructionObject?: true;
+  /** Event code a Time argument selecting this concept denotes. */
+  eventTiming?: EventTiming;
   code: string;
   role: AdviceArgumentRole;
   /** The registered activity can itself close an instruction predicate. */

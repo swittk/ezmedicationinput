@@ -156,6 +156,7 @@ interface ConceptSource {
   clinicalContact?: true;
   code: string;
   role: AdviceArgumentRole;
+  eventTiming?: MedicationInstructionConceptDefinition["eventTiming"];
   conditionEvent?: true;
   conditionDomain?: AdviceArgument["conditionDomain"];
   measuredActivity?: true;
@@ -323,6 +324,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     code: sourceDefinition.code,
     role: sourceDefinition.role,
     localInstructionObject: sourceDefinition.localInstructionObject,
+    eventTiming: sourceDefinition.eventTiming,
     conditionEvent: sourceDefinition.conditionEvent,
     conditionDomain: sourceDefinition.conditionDomain,
     measuredActivity: sourceDefinition.measuredActivity,
@@ -348,6 +350,7 @@ function normalizeCustomDefinition(
     code: input.code?.trim() || normalizedSurface.replace(/\s+/g, "-"),
     role: input.role ?? AdviceArgumentRole.Free,
     localInstructionObject: input.localInstructionObject,
+    eventTiming: input.eventTiming,
     conditionEvent: input.conditionEvent,
     conditionDomain: input.conditionDomain,
     measuredActivity: input.measuredActivity,
