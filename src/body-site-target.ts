@@ -1,10 +1,13 @@
 import { getDoseUnitKind } from "./unit-lexicon";
+import { coordinationConnectorKind, BODY_SITE_ATTRIBUTIVE_LATERALITY, BODY_SITE_PARTITIVE_CONNECTORS, BODY_SITE_SINGULAR_SELECTORS, DOSE_NUMBER_WORDS, directivesStartingWith } from "./hpsg/lexical-classes";
+import { AdvicePolarity } from "./types";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { adviceLocaleAdapterRevision } from "./advice-locale-adapter";
-import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
-import { composeBodySiteNominalModifiers, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
+import { hasCustomLocaleDetector } from "./locale-detection";
+import { hasCustomSiteCoordination } from "./advice-locale-adapter";
+import { hasCustomSiteWording, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, DEFAULT_BODY_SITE_SNOMED_SOURCE, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode, parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -130,6 +133,12 @@ export function bodySiteCodingTargetCount(coding: Pick<FhirCoding, "system" | "c
     ? 2 : undefined;
 }
 
+/** A bilateral identity states its count even without a declared one. */
+export function registeredTargetCount(definition: BodySiteDefinition | undefined,
+  coding: Pick<FhirCoding, "system" | "code"> | undefined = definition?.coding): number | undefined {
+  return definition?.administrationTargetCount ?? bodySiteCodingTargetCount(coding);
+}
+
 /** Discrete doses distribute across paired targets; metric amounts are totals. */
 export function doseUnitUsesTargetScope(
   unit: string | undefined, allocation?: CanonicalDoseExpr["allocation"]
@@ -225,7 +234,8 @@ for (const key of Object.keys(DEFAULT_BODY_SITE_SNOMED)) {
   const headCode = identity?.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE
     ? identity.siteCode : definition.administrationTargetCount === 2 ? coding.code : undefined;
   if (headCode) REGISTERED_BILATERAL_DEFINITIONS.set(
-    (coding.system ?? SNOMED_SYSTEM) + "\0" + headCode, definition);
+    (coding.system ?? SNOMED_SYSTEM) + "\0" + headCode, {
+      ...definition, administrationTargetCount: registeredTargetCount(definition) });
 }
 
 /** Select paired anatomy from registered identity; provider wording is not a lookup key. */
@@ -235,6 +245,90 @@ export function registeredBilateralBodySiteDefinition(
   return coding?.code
     ? REGISTERED_BILATERAL_DEFINITIONS.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code)
     : undefined;
+}
+
+/** Only a complete registered unilateral nominal establishes an uncoded head.
+ * An opaque custom definition or a differently scoped site stays independent. */
+export function uncodedLateralSiteHead(
+  site: CanonicalSiteExpr, configured?: Record<string, BodySiteDefinition>
+): string | undefined {
+  if (site.coding || site.source !== "text" || !site.text ||
+      site.restrictions?.length || site.administrationTargetCount) return undefined;
+  const key = normalizeBodySiteKey(site.text);
+  const side = splitBodySiteLaterality(key);
+  if (!side || side.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
+  const spatial = site.spatialRelation;
+  if (spatial) {
+    // A registered attributive side can also be projected as a partitive.
+    // Only its exact uncoded decomposition restates this same nominal.
+    if (spatial.sourceText !== site.text || spatial.targetText !== side.baseText ||
+        spatial.relationText !== BODY_SITE_ATTRIBUTIVE_LATERALITY.get(key.slice(0, key.indexOf(" "))) ||
+        spatial.relationCoding || spatial.targetCoding || spatial.targetConcept ||
+        spatial.relationSource || spatial.targetSource || spatial.relationTextSource ||
+        spatial.targetTextSource || spatial.sourceTextSource || spatial.retainedExtension) return undefined;
+  }
+  const selected = DEFAULT_BODY_SITE_SNOMED[key], head = DEFAULT_BODY_SITE_SNOMED[side.baseText];
+  return selected?.text === key && !selected.coding && head?.text === side.baseText &&
+    !lookupBodySiteDefinition(configured, key) && !lookupBodySiteDefinition(configured, side.baseText)
+    ? side.baseText : undefined;
+}
+
+/** A coordinated lateral daughter inherits the already selected anatomical head.
+ * Prefer the registered unilateral code, then the same postcoordination as
+ * the bilateral splitter. The inherited anatomy must resolve; source stays local. */
+export function lateralBodySiteDefinition(
+  site: CanonicalSiteExpr, lateralityCode: string, configured?: Record<string, BodySiteDefinition>
+): (BodySiteDefinition & { lookupKey?: string }) | undefined {
+  if ((site.coding && site.spatialRelation) || site.restrictions?.length) return undefined;
+  let identity = bodySiteSelectionIdentity(site);
+  // An exact local Coding of a registered unilateral nominal still
+  // establishes its anatomical head. Opaque provider labels do not.
+  if (!identity && site.coding?.code && site.text && configured && !site.administrationTargetCount) {
+    const key = normalizeBodySiteKey(site.text);
+    const local = lookupBodySiteDefinition(configured, key)?.coding;
+    const stock = DEFAULT_BODY_SITE_SNOMED[key];
+    if (stock && local?.code === site.coding.code && codingSystemWithSnomedDefault(local) === codingSystemWithSnomedDefault(site.coding))
+      identity = bodySiteSelectionIdentity(stock);
+  }
+  // Some registered pairs ("left thigh"/"right thigh") have their own codes
+  // without a laterality table entry. Select the registered opposite nominal.
+  if (!identity && site.coding?.code && site.text) {
+    const key = normalizeBodySiteKey(site.text);
+    const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
+    const own = BODY_SITE_LATERALITIES.find(entry => key.indexOf(entry.textPrefix + " ") === 0);
+    const stock = own && DEFAULT_BODY_SITE_SNOMED[key];
+    const local = configured && lookupBodySiteDefinition(configured, key)?.coding;
+    // An exact configured Coding also identifies a registered uncoded side.
+    if (side && own && stock && (stock.coding?.code === site.coding.code ||
+        local?.code === site.coding.code && codingSystemWithSnomedDefault(local) === codingSystemWithSnomedDefault(site.coding))) {
+      const paired = side.textPrefix + key.slice(own.textPrefix.length);
+      const target = lookupBodySiteDefinition(configured, paired) ?? DEFAULT_BODY_SITE_SNOMED[paired];
+      if (target?.coding?.code) return { ...target, text: target.text ?? paired, lookupKey: paired };
+    }
+  }
+  if (!identity) {
+    const head = uncodedLateralSiteHead(site, configured);
+    if (!head || lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
+    const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
+    if (!side) return undefined;
+    const key = side.textPrefix + " " + head;
+    if (key === normalizeBodySiteKey(site.text!)) return undefined;
+    const local = lookupBodySiteDefinition(configured, key);
+    // A coding-only entry is named by the side it was selected for.
+    if (local) return { ...local, text: local.text ?? key, lookupKey: key };
+    const target = DEFAULT_BODY_SITE_SNOMED[key];
+    return target?.text === key && !target.coding ? target : undefined;
+  }
+  const code = UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + lateralityCode) ??
+    buildSnomedBodySiteLateralityPostcoordinationCode(identity.siteCode, lateralityCode);
+  const coding = { system: SNOMED_SYSTEM, code };
+  const text = getBodySiteText(coding);
+  if (!text) return undefined;
+  const key = normalizeBodySiteKey(text);
+  const local = lookupBodySiteDefinition(configured, key);
+  if (local) return { ...local, text: local.text ?? key, lookupKey: key };
+  const definition = DEFAULT_BODY_SITE_SNOMED[key];
+  return { ...definition, text, coding: { ...definition?.coding, ...coding } };
 }
 
 /** Split a typed bilateral administration only when a selective adjunct requires it. */
@@ -376,30 +470,107 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
   return text;
 }
 
+/** The side a source head names, by its sided wording or, for a local-language
+ * name, by the registered identity of its anatomy. */
+function sourceSiteSide(head: string): {
+  prefix: "left" | "right" | "both"; baseCode: string | undefined; lateralityCode: string;
+  localeSuffixes: Readonly<Record<string, readonly string[]>>;
+} | undefined {
+  const key = normalizeBodySiteKey(head);
+  const spelled = splitBodySiteLaterality(key);
+  const spelledBase = spelled ? DEFAULT_BODY_SITE_SNOMED[spelled.baseText]?.coding?.code : undefined;
+  // A registered alias can name sided anatomy whose unsided remainder is unregistered.
+  const coding = spelledBase ? undefined : DEFAULT_BODY_SITE_SNOMED[key]?.coding;
+  const identity = coding && bodySiteSelectionIdentity({ coding });
+  const lateralityCode = spelled?.lateralityCode ?? identity?.lateralityCode;
+  const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
+  return side && { prefix: side.textPrefix, lateralityCode: side.code, localeSuffixes: side.localeSuffixes,
+    baseCode: spelledBase ?? identity?.siteCode };
+}
+
 /** A broader selected anatomy may omit a side already owned by its source head.
  * Explicit selected laterality and unrelated anatomy retain their own authority. */
+export function siteLabelKeepingSource(
+  source: string, label: string, locale: string,
+  wording?: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality">
+): string {
+  const full = source.trim().toLowerCase(), short = label.trim().toLowerCase();
+  if (!full || !short || full === short) return label;
+  // A label that is only part of its own source omits a restriction or side.
+  const at = full.indexOf(short);
+  if (at >= 0 && (!at || full[at - 1] === " ") &&
+      (at + short.length === full.length || full[at + short.length] === " ")) return source;
+  // A translated nominal without the source's side keeps the source beside it.
+  const side = sourceSiteSide(full);
+  if (!side) return label;
+  const language = locale.toLowerCase().split("-")[0];
+  const prefix = side.prefix;
+  const words = language === "en" ? [prefix] : side.localeSuffixes[language];
+  if (words?.length) {
+    const headShort = short.replace(/\([^)]*\)/g, " ");
+    const hasWord = (word: string) => {
+      if (language !== "en") return headShort.indexOf(word) >= 0;
+      let pos = headShort.indexOf(word);
+      while (pos >= 0) {
+        const before = pos === 0 || !/[a-z0-9]/.test(headShort[pos - 1]);
+        const after = pos + word.length === headShort.length || !/[a-z0-9]/.test(headShort[pos + word.length]);
+        if (before && after) return true;
+        pos = headShort.indexOf(word, pos + 1);
+      }
+      return false;
+    };
+    if (words.some(hasWord)) return label;
+  } else {
+    // A registered provider can add its side; silence does not prove coverage.
+    const sided = wording?.bodySiteLaterality?.(label, prefix);
+    if (sided && sided !== label) return sided;
+  }
+  return label + " (" + source + ")";
+}
+
 export function bodySiteTextWithInheritedLaterality(
-  selected: BodySiteDefinition, sourceHead: string | undefined
+  text: BodySiteDefinition["text"], selectedCoding: BodySiteDefinition["coding"],
+  sourceHead: string | undefined,
+  wording?: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteNominalModifiers">
 ): string | undefined {
-  const text = selected.text;
-  const inherited = sourceHead && splitBodySiteLaterality(sourceHead);
+  const inherited = sourceHead && sourceSiteSide(sourceHead);
   if (!text || !inherited || normalizeBodySiteKey(text) === sourceHead) return text;
   const resolved = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
   const selectedHead = resolved?.resolutionCanonical ?? normalizeBodySiteKey(text);
-  if (splitBodySiteLaterality(selectedHead)) return text;
-  const coding = selected.coding ?? resolved?.coding;
-  if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
-      bodySiteSelectionIdentity({ coding })) return text;
-  const codedText = getBodySiteText(coding);
+  // Registered aliases can have a different lookup key from their sided anatomy.
+  if (splitBodySiteLaterality(selectedHead) ||
+      resolved && splitBodySiteLaterality(resolved.canonical)) return text;
+  const coding = selectedCoding ?? resolved?.coding;
+  if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return text;
+  const selectedIdentity = bodySiteSelectionIdentity({ coding });
+  // A coded side still belongs in a broader registered whole label. Opaque
+  // or independently lateralized wording keeps its complete selected authority.
+  if (selectedIdentity && (!resolved?.coding?.code ||
+      codingSystemWithSnomedDefault(resolved.coding) !== SNOMED_SYSTEM ||
+      !(resolved.coding.code === selectedIdentity.siteCode ||
+        refinesBodySite(resolved.coding.code, selectedIdentity.siteCode)))) return text;
+  // A recognized whole label for an unrelated anatomy cannot inherit this
+  // side, even if the supplied generic Coding itself is compatible.
+  if (!selectedIdentity && resolved?.coding?.code && resolved.coding.code !== coding.code &&
+      !refinesBodySite(resolved.coding.code, coding.code) && !refinesBodySite(coding.code, resolved.coding.code)) return text;
+  const codedText = !selectedIdentity && getBodySiteText(coding);
   if (codedText && splitBodySiteLaterality(codedText)) return text;
-  const sourceBase = DEFAULT_BODY_SITE_SNOMED[inherited.baseText]?.coding;
-  if (!sourceBase?.code || !(sourceBase.code === coding.code ||
-      refinesBodySite(sourceBase.code, coding.code) || refinesBodySite(coding.code, sourceBase.code))) return text;
+  const sourceBase = inherited.baseCode;
+  const selectedBase = selectedIdentity?.siteCode ?? coding.code;
+  if (!sourceBase || !(sourceBase === selectedBase ||
+      refinesBodySite(sourceBase, selectedBase) || refinesBodySite(selectedBase, sourceBase))) return text;
+  const laterality = selectedIdentity?.lateralityCode ?? inherited.lateralityCode;
   const lateralized = bodySiteTextWithLaterality(
-    resolved?.nominalModifiers?.length ? selectedHead : text, inherited.lateralityCode
+    resolved?.nominalModifiers?.length ? resolved.resolutionCanonical : text,
+    laterality, undefined, wording
   );
   return lateralized && resolved?.nominalModifiers?.length
-    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) : lateralized ?? text;
+    ? (wording ? wording.bodySiteNominalModifiers?.(lateralized, resolved.nominalModifiers)
+      : composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers)) ||
+      // The optional modifier hook must not discard a side already established
+      // for the selected anatomy. Retain its complete label through the side owner.
+      bodySiteTextWithLaterality(text, laterality, undefined, wording) || lateralized
+    : lateralized ?? text;
 }
 
 function codingCoversWordingTarget(
@@ -416,21 +587,93 @@ function codingCoversWordingTarget(
   return !targetIdentity && refinesBodySite(candidate.code, targetCode);
 }
 
+// Compile the immutable counted declarations once. These indexes contain
+// only stock aliases and their declared refinement/laterality identities;
+// they do not cache patient input or provider results.
+const COUNTED_BODY_SITE_WORDING = (() => {
+  type Index = { code: Map<string, string[]>; laterality: Map<string, Map<string, string[]>> };
+  const counts = new Map<number, Index>();
+  const ancestors = (code: string): Set<string> => {
+    const result = new Set<string>([code]);
+    for (const current of result) {
+      const refinement = BODY_SITE_REFINEMENTS[current];
+      if (refinement) {
+        result.add(refinement.broader);
+        if (refinement.unqualified) result.add(refinement.unqualified);
+      }
+    }
+    return result;
+  };
+  const append = (index: Map<string, string[]>, code: string, aliases: string[]) => {
+    const existing = index.get(code);
+    if (existing) existing.push(...aliases);
+    else index.set(code, aliases.slice());
+  };
+  for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+    const definition = source.definition, coding = definition.coding;
+    const count = registeredTargetCount(definition);
+    if (!count || !coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) continue;
+    const aliases: string[] = [];
+    for (const name of source.names) {
+      const alias = normalizeBodySiteKey(name);
+      // The dictionary's last declaration still owns a repeated name.
+      if (alias && DEFAULT_BODY_SITE_SNOMED[alias] === definition) aliases.push(" " + alias + " ");
+    }
+    if (!aliases.length) continue;
+    let index = counts.get(count);
+    if (!index) counts.set(count, index = { code: new Map(), laterality: new Map() });
+    for (const code of ancestors(coding.code)) append(index.code, code, aliases);
+    const identity = bodySiteSelectionIdentity({ coding });
+    if (identity) {
+      let lateralized = index.laterality.get(identity.lateralityCode);
+      if (!lateralized) index.laterality.set(identity.lateralityCode, lateralized = new Map());
+      for (const code of ancestors(identity.siteCode)) append(lateralized, code, aliases);
+    }
+  }
+  return counts;
+})();
+
+function containsNegation(wording: string): boolean {
+  const words = wording.trim().split(" ");
+  return words.some((word, index) => directivesStartingWith(word, true).some(prefix =>
+    prefix.polarity === AdvicePolarity.Negate && prefix.parts.every((part, offset) => words[index + offset] === part)));
+}
+
 /** A complete label or independently realized registered anatomy can retain
  * its coded target once. wordingCoding describes recognized rendered words,
  * never the separately supplied site coding. Broader wording retains laterality. */
 export function bodySiteWordingIncludesTarget(
-  text: string, coding: FhirCoding, wordingCoding?: FhirCoding
+  text: string, coding: FhirCoding, wordingCoding?: FhirCoding, targetCount?: number
 ): boolean {
   if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return false;
   const targetIdentity = bodySiteSelectionIdentity({ coding });
-  if (wordingCoding && codingCoversWordingTarget(wordingCoding, coding.code, targetIdentity)) return true;
+  if (!targetCount && wordingCoding && codingCoversWordingTarget(wordingCoding, coding.code, targetIdentity)) return true;
   const wording = " " + normalizeBodySiteKey(text) + " ";
-  const codedText = getBodySiteText(coding);
+  if (targetCount) {
+    const index = COUNTED_BODY_SITE_WORDING.get(targetCount);
+    const aliases = targetIdentity
+      ? index?.laterality.get(targetIdentity.lateralityCode)?.get(targetIdentity.siteCode)
+      : index?.code.get(coding.code);
+    // A negated mention ("left heel only, not both heels") selects no pair,
+    // while a separate clause ("not the neck; both knees") stays affirmative.
+    if (aliases) {
+      const clauses = text.split(/[;.]+/u).map(part => " " + normalizeBodySiteKey(part) + " ");
+      for (const clause of clauses) {
+        for (const alias of aliases) {
+          const at = clause.indexOf(alias);
+          if (at >= 0 && !containsNegation(clause.slice(0, at))) return true;
+        }
+      }
+    }
+    return false;
+  }
+  const codedText = !targetCount && getBodySiteText(coding);
   if (codedText && wording.includes(" " + normalizeBodySiteKey(codedText) + " ")) return true;
   for (const alias in DEFAULT_BODY_SITE_SNOMED) {
     if (!wording.includes(" " + alias + " ")) continue;
-    const candidate = DEFAULT_BODY_SITE_SNOMED[alias].coding;
+    const definition = DEFAULT_BODY_SITE_SNOMED[alias];
+    if (targetCount && definition.administrationTargetCount !== targetCount) continue;
+    const candidate = definition.coding;
     if (candidate && codingCoversWordingTarget(candidate, coding.code, targetIdentity)) return true;
   }
   return false;
@@ -438,6 +681,65 @@ export function bodySiteWordingIncludesTarget(
 
 export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code"> | undefined): boolean {
   return compatibleBodySiteText(text, coding) === undefined;
+}
+
+/** A registered anatomy supplies its stock translation. It cannot stand
+ * for additional placement instructions in a display-only target. */
+export function qualifiedBodySiteDisplay(
+  coding: FhirCoding | FhirR6Coding | undefined, anatomy: string | undefined
+): string | undefined {
+  const display = coding?.display?.trim();
+  if (!display || !anatomy || !coding?.code) return undefined;
+  const key = normalizeBodySiteKey(anatomy);
+  const definition = DEFAULT_BODY_SITE_SNOMED[key];
+  if (!definition) {
+    // A composed anatomy can be known without having a dictionary entry.
+    const wording = normalizeBodySiteKey(display);
+    return key && wording !== key && (" " + wording + " ").includes(" " + key + " ") ? display : undefined;
+  }
+  if (definition.coding?.display === display) return undefined;
+  const wording = normalizeBodySiteKey(display);
+  const named = DEFAULT_BODY_SITE_SNOMED[wording];
+  if (key === wording) return undefined;
+  if (named?.coding?.code === coding.code) {
+    // A single code can cover either sole or both. Retain a registered
+    // pair when the preferred anatomical name alone lacks that count.
+    // A registered placement on the same code is a distinct site too.
+    return named.administrationTargetCount && !definition.administrationTargetCount ||
+      named.spatialRelation && !definition.spatialRelation ? display : undefined;
+  }
+  const stock = normalizeBodySiteKey(definition.coding?.display ?? "");
+  if (stock === wording || wording.endsWith(" " + key) && stock.startsWith(wording + " ")) return undefined;
+  // The terminology has already accounted for stock names and aliases.
+  // Placement can precede or follow the anatomy, in any source language.
+  return display;
+}
+
+/** A translated anatomy alone does not cover an independent placement.
+ * A registered label for a pair is anatomy, not a placement. */
+export function bodySitePlacement(coding: FhirCoding | FhirR6Coding | undefined): string | undefined {
+  if (!coding?.display || !coding.code) return undefined;
+  const display = qualifiedBodySiteDisplay(coding, getBodySiteText(coding as BodySiteCode));
+  return display && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(display)]?.coding?.code !== coding.code
+    ? display : undefined;
+}
+
+/** Placement may qualify an anatomical target without naming its side. */
+function placedBodySite(coding: FhirCoding | FhirR6Coding, anatomy: string): string {
+  const display = qualifiedBodySiteDisplay(coding, anatomy);
+  if (!display) return anatomy;
+  const selected = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(anatomy)];
+  const target = { code: selected?.coding?.code ?? coding.code, system: codingSystemWithSnomedDefault(coding) };
+  // A single anatomy code can name one site or a pair. Placement
+  // replaces the selected label only if it also names the pair.
+  const stock = getBodySiteText(coding as BodySiteCode);
+  if (stock && normalizeBodySiteKey(stock) !== normalizeBodySiteKey(anatomy) &&
+      display.toLowerCase().startsWith(stock.toLowerCase() + " (") && display.endsWith(")"))
+    return anatomy + display.slice(stock.length);
+  if ((!stock || normalizeBodySiteKey(stock) === normalizeBodySiteKey(anatomy) ||
+      normalizeBodySiteKey(display).includes(normalizeBodySiteKey(anatomy)) || selected?.administrationTargetCount) &&
+      bodySiteWordingIncludesTarget(display, target, undefined, selected?.administrationTargetCount)) return display;
+  return anatomy + " (" + display + ")";
 }
 
 export function resolveBodySiteTargetText(
@@ -457,17 +759,20 @@ export function resolveBodySiteTargetText(
   const text = "text" in site ? site.text : undefined;
   if (text) {
     const compatible = compatibleBodySiteText(text, coding);
-    if (compatible !== undefined) return compatible;
+    if (compatible !== undefined) {
+      if (coding?.display && coding.code) {
+        // A compatible refinement can supply the side missing from a
+        // placement display. Stock wording of the broader code adds nothing.
+        const selected = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(compatible)]?.coding?.code;
+        if (selected === coding.code || selected && refinesBodySite(selected, coding.code) &&
+            qualifiedBodySiteDisplay(coding, getBodySiteText(coding as BodySiteCode)))
+          return placedBodySite(coding, compatible);
+      }
+      return compatible;
+    }
   }
   if (coding?.code) {
-    // Coded text includes provider-owned wording, so a replacement invalidates
-    // this cache even though the terminology identity is unchanged.
-    const revision = instructionActionLocaleAdapterRevision();
-    if (revision !== defaultCodedSiteTextRevision) {
-      defaultCodedSiteTexts.clear();
-      defaultCodedSiteTextRevision = revision;
-    }
-    const cacheKey = options?.siteCodeMap ? undefined :
+    const cacheKey = !nativeTargetVocabulary(options) ? undefined :
       (codingSystemWithSnomedDefault(coding) ?? "") + "\0" + coding.code;
     let resolved: string | undefined;
     if (cacheKey !== undefined && defaultCodedSiteTexts.has(cacheKey)) {
@@ -479,7 +784,7 @@ export function resolveBodySiteTargetText(
         defaultCodedSiteTexts.set(cacheKey, resolved);
       }
     }
-    if (resolved) return resolved;
+    if (resolved) return text ? resolved : placedBodySite(coding, resolved);
   }
   return text ?? coding?.display ?? (Array.isArray(codings) ? codings.find(value => value.display)?.display : undefined);
 }
@@ -509,6 +814,11 @@ export function resolveBodySiteSpatialTargetText(
     ? resolveBodySiteTargetText({ text: targetText, coding: relation.targetCoding })
     : targetText) ?? relation.targetCoding?.display ??
     resolveBodySiteTargetText({ coding: relation.targetCoding });
+  const placedTarget = Boolean(
+    targetText !== undefined && relation.targetCoding &&
+    targetOrCoding !== undefined && targetOrCoding !== targetText &&
+    targetOrCoding === placedBodySite(relation.targetCoding, targetText)
+  );
   const resolved = targetOrCoding ?? conceptText ??
     relation.targetConcept?.coding?.find(coding => coding.display)?.display;
   // A translation labels its own selected primitive, never a different
@@ -521,12 +831,12 @@ export function resolveBodySiteSpatialTargetText(
           coding.code === relation.targetCoding?.code &&
           codingSystemWithSnomedDefault(coding) === codingSystemWithSnomedDefault(relation.targetCoding) &&
           coding.version === (relation.targetCoding as FhirCoding | undefined)?.version));
-  if (locale && (resolved === targetText || selectedConcept)) {
-    const translated = (resolved === targetText && targetText === relation.targetText
+  if (locale && (resolved === targetText || placedTarget || selectedConcept)) {
+    const translated = ((resolved === targetText || placedTarget) && targetText === relation.targetText
       ? getPrimitiveTranslation(relation.targetTextSource?._valueString, locale) : undefined) ??
       (selectedConcept
         ? getPrimitiveTranslation(relation.targetConcept?._text, locale) : undefined);
-    if (translated !== undefined) return translated;
+    if (translated !== undefined) return placedTarget ? placedBodySite(relation.targetCoding!, translated) : translated;
   }
   if (locale && resolved !== undefined && targetText === undefined && conceptText === undefined) {
     const selectedCoding = resolved === relation.targetCoding?.display ? relation.targetCoding
@@ -567,14 +877,14 @@ export function parseBodySiteAdministrationTargetCountExtension(
   return undefined;
 }
 
-/** Default body-site grammar is stable between registrations; keyed text/context results are
- * inexpensive immutable facts. Custom maps deliberately bypass this cache,
- * and changing an imported object's text creates a different key (no stale
- * object-identity memoization). Limit memory to a small bounded vocabulary. */
-const defaultTargetCounts=new Map<string,number>();
-let defaultTargetCountRevision = -1;
+/** Both decoding a spatial label and inferring multiplicity may invoke
+ * registered callbacks. Only retain and consult the stock vocabulary.
+ * A provider can re-register itself during a lookup, so decide at entry. */
+export function nativeTargetVocabulary(options?: BodySiteTargetCountOptions): boolean {
+  return !options?.siteCodeMap && !hasCustomLocaleDetector && !hasCustomSiteCoordination && !hasCustomSiteWording;
+}
+const defaultTargetCounts = new Map<string, number>();
 const defaultCodedSiteTexts = new Map<string, string | undefined>();
-let defaultCodedSiteTextRevision = -1;
 const TARGET_COUNT_CACHE_LIMIT=2048;
 export function getBodySiteAdministrationTargetCount(
   site: string | SiteLike | FhirR6CodeableConcept | undefined,
@@ -619,15 +929,19 @@ export function getBodySiteAdministrationTargetCount(
 function inferredBodySiteTargetCount(
   site:string|SiteLike|FhirR6CodeableConcept,options?:BodySiteTargetCountOptions
 ):number|undefined {
-  const text = resolveBodySiteTargetText(site, options);
-  const key=text && !options?.siteCodeMap?(options?.bodySiteContext??"")+"\u0000"+text:undefined;
-  if (key !== undefined) {
-    const revision = adviceLocaleAdapterRevision();
-    if (revision !== defaultTargetCountRevision) {
-      defaultTargetCounts.clear();
-      defaultTargetCountRevision = revision;
-    }
-  }
+  const codings = typeof site === "string" ? undefined : site.coding;
+  const coding = Array.isArray(codings)
+    ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
+    : codings;
+  // A more specific paired anatomy can refine a broad code. A same-code
+  // alias or placement alone cannot override an authored singular site.
+  const authored = typeof site === "string" ? site : site.text && compatibleBodySiteText(site.text, coding);
+  const paired = coding?.display && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(coding.display)];
+  const pairedCount = paired && (paired.administrationTargetCount ?? bodySiteCodingTargetCount(paired.coding));
+  const refined = authored && paired && pairedCount && paired.coding?.code &&
+    paired.coding.code !== coding?.code && resolveBodySiteTargetText(site, options) === coding?.display;
+  const text = refined ? coding?.display : authored || resolveBodySiteTargetText(site, options);
+  const key = text && nativeTargetVocabulary(options) ? (options?.bodySiteContext ?? "") + "\u0000" + text : undefined;
   const known = key === undefined ? undefined : defaultTargetCounts.get(key);
   let count: number | undefined;
   if (known !== undefined) count = known || undefined;
@@ -646,9 +960,23 @@ function inferredBodySiteTargetCount(
   if (count !== undefined || typeof site === "string") return count;
   // A compatible anatomical refinement can retain the selected coding's
   // laterality even when its more specific label has no vocabulary count.
-  const codings = site.coding;
-  const coding = Array.isArray(codings)
-    ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
-    : codings;
-  return bodySiteCodingTargetCount(coding);
+  const intrinsic = bodySiteCodingTargetCount(coding);
+  // A repeated display is still one anatomical label. Distinct authored
+  // text retains precedence over the selected coding's display.
+  if (intrinsic || !text || site.text && site.text.trim() !== text.trim()) return intrinsic;
+  // A paired alias can share a singular code. Its placement wording is
+  // not part of the registered anatomy but must stay in the visible label.
+  if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return undefined;
+  if (!bodySiteWordingIncludesTarget(text, { code: coding.code }, undefined, 2)) return undefined;
+  // A singular selection from a paired anatomy does not prescribe both sides.
+  const words = normalizeBodySiteKey(text).split(" ");
+  for (let i = 1; i < words.length; i++) {
+    const selector = words[i - 1];
+    if (selector !== "1" && !BODY_SITE_SINGULAR_SELECTORS.has(selector) && DOSE_NUMBER_WORDS.get(selector) !== 1) continue;
+    if (coordinationConnectorKind(words[i]) === "disjunction" || BODY_SITE_PARTITIVE_CONNECTORS.has(words[i])) return undefined;
+    for (let len = 1; len <= 3 && i + len <= words.length; len++) {
+      if (DEFAULT_BODY_SITE_SNOMED[words.slice(i, i + len).join(" ")]?.coding?.code === coding.code) return undefined;
+    }
+  }
+  return 2;
 }

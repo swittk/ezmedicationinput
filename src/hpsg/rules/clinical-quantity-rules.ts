@@ -9,7 +9,7 @@ import { normalizeUnit } from "../../unit-lexicon";
 import {
   HpsgClauseContext, lexicalRule, maximumCountLeadAt, maximumDosePerPeriodAt, normalizeTokenLower,
   quantityTokenAvailable as available, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
-  directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, infusionDurationAt, selectedMethodOwnsAdministrationDuration, precedingMedicationInstructionAction
+  directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, infusionDurationAt, selectedMethodDurationAt, precedingMedicationInstructionAction
 } from "../rule-context";
 import { EVERY_INTERVAL_TOKENS, FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "../timing-lexicon";
 import {
@@ -466,7 +466,7 @@ function fixedVolumeOverTime(
   const duration = infusionDurationAt(context, start + 3 + shift, true);
   if (!duration) return undefined;
   const method = precedingMedicationInstructionAction(context, start + 2 + shift);
-  const methodOwned = selectedMethodOwnsAdministrationDuration(context, start + 2 + shift, durationLead, method);
+  const methodOwned = selectedMethodDurationAt(context, start + 2 + shift, durationLead, method, duration);
   if (!dimensionalLead && !methodOwned) return undefined;
   // An explicitly denied selected head is not an absent head or its canonical cue alias.
   if (!methodOwned && method?.administrationDurationIntroducers !== undefined) return undefined;

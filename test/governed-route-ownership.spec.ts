@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, AdvicePolarity, formatSig, parseSig, RouteCode } from "../src";
+import {
+  AdviceArgumentRole, AdvicePolarity, calculateTotalUnits, FhirPeriodUnit,
+  formatSig, importCanonicalCourse, nextDueDoses, parseSig, RouteCode
+} from "../src";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 
 const sources = [
@@ -77,6 +80,85 @@ describe("governed route source ownership", () => {
     expect(parsed.fhir[0]?.route?.coding).toContainEqual(expect.objectContaining({ code: "47625008" }));
     expect(parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.opaqueSpans ?? [])).toEqual([]);
     expect(parseInstructionActionProgram(source, 0, options).frames[0]?.sourceText).toBe("Inject 1 mL");
+  });
+
+  const genericIv = RouteCode["Intravenous route"];
+  const centralIv = RouteCode["Intravenous central route (qualifier value)"];
+  const overlappingRoutes = { "iv central line": centralIv, "central line": genericIv };
+
+  it.each([
+    { locale: "en", dose: "Inject 1 mL", route: "via IV central line", cadence: "every 8 hours" },
+    { locale: "th", dose: "ฉีด 1 มล", route: "via IV central line", cadence: "ทุก 8 ชั่วโมง" }
+  ])("keeps the complete registered route beside the dose and cadence in $locale", row => {
+    const source = `${row.dose} ${row.route} ${row.cadence}`;
+    const options = { locale: row.locale, routeMap: overlappingRoutes };
+    expect(parseInstructionActionProgram(source, 0, options).frames[0]?.sourceText).toBe(row.dose);
+    const parsed = parseSig(source, options);
+    const start = source.indexOf(row.route);
+    expect(parsed.meta.canonical.clauses[0].evidence.filter(entry => entry.rule === "hpsg.lex.route"))
+      .toEqual([{ rule: "hpsg.lex.route", spans: [{ start, end: start + row.route.length, text: row.route }] }]);
+    const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: centralIv }));
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+      expect(formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" }))
+        .toContain("intravenous central");
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(
+        ["00", "08", "16"].map(hour => `2026-12-04T${hour}:00:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "mL" });
+    }
+  });
+
+  it.each([
+    ["Inject 1 mL via central line", ["via central line"]],
+    ["IV 1 mL intravenously every 8 hours", ["IV", "intravenously"]]
+  ] as const)("keeps independently licensed generic route evidence in %s", (source, phrases) => {
+    const parsed = parseSig(source, { routeMap: overlappingRoutes });
+    expect(parsed.fhir[0]?.route?.coding).toContainEqual(expect.objectContaining({ code: genericIv }));
+    expect(parsed.meta.canonical.clauses[0].evidence.filter(entry => entry.rule === "hpsg.lex.route")
+      .flatMap(entry => entry.spans.map(span => span.text))).toEqual(phrases);
+  });
+
+  const hyphenatedRoute = { "peripheral line.": genericIv };
+  const oral = RouteCode["Oral route"];
+  const overlappingRateRoutes = { "via peripheral line": genericIv, "via peripheral": oral, line: oral };
+
+  it("selects the closest registered route spelling before alias fallbacks", () => {
+    const source = "Inject 1 mL via peripheral-line every 8 hours";
+    const subcutaneous = RouteCode["Subcutaneous route"];
+    const intramuscular = RouteCode["Intramuscular route"];
+    const candidates = [
+      ["peripheral-line", genericIv], ["peripheral-line.", subcutaneous], ["peripheral line", intramuscular]
+    ] as const;
+    for (const [index, [, expected]] of candidates.entries()) {
+      const routeMap = Object.fromEntries(candidates.slice(index).reverse());
+      const [row] = parseSig(source, { routeMap }).fhir;
+      expect(row.route?.coding).toContainEqual(expect.objectContaining({ code: expected }));
+      expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "mL" });
+      expect(row.timing?.repeat).toMatchObject({ period: 8, periodUnit: "h" });
+    }
+  });
+
+  it.each([
+    { source: "via peripheral-line 100 mL/hr", phrase: "via peripheral-line", routeMap: hyphenatedRoute },
+    { source: "100 mL/hr via peripheral-line", phrase: "via peripheral-line", routeMap: hyphenatedRoute },
+    { source: "via peripheral line 100 mL/hr", phrase: "via peripheral line", routeMap: overlappingRateRoutes },
+    { source: "100 mL/hr via peripheral line", phrase: "via peripheral line", routeMap: overlappingRateRoutes }
+  ])("shares the exact governed route and typed rate in $source", ({ source, phrase, routeMap }) => {
+    const parsed = parseSig(source, { routeMap });
+    const start = source.indexOf(phrase);
+    expect(parsed.meta.canonical.clauses[0].evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start, end: start + phrase.length, text: phrase }]
+    }));
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: genericIv }));
+      expect(member.amounts?.[0].rate).toMatchObject({ value: 100, unit: "mL/h" });
+      expect(member.amounts?.[0].quantity).toBeUndefined();
+    }
   });
 
   it("retains the bare route alias without adding an opaque suffix", () => {

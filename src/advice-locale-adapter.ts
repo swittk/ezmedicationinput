@@ -1,4 +1,4 @@
-import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
+import { thaiNegatedModalityPrefix } from "./locale-realization";
 import meaningVocabulary from "./lexer/meaning-terminology.json";
 import lexicalSource from "./hpsg/lexical-classes.json";
 import type { MedicationConditionLexicalFeatures } from "./medication-condition";
@@ -9,6 +9,15 @@ import {
   AdviceModality,
   AdvicePolarity
 } from "./types";
+
+// The existing unit grammar captures neutral symbols separately from authored words.
+// Whole-field matching preserves added qualifications as translation obligations.
+const CELSIUS_SYMBOL = "Cel";
+const MEASUREMENT_UNIT = "(?:" + CELSIUS_SYMBOL + "|" + lexicalSource.medicationConditionLexicon.measurementUnit + ")";
+const MEASUREMENT_UNIT_WORDING = new RegExp("^" + MEASUREMENT_UNIT + "$", "iu");
+export function isRegisteredMeasurementUnitSymbol(unit: string): boolean {
+  return unit === "mm[Hg]" || unit === CELSIUS_SYMBOL || Boolean(MEASUREMENT_UNIT_WORDING.exec(unit)?.[1]);
+}
 
 export interface AdviceLocaleRealizationInput {
   frame: AdviceFrame;
@@ -54,12 +63,8 @@ function singleConditionMatch(pattern: RegExp): RegExp {
 
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
 const STOCK_WORDING_ADAPTERS = new Map<string, AdviceLocaleAdapter>();
-let adapterRevision = 0;
-
-/** Revision of the registered lexical capabilities used by derived caches. */
-export function adviceLocaleAdapterRevision(): number {
-  return adapterRevision;
-}
+/** A custom site coordinator may change or throw on every read. */
+export let hasCustomSiteCoordination = false;
 
 export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
@@ -73,6 +78,8 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       ...features,
       operators: features.operators.map(entry => ({ ...entry, pattern: singleConditionMatch(entry.pattern) })),
       stateLeads: features.stateLeads.map(singleConditionMatch),
+      registeredStateLeads: features.registeredStateLeads?.map(singleConditionMatch),
+      registeredStatePresenceLeads: features.registeredStatePresenceLeads?.map(singleConditionMatch),
       activityConcernLead: features.activityConcernLead && singleConditionMatch(features.activityConcernLead),
       activityConcernTail: features.activityConcernTail && singleConditionMatch(features.activityConcernTail),
       boundaries: {
@@ -94,6 +101,9 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       contextDayGuard: singleConditionMatch(features.contextDayGuard),
       contextDayNominal: singleConditionMatch(features.contextDayNominal),
       measurement: singleConditionMatch(features.measurement),
+      leadingMeasurement: features.leadingMeasurement === STOCK_MEDICATION_CONDITIONS.leadingMeasurement &&
+        features.measurement !== STOCK_MEDICATION_CONDITIONS.measurement
+        ? undefined : features.leadingMeasurement && singleConditionMatch(features.leadingMeasurement),
       headlessMeasurement: singleConditionMatch(features.headlessMeasurement),
       measurementChange: singleConditionMatch(features.measurementChange),
       observationWindow: singleConditionMatch(features.observationWindow),
@@ -129,7 +139,13 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
     referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,
     siteCoordination: adapter.siteCoordination ?? previous?.siteCoordination
   });
-  adapterRevision++;
+  hasCustomSiteCoordination = false;
+  for (const current of ADAPTERS.values()) {
+    if (current.siteCoordination !== STOCK_WORDING_ADAPTERS.get(current.locale)?.siteCoordination) {
+      hasCustomSiteCoordination = true;
+      break;
+    }
+  }
 }
 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
@@ -198,6 +214,8 @@ const OPERATOR_MEANINGS = conditionLexicon.operators.map(entry => ({
   operation: entry.operation as "ge" | "le" | "gt" | "lt", pattern: new RegExp(entry.pattern, "iu")
 }));
 const STATE_LEADS = conditionLexicon.stateLeads.map(pattern => new RegExp(pattern, "iu"));
+const REGISTERED_STATE_LEADS = conditionLexicon.registeredStateLeads.map(pattern => new RegExp(pattern, "iu"));
+const REGISTERED_STATE_PRESENCE_LEADS = conditionLexicon.registeredStatePresenceLeads.map(pattern => new RegExp(pattern, "iu"));
 const MEASUREMENT_COPULA = new RegExp(conditionLexicon.measurementCopula, "iu");
 const STATE_NOISE = new RegExp(conditionLexicon.stateNoise, "iu");
 const APPROVAL_PREDICATE = new RegExp(conditionLexicon.approvalPredicate, "u");
@@ -229,8 +247,11 @@ const NUMERIC_IF_GUARD = new RegExp(
 // regardless of whether a PRN reason precedes the cadence ("if pain each day").
 const CONTEXT_DAY_IF_GUARD = new RegExp(conditionLexicon.contextDayGuard, "iu");
 const CONTEXT_DAY_NOMINAL = new RegExp(conditionLexicon.contextDayNominal, "iu");
-const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
-const MEASUREMENT = new RegExp(`^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+const MEASUREMENT_HEAD = `^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})`;
+const MEASUREMENT = new RegExp(`${MEASUREMENT_HEAD}\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+// The optional unit is greedy and must end at a complete token. The condition
+// owner checks the selected tuple without testing each shorter source prefix.
+const LEADING_MEASUREMENT = new RegExp(`${MEASUREMENT_HEAD}(?:\\s*(${MEASUREMENT_UNIT}))?(?=\\s|[,;:!?.](?!\\d)|$)`, "iu");
 const HEADLESS_MEASUREMENT = new RegExp(`^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
 // A change observation and its lookback duration are one conditional
 // constituent, not an administration amount followed by a treatment course.
@@ -269,6 +290,8 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     operators: OPERATOR_MEANINGS,
     comparisonOperator: new RegExp(OPERATOR, "giu"),
     stateLeads: STATE_LEADS,
+    registeredStateLeads: REGISTERED_STATE_LEADS,
+    registeredStatePresenceLeads: REGISTERED_STATE_PRESENCE_LEADS,
     measurementCopula: MEASUREMENT_COPULA,
     stateNoise: STATE_NOISE,
     approvalPredicate: APPROVAL_PREDICATE,
@@ -280,7 +303,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     calendar: {
       cycle: { cue: new RegExp(lexicalSource.cycleDayCue + "|" + MENSTRUAL_CYCLE_NAME, "iu"), frame: CYCLE_DAY_FRAME,
         startLead: new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, "iu"),
-        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu"),
+        repeatCount: new RegExp(`^${CYCLE_WORDS.repeatCount}`, "iu"),
         dayPart: CYCLE_WORDS.dayPart,
         identifyNamedCycle(surface) {
           if (MENSTRUAL_CYCLE_CUE.test(surface))
@@ -313,6 +336,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     contextDayGuard: CONTEXT_DAY_IF_GUARD,
     contextDayNominal: CONTEXT_DAY_NOMINAL,
     measurement: MEASUREMENT,
+    leadingMeasurement: LEADING_MEASUREMENT,
     headlessMeasurement: HEADLESS_MEASUREMENT,
     measurementChange: MEASUREMENT_CHANGE,
     observationWindow: OBSERVATION_WINDOW,
@@ -326,6 +350,24 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
       alternative: ALTERNATE_CUE, noDoseConsequent: OTHERWISE_HOLD }
   };
 })();
+
+/** The stock numeric guard starts with bareLead, followed by a comparison.
+ * A replacement guard still owns its complete admission pattern. */
+export function numericGuardMatch(source: string, lexicon: MedicationConditionLexicalFeatures): RegExpExecArray | null {
+  if (lexicon.numericGuard === STOCK_MEDICATION_CONDITIONS.numericGuard &&
+      (!STOCK_MEDICATION_CONDITIONS.bareLead.test(source) || !/[0-9]/u.test(source))) return null;
+  return lexicon.numericGuard.exec(source);
+}
+
+// Stock numeric guard and measurement rules share NUMBER. A registered
+// grammar can instead spell out a quantity or use a different script.
+export function admitsMeasurement(text: string, lexicon: MedicationConditionLexicalFeatures): boolean {
+  return /[0-9]/u.test(text) ||
+    lexicon.measurement !== STOCK_MEDICATION_CONDITIONS.measurement ||
+    lexicon.headlessMeasurement !== STOCK_MEDICATION_CONDITIONS.headlessMeasurement ||
+    lexicon.measurementChange !== STOCK_MEDICATION_CONDITIONS.measurementChange ||
+    lexicon.observationWindow !== STOCK_MEDICATION_CONDITIONS.observationWindow;
+}
 
 const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May",
@@ -341,6 +383,30 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
   locale: "en",
   medicationConditions: {
     ...STOCK_MEDICATION_CONDITIONS,
+    // Inflect the licensed verb for this daughter. Keep the selected
+    // verb family (persist, continue, remain, worsen, get worse).
+    sharedAspectName(subject, suffix) {
+      // Regular plural nouns keep their number even when the symptom is
+      // not in the stock vocabulary. Singular s-endings remain singular.
+      const plural = /\b(?:feet|teeth|children)$/iu.test(subject) || /\b[a-z]+s$/iu.test(subject) &&
+        !/(?:ss|us|is)$/iu.test(subject) &&
+        !/\b(?:gas|diabetes|herpes|measles|mumps|rabies|news)$/iu.test(subject);
+      return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
+        (_, verb) => " " + verb + (plural ? "" : "s"));
+    },
+    absentStateName: text => /^(?:only\s+if\s+|if\s+)?(.+?)\s+(?:is|are)\s+absent[.]?$/iu.exec(text)?.[1] ??
+      /^(?:only\s+if\s+|if\s+)?(?:no|without|(?:in\s+(?:the\s+)?)?(?:absence|lack)\s+of)\s+(.+?)[.]?$/iu.exec(text)?.[1],
+    qualifiesFindingWording(text, finding) {
+      const phrase = text.trim().toLowerCase(), nominal = finding.trim().toLowerCase();
+      if (!nominal || nominal === phrase) return false;
+      for (let start = phrase.indexOf(nominal); start >= 0; start = phrase.indexOf(nominal, start + 1)) {
+        const end = start + nominal.length;
+        if ((start === 0 || !/[\p{L}\p{N}_]/u.test(phrase[start - 1])) &&
+            (end === phrase.length || !/[\p{L}\p{N}_]/u.test(phrase[end]))) return true;
+      }
+      return false;
+    },
+    medicationTargetReferences: new Map([["it", { en: "it", th: "ยานี้" }]]),
     activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu
   },
   referentIdentity: text => text.replace(/^(?:the|an?|some)\s+/u, ""),
@@ -390,7 +456,14 @@ const TH_MODALITY: Partial<Record<AdviceModality, string>> = {
 
 const TH_ADAPTER: AdviceLocaleAdapter = {
   locale: "th",
-  medicationConditions: { ...STOCK_MEDICATION_CONDITIONS, activityConcernTail: /(?:ลำบาก|ไม่ได้)$/u },
+  medicationConditions: {
+    ...STOCK_MEDICATION_CONDITIONS, activityConcernTail: /(?:ลำบาก|ไม่ได้)$/u,
+    absentStateName: text => /^(?:(?:เฉพาะเมื่อ|เมื่อ|หาก|ถ้า)\s*)?ไม่มี\s*(.+?)[.。]?$/u.exec(text)?.[1],
+    qualifiesFindingWording(text, finding) {
+      const phrase = text.trim(), nominal = finding.trim();
+      return Boolean(nominal && phrase !== nominal && phrase.includes(nominal));
+    }
+  },
   realizeModality(modality) { return modality ? TH_MODALITY[modality] ?? modality : undefined; },
   siteArgument(text) { return /^บริเวณ/u.test(text) ? text : `บริเวณ${text}`; },
   joinArguments(texts) {

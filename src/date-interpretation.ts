@@ -1,6 +1,6 @@
 import lexicalSource from "./hpsg/lexical-classes.json";
 import { getMedicationLexerLocalePack } from "./lexer/locale";
-import { TEMPORAL_DATE_RELATION_SOURCES } from "./hpsg/lexical-classes";
+import type { TEMPORAL_DATE_RELATION_SOURCES } from "./hpsg/lexical-classes";
 import { inferMedicationLocale } from "./locale-detection";
 import {
   CanonicalCalendarEventExpr,
@@ -71,10 +71,10 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     endInclusiveExtra: configured.endInclusiveExtra ?? defaults.endInclusiveExtra
   };
   const relations = {
-    startInclusive: configured.relations?.startInclusive ?? TEMPORAL_DATE_RELATION_SOURCES.startInclusive,
-    startExclusive: configured.relations?.startExclusive ?? TEMPORAL_DATE_RELATION_SOURCES.startExclusive,
-    endInclusive: configured.relations?.endInclusive ?? TEMPORAL_DATE_RELATION_SOURCES.endInclusive,
-    endExclusive: configured.relations?.endExclusive ?? TEMPORAL_DATE_RELATION_SOURCES.endExclusive
+    startInclusive: configured.relations?.startInclusive ?? lexicalSource.temporalDateRelations.startInclusive,
+    startExclusive: configured.relations?.startExclusive ?? lexicalSource.temporalDateRelations.startExclusive,
+    endInclusive: configured.relations?.endInclusive ?? lexicalSource.temporalDateRelations.endInclusive,
+    endExclusive: configured.relations?.endExclusive ?? lexicalSource.temporalDateRelations.endExclusive
   };
   const NAMED_MONTHS = new Map<string, number>();
   for (const entry of dateLexicon.months) for (const form of entry.forms) NAMED_MONTHS.set(form.toLowerCase(), entry.month);
@@ -629,11 +629,19 @@ export function findMedicationDateListSpans(
   licensedDateContext = false
 ): MedicationDateListMatch[] {
   const locale = effectiveLocale(input, options), lexicon = dateLexicalFeatures(locale);
-  if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
+  // A bare date needs a four-digit year or a slash-delimited year.
+  // Only a licensed context or an explicit lead can admit a short date.
+  const yearful = /\d{4}|\d\/\d{1,2}\/\d{2}/u.test(input);
+  if (lexicon === DEFAULT_DATE_LEXICON) {
+    if (!yearful && !/\d[/-]\d/u.test(input)) return [];
+    if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
+  }
   const output: MedicationDateListMatch[] = [];
   const seen = new Set<string>();
-  const patterns = licensedDateContext ? [lexicon.listScans[0], lexicon.licensedListScan] : lexicon.listScans;
-  for (const pattern of patterns) {
+  // A registered bare-date scan owns its own year grammar.
+  const scans = licensedDateContext || yearful || lexicon.listScans[1] !== DEFAULT_DATE_LEXICON.listScans[1] ? 2 : 1;
+  for (let i = 0; i < scans; i += 1) {
+    const pattern = i === 1 && licensedDateContext ? lexicon.licensedListScan : lexicon.listScans[i];
     for (let cursor = 0; cursor <= input.length;) {
       pattern.lastIndex = cursor;
       const match = pattern.exec(input);
@@ -671,7 +679,7 @@ export function parseMedicationDateListAt(
   if (
     start < 0 ||
     start >= input.length ||
-    (input.indexOf("/", start) < 0 && input.indexOf("-", start) < 0 && !lexicon.monthToken.test(input.slice(start)))
+    (lexicon === DEFAULT_DATE_LEXICON && input.indexOf("/", start) < 0 && input.indexOf("-", start) < 0 && !lexicon.monthToken.test(input.slice(start)))
   ) return undefined;
   const source = input.slice(start);
   const hasExplicitLead = lexicon.leadPrefix.test(source);

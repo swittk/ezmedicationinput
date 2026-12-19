@@ -1,13 +1,14 @@
 import { LexKind } from "../lexer/token-types";
+import lexicalVocabulary from "./lexical-classes.json";
 import type { Token } from "../parser-state";
 import type { CanonicalDoseRange, ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
-  normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
+  quantityTokenAvailable, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
-  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
+  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, type COMPOUND_DOSE_UNITS,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
 } from "./lexical-classes";
 
@@ -21,11 +22,7 @@ export interface QuantityLexicalContext {
   clinicalCache?: { quantityLookahead?: ReadonlyMap<number, readonly HpsgSign[]> };
 }
 
-export function quantityTokenAvailable(context: QuantityLexicalContext, index: number): boolean {
-  const token = context.tokens[index];
-  return Boolean(token && index < (context.limit ?? context.tokens.length) &&
-    !context.state?.consumed.has(token.index));
-}
+export { quantityTokenAvailable } from "./lexical-classes";
 
 export function doseNumberValue(token: Token | undefined): number | undefined {
   if (!token) return undefined;
@@ -58,11 +55,24 @@ export function doseUnitIndexAfter(context: QuantityLexicalContext, start: numbe
   return quantityTokenAvailable(context, cursor) ? cursor : undefined;
 }
 
+/** A partitive or article may precede the attributive strength that
+ * describes a counted presentation; the count still ends at that strength. */
+export function attributiveStrengthAfter(context: QuantityLexicalContext, numberEnd: number): number {
+  const past = doseUnitIndexAfter(context, numberEnd);
+  return past !== undefined && context.tokens[past].productStrength === "attributive" ? past : numberEnd;
+}
+
 const compoundDoseUnitsByHead = new Map<string, typeof COMPOUND_DOSE_UNITS>();
-for (const definition of COMPOUND_DOSE_UNITS) {
+// Build this data index without depending on the grammar module's initialization.
+for (const definition of lexicalVocabulary.compoundDoseUnits) {
   const definitions = compoundDoseUnitsByHead.get(definition.head) ?? [];
   definitions.push(definition);
   compoundDoseUnitsByHead.set(definition.head, definitions);
+}
+
+/** Reuse the declared head index before entering context-dependent compound matching. */
+export function hasCompoundDoseUnitHead(lower: string): boolean {
+  return compoundDoseUnitsByHead.has(lower);
 }
 
 /** Explicit compound medication units share one declared lexical span. Context-
@@ -148,7 +158,7 @@ export function directDoseUnitAfter(
  * Consumers use the same bounded end before considering another constituent. */
 export function medicationAmountAt(
   context: QuantityLexicalContext, index: number
-): { end: number; unit?: string; range?: CanonicalDoseRange; rangeConnectorIndex?: number } | undefined {
+): { end: number; unit?: string; range?: CanonicalDoseRange; rangeConnectorIndex?: number; strengthQualified?: true } | undefined {
   const token = context.tokens[index];
   if (!token || !quantityTokenAvailable(context, index)) return undefined;
   // Reuse an admitted dimensional daughter before ordinary amount morphology.
@@ -163,6 +173,15 @@ export function medicationAmountAt(
     const numericIndex = range?.numericIndex ?? number!.numericIndex;
     for (let cursor = index + 1; cursor <= numericIndex; cursor++)
       if (!quantityTokenAvailable(context, cursor)) return undefined;
+    // Admit the full presentation as an amount boundary. Leave projection
+    // of both count and strength to the strength-qualified dose rule, even
+    // for a range, so a plain range sign cannot discard the strength.
+    const presentation = attributiveStrengthAfter(context, numericIndex + 1);
+    if (!pairedConnector && context.tokens[presentation]?.productStrength === "attributive" &&
+        quantityTokenAvailable(context, presentation)) {
+      const unit = directDoseUnitAfter(context, presentation + 1);
+      return unit && range ? { ...unit, range: range.range, strengthQualified: true } : unit;
+    }
     const unit = directDoseUnitAfter(context, numericIndex + 1);
     if (!unit) return undefined;
     if (range) return { end: unit.end, unit: unit.unit, range: range.range };

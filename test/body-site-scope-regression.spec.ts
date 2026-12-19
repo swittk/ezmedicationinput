@@ -1,10 +1,13 @@
+import { fromFhirDosage as importCoordinatedDosage } from "../src/index";
+import { conditionToR6 } from "../src/dosage-course";
+import { AdviceArgumentRole as CoordinatedAdviceRole } from "../src/types";
 import { canonicalToFhir } from "../src/fhir";
 import { realizeInstructionAction } from "../src/instruction-graph";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, hasRegisteredAdviceWording } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
 import {
   parseSig, formatSig, importCanonicalCourse, projectCanonicalCourse,
-  calculateTotalUnits, nextDueDoses, evaluateMedicationCondition,
+  calculateTotalUnits, nextDueDoses, evaluateMedicationCondition, toFhirR5Dosages, RouteCode,
   getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter,
   parseInstructionActions, AdviceArgumentRole, FhirPeriodUnit, type FhirDosage
 } from "../src/index";
@@ -189,8 +192,20 @@ describe("provider-owned complete site restriction wording", () => {
       expect(site.features.qualifier?.i18n?.en).toBe("the area is tender");
       expect(site.restrictions?.[0].predicate.text).toBe("the area is tender");
       expect(site.restrictions?.[0].sourceText).toBe("where the area is tender");
-      expect(resolveBodySitePhrase("skin where itchy")!.features.qualifier?.i18n?.en).toBe("itchy");
+      const itchy = resolveBodySitePhrase("skin where itchy")!;
+      expect(itchy.displayText).toBe("skin on tender areas");
+      expect(itchy.features.qualifier).toMatchObject({
+        text: "itchy", canonical: "itching",
+        coding: { system: snomed, code: "418363000" },
+        i18n: { en: "itching", th: "คัน" }
+      });
+      expect(itchy.restrictions).toHaveLength(1);
+      expect(itchy.restrictions?.[0]).toMatchObject({
+        relation: "where", sourceText: "where itchy",
+        predicate: { text: "itchy", lemma: "itching" }
+      });
     } finally { registerInstructionActionLocaleAdapter(original); }
+    expect(resolveBodySitePhrase("skin where itchy")!.displayText).toBe("skin where itchy");
   });
 });
 
@@ -473,5 +488,174 @@ describe("EC coded spatial identity followthrough", () => {
       { ...first, targetText: "upper left eyelid", targetConcept: { ...first.targetConcept, text: "upper left eyelid" } },
       { ...first, targetText: "lower left eyelid", targetConcept: { ...first.targetConcept, text: "lower left eyelid" } },
       resolveBodySiteSpatialTargetText)).toBe(false);
+  });
+});
+
+
+describe("independent nasal administrations retain their selected sides", () => {
+  it.each(["พ่นจมูกข้างขวา 2 พัฟ ตอนเช้า นาน 3 วัน; พ่นจมูกข้างซ้าย 1 พัฟ ก่อนนอน นาน 3 วัน", "Spray 2 puffs into the right nostril in the morning for 3 days; spray 1 puff into the left nostril at bedtime for 3 days."])("retains both amounts, sides and explicit three-day bounds: %s", source => {
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    const nasalQuery = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z",
+      timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" } };
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 2, unit: "puff" }, { value: 1, unit: "puff" }
+      ]);
+      expect(members.map(member => member.target?.coding?.[0].code)).toEqual(["723609004", "723608007"]);
+      expect(members.map(member => member.route?.coding?.[0].code))
+        .toEqual([RouteCode["Nasal route"], RouteCode["Nasal route"]]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+      expect(members.map(member => member.schedule?.recurrence?.courseLength?.value)).toEqual([3, 3]);
+      expect(nextDueDoses(input, { ...nasalQuery, limit: 20 })).toEqual([5, 6, 7].flatMap(day => [
+        "2026-01-0" + day + "T08:00:00+00:00", "2026-01-0" + day + "T22:00:00+00:00"
+      ]));
+      expect(calculateTotalUnits({ ...nasalQuery, dosage: input, durationValue: 5, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 9, unit: "puff" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("common naris nominals retain nasal route and authored side", () => {
+  it.each([
+  {
+    "id": "thai-right",
+    "site": "รูจมูกขวา",
+    "code": "723609004",
+    "amount": 2,
+    "anchor": "MORN",
+    "thaiSite": "รูจมูกขวา",
+    "source": "พ่นรูจมูกขวา 2 พัฟ ตอนเช้า"
+  },
+  {
+    "id": "thai-left",
+    "site": "รูจมูกซ้าย",
+    "code": "723608007",
+    "amount": 1,
+    "anchor": "HS",
+    "thaiSite": "รูจมูกซ้าย",
+    "source": "พ่นรูจมูกซ้าย 1 พัฟ ก่อนนอน"
+  },
+  {
+    "id": "thai-into-right",
+    "site": "รูจมูกขวา",
+    "code": "723609004",
+    "amount": 2,
+    "anchor": "MORN",
+    "thaiSite": "รูจมูกขวา",
+    "source": "พ่นเข้ารูจมูกขวา 2 พัฟ ตอนเช้า"
+  },
+  {
+    "id": "english-right-control",
+    "site": "right nostril",
+    "code": "723609004",
+    "amount": 2,
+    "anchor": "MORN",
+    "thaiSite": "รูจมูกขวา",
+    "source": "Spray 2 puffs into the right nostril in the morning"
+  },
+  {
+    "id": "english-left-control",
+    "site": "left nostril",
+    "code": "723608007",
+    "amount": 1,
+    "anchor": "HS",
+    "thaiSite": "รูจมูกซ้าย",
+    "source": "Spray 1 puff into the left nostril at bedtime"
+  }
+])("keeps the selected dose, naris and daypart: $id", fixture => {
+    const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect.soft(member.amounts).toHaveLength(1);
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: fixture.amount, unit: "puff" });
+      expect.soft(member.route?.coding?.[0].code).toBe(RouteCode["Nasal route"]);
+      expect.soft(member.target?.coding?.[0]).toMatchObject({ system: snomed, code: fixture.code });
+      expect.soft(member.target?.text).toBe(fixture.site);
+      expect.soft(member.schedule?.recurrence?.anchors).toEqual([fixture.anchor]);
+      expect.soft(course.instruction).toBe(fixture.source);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en).toContain("Spray " + fixture.amount + " puff");
+      expect.soft(en).toContain(fixture.anchor === "MORN" ? "in the morning" : "at bedtime");
+      expect.soft(th).toContain(fixture.thaiSite);
+      expect.soft(th).toContain(fixture.anchor === "MORN" ? "ตอนเช้า" : "ก่อนนอน");
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+const administrations = (source: string) => parseSig(source).items.map(item =>
+  [item.fhir.doseAndRate?.[0]?.doseQuantity?.value, item.fhir.site?.text]);
+
+describe("a coordinated amount keeps its own side", () => {
+  it.each([
+    "Instill 1 drop in the left eye and 2 drops in the right daily",
+    "Instill 1 drop in the left eye and in the right 2 drops daily",
+    "1 drop left eye and 2 drops right daily",
+    "1 drop in left eye and 2 drops in the right at bedtime"
+  ])("targets the right eye in %s", source => {
+    expect(administrations(source)).toEqual([[1, "left eye"], [2, "right eye"]]);
+  });
+
+  it("targets the left eye after a right eye", () => {
+    expect(administrations("Instill 2 drops in the right eye and 1 drop in the left daily"))
+      .toEqual([[2, "right eye"], [1, "left eye"]]);
+  });
+
+  it("targets the other nostril", () => {
+    expect(administrations("1 spray in the left nostril and 2 sprays in the right daily"))
+      .toEqual([[1, "left nostril"], [2, "right nostril"]]);
+  });
+
+  it("does not read a timing intensifier as the other side", () => {
+    expect(administrations("1 drop left eye and 2 drops right after shower"))
+      .toEqual([[1, "left eye"], [2, undefined]]);
+  });
+});
+
+describe("unresolved timing with a named exception", () => {
+  it("keeps the provisional daily cadence", () => {
+    const clause = parseSig("Take 1 tablet every day 30 minutes before breakfast with milk except the morning dose", {
+      instructionConceptMap: { "breakfast with milk": {
+        code: "qualified-meal", display: "breakfast with milk", role: CoordinatedAdviceRole.MealState
+      } }
+    }).meta.canonical.clauses[0];
+    expect(clause.schedule).toBeUndefined();
+    expect(clause.provisionalSchedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  });
+});
+
+describe("a negative finding with authored absence wording", () => {
+  it.each(["absence of fever", "lack of fever", "without fever", "in the absence of fever"])(
+    "negates %s only once", text => {
+      const condition = conditionToR6({ kind: "state", name: "fever", expected: false, text,
+        finding: { system: "http://snomed.info/sct", code: "386661006", display: "Fever" } });
+      const result = importCoordinatedDosage({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+        condition: [condition] } as Parameters<typeof importCoordinatedDosage>[0]);
+      expect(result.longText).toBe("Use 1 tablet only if not fever.");
+    });
+});
+
+describe("a separately timed site shares the selected dose", () => {
+  it.each([
+    "Instill 1 drop to the left eye every morning and to the right eye at bedtime",
+    "Instill 1 drop to the left eye every morning and to the right at bedtime",
+    "Instill 1 drop left eye in the morning, right eye at bedtime",
+    "Instill 1 drop left eye in the morning then right eye at bedtime"
+  ])("keeps each time on its own side: %s", source => {
+    expect(parseSig(source).items.map(item => [item.fhir.doseAndRate?.[0]?.doseQuantity?.value,
+      item.fhir.site?.text, item.fhir.timing?.repeat?.when]))
+      .toEqual([[1, "left eye", ["MORN"]], [1, "right eye", ["HS"]]]);
   });
 });

@@ -23,6 +23,7 @@ describe("counted medication-situation advice",()=>{
         {role:"time",conceptId:"immediacy",coding:{system:SCT,code:"88694003"}}
       ]);
       expect(g!.actions[1].args[0]).toMatchObject({role:"object",conceptId:discard});
+      expect(g!.actions.slice(1).some(action=>action.args.some(argument=>argument.conceptId==="immediacy"))).toBe(false);
       expect(g!.actions[2].args.find(a=>a.conceptId==="condom")).toMatchObject({coding:{system:SCT,code:"706506000"}});
       expect(g!.actions[2].args.find(a=>a.role==="duration")?.quantity).toMatchObject({value:7,unit:"d"});
       const guards=g!.relations!.filter(r=>r.kind==="if");

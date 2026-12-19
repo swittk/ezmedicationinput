@@ -8,6 +8,7 @@ import {
   cloneMedicationInstructionActionRealizerConfig,
   medicationInstructionActionCodings,
   medicationInstructionActionContextualCodings,
+  coveredInstructionActionHead,
   medicationInstructionActionSemanticComponentsForArgs,
   resolveMedicationInstructionAction
 } from "./instruction-action-terminology";
@@ -137,7 +138,7 @@ function buildConceptArgument(
   options?: ParseOptions
 ): AdviceArgument | undefined {
   if (!proposal.concept) return undefined;
-  const definition = resolveMedicationInstructionConcept(proposal.concept, options);
+  const definition = resolveMedicationInstructionConcept(proposal.concept, options, proposal.role);
   if (!definition) return undefined;
   const codings = medicationInstructionConceptCodings(definition);
   const preferred = codings[0];
@@ -235,7 +236,8 @@ function validateActionProposal(
         ...medicationInstructionActionCodings(definition),
         ...medicationInstructionActionContextualCodings(definition, args)
       ],
-      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args)
+      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args,
+        coveredInstructionActionHead(definition, sourceText))
     },
     args,
     span: absolute,

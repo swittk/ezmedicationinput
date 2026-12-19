@@ -192,8 +192,9 @@ function buildClauseConfidence(internal: ParserState, leftovers: CanonicalSource
   return clampConfidence(confidence);
 }
 
+/** Known administration facts for presentation; provisional timing does not authorize execution. */
 export function canonicalClauseHasAdministrationSemantics(clause: CanonicalSigClause, includeConstraints = true): boolean {
-  const schedule = clause.schedule;
+  const schedule = clause.schedule ?? clause.provisionalSchedule;
   const hasSchedule = Boolean(schedule && (
     schedule.frequency !== undefined ||
     schedule.frequencyMax !== undefined ||
@@ -225,7 +226,7 @@ export function canonicalClauseHasAdministrationSemantics(clause: CanonicalSigCl
   ));
   return Boolean(
     clause.method?.coding?.code || clause.method?.text ||
-    clause.route?.code || clause.route?.text ||
+    clause.route?.code || clause.route?.text || clause.route?.codingDisplay ||
     clause.site?.coding?.code || clause.site?.text || clause.site?.spatialRelation ||
     clause.dose?.value !== undefined || clause.dose?.range || clause.dose?.unit ||
     clause.prn?.enabled || hasSchedule
@@ -252,19 +253,22 @@ export function buildCanonicalSigClauses(
 export function shiftCanonicalSigClauses(
   clauses: CanonicalSigClause[],
   offset: number,
-  shiftedSpans: WeakSet<object> = new WeakSet<object>()
+  shiftedSpans: WeakSet<object> = new WeakSet<object>(),
+  graphOrigin = offset
 ): void {
+  let origin = offset;
   const shiftSpan = (span: TextRange | undefined): void => {
     if (!span || shiftedSpans.has(span)) return;
     shiftedSpans.add(span);
-    span.start += offset;
-    span.end += offset;
+    span.start += origin;
+    span.end += origin;
   };
   const shiftInstructionConditionSpans = (condition: CanonicalInstructionCondition | undefined): void => {
     if (!condition) return;
+    shiftSpan(condition.span);
     if ("operator" in condition) {
       for (const operand of condition.operands) shiftInstructionConditionSpans(operand);
-    } else shiftSpan(condition.span);
+    }
   };
   const shiftEvidenceSpans = (evidence: CanonicalEvidence[] | undefined): void => {
     for (const entry of evidence ?? []) for (const span of entry.spans) shiftSpan(span);
@@ -300,6 +304,11 @@ export function shiftCanonicalSigClauses(
     shiftSiteRestrictions(clause.site?.restrictions);
     const adjuncts = clause.clinicalAdjuncts;
     for (const range of adjuncts?.localRanges ?? []) shiftSpan(range);
+    const shiftTarget = (target: NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]): void => {
+      for (const range of target?.sourceActionRanges ?? []) shiftSpan(range);
+      for (const member of target?.members ?? []) shiftTarget(member);
+    };
+    shiftTarget(adjuncts?.conditionTarget);
     shiftEvidenceSpans(adjuncts?.evidence);
     shiftSpan(adjuncts?.treatmentPause?.range);
 
@@ -319,6 +328,7 @@ export function shiftCanonicalSigClauses(
     }
 
     const graph = clause.instructionGraph;
+    origin = graphOrigin;
     shiftSpan(graph?.primaryAdministrationSpan);
     for (const action of graph?.actions ?? []) {
       shiftSpan(action.span);
@@ -332,6 +342,7 @@ export function shiftCanonicalSigClauses(
       shiftSpan(relation.conditionTiming?.span);
     }
 
+    origin = offset;
     for (const instruction of clause.additionalInstructions ?? []) {
       shiftEvidenceSpans(instruction.evidence);
       // Actions also referenced in a graph share their frame objects.

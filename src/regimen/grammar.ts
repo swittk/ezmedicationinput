@@ -1,5 +1,5 @@
-import { DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
-import { hasRecurringSchedule } from "../hpsg/projection";
+import { COMPOUND_DOSE_UNITS, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
+import { hasEventScheduleAnchor, hasRecurringSchedule } from "../hpsg/projection";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type CanonicalSigClause } from "../types";
 import type {
@@ -14,6 +14,14 @@ import type {
   RegimenSemanticSelection,
   TrailingInstructionScopeFacts
 } from '../hpsg/signature';
+
+/** Each independent dose must carry its own selected leading indication.
+ * Probe spans are local to the proposed clause, before carry-forward. */
+export function hasFrontedPrnDose(probe: ProbeSummary): boolean {
+  return probe.complete && probe.prn && probe.hasDose && probe.method &&
+    !!probe.clause.prn?.reason && probe.clause.evidence.some(e =>
+      e.lexicalCategory === "prn" && e.spans.some(span => span.start === 0));
+}
 
 /** A recognized modifier of an administration remains meaningful even when
  * it cannot be assigned a clock time (for example an accompanying snack).
@@ -48,8 +56,9 @@ export function hasContinuingRelativePhase(
 export interface BoundaryFacts {
   site: BoundarySite; left: ProbeSummary; right: ProbeSummary; inheritedAdministration: boolean;
   connectorKind: CoordinationConnectorKind;
-  explicitRightUnit: boolean; rightHasProcedure: boolean; rightAfterFirstAdministration: boolean;
+  explicitRightUnit: boolean; rightOpensClock: boolean; rightOpensNumber: boolean; rightHasProcedure: boolean; rightAfterFirstAdministration: boolean;
   rightRepeatsAdministration: boolean;
+  productPurpose?: { start: number; end: number };
   leftDateSpan: boolean; rightDateSpan: boolean;
   leftTargetCue: boolean; rightTargetCue: boolean;
 }
@@ -139,7 +148,7 @@ export function canReceivePostposedOnset(probe: ProbeSummary): boolean {
 /** A single clock without independent recurrence or phase boundaries can
  * locate the initial administration in an explicitly ordered clock sequence. */
 export function singleClockWithoutRecurrence(schedule: CanonicalSigClause['schedule']): string | undefined {
-  if (schedule?.timeOfDay?.length !== 1 || schedule.when?.length ||
+  if (schedule?.timeOfDay?.length !== 1 || schedule.when?.length || schedule.eventAlternatives?.length ||
       schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
       schedule.period !== undefined || schedule.periodMax !== undefined || schedule.periodUnit !== undefined ||
       schedule.timingCode || (schedule.count !== undefined && schedule.count !== 1) || schedule.countMax !== undefined ||
@@ -165,13 +174,21 @@ function typedNextPoint(f: BoundaryFacts): boolean {
       !f.left.complete || !f.left.hasDose || f.left.prn || f.right.prn ||
       singleClockWithoutRecurrence(f.left.clause.schedule) === undefined) return false;
   const schedule = f.right.clause.schedule;
+  // Projection's finite NEXT-day bound describes these same positions; it is
+  // not an independently authored course duration or recurring cadence.
+  // Existing sequence seams retain their licensed continuation construction.
+  const nextDayDuration = f.site.kind === "coordination" &&
+    schedule?.duration === 1 && schedule.durationUnit === FhirPeriodUnit.Day &&
+    !schedule.evidence?.some(item => item.scheduleFields?.some(field =>
+      field === "duration" || field === "durationMax" || field === "durationUnit"));
   return Boolean(schedule?.phaseStartReference === "treatment-day-start" &&
     schedule.treatmentStartOffsetDays === 1 &&
     (schedule.count === 1 || (schedule.timeOfDay?.length ?? 0) > 1 && schedule.count === schedule.timeOfDay!.length) &&
     schedule.countMax === undefined &&
     !f.right.hasRecurringCadence && !f.right.hasOffset && !f.right.hasDates &&
     schedule.frequencyMax === undefined && schedule.periodMax === undefined && schedule.periodUnit === undefined &&
-    schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
+    schedule.durationMax === undefined &&
+    (schedule.duration === undefined && schedule.durationUnit === undefined || nextDayDuration) &&
     !schedule.boundsStart && !schedule.boundsEnd && !schedule.occurrenceCap &&
     !schedule.clockWindow && !schedule.eventWindow && !schedule.activityTiming?.length &&
     !schedule.repeatCycle && !schedule.cycleDayConstraint && !schedule.dayOfMonth?.length &&
@@ -188,7 +205,17 @@ const hasContinuationDoseUnit = (f: BoundaryFacts): boolean =>
     (!f.right.method || f.right.clause.schedule?.timingReference === 'previous' &&
       equalStructuredValues(f.left.clause.method, f.right.clause.method)) &&
     f.right.hasDose &&
-    (Boolean(f.left.clause.dose?.unit) || f.inheritedAdministration && f.left.hasDose && !f.left.method);
+    (Boolean(f.left.clause.dose?.unit) || f.inheritedAdministration && f.left.hasDose && !f.left.method) ||
+  // "1 tab qam and 2 qhs": a conjoined bare amount with its own time or
+  // anatomy elides the same unit.
+  f.site.kind === 'coordination' && f.connectorKind === 'conjunction' && !f.right.method &&
+    f.right.clause.dose?.value !== undefined && Boolean(f.left.clause.dose?.unit) &&
+    (!f.right.clause.dose.unit || f.right.clause.dose.unit === f.left.clause.dose!.unit) &&
+    // Calendar days and clock-range members are not amounts.
+    !f.rightOpensClock && f.rightOpensNumber &&
+    (f.left.hasTargets && f.right.hasTargets ||
+      f.left.hasSchedule && Boolean(f.right.clause.schedule?.when?.length || f.right.clause.schedule?.timeOfDay?.length) &&
+        !f.right.clause.schedule?.clockWindow);
 
 /** Mixed anchors share one day only when the existing daypart window proves
  * their authored order. No event clock is chosen; overlapping/wrapping ranges
@@ -554,13 +581,17 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     semanticLicense: 'event-timing-ellipsis', constraints: [
     constraint('connector.coordination', f => f.site.kind === 'coordination'),
     constraint('connector.disjunction', f => f.connectorKind === 'disjunction'),
-    constraint('left.complete-administration', f => f.left.complete && f.left.hasDose && f.left.hasSchedule),
+    constraint('left.complete-administration', f => f.left.complete && f.left.hasSchedule &&
+      (f.left.hasDose || f.inheritedAdministration ||
+        f.left.method && f.left.hasTargets && f.left.hasClocks && f.right.hasClocks && !f.right.hasHead &&
+        !f.left.prn && !f.left.conditionStarts.length && f.left.clause.evidence.some(e => e.lexicalCategory === 'method') &&
+        !f.left.clause.instructionGraph?.actions.some(a => a.polarity === AdvicePolarity.Negate))),
     constraint('right.complete-timing', f => f.right.complete && f.right.hasSchedule),
-    // An event/clock choice has distinct event anchors. A lexical number or
-    // frequency range ("once or twice daily") remains one bounded schedule.
+    // Event, activity and clock choices retain their selected anchors. A
+    // lexical frequency range remains one bounded schedule.
     constraint('daughters.event-anchors', f => Boolean(
-      (f.left.clause.schedule?.when?.length || f.left.clause.schedule?.timeOfDay?.length) &&
-      (f.right.clause.schedule?.when?.length || f.right.clause.schedule?.timeOfDay?.length)
+      (hasEventScheduleAnchor(f.left.clause.schedule) || f.left.clause.schedule?.activityTiming?.length) &&
+      (hasEventScheduleAnchor(f.right.clause.schedule) || f.right.clause.schedule?.activityTiming?.length)
     )),
     constraint('right.elliptic-dose', f => !f.right.hasDose && !f.right.method),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
@@ -586,12 +617,12 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('left.complete-administration', f => f.left.complete && (f.left.hasDose || f.inheritedAdministration) && f.left.hasSchedule),
     constraint('right.complete-timing', f => f.right.complete && f.right.hasSchedule),
     constraint('right.elliptic-dose', f => !f.right.hasDose && !f.right.method),
-    constraint('events.independent-offsets', f => Boolean(
-      f.left.clause.schedule?.when?.length && f.right.clause.schedule?.when?.length &&
-      (f.left.clause.schedule.offset !== f.right.clause.schedule.offset ||
-       f.left.clause.schedule.offsetMin !== f.right.clause.schedule.offsetMin ||
-       f.left.clause.schedule.offsetMax !== f.right.clause.schedule.offsetMax)
-    )),
+    constraint('events.independent-offsets', f => {
+      const left = f.left.clause.schedule, right = f.right.clause.schedule;
+      return Boolean(left && right && hasEventScheduleAnchor(left) && hasEventScheduleAnchor(right) &&
+        (left.offset !== right.offset || left.offsetMin !== right.offsetMin ||
+         left.offsetMax !== right.offsetMax));
+    }),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
   { id: 'regimen.disjunctive-dosage-choice', priority: 900, relation: 'alternative', constraints: [
@@ -608,7 +639,14 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   { id: 'regimen.dose-continuation', priority: 700, relation: 'coordination',
     semanticLicense: 'dose-continuation', constraints: [
     coordinationOrSequence, conjunctionOrSequence,
-    constraint('right.explicit-or-inherited-unit', hasContinuationDoseUnit),
+    // The isolated lexical unit scan cannot recognize a measure licensed
+    // only by its site complement. Require both selected measures and sites.
+    constraint('right.explicit-or-inherited-unit', f => hasContinuationDoseUnit(f) ||
+      f.site.kind === 'coordination' && f.connectorKind === 'conjunction' &&
+      f.left.complete && f.right.complete && f.left.hasTargets && f.right.hasTargets &&
+      targetSetsDiffer(f.left.targets, f.right.targets) &&
+      !!f.right.clause.dose?.unit && f.left.clause.dose?.unit === f.right.clause.dose.unit &&
+      COMPOUND_DOSE_UNITS.some(entry => entry.requiresSiteContext && entry.unit === f.right.clause.dose?.unit)),
     constraint('left.has-explicit-or-inherited-dose', f => f.left.hasDose ||
       f.site.kind === 'sequence' && f.inheritedAdministration && f.left.complete && f.left.hasSchedule),
     constraint('right.hasDose', f => f.right.hasDose), constraint('right.not-after-first-administration', f => !f.rightAfterFirstAdministration),
@@ -745,6 +783,14 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('right.hasDose', f => f.right.hasDose), constraint('right.hasSchedule', f => f.right.hasSchedule),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
+  { id: 'regimen.adjacent-prn-doses', priority: 785, relation: 'independent',
+    acceptsAdjacentDose: true, constraints: [
+    constraint('connector.adjacent-dose', f => f.site.kind === 'adjacent-dose'),
+    constraint('left.fronted-prn-dose', f => hasFrontedPrnDose(f.left)),
+    constraint('right.fronted-prn-dose', f => hasFrontedPrnDose(f.right)),
+    constraint('right.explicitUnit', f => f.explicitRightUnit),
+    constraint('right.not-procedural', f => !f.rightHasProcedure)
+  ] },
   { id: 'regimen.adjacent-independent-administrations', priority: 780, relation: 'independent',
     acceptsAdjacentDose: true, constraints: [
     constraint('connector.adjacent-dose', f => f.site.kind === 'adjacent-dose'),
@@ -758,6 +804,37 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('right.hasTargets', f => f.right.hasTargets),
     constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
     constraint('right.explicitUnit', f => f.explicitRightUnit),
+    constraint('right.not-procedural', f => !f.rightHasProcedure)
+  ] },
+  // A separately timed daughter naming another site is its own administration.
+  // It shares the selected dose instead of adding its time to the first site.
+  { id: 'regimen.site-and-time-ellipsis', priority: 725, relation: 'coordination',
+    semanticLicense: 'dose-continuation', constraints: [
+    constraint('connector.not-adjacent', f => f.site.kind === 'comma' || coordinationOrSequence.satisfied(f)),
+    constraint('connector.not-disjunction', f => f.connectorKind !== 'disjunction'),
+    ...scheduledRight,
+    constraint('right.omitsDoseAndMethod', f => !f.right.hasDose && !f.right.method),
+    constraint('left.complete', f => f.left.complete), constraint('left.hasSchedule', f => f.left.hasSchedule),
+    constraint('left.administration', f => f.left.hasDose || f.left.method || f.inheritedAdministration),
+    constraint('left.hasTargets', f => f.left.hasTargets),
+    constraint('right.hasTargets', f => f.right.hasTargets),
+    constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets))
+  ] },
+  // A need or selected product purpose can close a prescription without a
+  // fixed clock. An independently timed site dose in a different
+  // unit cannot supply a target or cadence for that prescription.
+  { id: 'regimen.adjacent-prn-and-site-dose', priority: 780, relation: 'independent',
+    acceptsAdjacentDose: true, constraints: [
+    constraint('connector.adjacent-dose', f => f.site.kind === 'adjacent-dose'),
+    constraint('left.complete-qualified-dose', f => f.left.complete && f.left.hasDose && f.left.method &&
+      (f.left.prn || !!f.productPurpose && !!f.left.clause.additionalInstructions?.some(instruction =>
+        instruction.evidence?.some(item => item.lexicalCategory === 'instruction' &&
+          item.spans.some(span => f.left.start + span.start === f.productPurpose!.start &&
+            f.left.start + span.end === f.productPurpose!.end))))),
+    constraint('right.explicitUnit', f => f.explicitRightUnit),
+    constraint('right.complete-site-dose', f => f.right.complete && f.right.hasDose && f.right.hasTargets && f.right.hasSchedule),
+    constraint('units.distinct', f => !!f.left.clause.dose?.unit && !!f.right.clause.dose?.unit &&
+      f.left.clause.dose.unit !== f.right.clause.dose.unit),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
   { id: 'regimen.adjacent-timed-doses', priority: 760, relation: 'coordination',

@@ -204,11 +204,12 @@ export function mergeTranslationPrimitiveElement(
 export function getTranslationParts(
   extension: FhirR6Extension
 ): { locale?: string; content?: string } {
-  const parts = extension.extension ?? [];
+  const parts = extension.extension;
   let locale: string | undefined;
   let content: string | undefined;
 
-  for (const part of parts) {
+  if (parts) for (let index = 0; index < parts.length; index++) {
+    const part = parts[index];
     switch (part.url) {
       case TRANSLATION_LANG_EXTENSION_URL:
         locale = normalizeLocaleKey(part.valueCode);
@@ -224,14 +225,34 @@ export function getTranslationParts(
   return { locale, content };
 }
 
+/** Retain a complete authored label only after locale selection has failed.
+ * A stock alias or empty annotation cannot mask a later qualification. */
+export function firstTranslationContent(
+  element: FhirR6PrimitiveElement | undefined, include?: (text: string, locale: string) => boolean
+): string | undefined {
+  if (element?.extension) for (const extension of element.extension) {
+    if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
+    const { locale, content } = getTranslationParts(extension);
+    if (locale && content && (!include || include(content, locale))) return content;
+  }
+  return undefined;
+}
+
+export function siteReferenceWording(
+  reference: { display?: string; _display?: FhirR6PrimitiveElement }, locale: string
+): string | undefined {
+  return getPrimitiveTranslation(reference._display, locale) ?? (reference.display?.trim() ||
+    firstTranslationContent(reference._display));
+}
+
 export function getPrimitiveTranslation(
   element: FhirR6PrimitiveElement | undefined,
-  locale: string | undefined
+  locale: string | undefined,
+  include?: (content: string) => boolean
 ): string | undefined {
+  if (!element?.extension?.length) return undefined;
   const targetLocale = normalizeLocaleKey(locale);
-  if (!targetLocale || !element?.extension?.length) {
-    return undefined;
-  }
+  if (!targetLocale) return undefined;
 
   let languagePrefixMatch: string | undefined;
 
@@ -243,6 +264,7 @@ export function getPrimitiveTranslation(
     if (!parts.locale || !parts.content) {
       continue;
     }
+    if (include && !include(parts.content)) continue;
     if (parts.locale === targetLocale) {
       return parts.content;
     }
@@ -267,7 +289,9 @@ export function getPrimitiveTranslations(
     return translations;
   }
 
-  for (const extension of element.extension) {
+  const extensions = element.extension;
+  for (let index = 0; index < extensions.length; index++) {
+    const extension = extensions[index];
     if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) {
       continue;
     }

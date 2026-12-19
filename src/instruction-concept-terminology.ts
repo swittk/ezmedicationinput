@@ -15,7 +15,7 @@ import {
 export const MEDICATION_INSTRUCTION_CONCEPT_SYSTEM = source.system;
 
 export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
-  return argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.After &&
+  return argument.role === AdviceArgumentRole.Time && (argument.relation === AdviceRelation.After || argument.relation === AdviceRelation.Before) &&
     argument.quantity !== undefined && argument.conceptId === undefined &&
     argument.normalized === undefined && argument.text.length > 0;
 }
@@ -23,7 +23,7 @@ export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
 /** Both resolved and unresolved relative instruction times remain review-only. */
 export function isFirstAdministrationReference(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Time &&
-    (argument.conceptId === "after-first-administration" || isAuthoredMeasuredTime(argument));
+    (argument.conceptId === "after-first-administration" || argument.relation === AdviceRelation.After && isAuthoredMeasuredTime(argument));
 }
 
 export function isMedicationDosageFormConcept(conceptId: string | undefined): boolean {
@@ -66,26 +66,34 @@ interface ConceptSource {
 
 const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefinition);
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionConceptDefinition>();
-const DEFAULT_BY_CODING = new Map<string, MedicationInstructionConceptDefinition>();
-const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition>();
+const DEFAULT_BY_CODING = new Map<string, Map<string, MedicationInstructionConceptDefinition>>();
+const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition[]>();
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_SPAN_BY_END = new Map<string, number>();
+let DEFAULT_NOMINAL_PARTS = 1;
 
 for (const definition of DEFAULT_CONCEPTS) {
   DEFAULT_BY_CODE.set(definition.code, definition);
   for (const coding of [definition.coding, ...(definition.externalCodings ?? [])]) {
     if (!coding?.system || !coding.code) continue;
-    const key = coding.system + "|" + coding.code;
-    if (!DEFAULT_BY_CODING.has(key)) DEFAULT_BY_CODING.set(key, definition);
+    let codes = DEFAULT_BY_CODING.get(coding.system);
+    if (!codes) DEFAULT_BY_CODING.set(coding.system, codes = new Map());
+    if (!codes.has(coding.code)) codes.set(coding.code, definition);
   }
   for (const alias of [
     definition.code, definition.display, ...(definition.aliases ?? []),
     ...flattenLocaleAliases(definition.localeAliases)
   ]) {
     const normalized = normalizeConceptSurface(alias);
-    if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
-      DEFAULT_BY_ALIAS.set(normalized, definition);
+    const existing = DEFAULT_BY_ALIAS.get(normalized);
+    if (normalized && existing) {
+      // Preserve declaration precedence within each role. A selected valence
+      // may choose another declared sense without recoding the first one.
+      if (!existing.some(item => item.role === definition.role)) existing.push(definition);
+    } else if (normalized) {
+      DEFAULT_BY_ALIAS.set(normalized, [definition]);
       const words = normalized.split(" ");
+      DEFAULT_NOMINAL_PARTS = Math.max(DEFAULT_NOMINAL_PARTS, words.length);
       DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 1, words.length));
       const last = words[words.length - 1];
       DEFAULT_SPAN_BY_END.set(last, Math.max(DEFAULT_SPAN_BY_END.get(last) ?? 1, words.length));
@@ -97,22 +105,54 @@ export function normalizeConceptSurface(value: string): string {
   return value.trim().toLowerCase().replace(/[{}]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-/** Bound complete nominal arbitration by the same registered surfaces as exact lookup. */
-export function medicationInstructionConceptSpanLimit(
-  anchor: string, options?: ParseOptions, edge: "start" | "end" = "start"
-): number {
-  let limit = (edge === "start" ? DEFAULT_SPAN_BY_LEAD : DEFAULT_SPAN_BY_END).get(anchor) ?? 1;
-  const map = options?.instructionConceptMap;
-  if (!map) return limit;
+interface ConfiguredConceptIndex {
+  byAlias: Map<string, string>;
+  byLead: Map<string, number>;
+  byEnd: Map<string, number>;
+  longest: number;
+}
+
+const configuredConcepts = new WeakMap<NonNullable<ParseOptions["instructionConceptMap"]>, ConfiguredConceptIndex>();
+
+/** Share the same normalized aliases across bounds and exact selection.
+ * The first configured surface retains precedence when aliases overlap. */
+function configuredConceptIndex(map: NonNullable<ParseOptions["instructionConceptMap"]>): ConfiguredConceptIndex {
+  const cached = configuredConcepts.get(map);
+  if (cached) return cached;
+  const byAlias = new Map<string, string>();
+  const byLead = new Map<string, number>();
+  const byEnd = new Map<string, number>();
+  let longest = 1;
   for (const surface of Object.keys(map)) {
     const input = map[surface];
     for (const alias of [surface, input.code ?? "", ...(input.aliases ?? []),
       ...flattenLocaleAliases(input.localeAliases)]) {
-      const words = normalizeConceptSurface(alias).split(" ");
-      if (words[edge === "start" ? 0 : words.length - 1] === anchor) limit = Math.max(limit, words.length);
+      const value = normalizeConceptSurface(alias);
+      if (byAlias.has(value)) continue;
+      byAlias.set(value, surface);
+      const words = value.split(" ");
+      const last = words[words.length - 1];
+      longest = Math.max(longest, words.length);
+      byLead.set(words[0], Math.max(byLead.get(words[0]) ?? 1, words.length));
+      byEnd.set(last, Math.max(byEnd.get(last) ?? 1, words.length));
     }
   }
-  return limit;
+  const index = { byAlias, byLead, byEnd, longest };
+  configuredConcepts.set(map, index);
+  return index;
+}
+
+/** Bound complete nominal arbitration by the same registered surfaces as exact lookup. */
+export function medicationInstructionConceptSpanLimit(
+  anchor: string | undefined, options?: ParseOptions, edge: "start" | "end" = "start"
+): number {
+  const spans = edge === "start" ? DEFAULT_SPAN_BY_LEAD : DEFAULT_SPAN_BY_END;
+  const limit = anchor === undefined ? DEFAULT_NOMINAL_PARTS : spans.get(anchor) ?? 1;
+  const map = options?.instructionConceptMap;
+  if (!map) return limit;
+  const index = configuredConceptIndex(map);
+  return Math.max(limit, anchor === undefined ? index.longest :
+    (edge === "start" ? index.byLead : index.byEnd).get(anchor) ?? 1);
 }
 
 function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
@@ -210,18 +250,8 @@ function customDefinitionForSurface(
 ): MedicationInstructionConceptDefinition | undefined {
   const map = options?.instructionConceptMap;
   if (!map) return undefined;
-  const target = normalizeConceptSurface(surface);
-  for (const configuredSurface of Object.keys(map)) {
-    const input = map[configuredSurface];
-    const candidates = [
-      configuredSurface, input.code ?? "", ...(input.aliases ?? []),
-      ...flattenLocaleAliases(input.localeAliases)
-    ];
-    if (candidates.some((candidate) => normalizeConceptSurface(candidate) === target)) {
-      return normalizeCustomDefinition(configuredSurface, input);
-    }
-  }
-  return undefined;
+  const configured = configuredConceptIndex(map).byAlias.get(normalizeConceptSurface(surface));
+  return configured === undefined ? undefined : normalizeCustomDefinition(configured, map[configured]);
 }
 
 /** Dictionary definitions are immutable by caller contract. Repeated
@@ -229,12 +259,13 @@ function customDefinitionForSurface(
  * Explicit frame construction still copies only the fields it later edits. */
 export function resolveMedicationInstructionConcept(
   surface: string,
-  options?: ParseOptions
+  options?: ParseOptions,
+  selectedRole?: AdviceArgumentRole
 ): MedicationInstructionConceptDefinition | undefined {
   const custom = customDefinitionForSurface(surface, options);
   if (custom) return custom;
-  const definition = DEFAULT_BY_ALIAS.get(normalizeConceptSurface(surface));
-  return definition;
+  const definitions = DEFAULT_BY_ALIAS.get(normalizeConceptSurface(surface));
+  return (selectedRole && definitions?.find(definition => definition.role === selectedRole)) || definitions?.[0];
 }
 
 export function argumentFromConceptDefinition(
@@ -259,7 +290,7 @@ export function getMedicationInstructionConcept(
 ): MedicationInstructionConceptDefinition | undefined {
   const definition = !system || system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM
     ? DEFAULT_BY_CODE.get(code)
-    : DEFAULT_BY_CODING.get(system + "|" + code);
+    : DEFAULT_BY_CODING.get(system)?.get(code);
   return definition;
 }
 
@@ -318,6 +349,29 @@ export function medicationInstructionConceptCodings(
   }];
 }
 
+/** The selected Coding owns concept identity; a text match cannot replace an independent code. */
+export function instructionConceptDefinitionForWording(
+  text: string | undefined, coding: Pick<FhirCoding, "code" | "system"> | undefined
+): MedicationInstructionConceptDefinition | undefined {
+  const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
+  const definition = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : authored;
+  if (!text || authored?.code === definition?.code) return definition;
+  // An external result can omit what was used up or completed. Only the
+  // registered wording above or the concept's own display licenses that detail.
+  const normalized = normalizeConceptSurface(text);
+  if (definition?.coding?.display && normalizeConceptSurface(definition.coding.display) === normalized ||
+      definition?.role !== AdviceArgumentRole.Result &&
+      definition?.externalCodings?.some(item => item.display && normalizeConceptSurface(item.display) === normalized))
+    return definition;
+  return undefined;
+}
+
+/** A translated Coding display covers only its complete label. */
+export function codingDisplayCoversWording(text: string | undefined, coding: FhirCoding | undefined): boolean {
+  return !text || coding?.display !== undefined &&
+    normalizeConceptSurface(text) === normalizeConceptSurface(coding.display);
+}
+
 /** Keep a selected qualifier while translating only registered whole-concept labels. */
 export function localizedInstructionConceptText(
   value: { text?: string; coding?: FhirCoding; i18n?: Record<string, string> },
@@ -326,15 +380,16 @@ export function localizedInstructionConceptText(
   const translated = localizedValue(value.i18n, locale);
   if (translated !== undefined) return translated;
   const text = value.text?.trim();
-  if (!text || value.coding?.display !== undefined &&
-      normalizeConceptSurface(text) === normalizeConceptSurface(value.coding.display)) {
+  if (codingDisplayCoversWording(text, value.coding)) {
     const codingTranslation = localizedValue(value.coding?.i18n, locale) ??
       getPrimitiveTranslation(value.coding?._display, locale);
     if (codingTranslation !== undefined) return codingTranslation;
   }
-  const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
-  const definition = value.coding?.code
-    ? getMedicationInstructionConcept(value.coding.code, value.coding.system) : authored;
-  if (text && authored?.code !== definition?.code) return text;
+  const definition = instructionConceptDefinitionForWording(text, value.coding);
+  // The external Coding may be broader than a lexical activity that
+  // maps to it. Only the lexical form licenses its narrower translation.
+  const stock = definition?.coding;
+  if (stock?.display && stock.i18n && (!text || normalizeConceptSurface(stock.display) === normalizeConceptSurface(text)))
+    return localizedValue(stock.i18n, locale) ?? stock.display;
   return localizedValue(definition?.i18n, locale) ?? definition?.display ?? text;
 }

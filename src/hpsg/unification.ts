@@ -1,4 +1,5 @@
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
+import { choiceAnchorCount } from "../timing-summary";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { normalizeLoosePhraseKey } from "../utils/text";
@@ -7,11 +8,12 @@ import { resolveEventTimingExpression } from "../event-timing-expression";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
   HpsgDoseFeature,
+  HpsgMotherAcceptance,
   HpsgClinicalQuantityDimension,
   HpsgAdministrationTargetFeature,
   HpsgMethodFeature,
@@ -29,7 +31,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { selectHpsgConstruction } from "./constructions";
-import { AdviceArgumentRole, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode } from "../types";
 
 export interface HpsgUnificationContext {
   normalizeSiteText(text: string): string;
@@ -413,21 +415,26 @@ function mergeInstructions(
   left: HpsgInstructionFeature[] | undefined,
   right: HpsgInstructionFeature[] | undefined
 ): HpsgInstructionFeature[] | undefined {
+  const leftLength = left?.length ?? 0;
+  const rightLength = right?.length ?? 0;
+  if (!leftLength && !rightLength) return undefined;
+  if (leftLength + rightLength === 1) return leftLength ? left : right;
   const result: HpsgInstructionFeature[] = [];
-  for (const instruction of [...(left ?? []), ...(right ?? [])]) {
-    if (result.some(candidate => instructionRefines(candidate, instruction))) continue;
-    for (let index = result.length - 1; index >= 0; index -= 1) {
-      if (instructionRefines(instruction, result[index])) result.splice(index, 1);
+  nextInstruction: for (let index = 0; index < leftLength + rightLength; index++) {
+    const instruction = index < leftLength ? left![index] : right![index - leftLength];
+    for (let prior = 0; prior < result.length; prior++) {
+      if (instructionRefines(result[prior], instruction)) continue nextInstruction;
     }
-    if (
-      !result.some((candidate) =>
-        candidate.text === instruction.text &&
-        sameCoding(candidate.coding, instruction.coding) &&
-        sameInstructionSourceOccurrence(candidate, instruction)
-      )
-    ) {
-      result.push(instruction);
+    for (let prior = result.length - 1; prior >= 0; prior--) {
+      if (instructionRefines(instruction, result[prior])) result.splice(prior, 1);
     }
+    for (let prior = 0; prior < result.length; prior++) {
+      const candidate = result[prior];
+      if (candidate.text === instruction.text &&
+          sameCoding(candidate.coding, instruction.coding) &&
+          sameInstructionSourceOccurrence(candidate, instruction)) continue nextInstruction;
+    }
+    result.push(instruction);
   }
   return result.length ? result : undefined;
 }
@@ -618,15 +625,11 @@ function mergeDose(
 function appendUnique<T>(left: T[] | undefined, right: T[] | undefined): T[] | undefined {
   if (!left?.length && !right?.length) return undefined;
   const result: T[] = [];
-  for (const item of left ?? []) {
-    if (result.indexOf(item) === -1) {
-      result.push(item);
-    }
+  if (left) for (let i = 0; i < left.length; i++) {
+    if (result.indexOf(left[i]) < 0) result.push(left[i]);
   }
-  for (const item of right ?? []) {
-    if (result.indexOf(item) === -1) {
-      result.push(item);
-    }
+  if (right) for (let i = 0; i < right.length; i++) {
+    if (result.indexOf(right[i]) < 0) result.push(right[i]);
   }
   return result.length ? result : undefined;
 }
@@ -730,6 +733,8 @@ function mergeSchedule(
     ? mergeCycleConstraints(left.cycleDayConstraint, right.cycleDayConstraint)
     : left.cycleDayConstraint ?? right.cycleDayConstraint;
   if (
+    (left.eventAlternatives && right.eventAlternatives &&
+      !equalStructuredValues(left.eventAlternatives, right.eventAlternatives)) ||
     (left.cycleDayConstraint && right.cycleDayConstraint && !cycleConstraint) ||
     !sameOptionalScalar(left.timingCode, right.timingCode) ||
     !sameOptionalScalar(left.timingReference, right.timingReference) ||
@@ -774,6 +779,7 @@ function mergeSchedule(
   }
   return {
     attachmentClass: mergedClass,
+    eventAlternatives: left.eventAlternatives ?? right.eventAlternatives,
     cycleDayConstraint: cycleConstraint,
     sourceRanges: appendUniqueStructured(left.sourceRanges, right.sourceRanges),
     timingCode: mergeOptionalScalar(left.timingCode, right.timingCode),
@@ -841,12 +847,42 @@ function mergeCondition(
   return sameCondition(left, right) ? left : undefined;
 }
 
+/** Source occurrences distinguish authored actions, not their clinical target.
+ * Equal selected nominals can retain every occurrence without becoming a new
+ * predicate or collapsing two independently authored warning spans. */
+function conditionTargetMeaning(
+  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>
+): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
+  const meaning = { ...target };
+  delete meaning.sourceActionRanges;
+  if (meaning.members) meaning.members = meaning.members.map(conditionTargetMeaning);
+  return meaning;
+}
+
+function mergeConditionTargetOccurrences(
+  left: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>,
+  right: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>
+): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
+  const ranges = [...(left.sourceActionRanges ?? [])];
+  for (const range of right.sourceActionRanges ?? []) {
+    if (!ranges.some(prior => prior.start === range.start && prior.end === range.end)) ranges.push(range);
+  }
+  return {
+    ...left,
+    ...(ranges.length ? { sourceActionRanges: ranges } : {}),
+    ...(left.members ? { members: left.members.map((member, index) =>
+      mergeConditionTargetOccurrences(member, right.members![index])) } : {})
+  };
+}
+
 function mergeConditionTargets(
   left: HpsgClinicalAdjunctFeature["conditionTarget"],
   right: HpsgClinicalAdjunctFeature["conditionTarget"]
 ): HpsgClinicalAdjunctFeature["conditionTarget"] {
   if (!left) return right;
   if (!right || equalStructuredValues(left, right)) return left;
+  if (equalStructuredValues(conditionTargetMeaning(left), conditionTargetMeaning(right)))
+    return mergeConditionTargetOccurrences(left, right);
   const members: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>[] = [];
   const append = (target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>) => {
     // An aggregate owns its shared restriction; its members name selectors.
@@ -882,7 +918,13 @@ function mergeClinicalAdjunct(
       !equalStructuredValues(left.calendarDayCondition, right.calendarDayCondition)) return undefined;
   if (left.treatmentPause && right.treatmentPause &&
       !equalStructuredValues(left.treatmentPause, right.treatmentPause)) return undefined;
+  if (left.courseStart && right.courseStart &&
+      !equalStructuredValues(left.courseStart, right.courseStart)) return undefined;
+  if (left.courseEnd && right.courseEnd &&
+      !equalStructuredValues(left.courseEnd, right.courseEnd)) return undefined;
   return {
+    courseStart: left.courseStart ?? right.courseStart,
+    courseEnd: left.courseEnd ?? right.courseEnd,
     treatmentPause: left.treatmentPause ?? right.treatmentPause,
     condition: left.condition ?? right.condition,
     calendarDayCondition: left.calendarDayCondition ?? right.calendarDayCondition,
@@ -890,6 +932,7 @@ function mergeClinicalAdjunct(
     excludedDates: appendUnique(left.excludedDates, right.excludedDates),
     excludedWeekdays: appendUnique(left.excludedWeekdays, right.excludedWeekdays),
     unresolved: left.unresolved || right.unresolved ? true : undefined,
+    unresolvedTiming: left.unresolvedTiming || right.unresolvedTiming ? true : undefined,
     localRanges: appendUniqueStructured(left.localRanges, right.localRanges) ?? [],
     evidence: appendUniqueStructured(left.evidence, right.evidence) ?? []
   };
@@ -981,8 +1024,14 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       conditionSign.synsem.cont.clinicalAdjunct && target.cont.clinicalAdjunct) {
     return undefined;
   }
+  // A complete postfix cadence can bridge the procedure to its condition.
+  // Its selected administration ownership remains outside that procedure's scope.
+  const schedule = target.head.schedule;
+  const administrationCadence = schedule?.attachmentClass === "administration" &&
+    condition.targetEnd <= condition.sourceStart && condition.frames.length > 0 &&
+    condition.frames.every(frame => frame.span.end < condition.targetEnd);
   return {
-    head: {},
+    head: administrationCadence ? { schedule } : {},
     valence: {
       instructions: scopedInstruction(condition, target),
       patientInstruction: condition.safety ? target.valence.patientInstruction : { text: condition.fullText }
@@ -1287,7 +1336,10 @@ function siteCoordinationSynsem(
 }
 
 function hasDailyFrequencyDefaultEvidence(sign: HpsgSign): boolean {
-  return sign.evidence.some((item) => item.scheduleDefault === "daily-frequency");
+  // Only an inferred interval code can yield to a separate count.
+  // Keep complete counted phrases such as "twice daily" intact.
+  return sign.evidence.some(item => item.scheduleDefault === "daily-frequency" &&
+    item.scheduleFields && item.scheduleFields.indexOf("timingCode") >= 0);
 }
 
 function schedulePeriodMatches(left: HpsgScheduleFeature, right: HpsgScheduleFeature): boolean {
@@ -1338,6 +1390,74 @@ function refinedDefaultCadenceSynsem(
       schedule: { ...cadence, frequency: undefined, timingCode: undefined }
     }
   };
+}
+
+/** A more specific registered event qualifies one broad daypart occurrence.
+ * Coordinated anchors and separately quantified heads retain their occurrences. */
+function daypartEventAdjunctSynsem(
+  daypartSign: HpsgSign, eventSign: HpsgSign, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const daypart = daypartSign.synsem.head.schedule, event = eventSign.synsem.head.schedule;
+  if (daypart?.when?.length !== 1 || !event?.when?.length ||
+      !context.sourceText || daypart.offset !== undefined ||
+      daypart.offsetMin !== undefined || daypart.offsetMax !== undefined ||
+      (daypartSign.synsem.head.dose && eventSign.synsem.head.dose)) return undefined;
+  // A generic meal qualifier can accompany one specific meal event.
+  // Its existing meal normalization still owns that qualifier; it does not
+  // prevent the specific event from refining this adjacent broad daypart.
+  const specifics = event.when.filter(value => value !== EventTiming.Meal);
+  if (specifics.length !== 1) return undefined;
+  const broad = daypart.when[0], specific = specifics[0];
+  if (broad === specific ||
+      !(broad === EventTiming.Night && specific === EventTiming["Before Sleep"] ||
+        (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0)) return undefined;
+  const eventRange = (sign: HpsgSign) => {
+    const indices = new Set<number>();
+    for (const evidence of sign.evidence)
+      if ((evidence.scheduleFields?.indexOf("when") ?? -1) >= 0)
+        for (const index of evidence.tokenIndices) indices.add(index);
+    let start = Infinity, end = -Infinity, coordinated = false;
+    for (const token of sign.tokens) {
+      if (!indices.has(token.index)) continue;
+      start = Math.min(start, token.sourceStart);
+      end = Math.max(end, token.sourceEnd);
+      coordinated ||= coordinationConnectorKind(token.canonical ?? token.lower) !== "unknown";
+    }
+    return { start, end, coordinated };
+  };
+  const daypartRange = eventRange(daypartSign), specificRange = eventRange(eventSign);
+  if (daypartRange.start === Infinity || specificRange.start === Infinity ||
+      daypartRange.coordinated || specificRange.coordinated) return undefined;
+  const start = daypartRange.end <= specificRange.start ? daypartRange.end : specificRange.end;
+  const end = daypartRange.end <= specificRange.start ? specificRange.start : daypartRange.start;
+  if (start > end) return undefined;
+  if (!/^\s*,?\s*$/u.test(context.sourceText(start, end))) {
+    // A selected meal-state instruction can intervene within the same dose.
+    // Its existing frame owns the words; grammar particles do not add an event.
+    const mealStateSpans: AdviceFrame["span"][] = [];
+    for (const sign of [daypartSign, eventSign])
+      for (const instruction of sign.synsem.valence.instructions ?? [])
+        for (const frame of instruction.frames ?? [])
+          if (frame.args.some(argument => argument.role === AdviceArgumentRole.MealState))
+            mealStateSpans.push(frame.span);
+    if (!mealStateSpans.length) return undefined;
+    let sawBridge = false;
+    for (const sign of [daypartSign, eventSign]) {
+      for (const token of sign.tokens) {
+        if (!(token.sourceStart >= start && token.sourceEnd <= end)) continue;
+        sawBridge = true;
+        const lower = token.canonical;
+        if (lower !== undefined && coordinationConnectorKind(lower) !== "unknown" ||
+            !token.eventAdjunctParticle &&
+            (!lower || !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower)) &&
+            !mealStateSpans.some(span => span.start <= token.sourceStart && token.sourceEnd <= span.end))
+          return undefined;
+      }
+    }
+    if (!sawBridge) return undefined;
+  }
+  return { ...daypartSign.synsem, head: { ...daypartSign.synsem.head,
+    schedule: { ...daypart, when: undefined } } };
 }
 
 /** A meal relation or matching daypart qualifies the same fixed-clock administrations.
@@ -1527,36 +1647,153 @@ function scheduleRefinementSynsems(
   right: HpsgSign,
   context: HpsgUnificationContext
 ): { left: HpsgSynsem; right: HpsgSynsem; refined: boolean; qualifiedDaypartTokens?: number[] } {
-  const nextDayRight = nextDayClockAdjunctSynsem(left, right, context);
-  if (nextDayRight) {
-    const qualified = fixedClockEventAdjunctSynsem(left, right, context, nextDayRight);
-    return { left: left.synsem, right: qualified?.synsem ?? nextDayRight, refined: true,
-      qualifiedDaypartTokens: qualified?.qualifiedDaypartTokens };
+  // Both refinements require a clock on one daughter and a typed event
+  // on the other. Preserve next-day precedence in either direction.
+  const ls = left.synsem.head.schedule, rs = right.synsem.head.schedule;
+  if (ls?.timeOfDay?.length && rs?.when?.length || rs?.timeOfDay?.length && ls?.when?.length) {
+    const nextDayRight = nextDayClockAdjunctSynsem(left, right, context);
+    if (nextDayRight) {
+      const qualified = fixedClockEventAdjunctSynsem(left, right, context, nextDayRight);
+      return { left: left.synsem, right: qualified?.synsem ?? nextDayRight, refined: true,
+        qualifiedDaypartTokens: qualified?.qualifiedDaypartTokens };
+    }
+    const nextDayLeft = nextDayClockAdjunctSynsem(right, left, context);
+    if (nextDayLeft) {
+      const qualified = fixedClockEventAdjunctSynsem(right, left, context, nextDayLeft);
+      return { left: qualified?.synsem ?? nextDayLeft, right: right.synsem, refined: true,
+        qualifiedDaypartTokens: qualified?.qualifiedDaypartTokens };
+    }
+    const qualifiedRight = fixedClockEventAdjunctSynsem(left, right, context);
+    if (qualifiedRight) return { left: left.synsem, right: qualifiedRight.synsem, refined: true,
+      qualifiedDaypartTokens: qualifiedRight.qualifiedDaypartTokens };
+    const qualifiedLeft = fixedClockEventAdjunctSynsem(right, left, context);
+    if (qualifiedLeft) return { left: qualifiedLeft.synsem, right: right.synsem, refined: true,
+      qualifiedDaypartTokens: qualifiedLeft.qualifiedDaypartTokens };
   }
-  const nextDayLeft = nextDayClockAdjunctSynsem(right, left, context);
-  if (nextDayLeft) {
-    const qualified = fixedClockEventAdjunctSynsem(right, left, context, nextDayLeft);
-    return { left: qualified?.synsem ?? nextDayLeft, right: right.synsem, refined: true,
-      qualifiedDaypartTokens: qualified?.qualifiedDaypartTokens };
-  }
-  const qualifiedRight = fixedClockEventAdjunctSynsem(left, right, context);
-  if (qualifiedRight) return { left: left.synsem, right: qualifiedRight.synsem, refined: true,
-    qualifiedDaypartTokens: qualifiedRight.qualifiedDaypartTokens };
-  const qualifiedLeft = fixedClockEventAdjunctSynsem(right, left, context);
-  if (qualifiedLeft) return { left: qualifiedLeft.synsem, right: right.synsem, refined: true,
-    qualifiedDaypartTokens: qualifiedLeft.qualifiedDaypartTokens };
-  const refinedLeft = refinedDefaultCadenceSynsem(left, right);
+  const refinedLeft = daypartEventAdjunctSynsem(left, right, context) ?? refinedDefaultCadenceSynsem(left, right);
   if (refinedLeft) return { left: refinedLeft, right: right.synsem, refined: true };
-  const refinedRight = refinedDefaultCadenceSynsem(right, left);
+  const refinedRight = daypartEventAdjunctSynsem(right, left, context) ?? refinedDefaultCadenceSynsem(right, left);
   if (refinedRight) return { left: left.synsem, right: refinedRight, refined: true };
   return { left: left.synsem, right: right.synsem, refined: false };
+}
+
+/** A bare daily interval repeats every independently coordinated position.
+ * The lexical daughters own both the cadence and the connective. Adjacent
+ * qualifiers contribute no link. A selected list comma joins positions. */
+function bindDailyPositions(
+  left: HpsgSign, right: HpsgSign, mother: HpsgSynsem, qualifyingTokens?: readonly number[]
+): HpsgSynsem {
+  const schedule = mother.head.schedule;
+  if (!schedule || schedule.attachmentClass === "procedure" ||
+      schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return mother;
+  const positions = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
+  if (schedule.eventAlternatives?.length) {
+    // Independent positions accompany every option of a choice, however the
+    // two are punctuated. Only a bare daily interval yields to their count.
+    const options = choiceAnchorCount(schedule.eventAlternatives);
+    if (!options || !positions) return mother;
+    let daily = false;
+    for (const daughter of [left, right]) for (const item of daughter.evidence) {
+      const fields = item.scheduleFields;
+      if (!fields || fields.indexOf("frequency") < 0 && fields.indexOf("timingCode") < 0) continue;
+      if (item.scheduleDefault !== "daily-frequency") return mother;
+      daily = true;
+    }
+    return !daily || schedule.frequency === positions + options ? mother :
+      { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, positions + options) } };
+  }
+  const marker = mother.cont.coordinationMarker;
+  const asNeeded = mother.valence.prn?.enabled === true;
+  if (positions < 2 || schedule.frequency === positions && !asNeeded ||
+      marker && marker.coordination !== "conjunction") return mother;
+
+  // A selected later medication action owns its own position. The source
+  // incidence distinguishes it from a clock qualifying the primary event.
+  let methodStart: number | undefined;
+  for (const daughter of [left, right]) for (const item of daughter.evidence) {
+    if (item.lexicalCategory !== "method") continue;
+    const token = daughter.tokens.find(token => token.index === item.tokenIndices[0]);
+    if (token && (methodStart === undefined || token.sourceStart < methodStart)) methodStart = token.sourceStart;
+  }
+  const separateFrames: AdviceFrame[] = [];
+  if (methodStart !== undefined) for (const instruction of mother.valence.instructions ?? []) {
+    for (const frame of instruction.frames ?? []) {
+      if (frame.force === AdviceForce.Sequence && frame.polarity !== AdvicePolarity.Negate &&
+          frame.span.start > methodStart &&
+          frame.args.some(argument => argument.role === AdviceArgumentRole.Theme)) separateFrames.push(frame);
+    }
+  }
+
+  // A daypart that only qualifies a clock is that clock's wording, not a
+  // position of its own, although its source evidence is still retained.
+  let qualifiers: Set<number> | undefined;
+  for (const tokens of [qualifyingTokens,
+    ...left.evidence.concat(right.evidence).map(item =>
+      item.rule === FIXED_CLOCK_DAYPART_QUALIFICATION_RULE ? item.tokenIndices : undefined)]) {
+    for (const index of tokens ?? []) (qualifiers ??= new Set()).add(index);
+  }
+  let daily = false, selected = 0, separatelyGoverned = 0, joined = false, nextClock = -1;
+  for (const daughter of [left, right]) {
+    for (const item of daughter.evidence) {
+      const fields = item.scheduleFields;
+      if (fields && (fields.indexOf("frequency") >= 0 || fields.indexOf("timingCode") >= 0)) {
+        if (item.scheduleDefault !== "daily-frequency") return mother;
+        daily = true;
+      }
+      if (item.coordination === "conjunction") {
+        joined = selected > 0;
+      } else if (qualifiers && fields && fields.indexOf("timeOfDay") < 0 &&
+          item.tokenIndices.every(index => qualifiers!.has(index))) {
+        continue;
+      } else if (fields && (schedule.when?.length && fields.indexOf("when") >= 0 ||
+          schedule.timeOfDay?.length && fields.indexOf("timeOfDay") >= 0)) {
+        // Complete adjacent clocks also form a list without punctuation.
+        // A dose, event or qualifier between them breaks this adjacency.
+        const clock = fields.indexOf("timeOfDay") >= 0;
+        const lastToken = daughter.tokens.find(token => token.index === item.tokenIndices[item.tokenIndices.length - 1]);
+        const governed = lastToken && separateFrames.some(frame => frame.args.some(argument =>
+          argument.role === AdviceArgumentRole.Time && argument.span &&
+          argument.span.start <= lastToken.sourceStart && lastToken.sourceEnd <= argument.span.end &&
+          (schedule.when?.some(event => event === argument.normalized) ||
+            schedule.timeOfDay?.some(time => time === argument.normalized))));
+        const count = item.conjunctivePositionCount ?? 1;
+        if (!selected || joined || clock && item.tokenIndices[0] === nextClock || governed && !asNeeded)
+          selected += count;
+        else if (governed) separatelyGoverned += count;
+        nextClock = clock ? item.tokenIndices[item.tokenIndices.length - 1] + 1 : -1;
+        joined = false;
+      } else if (item.lexicalCategory === "dose" || item.lexicalCategory === "method") {
+        nextClock = -1;
+        joined = false;
+      }
+    }
+  }
+  // Coordinated Time positions keep their own count under a bare daily
+  // interval. A later medication Action alone adds no PRN allowance. PRN can
+  // attach late, so recompute only when every position has selected ownership.
+  // The evidence check above preserves authored counts and codes.
+  if (!daily || selected + separatelyGoverned !== positions) return mother;
+  return schedule.frequency === selected ? mother :
+    { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, selected) } };
+}
+
+// Direct comparison avoids hashing short lexical constituents. For long
+// phrases a Set keeps the union linear, with the same first-occurrence order.
+function consumedTokenUnion(left: number[], right: number[]): number[] {
+  if (left.length + right.length <= 24) return appendUnique(left, right) ?? [];
+  const seen = new Set(left);
+  for (let i = 0; i < right.length; i++) seen.add(right[i]);
+  return Array.from(seen);
 }
 
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
   context: HpsgUnificationContext,
-  rule: string
+  rule: string,
+  acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
   const selectedConstruction = selectHpsgConstruction(left, right);
   if (!selectedConstruction) return undefined;
@@ -1564,7 +1801,7 @@ export function combineSigns(
   const target = leftHeads ? left : right;
   const nonHead = leftHeads ? right : left;
   const refinement = scheduleRefinementSynsems(left, right, context);
-  const synsem = selectedConstruction.construction.operation === "scope"
+  const combined = selectedConstruction.construction.operation === "scope"
     ? scopeSynsem(nonHead, target)
     : selectedConstruction.construction.operation === "form-site-relative"
       ? siteRelativeSynsem(left, right, context)
@@ -1573,7 +1810,18 @@ export function combineSigns(
     : selectedConstruction.motherType === "site-coordination-phrase"
       ? siteCoordinationSynsem(refinement.left, refinement.right, context)
     : unifySynsem(refinement.left, refinement.right, context);
-  if (!synsem) return undefined;
+  if (!combined) return undefined;
+  const synsem = bindDailyPositions(left, right, combined, refinement.qualifiedDaypartTokens);
+  const score = left.score + right.score +
+    (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
+  // Some conditional daughters consume a later alternative marker outside
+  // their span. Preserve the exact union rank even for adjacent sign spans.
+  const tokenIndices = consumedTokenUnion(left.consumedTokenIndices, right.consumedTokenIndices);
+  if (acceptMother && !acceptMother(selectedConstruction.motherType,
+      Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
+      tokenIndices.length, score,
+      left.evidence.length + right.evidence.length + 1 +
+        (refinement.qualifiedDaypartTokens ? 1 : 0))) return undefined;
   const fs = combineSignFeatureStructures(
     left.fs,
     right.fs,
@@ -1583,16 +1831,13 @@ export function combineSigns(
       selectedConstruction.construction.operation === "form-site-relative" ||
       selectedConstruction.construction.operation === "restrict-site" ||
       selectedConstruction.motherType === "site-coordination-phrase" ||
-      refinement.refined
+      refinement.refined || synsem !== combined
       ? synsem
       : undefined
   );
   if (!fs) {
     return undefined;
   }
-  const consumed = new Set(left.consumedTokenIndices);
-  for (const index of right.consumedTokenIndices) consumed.add(index);
-  const tokenIndices = Array.from(consumed);
   const evidence = left.evidence.concat(right.evidence);
   if (refinement.qualifiedDaypartTokens) {
     evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
@@ -1613,7 +1858,6 @@ export function combineSigns(
     siteTokenIndices: appendUnique(left.siteTokenIndices, right.siteTokenIndices),
     warnings: appendUnique(left.warnings, right.warnings),
     evidence,
-    score: left.score + right.score +
-      (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1)
+    score
   };
 }

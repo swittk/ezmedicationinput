@@ -1,6 +1,6 @@
 {
   "terms": [
-    { "unit": "mg", "kind": "metric" },
+    { "unit": "mg", "kind": "metric", "aliases": ["มก", "มก."] },
     { "unit": "g", "kind": "metric" },
     { "unit": "kg", "kind": "metric" },
     { "unit": "mcg", "kind": "metric" },
@@ -19,7 +19,7 @@
     { "unit": "U", "kind": "biologic_unit", "aliases": ["unit", "units", "ยูนิต"] },
     { "unit": "IU", "kind": "biologic_unit", "aliases": ["iu", "ius"] },
     { "unit": "puff", "kind": "device_actuation", "aliases": ["puffs", "inhalation", "inhalations", "พัฟ"] },
-    { "unit": "spray", "kind": "device_actuation", "aliases": ["sprays"] },
+    { "unit": "spray", "kind": "device_actuation", "aliases": ["sprays", "สเปรย์"] },
     { "unit": "pump", "kind": "device_actuation", "aliases": ["pumps"] },
     { "unit": "actuation", "kind": "device_actuation", "aliases": ["actuations"] },
     {
@@ -89,7 +89,7 @@
     {
       "unit": "FTU",
       "kind": "product_specific_amount",
-      "aliases": ["ftu", "ftus", "f.t.u", "f.t.u.", "fingertip unit", "fingertip units"],
+      "aliases": ["ftu", "ftus", "f.t.u", "f.t.u.", "fingertip unit", "fingertip units", "หน่วยปลายนิ้ว"],
       "approximateQuantity": {
         "value": 0.5,
         "unit": "g",

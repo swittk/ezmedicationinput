@@ -2,7 +2,7 @@ import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
 import { parseHpsgChart } from "./chart";
 import { projectHpsgSignToState } from "./projection";
-import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign } from "./signature";
+import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, lexicalSign } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure } from "./feature-structure";
 import { combineSigns } from "./unification";
 import {
@@ -23,7 +23,6 @@ import {
   eventTimingPhraseRule,
   maximumDosePerPeriodRule,
   multiplicativeDoseFrequencyRule,
-  separatedFrequencyRangeRule,
   separatedIntervalRule,
   singleOccurrencePhraseRule,
   timeOfDayRule,
@@ -33,6 +32,7 @@ import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } fro
 import {
   instructionLexicalRule,
   proceduralActionLexicalRule,
+  standaloneProhibitionCadence,
   workflowLexicalRule
 } from "./rules/instruction-rules";
 import {
@@ -47,6 +47,7 @@ import { resolveOpaquePrnNominals, sourceRangeAttachmentClass } from "./procedur
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
+  configuredRouteCoveringSplit,
   directiveMarkerLexicalRule,
   phaseAdjustmentLexicalRule,
   doseLexicalRule,
@@ -61,6 +62,9 @@ import { CALENDAR_COMPLEMENT_DAY_MODIFIERS } from "./lexical-classes";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import type { TextRange } from "../types";
 
+// Shared absence is immutable; selected scopes copy before adding a requirement.
+const EMPTY_NONLOCAL: NonNullable<HpsgSign["synsem"]["nonlocal"]> = { scopeRequirements: [] };
+
 function withScopeRequirements(
   rule: HpsgLexicalRule<HpsgClauseContext>,
   opaqueSpans?: readonly TextRange[]
@@ -72,66 +76,97 @@ function withScopeRequirements(
       const conditions = getConditionFeatures(context);
       const signs = rule.match(context, start);
       if (!signs.length) return signs;
-      const admitted = opaqueSpans?.length ? signs.filter(sign => !sign.tokens.some(token =>
-        opaqueSpans.some(span => span.start < token.sourceEnd && token.sourceStart < span.end))) : signs;
-      return admitted.map((sign) => {
-        if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
-        let sourceStart = Infinity, sourceEnd = -Infinity;
-        for (const token of sign.tokens) {
-          sourceStart = Math.min(sourceStart, token.sourceStart);
-          sourceEnd = Math.max(sourceEnd, token.sourceEnd);
-        }
-        const existing = sign.synsem.nonlocal?.scopeRequirements ?? [];
-        let merged = existing;
-        for (const requirement of conditions) {
-          if (!(sourceStart >= requirement.targetStart && sourceEnd <= requirement.targetEnd)) continue;
-          if (!merged.some((candidate) =>
-            candidate.sourceStart === requirement.sourceStart &&
-            candidate.sourceEnd === requirement.sourceEnd &&
-            candidate.targetStart === requirement.targetStart &&
-            candidate.targetEnd === requirement.targetEnd
-          )) {
-            if (merged === existing) merged = [...existing];
-            merged.push(requirement);
-          }
-        }
-        const attachmentClass = sign.synsem.head.schedule?.cycleDayConstraint?.maxTreatmentDays !== undefined
-          ? "administration" : sourceRangeAttachmentClass(
-          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
-            sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
-            sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap ||
-            sign.synsem.head.schedule?.countMax !== undefined),
-          sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start", Boolean(sign.synsem.head.schedule));
-        if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
-          const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
-          for (const token of sign.tokens) owned.add(token.index);
-        }
-        // These are plain immutable feature records. Native shallow copies
-        // retain every field without per-property descriptor construction.
-        const head = Object.assign({}, sign.synsem.head);
-        head.route = head.route ? Object.assign({}, head.route, { attachmentClass }) : undefined;
-        head.dose = head.dose ? Object.assign({}, head.dose, { attachmentClass }) : undefined;
-        head.schedule = head.schedule ? Object.assign({}, head.schedule, { attachmentClass }) : undefined;
-        const valence = Object.assign({}, sign.synsem.valence);
-        valence.site = valence.site ? Object.assign({}, valence.site, { attachmentClass }) : undefined;
-        const synsem = Object.assign({}, sign.synsem, {
-          head,
-          valence,
-          nonlocal: Object.assign({}, sign.synsem.nonlocal, { scopeRequirements: merged })
-        });
-        // Lexical constructions may already contain a typed phrase. Rebind
-        // its SYNSEM while retaining its daughters; rebuilding it as a bare
-        // word would erase the grammatical derivation and headed constraints.
-        const left = sign.fs.features.LEFT_DTR;
-        const right = sign.fs.features.RIGHT_DTR;
-        const fs = left?.kind === "node" && right?.kind === "node"
-          ? combineSignFeatureStructures(left, right, sign.type,
-            sign.construction?.headSide, synsem)!
-          : signFeatureStructure(sign.type, synsem);
-        return Object.assign({}, sign, { synsem, fs });
-      });
+      const result: HpsgSign[] = [];
+      for (let index = 0; index < signs.length; index++) {
+        const sign = signs[index];
+        if (opaqueSpans?.length && overlapsOpaqueSpan(sign, opaqueSpans)) continue;
+        result.push(attachLexicalScope(context, sign, conditions));
+      }
+      return result;
     }
   };
+}
+
+function overlapsOpaqueSpan(sign: HpsgSign, spans: readonly TextRange[]): boolean {
+  for (const token of sign.tokens) {
+    for (const span of spans) {
+      if (span.start < token.sourceEnd && token.sourceStart < span.end) return true;
+    }
+  }
+  return false;
+}
+
+function attachLexicalScope(
+  context: HpsgClauseContext, sign: HpsgSign, conditions: ReturnType<typeof getConditionFeatures>
+): HpsgSign {
+  if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
+  let sourceStart = Infinity, sourceEnd = -Infinity;
+  for (const token of sign.tokens) {
+    sourceStart = Math.min(sourceStart, token.sourceStart);
+    sourceEnd = Math.max(sourceEnd, token.sourceEnd);
+  }
+  const existing = sign.synsem.nonlocal?.scopeRequirements ?? EMPTY_NONLOCAL.scopeRequirements!;
+  let merged = existing;
+  for (const requirement of conditions) {
+    if (!(sourceStart >= requirement.targetStart && sourceEnd <= requirement.targetEnd)) continue;
+    if (!merged.some((candidate) =>
+      candidate.sourceStart === requirement.sourceStart &&
+      candidate.sourceEnd === requirement.sourceEnd &&
+      candidate.targetStart === requirement.targetStart &&
+      candidate.targetEnd === requirement.targetEnd
+    )) {
+      if (merged === existing) merged = [...existing];
+      merged.push(requirement);
+    }
+  }
+  const attachmentClass = sign.synsem.head.schedule?.attachmentClass ??
+    (sign.synsem.head.schedule?.cycleDayConstraint?.maxTreatmentDays !== undefined ? "administration" : undefined) ??
+    sourceRangeAttachmentClass(
+    context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
+      sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
+      sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap ||
+      sign.synsem.head.schedule?.countMax !== undefined),
+    sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start", Boolean(sign.synsem.head.schedule));
+  if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
+    const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
+    for (const token of sign.tokens) owned.add(token.index);
+    if (sign.ownedScheduleDaughterStart !== undefined && !merged.length) {
+      (context.clinicalCache.ownedScheduleDaughterStarts ??= new Set()).add(sign.ownedScheduleDaughterStart);
+    }
+  }
+  // Reuse immutable daughters whose selected attachment has not changed.
+  // Keep the same normalized empty scope record used for chart equality.
+  const original = sign.synsem;
+  let head = original.head, valence = original.valence;
+  const routeChanged = head.route && head.route.attachmentClass !== attachmentClass;
+  const doseChanged = head.dose && head.dose.attachmentClass !== attachmentClass;
+  const scheduleChanged = head.schedule && head.schedule.attachmentClass !== attachmentClass;
+  if (routeChanged || doseChanged || scheduleChanged) {
+    head = Object.assign({}, head);
+    if (routeChanged) head.route = Object.assign({}, head.route, { attachmentClass });
+    if (doseChanged) head.dose = Object.assign({}, head.dose, { attachmentClass });
+    if (scheduleChanged) head.schedule = Object.assign({}, head.schedule, { attachmentClass });
+  }
+  if (valence.site && valence.site.attachmentClass !== attachmentClass)
+    valence = Object.assign({}, valence, { site: Object.assign({}, valence.site, { attachmentClass }) });
+  const nonlocal = original.nonlocal?.scopeRequirements === merged ? original.nonlocal
+    : !original.nonlocal && merged === EMPTY_NONLOCAL.scopeRequirements ? EMPTY_NONLOCAL
+    : Object.assign({}, original.nonlocal, { scopeRequirements: merged });
+  if (head === original.head && valence === original.valence && nonlocal === original.nonlocal) return sign;
+  const synsem = Object.assign({}, original, { head, valence, nonlocal });
+  // Lexical constructions may already contain a typed phrase. Rebind
+  // its SYNSEM while retaining its daughters; rebuilding it as a bare
+  // word would erase the grammatical derivation and headed constraints.
+  const left = sign.fs.features.LEFT_DTR;
+  const right = sign.fs.features.RIGHT_DTR;
+  // Attachment classes do not change the typed feature graph's shape.
+  // Rebuild that graph only when the selected scope requirements changed.
+  const fs = merged === existing ? sign.fs
+    : left?.kind === "node" && right?.kind === "node"
+      ? combineSignFeatureStructures(left, right, sign.type,
+        sign.construction?.headSide, synsem)!
+      : signFeatureStructure(sign.type, synsem);
+  return Object.assign({}, sign, { synsem, fs });
 }
 
 // Rule definitions contain no clause state. Each invocation receives its own
@@ -142,11 +177,12 @@ const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
 const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
 const SCOPED_WEEKDAY_COMPLEMENT_RULE = withScopeRequirements(WEEKDAY_COMPLEMENT_RULE);
 const PROCEDURAL_RULE = proceduralActionLexicalRule();
+const ROUTE_RULE = routeLexicalRule();
 const LEXICAL_RULES = [
   directiveMarkerLexicalRule(),
   phaseAdjustmentLexicalRule(),
   methodLexicalRule(),
-  routeLexicalRule(),
+  ROUTE_RULE,
   productLexicalRule(),
   clinicalQuantityLexicalRule(),
   maximumDosePerPeriodRule(),
@@ -160,7 +196,6 @@ const LEXICAL_RULES = [
   separatedIntervalRule(),
   cadenceFirstImplicitSingleDoseRule(),
   cadenceFirstFrequencyRule(),
-  separatedFrequencyRangeRule(),
   singleOccurrencePhraseRule(),
   countFrequencyRule(),
   alternateEventCadenceRule(),
@@ -187,13 +222,41 @@ const LEXICAL_RULES = [
 const SCOPED_LEXICAL_RULES = LEXICAL_RULES.map(rule => withScopeRequirements(rule));
 const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
   id: "hpsg.phrase.unify-adjacent",
-  combine: (context, left, right) =>
-    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
+  combine: (context, left, right, acceptMother) =>
+    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother)
 }];
 const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   lexicalRules: [CONDITION_RULE, ...SCOPED_LEXICAL_RULES],
   phraseRules: PHRASE_RULES
 };
+
+function withConfiguredRouteOwnership(
+  grammar: HpsgGrammar<HpsgClauseContext>
+): HpsgGrammar<HpsgClauseContext> {
+  let configuredRoutes: Map<number, HpsgSign[]> | undefined;
+  return {
+    lexicalRules: grammar.lexicalRules.map(rule => rule.id !== ROUTE_RULE.id ? rule : {
+      ...rule,
+      match(context, start) {
+        const signs = rule.match(context, start);
+        if (signs.some(sign => sign.evidence[0].configuredRoute && sign.tokens.length > 1))
+          (configuredRoutes ??= new Map()).set(start, signs);
+        return signs;
+      }
+    }),
+    phraseRules: grammar.phraseRules.map(rule => rule !== PHRASE_RULES[0] ? rule : {
+      ...rule,
+      combine(context, left, right, acceptMother) {
+        const compound = configuredRoutes && configuredRouteCoveringSplit(configuredRoutes, left, right);
+        const combined = rule.combine(context, left, right, compound ? undefined : acceptMother);
+        // A covering compound changes the score, so chart admission follows
+        // that adjustment. Unaffected joins retain their early admission.
+        if (combined && compound) combined.score -= compound.score - compound.tokens.length + 1;
+        return combined;
+      }
+    })
+  };
+}
 
 function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
   // Only install clinical-adjunct constructions when lexical surface cues
@@ -207,11 +270,30 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
-  const opaqueSpans = resolveOpaquePrnNominals(context).frontedConditionSpans;
+  const program = resolveOpaquePrnNominals(context);
+  const limits = program.relativeClocks && Array.from(program.relativeClocks.values());
+  const opaqueSpans = limits && program.frontedConditionSpans ? [...limits, ...program.frontedConditionSpans] : limits ?? program.frontedConditionSpans;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement && !opaqueSpans?.length)
-    return BASE_GRAMMAR;
+    return context.options?.routeMap ? withConfiguredRouteOwnership(BASE_GRAMMAR) : BASE_GRAMMAR;
 
   const lexicalRules = [CONDITION_RULE];
+  if (limits) lexicalRules.push({
+    id: "hpsg.lex.action.relativeClock", type: "word-sign",
+    match(context, start) {
+      const range = limits.find(limit => context.tokens[start].sourceStart === limit.start);
+      if (!range) return [];
+      let end = start;
+      while (end < context.limit && context.tokens[end].sourceEnd <= range.end) end++;
+      if (end === start || context.tokens[end - 1].sourceEnd !== range.end) return [];
+      return [lexicalSign({ type: "schedule-sign", rule: "hpsg.lex.action.relativeClock",
+        tokens: context.tokens.slice(start, end), score: 11,
+        synsem: {
+          head: { schedule: { timeOfDay: range.times, attachmentClass: "procedure" } },
+          valence: {}, cont: { clauseKind: "administration" }
+        }
+      })];
+    }
+  });
   if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
   if (hasCalendarExclusion) lexicalRules.push(CALENDAR_EXCLUSION_RULE);
   if (hasWeekdayComplement) lexicalRules.push(opaqueSpans?.length
@@ -223,7 +305,8 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
       ? withScopeRequirements(rule, opaqueSpans)
       : SCOPED_LEXICAL_RULES[index]);
   }
-  return { lexicalRules, phraseRules: PHRASE_RULES };
+  const grammar = { lexicalRules, phraseRules: PHRASE_RULES };
+  return context.options?.routeMap ? withConfiguredRouteOwnership(grammar) : grammar;
 }
 
 function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {
@@ -262,11 +345,6 @@ function semanticFeatureCount(sign: HpsgSign): number {
   return count;
 }
 
-function signsOverlapTokens(left: HpsgSign, right: HpsgSign): boolean {
-  const leftTokens = new Set(left.consumedTokenIndices);
-  return right.consumedTokenIndices.some((index) => leftTokens.has(index));
-}
-
 function buildCompatibleSemanticCover(
   context: HpsgClauseContext,
   signs: HpsgSign[],
@@ -284,12 +362,23 @@ function buildCompatibleSemanticCover(
       return right.score - left.score;
     });
 
-  for (const candidate of candidates) {
-    if (signsOverlapTokens(cover, candidate)) continue;
-    const combined = combineSigns(cover, candidate, context.deps, "hpsg.cover.unify-gap");
-    if (combined) cover = combined;
+  if (candidates.length) {
+    // The cover only grows by union. Keep its membership once, including
+    // tokens consumed outside a daughter's surface span.
+    const covered = new Set(cover.consumedTokenIndices);
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      const indices = candidate.consumedTokenIndices;
+      let j = 0;
+      while (j < indices.length && !covered.has(indices[j])) j++;
+      if (j < indices.length) continue;
+      const combined = combineSigns(cover, candidate, context.deps, "hpsg.cover.unify-gap");
+      if (!combined) continue;
+      cover = combined;
+      for (j = 0; j < indices.length; j++) covered.add(indices[j]);
+    }
   }
-  return cover;
+  return standaloneProhibitionCadence(context, cover);
 }
 
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {

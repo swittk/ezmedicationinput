@@ -7,6 +7,7 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/relation-terminology.spec.ts"
     - "!test/hpsg-type-system.spec.ts"
     - "!test/permutation-invariance.spec.ts"
     - "!test/negative-measured-activity.spec.ts"
@@ -69,6 +70,7 @@ reviews:
     - "!test/generation-roundtrip.spec.ts"
     - "!test/instruction-graph.spec.ts"
     - "!test/r6-primary.spec.ts"
+    - "!test/dosage-comparison.spec.ts"
     # These aggregate HPSG suites exceed the per-file review limit. Their
     # complete clinical assertions remain in mandatory local qualification.
     - "!test/hpsg-clinical-quantity.spec.ts"
@@ -121,9 +123,10 @@ reviews:
     # Thai follow-up assertions remain in the complete local qualification;
     # reserve this review path for the changed production concept catalog.
     - "!test/thai-review-followup.spec.ts"
-    # Reserve review paths for the extracted production parser and ownership
-    # modules. These locale suites remain in the complete local qualification.
-    - "!test/locale-architecture.spec.ts"
+    # Include the newly changed locale-architecture clinical controls.
+    # Unchanged SIG-derived menstrual cases remain in complete local qualification.
+    - "!test/obgyn-menstrual-events.spec.ts"
+    - "!test/selected-course-end-ownership.spec.ts"
     - "!test/localized-clinical-meaning.spec.ts"
     # The newly changed PRN coding owner also stays in the full review.
     # Keep all production below 100 paths; this inventory suite remains local.
@@ -134,6 +137,34 @@ reviews:
     - "!test/clinical-correctness.spec.ts"
     - "!test/event-offset.spec.ts"
     - "!test/workflow-composition.spec.ts"
+    # Unchanged SIG-input anatomy suite stays in complete local qualification.
+    - "!test/registered-site-input.spec.ts"
+    # Unchanged SIG-derived recovery and phase suites remain in full local qualification.
+    - "!test/obgyn-counted-recovery.spec.ts"
+    - "!test/obgyn-gsm-phase.spec.ts"
+    # Owner6088: these unchanged site suites retain every assertion in full
+    # local qualification; current correction suites stay in this provider pass.
+    - "!test/lateral-site-ellipsis.spec.ts"
+    - "!test/spatial-site-cadence.spec.ts"
+    # The unchanged SIG-input original corpus stays in complete qualification.
+    # Reserve this path for the shared lower lexical classifier production owner.
+    - "!test/obgyn-original-corpus.spec.ts"
+    # Owner6088: retain all unique assertions in complete local/independent
+    # qualification; reserve this provider path for the newly changed surface owner.
+    - "!test/symptom-terminology.spec.ts"
+    - "!test/review-wording-time-621388.spec.ts"
+    # Keep the changed suggestion logic in review. The unchanged cadence
+    # suite retains all 74 assertions in complete local qualification.
+    - "!test/counted-cadence.spec.ts"
+    # Owner 6088 keeps the current corrections and all production changes in
+    # review. These two unchanged suites run in the full local qualification.
+    - "!test/clinical-output-integrity.spec.ts"
+    - "!test/clinical-wording-selection.spec.ts"
+    # This unchanged aggregate exceeded the provider's file limit. All
+    # its assertions remain in the full local suite. Review the changed
+    # FHIR production code within the single pass authorized in #6088.
+    - "!test/review-fresh-graph-wording.spec.ts"
+    - "!test/selected-course-ownership.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
@@ -167,6 +198,19 @@ reviews:
         conversion, typed SIG phase sequencing, clinical scheduling/supply,
         and low-latency HPSG correctness in scope; fix real shared root defects
         rather than adding one-off guards for reviewer examples.
+
+        Configured dinner-at-23:30 plus an offset across midnight is an
+        artificial excluded acceptance scenario. Do not request source-day
+        course-length semantics, a dedicated timing-course-length-reference
+        marker/extension, extra expiry/search-fence rules, or tests solely for
+        that family. Earlier learned advice requiring that expansion is superseded.
+        Preserve ordinary meal timing/range expiry, valid independent FHIR,
+        count/history/hold behavior, and genuine accepted-administration completion.
+        Keep authored treatment/phase boundaries, accepted completion and search
+        horizons distinct; unsupported/ambiguous execution may retain its existing
+        diagnostic without inventing doses or converting uncertainty to zero.
+        Retiring dedicated marker recognition does not authorize dropping incoming
+        extension bytes; preserve them through the existing unknown-extension path.
     - path: "src/**"
       instructions: |
         Grammar is typed HPSG, not regex rescue or FHIR post-processing;
