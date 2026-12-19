@@ -19798,8 +19798,21 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
   if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
   if (closedIndependentProcedure(sign) || closedLocalSiteQualifier(sign))
     slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
-  if (closedElapsedProcedureStep(sign, context)) slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence |
-    UtteranceRole.BeforeImplicitCoordination;
+  if (closedElapsedProcedureStep(sign, context)) {
+    const action = sign.synsem.valence.instructionActions![0];
+    let object: TextRange | undefined, site: TextRange | undefined;
+    for (const argument of action.args) {
+      if (argument.role === AdviceArgumentRole.Site && argument.relation) site = argument.span;
+      else if (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Instrument)
+        object = argument.span;
+    }
+    // A locally grounded manipulation already owns the object at its Site.
+    // Use its existing procedure construction, not a second regimen stage.
+    if (!object || !site || object.end > site.start)
+      slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
+    if (sign.synsem.head.method?.procedureHead && sign.span.start === 0)
+      slots |= UtteranceRole.BeforeImplicitCoordination;
+  }
   return slots;
 }
 /** A procedural administration or instruction is a complete undosed step

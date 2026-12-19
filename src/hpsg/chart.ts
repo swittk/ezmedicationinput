@@ -1558,9 +1558,16 @@ function ownsActivitySite(sign: HpsgSynsem, other: HpsgSynsem): boolean {
 function displacesBareTail(dosed: HpsgSign, tail: HpsgSign): boolean {
   const dose = dosed.synsem.head.dose;
   if (!dose?.unit || dose.value === undefined && !dose.range || dose.actionBinding) return false;
-  const { head, valence } = tail.synsem;
-  return !head.dose && !head.schedule && !head.route && !head.method && !valence.site && !valence.prn &&
-    !valence.temporal && !tail.synsem.cont.utterance;
+  const { head, valence, cont } = tail.synsem;
+  if (head.dose || head.schedule || head.route || head.method || valence.site || valence.prn ||
+      valence.temporal || cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct) return false;
+  // A source-bearing restriction is not a bare, independent instruction.
+  // It can own a Time or warning that must reach the selected medication.
+  for (const action of valence.instructionActions ?? []) {
+    if (action.polarity || action.modality || action.force === AdviceForce.Warning ||
+        action.force === AdviceForce.Caution) return false;
+  }
+  return true;
 }
 
 function measuredRecurrence(sign: HpsgSign): boolean {
