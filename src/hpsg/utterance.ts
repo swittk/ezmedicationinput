@@ -2827,6 +2827,7 @@ function closeActivityDayAmountHead(
   let relation = head.relation;
   if (relation !== undefined && !args.some(value => value.relation === relation)) {
     const selectedClocks = new Map<string, AdviceArgument | null>();
+    const rangeKey = (range: TextRange) => range.start + ":" + range.end;
     for (const clock of source.valence.temporal?.clocks ?? []) {
       if (clock.selectedScope !== "administration") continue;
       for (const argument of clock.arguments ?? []) {

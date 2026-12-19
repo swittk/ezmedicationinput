@@ -72,7 +72,7 @@ import {
   LIST_SEPARATORS,
   INSTRUCTION_LEADING_SEPARATORS,
   coordinationConnectorKind,
-  parseClockAt, relativeNoonAt, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt,
+  parseClockAt, clockOperandEndsAt, relativeNoonAt, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt,
   isClockListSeparator, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES,
   CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
@@ -8890,9 +8890,11 @@ function preparedOffsetAt(
 }
 
 
-/** Independent lexical head/argument candidates. There is no ordered program:
- * every recognized head remains available, and no candidate consumes, negates,
- * hides or completes another head. The chart owns those decisions. */
+const ALL_ACTION_TOKENS_AVAILABLE: ReadonlySet<number> = new Set();
+
+/** Independent lexical head/argument candidates. A grammar-licensed nominal
+ * owns its interior before Action admission; independent Action candidates
+ * do not consume, negate or complete one another. The chart owns those decisions. */
 export function instructionActionLexicalCandidates(
   sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options),
   routeEndAt?: RouteEndAt, dateSpans?: readonly MedicationDateListMatch[]
@@ -8904,11 +8906,12 @@ export function instructionActionLexicalCandidates(
   let nominalStart = 0, nominalEnd = 0;
   let activityDayStarts: Set<number> | undefined;
   for (let start = 0; start < parts.length; start++) {
-    // A complete registered day nominal owns its Activity as a noun.
-    // Its interior must not publish an independent administration verb.
+    // A registered day nominal on the preceding exact Clock owns its
+    // Activity as a noun. A separate signed warning can still select
+    // its own Day through the ordinary directive construction.
     if (start >= nominalEnd) {
       const day = registeredActivityDayNominalAt(lexical, start);
-      if (day) {
+      if (day && clockOperandEndsAt(parts, start, ALL_ACTION_TOKENS_AVAILABLE)) {
         nominalStart = day.activityStart;
         nominalEnd = day.activityEnd;
         (activityDayStarts ??= new Set()).add(start);
