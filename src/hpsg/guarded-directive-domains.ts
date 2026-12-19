@@ -2366,6 +2366,22 @@ function isPeriodAmount(synsem: HpsgSynsem): boolean {
     schedule?.frequency === 1 && schedule?.period !== undefined && !!schedule.periodUnit;
 }
 
+/** A relative Clock is an argument, not a free scheduled instant. Its
+ * registered construction supplies the whole authored span on the actual
+ * Clock point; the receiving unifier retains that point and selects its owner. */
+function completeRelativeClockOperand(sign: HpsgSign): boolean {
+  const { temporal } = sign.synsem.valence;
+  if (!temporal || !onlyProcedureFields(temporal, ["clocks"]) || temporal.clocks?.length !== 1) return false;
+  const clock = temporal.clocks[0];
+  if (clock.owner || clock.selectedScope || clock.values.length !== 1 || clock.arguments?.length !== 1 ||
+      clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) return false;
+  const point = clock.arguments[0], range = clock.sourceRange;
+  return point.role === AdviceArgumentRole.Time && point.relation === clock.relation &&
+    !!(point.quantity || point.authoredPhrase) && point.normalized === clock.values[0] &&
+    point.span?.start === range.start && point.span.end === range.end &&
+    range.start === sign.tokens[0].sourceStart && range.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -2781,7 +2797,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           (!action || selectedActionOrigin(value.owner) !== selectedActionOrigin(action))) return;
   }
   if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && !authoredTime && !calendarExclusion &&
-      !unmeasuredManner && sign.type !== "connector-sign") return;
+      !unmeasuredManner && sign.type !== "connector-sign" && !completeRelativeClockOperand(sign)) return;
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
