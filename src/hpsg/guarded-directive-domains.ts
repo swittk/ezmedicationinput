@@ -5,14 +5,14 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner } from "./procedural-context";
-import { closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter, unboundConjunctiveClockPositions } from "./action-scope";
+import { closedAdviceAmount, ownsAdviceDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
-import { bareConditionOperand, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
+import { bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, inertThenSiteArity, spansSitePair,
@@ -1555,6 +1555,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingWithholdClock?: true;
   readonly unboundWithholdTarget?: true;
   readonly activityDay?: "operand" | "selected";
+  readonly treatmentInterruption?: { state: "local" | "marked" | "bound"; range: TextRange };
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
@@ -3193,6 +3194,43 @@ function activityDayOperand(sign: HpsgSign): ScalarUnificationConstraint | undef
     sign.synsem.cont.clauseKind, 0, owned, false, sign.tokens.length, false), "operand");
 }
 
+/** A completed clinical Stop carries its own elapsed argument. It is not a
+ * dosage, a scoped withholding condition, or a second course duration. */
+function localTreatmentInterruption(sign: HpsgSign, context: HpsgClauseContext | undefined): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem, pause = cont.clinicalAdjunct?.treatmentPause;
+  if (!pause || !context || !onlyProcedureFields(head, []) || !onlyProcedureFields(valence,
+      ["instructionActions", "instructionDirectives", "instructionWithholding", "instructions"]) ||
+      !onlyProcedureFields(cont, ["clauseKind", "clinicalAdjunct"]) ||
+      !onlyProcedureFields(cont.clinicalAdjunct!, ["treatmentPause", "localRanges", "evidence"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, []) || sign.warnings?.length ||
+      sign.selectedScheduleDaughters?.length || valence.instructionActions?.length !== 1) return;
+  const owner = valence.instructionActions[0], original = pause.range;
+  if (owner.force !== AdviceForce.Sequence || owner.modality || owner.polarity ||
+      owner.span.start !== original.start || owner.span.end !== original.end ||
+      sign.tokens[0]?.sourceStart !== original.start || sign.tokens[sign.tokens.length - 1]?.sourceEnd !== original.end ||
+      !selectedDirectiveClosure(sign).closed) return;
+  // This receipt is for a closed, unconditional Stop. An actual following
+  // clinical predicate still owns an open scope; leave that reading intact
+  // rather than publish its first half as an unconditional medication pause.
+  let next = sign.span.end;
+  const delimiter = context.tokens[next];
+  if (delimiter && !conditionTargetToken(delimiter) && !hardConditionDelimiter(delimiter)) next++;
+  if (next < context.limit) {
+    for (const predicate of intrinsicConditionCandidatesAt(context, next))
+      if (predicate.synsem.valence.instructionCondition?.clinicalCondition) return;
+  }
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return interruptedCourse(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), "local", original);
+}
+
+function interruptedCourse(value: ScalarUnificationConstraint, state: "local" | "marked" | "bound",
+  range: TextRange): ScalarUnificationConstraint {
+  const key = value.key + "|interruption:" + state + ":" + range.start + ":" + range.end;
+  return { ...value, treatmentInterruption: { state, range }, key, countFreeKey: key };
+}
+
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   // Only a bare operator has no other selected arguments. A governed Amount
   // or named replacement target must use its own declared daughter ports.
@@ -3206,7 +3244,8 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
     if (owned !== undefined) return scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       undefined, 0, owned, false, sign.tokens.length, false);
   }
-  const result = completeCalendarGuardTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
+  const interruption = sign.synsem.cont.clinicalAdjunct?.treatmentPause && localTreatmentInterruption(sign, context);
+  const result = interruption ?? completeCalendarGuardTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
@@ -5752,6 +5791,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           right: DirectiveConjunctLeft };
         if (state.kind === "guarded-scalar" && state.localProcedureScope)
           return { left: scalar | DirectiveConjunctLeft, right: scalar | DirectiveMarkerFromLeft };
+        if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
+          state.treatmentInterruption.state === "marked" ? HoldRecipient : 0 };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
         if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
@@ -5780,7 +5821,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: (state.materialValence ? 128 : 0) | onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
-            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
+            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: scalar | sparse.right | (closedSignedConsequent(state) ? HoldRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             state.measuredProhibition !== "time") ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
@@ -5854,6 +5895,33 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
       const measureDelimiter = a.kind === "procedure-sequence-marker" ? a :
         a.kind === "implicit-then-marker" || a.kind === "predicate-boundary" ? a.sequence : undefined;
+      const pause = b.kind === "scalar-unification" ? b.treatmentInterruption : undefined;
+      if (pause && b.kind === "scalar-unification") {
+        if (pause.state === "local" && measureDelimiter?.relation === AdviceRelation.Then && !measureDelimiter.implicit &&
+            measureDelimiter.sourceEnd <= pause.range.start) {
+          const schema = selectSchema(measureDelimiter.traits, b.traits, undefined, undefined, false);
+          if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "right") return;
+          let owned = b.owned;
+          for (let i = start; i < _split; i++) owned += context.tokens[i].sourceEnd - context.tokens[i].sourceStart;
+          return interruptedCourse(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+            false, false, false, false, b.clause, 1, owned, false, end - start, false), "marked", pause.range);
+        }
+        if (pause.state === "marked" && a.kind === "scalar-unification" && !a.treatmentInterruption &&
+            a.scopeOwner && a.schedule && !a.preparationBinding && !a.signedNegative &&
+            a.pendingEnd === undefined && (a.traits & SIGN_TRAIT_BITS.dose)) {
+          // An overt Method contributes one Action; a measured but verbless
+          // administration instead supplies the original Then source directly.
+          const method = !!(a.traits & SIGN_TRAIT_BITS["administration-head"]);
+          if (method ? a.members !== 1 : a.members !== 0) return;
+          const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+          if (schema?.construction.operation !== "unify" ||
+              schema.construction.kind !== (method ? "procedure-sequence" : "generic")) return;
+          return interruptedCourse(scalarConstraint(schema.motherType, a.traits | (b.traits & ~SIGN_TRAIT_BITS.marked),
+            a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members, a.owned + b.owned,
+            true, end - start, false), "bound", pause.range);
+        }
+        return;
+      }
       if (measureDelimiter?.implicit && measureDelimiter.relation === AdviceRelation.Then &&
           b.kind === "scalar-unification" && b.administrationMeasure === "local") {
         const delimiter = context.tokens[start]?.original;

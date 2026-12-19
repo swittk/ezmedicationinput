@@ -23743,7 +23743,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     if (left?.kind === "scalar-administration") return scalarAdministrationReceiving(context, left, start, end);
   }
   if (source.localProcedureActivity === "marked" && right?.kind === "coordination-marker") return right;
-  if (source.calendarHold === "attached" && left?.kind === "scalar-administration" && left.bound && left.doseRange)
+  if (left?.kind === "scalar-administration" && left.doseRange &&
+      (source.calendarHold === "attached" && left.bound ||
+       source.treatmentInterruption?.state === "bound" && left.constraints.administration))
     return scalarAdministrationReceiving(context, left, start, end);
   const administration = left?.kind === "scalar-administration" ? left :
     right?.kind === "scalar-administration" ? right : undefined;
@@ -25707,7 +25709,7 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
       (source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
-          (source.calendarHold === "attached" || !(source.traits & SIGN_TRAIT_BITS.site) ||
+          (source.calendarHold === "attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "scalar-unification" && source.members === 1 &&
             (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
@@ -30498,6 +30500,8 @@ export function utteranceCurrentQuery(
           courseResultModifier(context, scalar, left, right, start, end);
         if (course) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), course);
       }
+      if (scalar?.treatmentInterruption?.state === "marked" && left.stage === "sequence-marker" && right.stage === "scalar-source")
+        return scalarSourceQuery(scalar, right.memberFields);
       if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return scalarSourceQuery(scalar, 0);
       if (scalar && left.stage === "scalar-source" && right.stage === "detached-amount") {
@@ -30746,6 +30750,8 @@ export function utteranceCurrentQuery(
         if (course) return { stage: "scalar-source", source: scalar,
           memberRead: { fields: scalarProcedureFields(scalar, 0) }, receiving: course };
       }
+      if (scalar?.treatmentInterruption?.state === "marked" && left.stage === "sequence-marker" && right.stage === "scalar-source")
+        return { stage: "scalar-source", source: scalar, memberRead: right.memberRead };
       if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
       if (scalar && left.stage === "scalar-source" && right.stage === "detached-amount") {
