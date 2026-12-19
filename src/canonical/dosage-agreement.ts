@@ -926,7 +926,13 @@ function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?:
     if (left.text && right.text && left.text !== right.text && state?.policy.unknownContent !== "ignore") {
       const normalizeLabel = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
       const bareClock = (text: string) => comparisonClock(text.trim()) === a;
+      const translatedMatch = (from: AdviceArgument, to: AdviceArgument) => {
+        if (!from.i18n || !to.text) return false;
+        const target = normalizeLabel(to.text);
+        return Object.keys(from.i18n).some(key => normalizeLabel(from.i18n![key]) === target);
+      };
       if (normalizeLabel(left.text) !== normalizeLabel(right.text) &&
+          !translatedMatch(left, right) && !translatedMatch(right, left) &&
           (!bareClock(left.text) || !bareClock(right.text))) {
         return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");
       }

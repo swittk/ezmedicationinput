@@ -968,8 +968,8 @@ function baseAdministration(
     cycleDays: cycleMarker ? getCycleDayConstraint({ modifierExtension: [cycleMarker] }) : undefined,
     provenance: { format, data: record(raw) },
   };
-  if (provisionalTiming && schedule) {
-    output.provisionalSchedule = schedule;
+  if (provisionalTiming && (schedule || output.delayMinutes !== undefined || output.cycleDays)) {
+    output.provisionalSchedule = schedule ?? {};
     delete output.schedule;
   }
   if (doseAllocation !== undefined || (output.targetCount ?? 1) > 1)

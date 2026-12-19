@@ -1073,7 +1073,7 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   // An unpaired organ can declare the paired openings a counted dose enters.
   const organ = resolveBodySiteLexeme(site.lookupRequest.text ?? site.text ?? "", context.options?.siteCodeMap)?.definition;
   const openingCode = organ?.coding?.code === site.coding.code ? organ.pairedOpeningCode : undefined;
-  const pair = registeredBilateralBodySiteDefinition({ system: site.coding.system,
+  const pair = registeredBilateralBodySiteDefinition({ system: openingCode ? "http://snomed.info/sct" : site.coding.system,
     code: openingCode ?? site.coding.code });
   if (!pair?.coding || pair.administrationTargetCount !== 2) return;
   // The openings of an unpaired organ may also be named before the dose.

@@ -2968,6 +2968,7 @@ function realizeAction(
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
       const warningCoversAdjunctLabel = Boolean(collectiveWarning && adjunct.text && wordingIncludesLabel(collectiveWarning, adjunct.text));
       if (warningCoversAdjunctLabel && !missingClockOptions(adjunct) &&
+          (!adjunct.quantity || conditionWordingCoversTime(collectiveWarning!, adjunct, locale)) &&
           (!adjunct.clockAlternatives?.length || coversClockWindows(collectiveWarning!, adjunct.clockAlternatives, locale))) continue;
       if (adjunct === siteCadence && adjunct.text && !missingClockOptions(adjunct) && !adjunct.coding && !adjunct.conceptId && !adjunct.i18n) {
         // A complete cadence is not a point in time. Do not prefix it with

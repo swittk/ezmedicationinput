@@ -124,6 +124,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       // A translated verb that the preview rejects leaves the technique in its source language.
       else if (display?.keptSource)
         return !compatibleLocale(getPrimitiveLanguage(coding._display) ?? sourceLocale, locale);
+      else if (display?.retained && !method)
+        return !compatibleLocale(getPrimitiveLanguage(coding._display) ?? sourceLocale, locale);
     }
     complete = Boolean(method || manner && isStockAdditionalInstructionWording(text ?? coding?.display, manner));
   } else if (kind === "route") {

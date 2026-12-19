@@ -115,8 +115,10 @@ export function showMethodInDosePreview(method: NonNullable<CanonicalSigClause["
   if (method.text && method.text !== method.coding?.display &&
       !resolveMedicationInstructionAction(method.text)) return false;
   const display = methodDisplayWording(method.coding, locale)?.text;
-  return !!display && (!method.coding?.display || !!method.coding._display &&
-    !resolveMedicationInstructionAction(display));
+  if (display) return !method.coding?.display || !!method.coding._display &&
+    !resolveMedicationInstructionAction(display);
+  const scalarDisplay = method.coding?.display?.trim();
+  return Boolean(scalarDisplay && !resolveMedicationInstructionAction(scalarDisplay));
 }
 
 export function methodTextWording(
@@ -140,7 +142,9 @@ export function methodTextWording(
     });
     if (source) return { text: source, retained: true };
     const display = method.coding?._display;
-    if (display && !method.coding?.display?.trim() && resolveMedicationInstructionActionByMethod(method.coding)?.code === action.code) {
+    const scalarDisplay = method.coding?.display?.trim();
+    if (display && (!scalarDisplay || resolveMedicationInstructionAction(scalarDisplay)?.code === action.code) &&
+        resolveMedicationInstructionActionByMethod(method.coding)?.code === action.code) {
       const translated = getPrimitiveTranslation(display, locale, label =>
         qualified(label) && !resolveMedicationInstructionAction(label));
       if (translated) return { text: translated };

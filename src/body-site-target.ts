@@ -657,7 +657,11 @@ export function bodySiteWordingIncludesTarget(
     // A negated mention ("left heel only, not both heels") selects no pair.
     if (aliases) for (const alias of aliases) {
       const at = wording.indexOf(alias);
-      if (at >= 0 && !containsNegation(wording.slice(0, at))) return true;
+      if (at >= 0) {
+        const before = wording.slice(0, at);
+        const clauseBreak = Math.max(before.lastIndexOf(";"), before.lastIndexOf("."));
+        if (!containsNegation(clauseBreak >= 0 ? before.slice(clauseBreak + 1) : before)) return true;
+      }
     }
     return false;
   }
