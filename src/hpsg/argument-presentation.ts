@@ -1,3 +1,4 @@
+import type { NominalSiteWording } from "../body-site-nominal-wording";
 import type { InstructionObjectDeterminer } from "../instruction-action-locale-adapter";
 import type { BodySiteObjectWording } from "../body-site-grammar";
 import type { AdviceArgument, BodySiteRestriction } from "../types";
@@ -9,7 +10,8 @@ export type ArgumentPresentation = {
   base: AdviceArgument;
   sourceLocale: string;
   restriction: BodySiteRestriction;
-} | { kind: "english-object"; parts: BodySiteObjectWording }
+} | { kind: "nominal-site"; wording: NominalSiteWording; englishObjectWording?: BodySiteObjectWording }
+  | { kind: "english-object"; parts: BodySiteObjectWording }
   | { kind: "object-determiner"; determiner: InstructionObjectDeterminer;
       labels?: Readonly<Record<string, string>>; base?: AdviceArgument;
       source?: { locale: string; text: string }; normalize?: true }
@@ -21,3 +23,10 @@ export type ArgumentPresentation = {
 export type PresentationArgument = AdviceArgument & {
   [argumentPresentation]?: ArgumentPresentation;
 };
+
+/** A daughter becoming an action argument keeps its nominal presentation inputs. */
+export function retainSiteNominalWording(
+  argument: PresentationArgument, wording: NominalSiteWording | undefined
+): void {
+  if (wording) argument[argumentPresentation] = { kind: "nominal-site", wording };
+}

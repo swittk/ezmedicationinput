@@ -217,7 +217,7 @@ type CompleteScheduleFeatureFields = AssertNoMissingFields<
 type CompleteSiteTargetFields = AssertNoMissingFields<
   Exclude<keyof HpsgAdministrationTargetFeature,
     "routeHint" | "treatmentLocus" | "distributive" | "attachmentClass" | "text" | "i18n" | "source" | "coding" |
-    "spatialRelation" | "restrictions" | "lookupRequest" | "administrationTargetCount" | "range">
+    "spatialRelation" | "restrictions" | "lookupRequest" | "administrationTargetCount" | "range" | "nominalWording">
 >;
 type CompleteSiteCoordinationFields = AssertNoMissingFields<
   Exclude<keyof HpsgSiteCoordinationFeature, "coordination" | "sourceText" | "range" | "targets" | "wording">
@@ -372,6 +372,7 @@ const K_ROLE = hashKey("role"), K_TEXT = hashKey("text"), K_AUTHORED_PHRASE = ha
 const K_CLOCK_ALTS = hashKey("clockAlternatives");
 const K_MED_REF_I18N = hashKey("medicationReferenceI18n"), K_REL_ALTS = hashKey("relationAlternatives");
 const K_NORMALIZED = hashKey("normalized"), K_CONCEPT_ID = hashKey("conceptId");
+const K_NOMINAL_WORDING = hashKey("nominalWording");
 const K_ADMIN_SITE_REF = hashKey("administrationSiteReference"), K_ADMIN_TARGET_COUNT = hashKey("administrationTargetCount");
 const K_CONDITION_DOMAIN = hashKey("conditionDomain");
 const K_COMPONENTS = hashKey("components"), K_QUANTITY = hashKey("quantity");
@@ -805,7 +806,7 @@ function equalSiteTarget(a: HpsgAdministrationTargetFeature, b: HpsgAdministrati
       a.administrationTargetCount !== b.administrationTargetCount) return false;
   if (!equalRange(a.range, b.range)) return false;
   if (!equalFhirCoding(a.coding, b.coding)) return false;
-  if (!equalStringRecord(a.i18n, b.i18n)) return false;
+  if (!equalStringRecord(a.i18n, b.i18n) || !equalStructuredValues(a.nominalWording, b.nominalWording)) return false;
   return (a.spatialRelation === b.spatialRelation || equalStructuredValues(a.spatialRelation, b.spatialRelation)) &&
     (a.restrictions === b.restrictions || equalStructuredValues(a.restrictions, b.restrictions)) &&
     (a.lookupRequest === b.lookupRequest || equalStructuredValues(a.lookupRequest, b.lookupRequest));
@@ -2178,6 +2179,7 @@ export class NativeRelationAdmissionHash {
     if (s.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(s.attachmentClass), 0x01000193)) >>> 0; count++; }
     if (s.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(s.text), 0x01000193)) >>> 0; count++; }
     if (s.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(s.i18n), 0x01000193)) >>> 0; count++; }
+    if (s.nominalWording !== undefined) { hash = (hash + Math.imul(K_NOMINAL_WORDING ^ hashStructuredValue(s.nominalWording, this.values), 0x01000193)) >>> 0; count++; }
     if (s.source !== undefined) { hash = (hash + Math.imul(K_SOURCE ^ hashStr(s.source), 0x01000193)) >>> 0; count++; }
     if (s.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(s.coding), 0x01000193)) >>> 0; count++; }
     if (s.spatialRelation !== undefined) { hash = (hash + Math.imul(K_SPATIAL_REL ^ hashStructuredValue(s.spatialRelation, this.values), 0x01000193)) >>> 0; count++; }

@@ -593,7 +593,7 @@ function resolveInstructionSite(text: string, options?: ParseOptions, allowSiteD
 function argumentFromResolvedSite(
   resolved: ReturnType<typeof resolveBodySitePhraseMeaning>, text: string, incorporatedSite?: string
 ): AdviceArgument | undefined {
-  if (!resolved || (!resolved.coding && !resolved.definition && !resolved.siteI18n)) return undefined;
+  if (!resolved || (!resolved.coding && !resolved.definition && !resolved.siteI18n && !resolved.nominalWording)) return undefined;
   // Stock entries without an explicit display text let the site grammar
   // inflect the localized noun. Retain whole display forms, clinic overrides
   // and already composed nominal modifiers as supplied.
@@ -615,6 +615,8 @@ function argumentFromResolvedSite(
     (stockObjectWording || !resolved.siteI18n?.en && !definition?.i18n?.en) ? resolved.englishObjectWording : undefined;
   if (incorporatedStock) {
     result[argumentPresentation] = { kind: "incorporated-site", baseI18n: labels, englishObjectWording };
+  } else if (resolved.nominalWording) {
+    result[argumentPresentation] = { kind: "nominal-site", wording: resolved.nominalWording, englishObjectWording };
   } else if (englishObjectWording) {
     result[argumentPresentation] = { kind: "english-object", parts: englishObjectWording };
   }

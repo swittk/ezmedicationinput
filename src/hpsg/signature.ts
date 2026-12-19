@@ -1,3 +1,4 @@
+import type { NominalSiteWording } from "../body-site-nominal-wording";
 import type { NativeUnificationSource } from "./unification";
 import type { HpsgFeatureValue } from "./type-system";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
@@ -276,6 +277,7 @@ export interface HpsgRouteFeature {
 }
 
 export interface HpsgAdministrationTargetFeature {
+  nominalWording?: NominalSiteWording;
   /** Route compatibility selected with this anatomical lexical definition. */
   routeHint?: RouteCode;
   /** This lexical anatomy explicitly licenses treatment-target continuation. */
@@ -295,7 +297,7 @@ export interface HpsgAdministrationTargetFeature {
 }
 
 export type HpsgSiteCoordinationWording =
-  | { kind: "site"; text?: string; i18n?: Record<string, string>; grouped: boolean;
+  | { kind: "site"; text?: string; i18n?: Record<string, string>; nominalWording?: NominalSiteWording; grouped: boolean;
       restrictions?: BodySiteRestriction[]; canRenderRestriction: boolean }
   | { kind: "coordination"; connector: "and" | "or"; left: HpsgSiteCoordinationWording; right: HpsgSiteCoordinationWording };
 

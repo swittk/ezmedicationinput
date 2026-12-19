@@ -1,6 +1,6 @@
 import { selectedSpatialRelation } from "../body-site-spatial-wording";
 import { mealInstructionWording } from "../selected-meal-instruction-wording";
-import { selectedSiteCoordinationLabels } from "../selected-argument-wording";
+import { selectedSiteCoordinationLabels, selectedSiteLabels } from "../selected-argument-wording";
 import { localeKeys } from "../localization";
 import type { renderOpaqueInstructionScope } from "../opaque-directive-wording";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
@@ -447,7 +447,7 @@ function selectedSiteRequest(
 }
 
 function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["site"]>, state: ParserState): void {
-  const labels = site.coordination?.wording ? selectedSiteCoordinationLabels(site.coordination.wording) : site.i18n;
+  const labels = site.coordination?.wording ? selectedSiteCoordinationLabels(site.coordination.wording) : selectedSiteLabels(site);
   const text = site.coordination?.wording ? labels?.en ?? site.text : site.text;
   if (text !== undefined) state.siteText = text;
   if (labels !== undefined) state.siteI18n = labels;
@@ -495,7 +495,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
       range,
       targets: site.coordination.targets.map((target) => ({
         text: target.text,
-        i18n: target.i18n ? { ...target.i18n } : undefined,
+        i18n: selectedSiteLabels(target),
         source: target.source,
         coding: target.coding?.code ? {
           code: target.coding.code,

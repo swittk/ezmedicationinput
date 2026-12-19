@@ -1,3 +1,4 @@
+import { selectedNominalSiteLabels, type NominalSiteWording } from "./body-site-nominal-wording";
 import { withMedicationSourceI18n } from "./locale-detection";
 import type { HpsgSiteCoordinationWording } from "./hpsg/signature";
 import { ACTION_COORDINATION_CONNECTOR_I18N } from "./hpsg/lexical-classes";
@@ -76,6 +77,11 @@ export function selectedArgumentPresenter() {
           labels[locale] = adapter.matchedSiteObject(value.text, label);
       }
       result = { ...rest, i18n: withMedicationSourceI18n(value.text, labels) };
+    } else if (site.kind === "nominal-site") {
+      const labels = selectedNominalSiteLabels(site.wording);
+      const i18n = { ...value.i18n, ...labels };
+      if (!labels?.en && site.englishObjectWording) i18n.en = englishSiteObject(site.englishObjectWording);
+      result = { ...rest, i18n: withMedicationSourceI18n(value.text, i18n) };
     } else if (site.kind === "english-object") {
       result = { ...rest, i18n: { ...value.i18n, en: englishSiteObject(site.parts) } };
     } else {
@@ -158,15 +164,22 @@ export function selectedArgumentPresenter() {
 }
 
 
+export function selectedSiteLabels(site: { nominalWording?: NominalSiteWording; i18n?: Record<string, string> }) {
+  if (!site.nominalWording) return site.i18n;
+  const rendered = selectedNominalSiteLabels(site.nominalWording);
+  return !rendered ? site.i18n : site.nominalWording.includeHeadLabels ? { ...site.i18n, ...rendered } : rendered;
+}
+
 /** Fold only a selected Site coordination. Native combinations carry the
  * connective and actual nominal owners, never speculative display labels. */
 export function selectedSiteCoordinationLabels(wording: HpsgSiteCoordinationWording): Record<string, string> | undefined {
-  if (wording.kind !== "coordination") return wording.i18n;
+  if (wording.kind !== "coordination") return selectedSiteLabels(wording);
   const values = new Map<HpsgSiteCoordinationWording, Record<string, string> | undefined>();
   const stack: Array<Extract<HpsgSiteCoordinationWording, { kind: "coordination" }>> = [wording];
   const operand = (node: HpsgSiteCoordinationWording, connector: Record<string, string>): Record<string, string> | undefined => {
     if (node.kind === "coordination") return values.get(node);
-    const display: Record<string, string> = node.grouped ? { ...node.i18n } : { en: node.text ?? "", ...node.i18n };
+    const labels = selectedSiteLabels(node);
+    const display: Record<string, string> = node.grouped ? { ...labels } : { en: node.text ?? "", ...labels };
     for (const locale of Object.keys(connector)) {
       if (!display[locale] && !node.grouped) display[locale] = node.text ?? "";
       for (const restriction of node.restrictions ?? []) {

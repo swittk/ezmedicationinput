@@ -1,3 +1,4 @@
+import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
 } from "../action-origin";
@@ -6122,6 +6123,7 @@ function completeWeekdayPositions(
         text: context.state.input.slice(span.start, span.end), normalized: site.text,
         relation: site.locativeGovernor, i18n: site.i18n, administrationTargetCount: site.administrationTargetCount,
         ...(site.coding ? { coding: site.coding, codings: [site.coding] } : {}) };
+      retainSiteNominalWording(argument, site.nominalWording);
       localArguments.push(argument);
     }
     if (localArguments.length || prepared) {

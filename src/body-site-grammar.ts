@@ -1,7 +1,7 @@
 import { selectedSpatialRelation, spatialTargetPresentation, type NativeSpatialRelation } from "./body-site-spatial-wording";
 import { inferMedicationLocale } from "./locale-detection";
-import { applyBodySiteNominalModifiersEnglish } from "./body-site-nominal";
-import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
+import { selectedNominalSiteLabels, type AttributiveSiteHead, type NominalSiteWording } from "./body-site-nominal-wording";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { localizedValue } from "./localization";
 import type { Token } from "./parser-state";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
@@ -125,6 +125,7 @@ export interface ResolvedBodySitePhrase {
    * It deliberately grants no code to a qualified site merely because its
    * unqualified anatomy is coded. */
   siteI18n?: Record<string, string>;
+  nominalWording?: NominalSiteWording;
   /** Registered modifiers retained outside the selected anatomical head. */
   nominalModifiers?: readonly string[];
   restrictions?: BodySiteRestriction[];
@@ -555,13 +556,13 @@ function modifiedBodySiteDefinition(
  * The symptom/predicate lexicons own the modifier meaning and locale; the
  * body-site lexicon owns the nominal head. Unknown modifiers stay source-only.
  */
-function composeClinicalAttributiveSite(
+function clinicalAttributiveSiteHeads(
   normalized: string,
   customSiteMap?: Record<string, BodySiteDefinition>
-): Record<string, string> | undefined {
+): NominalSiteWording["attributive"] {
   const words = normalized.split(/\s+/u).filter(Boolean);
   if (words.length < 2) return undefined;
-  const result: Record<string, string> = {};
+  let heads: AttributiveSiteHead[] | undefined;
   const modifiers: NonNullable<BodySiteDefinition["i18n"]>[] = [];
   let clinical = false;
   for (let start = 1; start < words.length; start++) {
@@ -580,16 +581,9 @@ function composeClinicalAttributiveSite(
     if (!clinical) continue;
     const definition = lookupDefinitionForCanonical(words.slice(start).join(" "), customSiteMap);
     if (!definition?.i18n) continue;
-    for (const adapter of registeredInstructionActionLocaleAdapters()) {
-      if (result[adapter.locale] !== undefined || !adapter.composeAttributiveSite) continue;
-      const head = localizedValue(definition.i18n, adapter.locale);
-      if (!head) continue;
-      const qualifiers = modifiers.map(value => localizedValue(value, adapter.locale));
-      if (qualifiers.some(value => !value)) continue;
-      result[adapter.locale] = adapter.composeAttributiveSite(head, qualifiers as string[], normalized);
-    }
+    (heads ??= []).push({ head: definition.i18n, modifierCount: modifiers.length });
   }
-  return Object.keys(result).length ? result : undefined;
+  return heads ? { heads, modifiers } : undefined;
 }
 
 function isAdjectivalSitePhrase(phrase: string): boolean {
@@ -1347,8 +1341,6 @@ function bodySiteLexeme(
   const displaySourceText = contextualCanonical ?? trimmed;
   const displayText = normalizeSiteDisplayText(displaySourceText, customSiteMap);
   const canonical = normalizeBodySiteKey(displayText);
-  let siteI18n = lookupDefinitionForCanonical(lookupCanonical, customSiteMap)
-    ? undefined : composeClinicalAttributiveSite(canonical, customSiteMap);
   const directDefinition =
     lookupBodySiteDefinition(customSiteMap, lookupCanonical) ??
     (contextualCanonical
@@ -1389,23 +1381,15 @@ function bodySiteLexeme(
   }
   const definition = baseDefinition ?? inheritedDefinition;
   if (requireDefinition && !customSiteMap && !definition) return undefined;
-  if (terminal?.modifiers.length && definition?.i18n) {
-    for (const adapter of registeredInstructionActionLocaleAdapters()) {
-      if (!adapter.bodySiteNominalModifiers || siteI18n?.[adapter.locale] !== undefined) continue;
-      const head = localizedValue(definition.i18n, adapter.locale);
-      if (!head) continue;
-      // The modifier list contains semantic words only. When the same English
-      // head follows its selected modifiers, their complete nominal still
-      // carries the author's list separators and conjunction.
-      const originalOrder = adapter.locale === "en" &&
-        adapter.bodySiteNominalModifiers === applyBodySiteNominalModifiersEnglish &&
-        head === terminal.canonical && terminal.modifiers.length > 1 &&
-        !terminal.modifiers.some(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word));
-      (siteI18n ??= {})[adapter.locale] = originalOrder
-        ? finalDisplayText.replace(/\s+,/gu, ",")
-        : adapter.bodySiteNominalModifiers(head, terminal.modifiers);
-    }
-  }
+  const attributive = lookupDefinitionForCanonical(lookupCanonical, customSiteMap)
+    ? undefined : clinicalAttributiveSiteHeads(canonical, customSiteMap);
+  const focus = terminal?.modifiers.length && definition?.i18n ? {
+    head: definition.i18n, canonical: terminal.canonical, modifiers: terminal.modifiers,
+    preserveOrder: terminal.modifiers.length > 1 &&
+      !terminal.modifiers.some(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))
+  } : undefined;
+  const nominalWording = attributive || focus
+    ? { canonical, source: finalDisplayText, attributive, focus } : undefined;
   const coding = buildBodySiteCoding(definition);
   const features = candidateFeatures && !coding ? candidateFeatures
     : parseBodySiteFeatures(finalDisplayText, coding, customSiteMap);
@@ -1431,7 +1415,8 @@ function bodySiteLexeme(
     features,
     englishObjectText: deferred ? (englishNominal ?? finalDisplayText) : renderBodySiteObject(englishFeatures),
     ...(deferred ? { englishObjectWording: [{ kind: "site-object", features: englishFeatures } as const] } : {}),
-    siteI18n,
+    siteI18n: !deferred && nominalWording ? selectedNominalSiteLabels(nominalWording) : undefined,
+    ...(deferred && nominalWording ? { nominalWording } : {}),
     nominalModifiers: terminal?.modifiers.length ? terminal.modifiers : undefined,
     preferredPreposition: inferPreferredPreposition(
       normalizeBodySiteKey(finalDisplayText) || canonical,

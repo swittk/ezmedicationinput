@@ -303,7 +303,7 @@ function applySiteDefinition(
     selectedSite.coding?.code === internal.siteCoding?.code &&
     (selectedSite.coding?.system ?? SNOMED_SYSTEM) === (internal.siteCoding?.system ?? SNOMED_SYSTEM) &&
     objectEntries(selectedI18n ?? {}).every(([locale, text]) =>
-      selectedSite.i18n?.[locale] === text || selectedSite.coding?.i18n?.[locale] === text);
+      internal.siteI18n?.[locale] === text || selectedSite.coding?.i18n?.[locale] === text);
   if (internal.siteCoding || selectedI18n ||
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
     // Local identifiers stay on the Site. A registered translation inherits
@@ -342,7 +342,7 @@ function applySiteDefinition(
         return [locale, wholeText];
       })) : suppliedI18n;
     internal.siteI18n = wholeI18n ?? (internal.siteCoding
-      ? retainsSelectedSite ? selectedSite?.i18n : undefined
+      ? retainsSelectedSite ? internal.siteI18n : undefined
       : selectedI18n);
   }
   if (definition.administrationTargetCount !== undefined) {

@@ -335,6 +335,7 @@ function mergeSite(
     attachmentClass: mergedClass,
     text: mergeOptionalScalar(left.text, right.text),
     i18n: mergeI18nRecords(left.i18n, right.i18n),
+    nominalWording: left.nominalWording ?? right.nominalWording,
     source: mergeOptionalScalar(left.source, right.source),
     coding: mergeOptionalScalar(left.coding, right.coding),
     routeHint: mergeOptionalScalar(left.routeHint, right.routeHint),
@@ -423,7 +424,7 @@ function coordinatedSite(
     }
   }
   const operand = (site: HpsgSiteFeature): HpsgSiteCoordinationWording => site.coordination?.wording ?? {
-    kind: "site", text: site.text, i18n: site.i18n, grouped: Boolean(site.coordination),
+    kind: "site", text: site.text, i18n: site.i18n, nominalWording: site.nominalWording, grouped: Boolean(site.coordination),
     restrictions: site.restrictions, canRenderRestriction: canPlanNativeUnification(context)
   };
   const wording: HpsgSiteCoordinationWording = { kind: "coordination",
@@ -10868,7 +10869,7 @@ function measuredSiteLaterality(
   if (!target?.coding || !sameCoding(target.coding, pair.coding) ||
       target.definition?.administrationTargetCount !== pair.administrationTargetCount) return;
   const selected: HpsgSiteFeature = {
-    ...site, text: target.displayText, coding: target.coding, i18n: target.siteI18n ?? target.definition.i18n,
+    ...site, text: target.displayText, coding: target.coding, nominalWording: target.nominalWording, i18n: target.siteI18n ?? target.definition.i18n,
     administrationTargetCount: pair.administrationTargetCount,
     lookupRequest: { ...site.lookupRequest, text, normalized: text.toLowerCase(),
       canonical: target.resolutionCanonical ?? target.canonical }

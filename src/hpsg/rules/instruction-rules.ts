@@ -1,3 +1,4 @@
+import { retainSiteNominalWording } from "../argument-presentation";
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
@@ -185,6 +186,7 @@ export function negativeSiteEllipsisLexicalRule(): HpsgLexicalRule<HpsgClauseCon
         ...(site.coding ? { codings: [site.coding] } : {}),
         i18n: { [inferMedicationLocale(text, "en")]: text, ...site.i18n },
         administrationTargetCount: site.administrationTargetCount, span: site.range };
+      retainSiteNominalWording(argument, site.nominalWording);
       const synsem: HpsgSynsem = { head: {}, valence: { instructionSiteEllipsis: {
         argument, span: range,
         text: context.state.input.slice(range.start, range.end)
@@ -1036,10 +1038,11 @@ function selectedReferenceSites(
     const site = daughter.synsem.valence.site;
     const boundary = daughter.span.end;
     if (boundary > end || !site?.range || !site.text ||
-        site.range.end !== context.tokens[boundary - 1].sourceEnd || !site.coding?.code && !site.i18n) continue;
+        site.range.end !== context.tokens[boundary - 1].sourceEnd || !site.coding?.code && !site.i18n && !site.nominalWording) continue;
     const argument: AdviceArgument = { role: AdviceArgumentRole.Site, text: site.text, normalized: site.text,
       relation, span: site.range, i18n: site.i18n, administrationTargetCount: site.administrationTargetCount,
       ...(site.coding ? { coding: site.coding, codings: [site.coding] } : {}) };
+    retainSiteNominalWording(argument, site.nominalWording);
     const tokens = sign.tokens.slice(0, edge + 1);
     const finish = (timing?: HpsgSign, times?: readonly AdviceArgument[]) => {
       const args = prior ? frame.args.filter(value => value !== prior) : frame.args.slice();

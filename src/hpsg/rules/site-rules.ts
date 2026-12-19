@@ -1,3 +1,4 @@
+import { argumentPresentation, type PresentationArgument } from "../argument-presentation";
 import { mapIntervalUnit } from "../../timing-period";
 import { adjacentMedicationAmountStart, quantityTokenAvailable } from "../quantity-lexicon";
 import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
@@ -675,9 +676,9 @@ function matchSiteAbbreviation(
           valence: {
             site: {
               text: resolvedCandidate?.displayText ?? abbreviationText,
-              i18n: resolvedCandidate?.siteI18n
-                ? { ...resolvedCandidate.definition?.i18n, ...resolvedCandidate.siteI18n }
-                : resolvedCandidate?.definition?.i18n,
+              nominalWording: resolvedCandidate?.nominalWording
+                ? { ...resolvedCandidate.nominalWording, includeHeadLabels: true } : undefined,
+              i18n: resolvedCandidate?.definition?.i18n,
               source: "abbreviation",
               coding: resolvedCandidate?.coding,
               routeHint: routeHintForSite(resolvedCandidate, context.options?.siteCodeMap) ?? siteCandidate.route,
@@ -1003,14 +1004,14 @@ function collectAnchoredSite(
         !resolved?.spatialRelation?.targetCoding &&
         displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part))) &&
         !resolveSymptomDefinition(sourceText, context.options?.symptomMap, context.options?.prnReasonMap)) return signs;
-    const inherited = !resolved?.definition && !resolved?.coding && !resolved?.siteI18n &&
+    const inherited = !resolved?.definition && !resolved?.coding && !resolved?.nominalWording && !resolved?.siteI18n &&
       !resolved?.spatialRelation && displayTokens.length === 1
       ? inheritedLateralSite(context, displayTokens[0]) : undefined;
     const displayText = inherited?.text ?? abbreviationCandidate?.text ?? resolved?.displayText ?? sourceText;
     // A registered whole Site nominal can supply wording without inventing an
     // anatomical code. Selected body-site/provider meaning keeps precedence.
     const instructionSite = !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
-      !resolved?.siteI18n && !resolved?.spatialRelation
+      !resolved?.nominalWording && !resolved?.siteI18n && !resolved?.spatialRelation
       ? resolveMedicationInstructionConcept(displayText, context.options) : undefined;
     const instructionSiteI18n = instructionSite?.role === AdviceArgumentRole.Site ? instructionSite.i18n : undefined;
     // A clock-shaped token and its suffix under a temporal governor
@@ -1019,12 +1020,12 @@ function collectAnchoredSite(
     if (CLOCK_LEAD_TOKENS.has(lower) && clockFieldToken(displayTokens[0]) &&
         displayTokens.length === 1 + (displayTokens[1]?.clockSuffixLength ?? 0) &&
         !inherited && !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
-        !resolved?.siteI18n && !resolved?.spatialRelation && instructionSite?.role !== AdviceArgumentRole.Site)
+        !resolved?.nominalWording && !resolved?.siteI18n && !resolved?.spatialRelation && instructionSite?.role !== AdviceArgumentRole.Site)
       return signs;
     // The governed unknown nominal remains a complete authored Site. Its
     // registered side can also select an anatomy from an actual conjunction.
     const lateral = !inherited && !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
-        !resolved?.siteI18n && !resolved?.spatialRelation &&
+        !resolved?.nominalWording && !resolved?.siteI18n && !resolved?.spatialRelation &&
         instructionSite?.role !== AdviceArgumentRole.Site && displayTokens.length === 1
       ? BODY_SITE_LATERALITIES.find(value => value.textPrefix === normalizeTokenLower(displayTokens[0]) &&
           value.code !== SNOMED_CT_BILATERAL_QUALIFIER_CODE)
@@ -1055,6 +1056,7 @@ function collectAnchoredSite(
     const site: HpsgSiteFeature = {
       text: displayText,
       locativeGovernor: relationHasSemanticClass(governor, "locative") ? governor : undefined,
+      nominalWording: inherited ? undefined : resolved?.nominalWording,
       i18n: !resolved?.coding && resolved?.definition?.text === "affected area"
         ? withMedicationSourceI18n(sourceText, resolved?.definition?.i18n)
         : inherited?.i18n ?? resolved?.siteI18n ?? resolved?.definition?.i18n ?? instructionSiteI18n,
@@ -1141,6 +1143,9 @@ function bareSiteNominalSynsem(
   originalText: string, sourceText: string, range: TextRange | undefined,
   isProbe: boolean, completeNominal?: AdviceArgument
 ): HpsgSynsem {
+  const presentation = (completeNominal as PresentationArgument | undefined)?.[argumentPresentation];
+  const nominalWording = presentation?.kind === "nominal-site" ? presentation.wording
+    : completeNominal?.i18n ? undefined : resolved.nominalWording;
   const displayText = completeNominal?.text ?? resolved.displayText ?? sourceText;
   const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
   const spatialRelation = resolved.features.kind === "locative" && resolved.spatialRelation && range
@@ -1155,6 +1160,7 @@ function bareSiteNominalSynsem(
     valence: {
       site: {
         text: displayText,
+        nominalWording,
         i18n: completeNominal?.i18n ?? (!resolved.coding && resolved.definition?.text === "affected area"
           ? withMedicationSourceI18n(sourceText, resolved.definition?.i18n)
           : resolved.siteI18n ?? resolved.definition?.i18n),
