@@ -5150,6 +5150,16 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       return true;
     }
     const registered = new WeakMap<ConstraintNode, { through: number; left: boolean; right: boolean }>();
+    // Use a foreign source's declared upper bound until the first actual
+    // permitted incidence observes its projection. Once observed, the
+    // exact receiving roles can narrow later postings without demanding
+    // interfaces on unrelated source spans.
+    function postingRoles(node: ConstraintNode) {
+      if (!node.producer || node.producer === producer) return operandRoles(node);
+      const known = receiverStates.get(node);
+      if (known !== undefined && known !== null) return operandRoles(node);
+      return transition.constructedRoles?.(node.producer.plan.constraint!.production) ?? operandRoles(node);
+    }
     function register(node: ConstraintNode, partial: boolean) {
       // A full source interval has no adjacent positive-width daughter.
       if (node.start === 0 && node.end === limit) return;
@@ -5168,11 +5178,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       let state = registered.get(node);
       if (state && (!choices || state.through === choices.length)) return;
       if (!state) registered.set(node, state = { through: 0, left: false, right: false });
-      // A foreign source needs only its necessary roles in these postings.
-      // Resolve its actual interface after a permitted matching pair exists.
-      const role = node.producer && node.producer !== producer
-        ? transition.constructedRoles?.(node.producer.plan.constraint!.production) ?? operandRoles(node)
-        : operandRoles(node);
+      const role = postingRoles(node);
       let left = role.left, right = role.right;
       if (choices && plan.ports) {
         let publishLeft = !state.left && !byStart[node.end];
@@ -5198,6 +5204,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const priors = ending[node.start], following = starting[node.end];
       if (right && priors) match(priors, right, node, true, partial);
       if (left && following) match(following, left, node, false, partial);
+      // A real earlier neighbour may have resolved the initially broad
+      // role at this very registration. Publish only that proved subset.
+      const resolved = postingRoles(node);
+      left &= resolved.left;
+      right &= resolved.right;
       // Every possible neighbour inherits this boundary from a
       // classified leaf. Compaction leaves its bucket allocated even
       // if every such leaf is waiting for a fragment request.
