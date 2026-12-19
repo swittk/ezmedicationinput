@@ -2408,7 +2408,10 @@ export function markedAdjunctRule(
         source.directiveScope === "target" && !source.pendingEnd;
       const governedSigned = source.governedActivity?.stage === "selected" && source.signedNegative &&
         source.directiveScope === "target" && source.pendingEnd === undefined;
-      if (!guarded && !sharedSigned && !governedSigned && source.procedureCadence !== "bound") return undefined;
+      const datedSigned = source.signedNegative && source.directiveScope === "target" &&
+        source.calendarHold === "closed" && source.measuredProhibition === "time" &&
+        source.pendingEnd === undefined;
+      if (!guarded && !sharedSigned && !governedSigned && !datedSigned && source.procedureCadence !== "bound") return undefined;
       return query.project(producer, active, body, start, end);
     } };
   },
@@ -25368,12 +25371,14 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
   if (sign.type !== "utterance-adjunct-phrase" ||
       sign.construction?.kind !== "head-marker" || sign.construction.leftType !== "connector-sign" ||
-      head.dose || !selectedDirectiveClosure(sign).closed) return;
-  // A negative coordination may retain the lexical Method selected by
-  // its leading Action. The established signed links, not the absence
-  // of a Method, certify the whole unmeasured adjunct.
-  if (!cont.scopeClosed && sharedProhibition(sign))
+      !selectedDirectiveClosure(sign).closed) return;
+  // A shared prohibition may retain its Method and final Action's local
+  // Amount. Neither is a positive administration in the preceding clause.
+  const owners = valence.instructionActions;
+  if (!cont.scopeClosed && owners?.length && sharedProhibition(sign) &&
+      (!head.dose || localSignedMeasure(sign.synsem) === owners[owners.length - 1]))
     return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
+  if (head.dose) return;
   if (markedClosedAdviceScope(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4);
   if (head.method) return;
   if (closedRecipientAdvice(sign, 1)) {

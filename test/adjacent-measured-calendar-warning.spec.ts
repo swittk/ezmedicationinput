@@ -48,3 +48,49 @@ it.each(["and", "or"])("preserves %s between positive clocks before the signed t
     }
   }
 });
+
+it.each([
+  "Do not take 1 tablet on Fridays or take 2 tablets on Tuesdays if dizzy.",
+  "Do not take 1 tablet Fridays or take 2 tablets Tuesdays if dizzy.",
+  "ห้ามรับประทาน 1 เม็ด วันศุกร์ หรือรับประทาน 2 เม็ด วันอังคาร หากเวียนศีรษะ"
+])("keeps each weekday on the original signed alternative, not a positive prescription: %s", source => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(input)), [row] = importCanonicalCourse(wire).stages[0].administrations;
+    expect(row.amounts).toBeUndefined();
+    expect(row.asNeeded).not.toBe(true);
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions.map(action => action.polarity)).toEqual(["negate", "negate"]);
+    for (const [i, day] of ["fri", "tue"].entries()) {
+      const args = graph.actions[i].args;
+      expect(args.find(arg => arg.role === "time")?.normalized).toBe(day);
+      expect(args.find(arg => arg.role === "amount")?.quantity).toMatchObject({ value: i + 1, unit: "tab" });
+    }
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    expect(graph.relations?.map(link => [link.kind, link.toActionIndex])).toEqual([["if", 0], ["if", 1]]);
+    expect(nextDueDoses(wire, monday)).toEqual([]);
+  }
+});
+
+it.each([
+  ["Take 1 tablet at 8 pm. Do not take 1 tablet on Fridays.", true],
+  ["Take 1 tablet at 8 pm. Do not take 2 tablets on Fridays.", false],
+  ["กิน 1 เม็ด เวลา 20:00. ห้ามรับประทาน 1 เม็ด วันศุกร์", true],
+  ["กิน 1 เม็ด เวลา 20:00. ห้ามรับประทาน 2 เม็ด วันศุกร์", false]
+] as const)("applies only the matching signed Amount to the standing dose: %s", (source, matches) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(input));
+    const rows = importCanonicalCourse(wire).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+    expect(rows[0].syntax?.instructionGraph?.actions).toMatchObject([{ polarity: "negate" }]);
+    expect(nextDueDoses(wire, monday)).toEqual(["2027-01-04T20:00:00+00:00"]);
+    expect(nextDueDoses(wire, friday)).toEqual([matches ? "2027-01-09T20:00:00+00:00" : "2027-01-08T20:00:00+00:00"]);
+  }
+});

@@ -3247,7 +3247,7 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
       undefined, 0, owned, false, sign.tokens.length, false);
   }
   const interruption = sign.synsem.cont.clinicalAdjunct?.treatmentPause && localTreatmentInterruption(sign, context);
-  const result = interruption ?? completeCalendarGuardTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
+  const result = interruption ?? completeMeasuredCalendarTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
@@ -3455,36 +3455,53 @@ function authoredRelativeDirectiveTime(sign: HpsgSign): ScalarUnificationConstra
 
 /** An already composed measured Calendar can select a predicate without
  * reopening either Time argument or borrowing the standing administration. */
-function completeCalendarGuardTarget(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+function completeMeasuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (sign.type !== "clause-sign") return;
   const { head, valence, cont } = sign.synsem;
   const target = cont.clinicalAdjunct?.conditionTarget, holds = valence.instructionWithholding;
   const frame = valence.instructionActions?.[0];
-  if (!target?.dose || !target.excludedWeekdays?.length || !target.clockLimit || target.condition ||
+  if (!target?.dose || !target.excludedWeekdays?.length || target.condition ||
       target.hasUnconsumedSource || target.allocationUnresolved || target.durationBounded || target.members ||
       target.sourceActionRanges?.length !== 1 || valence.instructionActions?.length !== 1 ||
       holds?.length !== 1 || holds[0].adviceOnly || !frame || cont.scopeClosed ||
       head.method || head.route || head.schedule || head.dose && head.dose.attachmentClass !== "procedure" || !context) return;
-  let clinicalPredicate = false;
-  for (const condition of context.clinicalCache.conditionLookahead?.get(sign.span.end) ?? []) {
-    if (!condition.synsem.valence.instructionCondition?.clinicalCondition) continue;
-    // An opaque longer reading cannot absorb the registered consequent
-    // of a complete shorter predicate before this local scope is admitted.
-    if (hasSelectedConsequent(context, condition.span.end)) return;
-    clinicalPredicate = true;
+  const signedDay = !target.clockLimit;
+  if (signedDay) {
+    // A lexical Calendar may already be closed by the original clause
+    // instead of consuming a separate daughter. It exposes the same port.
+    if (frame.polarity !== AdvicePolarity.Negate || frame.force !== AdviceForce.Warning ||
+        holds[0].requiresNegation || valence.instructionDirectives?.length !== 1 ||
+        !valence.instructionDirectives[0].explicit ||
+        !onlyProcedureFields(target, ["dose", "excludedWeekdays", "sourceActionRanges"]) ||
+        !equalStructuredValues(holds[0].target.dose, target.dose) || !selectedDirectiveClosure(sign).closed) return;
+  } else {
+    let predicate = false;
+    for (const condition of context.clinicalCache.conditionLookahead?.get(sign.span.end) ?? []) {
+      if (!condition.synsem.valence.instructionCondition?.clinicalCondition) continue;
+      if (hasSelectedConsequent(context, condition.span.end)) return;
+      predicate = true;
+    }
+    if (!predicate) return;
   }
-  if (!clinicalPredicate) return;
-  const source = target.sourceActionRanges[0];
-  const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  if (source.start !== sign.tokens[0].sourceStart || source.end !== high ||
-      source.start !== frame.span.start || source.end !== frame.span.end ||
-      selectedActionOrigin(holds[0].frame) !== selectedActionOrigin(frame) ||
-      !valence.temporal?.constraints?.some(time => time.owner && time.selectedScope === "procedure" &&
-        time.value.dayOfWeek?.length && selectedActionOrigin(time.owner) === selectedActionOrigin(frame))) return;
+  const source = target.sourceActionRanges[0], owner = selectedActionOrigin(frame);
+  if (source.start !== sign.tokens[0].sourceStart || source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      source.start !== frame.span.start || source.end !== frame.span.end || selectedActionOrigin(holds[0].frame) !== owner) return;
+  let day = false;
+  for (const time of valence.temporal?.constraints ?? [])
+    if (time.owner && time.selectedScope === "procedure" && time.value.dayOfWeek?.length &&
+        selectedActionOrigin(time.owner) === owner) { day = true; break; }
+  if (!day) return;
   const owned = scalarSourceOwned(sign);
-  return owned === undefined ? undefined : calendarState(scalarConstraint(sign.type, signTraits(sign),
-    false, false, false, false, cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, undefined,
-    "target", frame.polarity === AdvicePolarity.Negate ? true : undefined), "dated");
+  if (owned === undefined) return;
+  const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
+    1, owned, true, sign.tokens.length, false, undefined, undefined, "target",
+    frame.polarity === AdvicePolarity.Negate ? true : undefined);
+  return signedDay ? closedSignedCalendar(value) : calendarState(value, "dated");
+}
+
+function closedSignedCalendar(held: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = held.key + "|selected-signed-day";
+  return { ...held, calendarHold: "closed", measuredProhibition: "time", key, countFreeKey: key };
 }
 
 /** A complete signed target carries its own governed Calendar, even when no
@@ -3597,7 +3614,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(action) ||
       action.span.start !== sign.tokens[0].sourceStart || action.span.end < high) return;
-  let pendingEnd: number | undefined;
+  let pendingEnd: number | undefined, pendingSignedDay = false;
   if (action.span.end > high) {
     for (const argument of action.args) {
       const span = argument.span;
@@ -3605,8 +3622,12 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       if (pendingEnd !== undefined || argument.role !== AdviceArgumentRole.Time ||
           span.start < high || span.end !== action.span.end) return;
       pendingEnd = span.end;
+      pendingSignedDay = !!dose && action.polarity === AdvicePolarity.Negate &&
+        action.force === AdviceForce.Warning && argument.relation === AdviceRelation.On &&
+        isWeekdayTimeArgument(argument) && !hold.adviceOnly && !hold.target.hasUnconsumedSource &&
+        action.args.length === 2 && onlyProcedureFields(hold.target, ["dose"]);
     }
-    if (pendingEnd === undefined || !withholding[0].target.when?.length &&
+    if (pendingEnd === undefined || !pendingSignedDay && !withholding[0].target.when?.length &&
         !withholding[0].target.timeOfDay?.length) return;
   }
   const closure = selectedDirectiveClosure(sign);
@@ -3622,6 +3643,10 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     !hold.adviceOnly && !hold.requiresNegation && !action.modality &&
     !!(hold.target.when?.length || hold.target.timeOfDay?.length));
   if (pendingEnd !== undefined) {
+    if (pendingSignedDay) {
+      const key = target.key + "|pending-signed-day";
+      return { ...target, calendarHold: "open", measuredProhibition: "bare", key, countFreeKey: key };
+    }
     if (!target.signedNegative || !hold.target.timeOfDay?.length) return;
     const key = target.key + "|withholding-clock";
     return { ...target, calendarHold: "open", pendingWithholdClock: true, key, countFreeKey: key };
@@ -4116,6 +4141,13 @@ function composeScalarConstraintFields(
       const key = selected.key + "|selected-withhold-clock";
       return { ...selected, measuredWithholdTarget: true, measuredProhibition: "time",
         positionedWithholdTarget: true, key, countFreeKey: key };
+    }
+    if (left.signedNegative && left.measuredProhibition === "bare") {
+      if (!right.governedCalendar) return;
+      const held = scalarConstraint(schema.motherType, traits | SIGN_TRAIT_BITS["clinical-adjunct"],
+        false, false, false, false, left.clause, 1, left.owned + right.owned, true,
+        left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target", true);
+      return closedSignedCalendar(held);
     }
     const held = scalarConstraint(schema.motherType, traits | SIGN_TRAIT_BITS["clinical-adjunct"],
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
