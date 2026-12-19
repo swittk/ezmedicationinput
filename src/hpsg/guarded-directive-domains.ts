@@ -1548,7 +1548,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly governedCalendar?: true;
   readonly measuredProhibition?: "bare" | "time" | "need" | "both";
   readonly relativeTime?: true;
-  readonly spatialSiteTarget?: string;
+  readonly lexicalSiteTarget?: string;
   readonly selectedProcedureSite?: "pending" | "closed";
   readonly localSiteGovernor?: { readonly relation: AdviceRelation; readonly system?: string; readonly code: string };
   readonly siteBoundary?: ProcedureSequenceBoundary;
@@ -2850,8 +2850,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   }
   if (site?.spatialRelation && !site.coding && !action && !head.method && !head.dose && !site.coordination && site.range?.end === lastSource) {
     const selected = selectedSpatialTarget(site.spatialRelation);
-    if (selected) result = withSpatialSiteTarget(result, selected);
+    if (selected) result = withLexicalSiteTarget(result, selected);
   }
+  if (site && !site.coding && !action && !head.method && !head.dose && !site.spatialRelation &&
+      !site.coordination && !site.restrictions?.length && !site.locativeGovernor && !site.distributive &&
+      site.source === "text" && site.text && site.lookupRequest?.sourceText && !site.lookupRequest.isProbe &&
+      site.range?.end === lastSource && (site.nominalRange ?? site.range).start === firstSource)
+    result = withLexicalSiteTarget(result, uncodedSiteTarget(site.text, site.nominalRange ?? site.range));
   if (site?.locativeGovernor && !action && !head.method && !head.dose && !site.coordination &&
       site.coding?.code && !site.locationOnly && site.range?.end === lastSource &&
       (site.nominalRange ?? site.range).start >= firstSource) {
@@ -3121,7 +3126,7 @@ function withLocalClockIdentity(value: ScalarUnificationConstraint, id: string):
 function spatialSiteSelection(relation: string | undefined, relationCoding: FhirCoding | undefined,
   target: string | undefined, targetCoding: FhirCoding | undefined): string | undefined {
   if (!relation || !target) return;
-  return JSON.stringify([relationCoding?.system, relationCoding?.code, relation, targetCoding?.system, targetCoding?.code, target]);
+  return JSON.stringify(["spatial", relationCoding?.system, relationCoding?.code, relation, targetCoding?.system, targetCoding?.code, target]);
 }
 
 function selectedSpatialTarget(value: BodySiteSpatialRelation | undefined): string | undefined {
@@ -3136,9 +3141,14 @@ function selectedArgumentSpatialTarget(value: AdviceArgument): string | undefine
     ? spatialSiteSelection(qualifier.text, qualifier.coding, head.text, head.coding) : undefined;
 }
 
-function withSpatialSiteTarget(value: ScalarUnificationConstraint, target: string): ScalarUnificationConstraint {
-  const suffix = "|spatial-site:" + target;
-  return { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, spatialSiteTarget: target };
+function withLexicalSiteTarget(value: ScalarUnificationConstraint, target: string): ScalarUnificationConstraint {
+  const suffix = "|lexical-site:" + target;
+  return { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, lexicalSiteTarget: target };
+}
+
+/** A registered anatomical lexeme and its exact source span remain identifiable without external coding. */
+function uncodedSiteTarget(lexeme: string, span: TextRange): string {
+  return JSON.stringify(["nominal", lexeme, span.start, span.end]);
 }
 
 /** The independent Action's original Site valence carries its own selected
@@ -3160,7 +3170,11 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
   if (owned === undefined || action.span.start !== sign.tokens[0].sourceStart) return;
   const range = action.args[0].span, targetCoding = action.args[0].coding, site = valence.site, origin = selectedActionOrigin(action);
   const spatial = selectedArgumentSpatialTarget(action.args[0]);
-  const restricted = !targetCoding?.code && !spatial;
+  const arg = action.args[0];
+  const uncoded = !targetCoding && !spatial && !arg.relation && arg.conceptId && arg.normalized
+    ? uncodedSiteTarget(arg.normalized, range) : undefined;
+  const lexicalTarget = spatial ?? uncoded;
+  const restricted = !targetCoding?.code && !lexicalTarget;
   const technique = independentActionTechnique(sign.synsem);
   if (!technique || technique.value) return;
   const boundary: ProcedureSequenceBoundary = {
@@ -3199,7 +3213,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
       const suffix = "|restricted-site-demand";
       value = { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, restrictedSiteDemand: true };
     }
-    if (spatial) value = withSpatialSiteTarget(value, spatial);
+    if (lexicalTarget) value = withLexicalSiteTarget(value, lexicalTarget);
     if (pendingClock) value = withLocalClockIdentity(value, pendingClock);
     const governor = action.args[0].relation;
     if (!governor) return procedureAdjunctExtent(value, pendingAdjunct);
@@ -3216,7 +3230,8 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
       !site.actionOwner || selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
       !site.range || range.end !== high || (restricted ? !selectsCompleteSite(action, site) :
         site.coding?.system !== targetCoding?.system || site.coding?.code !== targetCoding?.code ||
-        !targetCoding && selectedSpatialTarget(site.spatialRelation) !== spatial || site.range.end !== high || (site.nominalRange ?? site.range).start !== range.start) || !selectedDirectiveClosure(sign).closed) return;
+        !targetCoding && selectedSpatialTarget(site.spatialRelation) !== spatial ||
+        uncoded && (!site.lookupRequest || site.lookupRequest.isProbe || site.text !== arg.normalized) || site.range.end !== high || (site.nominalRange ?? site.range).start !== range.start) || !selectedDirectiveClosure(sign).closed) return;
   return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, true, sign.tokens.length, false), "closed", boundary);
 }
@@ -3821,7 +3836,7 @@ function composeScalarConstraintFields(
         (left.restrictedSiteDemand
           ? right.type !== "restricted-site-phrase" || right.siteOperation !== "restrict-site" || left.pendingStart !== right.restrictedSiteStart
           : right.type !== "site-sign" && right.type !== "head-marker-phrase") || left.pendingEnd !== sourceEnd ||
-        !left.siteBoundary || left.spatialSiteTarget !== right.spatialSiteTarget || left.localSiteGovernor?.relation !== right.localSiteGovernor?.relation ||
+        !left.siteBoundary || left.lexicalSiteTarget !== right.lexicalSiteTarget || left.localSiteGovernor?.relation !== right.localSiteGovernor?.relation ||
         left.localSiteGovernor?.system !== right.localSiteGovernor?.system ||
         left.localSiteGovernor?.code !== right.localSiteGovernor?.code) return;
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
