@@ -1,3 +1,4 @@
+import { witnessedPositionArgument } from "./associative-operand-domains";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -13812,7 +13813,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??
         groundedOrderedCoverage(context, starts) ?? groundedSentenceCoverage(context, starts) ??
-        groundedLocalInteriors(context, starts);
+        groundedLocalInteriors(context, starts) ?? witnessedPositionArgument(context, starts, UNIFY_ADJACENT.restricted!);
     }
   },
 
