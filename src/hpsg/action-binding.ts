@@ -8,7 +8,6 @@ import { NativePortIndex, type NativeObservedPort } from "./native-relation-admi
 import { equalStructuredValues } from "../stable-structure";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { introducedAmountRange, selectedUnitPeriod } from "./quantity-lexicon";
-import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
 import { hasRegisteredInstructionActionWording, getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
@@ -4124,7 +4123,7 @@ export function opaqueInstructionDaughters(
   const opaqueRow = opaque.instruction;
   if (!left.synsem.valence.instructions || left.synsem.valence.instructions.indexOf(opaqueRow) < 0) return undefined;
   const text = sourceText(opaque.sourceRange.start, opaque.sourceRange.end);
-  let instruction: CanonicalAdditionalInstructionExpr = { ...opaqueRow, text, frames: [], ...(sourceOwned ? {
+  const instruction: CanonicalAdditionalInstructionExpr = { ...opaqueRow, text, frames: [], ...(sourceOwned ? {
     evidence: [{ ...opaqueRow.evidence![0], spans: [{ ...opaque.sourceRange, text }] }]
   } : {}) };
   const directives = left.synsem.valence.instructionDirectives;
@@ -4147,7 +4146,6 @@ export function opaqueInstructionDaughters(
       }
     }
     const argument = { ...tail.argument, text: argumentText, normalized: normalized.join(" "), span };
-    instruction = scopeOpaqueDirectiveInstruction(instruction, directive.frame, argument, undefined, tail.explicitProhibition, tail.wordingScope);
     if (!completedDirectives) completedDirectives = directives.slice();
     completedDirectives[index] = { ...directive, unresolvedCoordinationTail: { ...tail,
       argument, sourceRange: { ...tail.sourceRange, end: opaque.sourceRange.end }, instruction } };

@@ -6,7 +6,7 @@ import { canPlanNativeUnification } from "../native-unification-context";
 import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { ingredientUnitPeriod } from "./product-strength";
-import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
+import { hasOpenInstructionDirective } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
 import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
@@ -563,8 +563,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
       if (bound) break;
     }
   }
-  const scopedInstruction = object ? undefined :
-    scopeOpaqueDirectiveInstruction(instruction, frame, argument, undefined, explicitProhibition, scope);
+  const scopedInstruction = object ? undefined : instruction;
   if (object) {
     // Replace only this constructor's own lexical row. The unknown nominal
     // stays in the Action argument; it has no independent directive wording.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, toFhirR5Dosages, formatSig, hasUntranslatedText, importCanonicalCourse, parseSig } from "../src/index";
+import { parseClauseSign } from "../src/parser";
 
 describe("overt and inherited prohibitions on an unresolved coordinate", () => {
   it.each([
@@ -64,6 +65,8 @@ describe("opaque coordination with registered wording", () => {
         received.push([input.frame.sourceText, body, input.completeActionNegated]);
         return stock.renderNegated(input, body);
       } });
+      expect(parseClauseSign(source)).toBeDefined();
+      expect(received).not.toContainEqual([source, "smoke", undefined]);
       checkScope(source);
       const explicit = "do not eat or do not smoke";
       checkScope(explicit);

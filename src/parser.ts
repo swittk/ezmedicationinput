@@ -1,3 +1,4 @@
+import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
 import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { nativeUnificationContext } from "./hpsg/native-unification-context";
@@ -380,6 +381,7 @@ function parseTypedClauseSign(
 
 export function clauseProjectionPresentation(options?: ParseOptions) {
   return {
+    renderOpaqueInstructionScope,
     renderSelectedInstruction: (frame: AdviceFrame) => realizeSelectedInstructionAction(frame, "en"),
     renderSelectedAdvice: (frame: AdviceFrame) => realizeAdviceFramesText([frame], "en"),
     renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,

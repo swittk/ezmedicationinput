@@ -1,3 +1,4 @@
+import type { renderOpaqueInstructionScope } from "../opaque-directive-wording";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { timingCodeForDailyFrequency } from "../timing-period";
 import { containingRanges } from "./source-ranges";
@@ -14,7 +15,6 @@ import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
-import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
 import { instructionOccurrenceSpan } from "./unification";
@@ -65,6 +65,7 @@ export interface HpsgProjectionDeps {
 }
 
 export interface HpsgProjectionPresentation {
+  renderOpaqueInstructionScope: typeof renderOpaqueInstructionScope;
   renderSelectedInstruction: (frame: AdviceFrame) => string;
   renderSelectedAdvice: (frame: AdviceFrame) => string | undefined;
   renderUnresolvedCycle: (reason: string) => string;
@@ -584,10 +585,11 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
  * into an Action or a direct Object. Only the actual scope/Directive row
  * correspondence licenses its ordinary additional-instruction publication. */
 function projectScopedOpaqueInstruction(
-  instruction: CanonicalAdditionalInstructionExpr, synsem: HpsgSign["synsem"]
+  instruction: CanonicalAdditionalInstructionExpr, synsem: HpsgSign["synsem"],
+  presentation: HpsgProjectionPresentation
 ): CanonicalAdditionalInstructionExpr {
   const scopes = synsem.cont.scopedAdministrations, directives = synsem.valence.instructionDirectives;
-  if (instruction.frames?.length || !scopes?.length || !directives?.length) return instruction;
+  if (instruction.frames?.length || !directives?.length) return instruction;
   const occurrences = selectedActionOccurrences(synsem.valence.instructionActions ?? []);
   for (const directive of directives) {
     const tail = directive.unresolvedCoordinationTail;
@@ -595,12 +597,12 @@ function projectScopedOpaqueInstruction(
     const owner = occurrences.current(directive.frame);
     if (!owner) continue;
     const conditions = [];
-    for (const scope of scopes) {
+    for (const scope of scopes ?? []) {
       if (scope.instructions?.indexOf(instruction) === -1 || !scope.instructions) continue;
       if (scope.condition.frames.some(frame => occurrences.current(frame) === owner))
         conditions.push(scope.condition);
     }
-    if (conditions.length) return scopeOpaqueDirectiveInstruction(instruction, owner, tail.argument, conditions, tail.explicitProhibition, tail.wordingScope);
+    return presentation.renderOpaqueInstructionScope(instruction, owner, tail.argument, conditions, tail.explicitProhibition, tail.wordingScope);
   }
   return instruction;
 }
@@ -704,7 +706,7 @@ function materializeInstructionWording(
 
 function projectInstructionsToState(
   instructions: readonly CanonicalAdditionalInstructionExpr[],
-  state: ParserState, synsem: HpsgSign["synsem"]
+  state: ParserState, synsem: HpsgSign["synsem"], presentation: HpsgProjectionPresentation
 ): void {
   // Insertion before the first strictly later row keeps original ties.
   // A row with no source was appended at its then-current right boundary.
@@ -714,7 +716,7 @@ function projectInstructionsToState(
     return { row, index, start: boundary };
   });
   for (const instruction of instructions) {
-    const selected = projectScopedOpaqueInstruction(instruction, synsem);
+    const selected = projectScopedOpaqueInstruction(instruction, synsem, presentation);
     const projected: CanonicalAdditionalInstructionExpr = {
       text: instruction.text,
       i18n: selected.i18n ? { ...selected.i18n } : undefined,
@@ -919,7 +921,7 @@ export function projectHpsgSignToState(
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
   if (instructions?.length) {
-    projectInstructionsToState(newInstructions(materializeInstructionWording(instructions, presentation), state.additionalInstructions), state, sign.synsem);
+    projectInstructionsToState(newInstructions(materializeInstructionWording(instructions, presentation), state.additionalInstructions), state, sign.synsem, presentation);
   }
 
   // The selected unheaded Amount has no action graph to carry a
@@ -937,7 +939,7 @@ export function projectHpsgSignToState(
         spans: [{ start, end, text }] }] });
   }
   if (qualifiers.length)
-    projectInstructionsToState(newInstructions(qualifiers, state.additionalInstructions), state, sign.synsem);
+    projectInstructionsToState(newInstructions(qualifiers, state.additionalInstructions), state, sign.synsem, presentation);
   const patientInstruction = sign.synsem.valence.patientInstruction;
   if (patientInstruction?.text) {
     state.patientInstruction = state.patientInstruction
@@ -1179,7 +1181,7 @@ export function projectHpsgSignToState(
         });
       }
     }
-    if (rows.length) projectInstructionsToState(rows, state, sign.synsem);
+    if (rows.length) projectInstructionsToState(rows, state, sign.synsem, presentation);
   }
 }
 

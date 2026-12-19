@@ -16,38 +16,7 @@ import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedEventBindingClosed, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
-import { registeredInstructionActionLocaleAdapters } from "../instruction-locale-providers";
-import { localizedValue } from "../localization";
-import { realizeSelectedOpaqueDirective } from "../instruction-graph";
 import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionFeature, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
-
-/** Only the completed native tail's scope owner supplies its force. Keep its
- * raw row/source and unknown operand intact; locale wording carries that same
- * scope through ordinary additional-instruction export, including fresh wires. */
-export function scopeOpaqueDirectiveInstruction(
-  instruction: CanonicalAdditionalInstructionExpr, owner: AdviceFrame, argument: AdviceArgument,
-  conditions?: readonly HpsgConditionFeature[], explicitProhibition?: boolean,
-  scope?: Pick<AdviceFrame, "span" | "sourceText">
-): CanonicalAdditionalInstructionExpr {
-  if (owner.polarity !== AdvicePolarity.Negate && !owner.modality && !conditions?.length) return instruction;
-  const selectedConditions = conditions?.map(condition => ({
-    kind: condition.relation, text: condition.text,
-    span: { start: condition.sourceStart, end: condition.sourceEnd },
-    ...(condition.predicate ? { condition: condition.predicate } : {}),
-    ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
-  }));
-  let i18n: Record<string, string> | undefined;
-  const wordingOwner = scope ? { ...owner, ...scope } : owner;
-  for (const adapter of registeredInstructionActionLocaleAdapters()) {
-    const body = localizedValue(argument.i18n, adapter.locale) ?? argument.text;
-    const text = realizeSelectedOpaqueDirective(wordingOwner, body, adapter.locale, selectedConditions, explicitProhibition);
-    if (instruction.i18n?.[adapter.locale] !== text) {
-      if (!i18n) i18n = { ...instruction.i18n };
-      i18n[adapter.locale] = text;
-    }
-  }
-  return i18n ? { ...instruction, i18n } : instruction;
-}
 
 /** Source positions of a single immutable directive list. Each column
  * names its real lexical origin. Nothing here selects a parent, assigns
@@ -1054,8 +1023,6 @@ function scopeDirectiveSynsem(
     }
   }
   const origRows = synsem.valence.instructions;
-  const origDirectives = synsem.valence.instructionDirectives;
-  let scopedDirectives: HpsgInstructionDirective[] | undefined;
   let scopedRows: HpsgSynsem["valence"]["instructions"];
   if (!selected) scopedRows = shareActions ? origRows : origRows?.slice();
   else if (origRows) {
@@ -1078,23 +1045,7 @@ function scopeDirectiveSynsem(
         }
       }
       if (!anyDiff || !rowFrames) {
-        let currentRow = row;
-        if (!rowFrames?.length && occurrences && origDirectives) {
-          for (let j = 0; j < origDirectives.length; j++) {
-            const directive = origDirectives[j], tail = directive.unresolvedCoordinationTail;
-            if (!tail?.closed || tail.instruction !== row) continue;
-            const owner = occurrences.current(directive.frame);
-            if (!owner || owner.polarity === directive.frame.polarity &&
-                owner.modality === directive.frame.modality) continue;
-            currentRow = scopeOpaqueDirectiveInstruction(row, owner, tail.argument, undefined, tail.explicitProhibition, tail.wordingScope);
-            if (currentRow !== row) {
-              if (!scopedDirectives) scopedDirectives = origDirectives.slice();
-              scopedDirectives[j] = { ...directive,
-                unresolvedCoordinationTail: { ...tail, instruction: currentRow } };
-            }
-          }
-        }
-        scopedRows[i] = currentRow;
+        scopedRows[i] = row;
         continue;
       }
       const frames = new Array<AdviceFrame>(rowFrames.length);
@@ -1137,7 +1088,6 @@ function scopeDirectiveSynsem(
     instructionAmounts: scopedAmounts,
     instructions: scopedRows
   });
-  if (scopedDirectives) valence.instructionDirectives = scopedDirectives;
   let replacements: Map<CanonicalAdditionalInstructionExpr, CanonicalAdditionalInstructionExpr> | undefined;
   if (selected && origRows && scopedRows && origRows !== scopedRows) {
     let changed = false;
