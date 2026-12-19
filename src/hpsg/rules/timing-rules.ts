@@ -3717,6 +3717,17 @@ export function selectedClockChoiceRange(alternatives: HpsgScheduleFeature["even
 }
 
 
+/** A lexical choice can fill a single Action argument only while its full
+ * schedule consists of that exact original alternative vector. */
+export function closedClockChoiceOperand(schedule?: HpsgScheduleFeature) {
+  const span = selectedClockChoiceRange(schedule?.eventAlternatives);
+  if (!span || !schedule || schedule.sourceRanges?.length !== 1 ||
+      schedule.sourceRanges[0].start !== span.start || schedule.sourceRanges[0].end !== span.end) return;
+  for (const key in schedule) if (key !== "eventAlternatives" && key !== "sourceRanges" && key !== "attachmentClass" &&
+      schedule[key as keyof typeof schedule] !== undefined) return;
+  return span;
+}
+
 function clockListSign(
   consumed: Token[], timeOfDay: string[], clockArguments: AdviceArgument[] | undefined,
   clockConnectors?: ClockConnector[]

@@ -1235,6 +1235,45 @@ export function sharedRelativeClockComplements(
   return clocks;
 }
 
+/** Convert actual ordered Clock daughters and their explicit internal links
+ * into disjunctive windows, without choosing an Action or a schedule. */
+export function relativeClockOptions(
+  clocks: readonly HpsgClockDaughter[], marker: HpsgSynsem["cont"]["coordinationMarker"],
+  links: NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"]
+): AdviceArgument["clockAlternatives"] {
+  if (clocks.length < 2 || (!marker || marker.coordination !== "disjunction") && !links?.length) return;
+  const options: NonNullable<AdviceArgument["clockAlternatives"]> = [];
+  let nextLink = 0;
+  for (let i = 0; i < clocks.length; i++) {
+    const clock = clocks[i], range = clock.sourceRange, relation = clock.relation;
+    if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After ||
+        !clock.arguments?.length || clock.arguments.length !== clock.values.length) return;
+    const limits: NonNullable<AdviceArgument["clockAlternatives"]> = [];
+    for (let j = 0; j < clock.values.length; j++) {
+      const arg = clock.arguments[j];
+      if (arg.role !== AdviceArgumentRole.Time || arg.relation !== relation || arg.normalized !== clock.values[j]) return;
+      limits.push({ relation, time: clock.values[j], ...(arg.quantity ? { quantity: arg.quantity } : {}) });
+    }
+    if (i) {
+      const previous = clocks[i - 1].sourceRange;
+      while (links && nextLink < links.length && links[nextLink].start < previous.end) nextLink++;
+      const closed = links?.[nextLink];
+      const boundary = marker?.sourceRange;
+      const edge = boundary && previous.end <= boundary.start && boundary.end <= range.start ? marker :
+        closed && closed.end <= range.start ? closed : undefined;
+      if (!edge || edge.implicit) return;
+      if (edge.coordination === "conjunction") {
+        (options[options.length - 1].and ??= []).push(...limits);
+        continue;
+      }
+      if (edge.coordination !== "disjunction") return;
+    }
+    // Multiple points of a single lexical Clock are conjunctive.
+    options.push(limits.length === 1 ? limits[0] : { ...limits[0], and: limits.slice(1) });
+  }
+  return options.length > 1 ? options : undefined;
+}
+
 /** Only actual relative Clock daughters of one selected Action can form
  * a choice. Use the current marker and the links discharged in its two
  * daughters, so conjunctions stay inside their own alternative regardless
@@ -1257,7 +1296,6 @@ function relativeClockChoice(
   const first = action.args.findIndex(arg => arg === covering || arg === clocks[0].arguments?.[0] ||
     arg.clockAlternatives && arg.span?.start === span.start);
   if (first < 0) return;
-  const options: NonNullable<AdviceArgument["clockAlternatives"]> = [];
   let cursor = first;
   for (let i = 0; i < clocks.length; i++) {
     const clock = clocks[i], range = clock.sourceRange, part = action.args[cursor];
@@ -1272,26 +1310,9 @@ function relativeClockChoice(
     else if (part.clockAlternatives && part.span && part.span.start <= range.start && range.end <= part.span.end) {
       if (range.end === part.span.end) cursor++;
     } else return;
-    const relation = clock.relation;
-    const limits = clock.arguments.map((arg, j) => ({ relation, time: clock.values[j],
-      ...(arg.quantity ? { quantity: arg.quantity } : {}) } as const));
-    if (i) {
-      const previous = clocks[i - 1].sourceRange;
-      const between = (r: TextRange) => previous.end <= r.start && r.end <= range.start;
-      const current = marker?.sourceRange && between(marker.sourceRange);
-      const edge = current ? marker : links?.find(between);
-      if (!edge || edge.implicit) return;
-      if (edge.coordination === "conjunction") {
-        (options[options.length - 1].and ??= []).push(...limits);
-        continue;
-      }
-      if (edge.coordination !== "disjunction") return;
-    }
-    // One lexical timeOfDay list is conjunctive. Preserve that operand
-    // inside its disjunct instead of promoting the remaining points.
-    options.push(limits.length === 1 ? limits[0] : { ...limits[0], and: limits.slice(1) });
   }
-  if (options.length < 2) return;
+  const options = relativeClockOptions(clocks, marker, links);
+  if (!options) return;
   const args = action.args.slice();
   args.splice(first, cursor - first, { role: AdviceArgumentRole.Time, span, authoredPhrase: true,
     clockAlternatives: options, text: sourceText(span.start, span.end) });

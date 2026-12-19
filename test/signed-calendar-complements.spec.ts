@@ -1097,3 +1097,109 @@ it("keeps each measured condition at its own position including the weekday qual
     }
   }
 });
+
+it.each([
+  "between 8 am and 10 am on Fridays",
+  "on Fridays between 8 am and 10 am"
+])("joins the measured interval and the signed weekday without withholding the other clock: %s", suffix => {
+  const parsed = parseSig("Take 1 tablet at 8 am and 9 pm daily. No water or taking 1 tablet daily " + suffix + ".");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  const friday = { ...query, from: "2027-01-08T00:00:00Z", limit: 2 };
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(input));
+    const graph = importCanonicalCourse(wire).stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({ coordination: "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }));
+    const [first, second] = graph.actions;
+    expect(first).toMatchObject({ polarity: "negate", predicate: { lemma: "drink" } });
+    expect(first.args.map(arg => [arg.role, arg.normalized])).toEqual([["substance", "water"], ["time", "fri"]]);
+    expect(second).toMatchObject({ polarity: "negate", predicate: { lemma: "take" } });
+    expect(second.args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "amount", quantity: expect.objectContaining({ value: 1, unit: "tab" }) }),
+      expect.objectContaining({ role: "time", normalized: "QD" }),
+      expect.objectContaining({ role: "time", text: "between 8 am and 10 am" }),
+      expect.objectContaining({ role: "time", normalized: "fri" })
+    ]));
+    expect(nextDueDoses(wire, friday)).toEqual(["2027-01-08T21:00:00+00:00", "2027-01-09T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, ...week, dosage: wire }).totalUnits).toBe(13);
+  }
+});
+
+it.each([
+  ["before 8 am on Fridays", "before", "07:59", "08:01"],
+  ["on Fridays after 8 am", "after", "08:01", "07:59"]
+])("uses a signed directional Clock and Day without creating an administration point: %s", (suffix, relation, inside, outside) => {
+  const parsed = parseSig("Take 1 tablet daily. No water or taking 1 tablet daily " + suffix + " if dizzy.");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const order of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(order));
+    const rows = importCanonicalCourse(wire).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+    expect(rows[0].conditionTarget).toMatchObject({ dose: { value: 1, unit: "tab" }, excludedWeekdays: ["fri"],
+      clockLimit: { relation, time: "08:00:00" }, condition: { kind: "not" } });
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({ coordination: "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }));
+    expect(graph.actions.map(a => a.polarity)).toEqual(["negate", "negate"]);
+    for (const t of [inside, "08:00", outside]) {
+      let invoked = 0;
+      const plan = { ...query, ...week, from: "2027-01-08T00:00:00Z", limit: 1,
+        frequencyDefaults: { byFrequency: { "freq:1/d": [t] } },
+        evaluateCondition: () => { invoked++; return false; } };
+      expect(nextDueDoses(wire, plan)[0]).toBe("2027-01-" + (t === inside ? "09" : "08") + "T" + t + ":00+00:00");
+      expect(calculateTotalUnits({ ...plan, dosage: wire }).totalUnits).toBe(t === inside ? 6 : 7);
+      expect(invoked > 0).toBe(t === inside);
+    }
+  }
+});
+
+it.each([
+  ["", "at 7 am or 11 am or 9 pm"],
+  ["Take 1 tablet at 10:00 daily. ", "at 7 am or 9 pm"]
+])("keeps each clock choice local to the signed recipient: %s %s", (standing, clocks) => {
+  const parsed = parseSig(standing + "No alcohol or taking 2 tablets twice daily " + clocks + ".");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const value of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const input = JSON.parse(JSON.stringify(value));
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].choice).toBeUndefined();
+    const acts = rows[0].syntax!.instructionGraph!.actions;
+    expect(acts).toMatchObject([
+      { predicate: { lemma: "drink" }, polarity: "negate", args: [{ role: "substance" }] },
+      { predicate: { lemma: "take" }, polarity: "negate", args: [
+        { role: "amount", quantity: { value: 2 } }, { role: "time", coding: { code: "BID" } },
+        { role: "time", text: clocks }
+      ] }
+    ]);
+    if (!standing) onlyWarnings(input);
+    else {
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T10:00:00+00:00", "2027-01-05T10:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(7);
+    }
+  }
+});
+
+it.each([
+  ["before 8 am or 8 pm", ["before", "before"], ["08:00:00", "20:00:00"]],
+  ["before 8 am or before 11 am or after 8 pm", ["before", "before", "after"], ["08:00:00", "11:00:00", "20:00:00"]]
+] as const)("preserves each limit and alternatives inside the signed clock operand: %s", (clock, directions, times) => {
+  const p = parseSig("Take 1 tablet at 10:00 daily. No alcohol or taking 2 tablets twice daily " + clock + ".");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const data = JSON.parse(JSON.stringify(wire));
+    const rows = importCanonicalCourse(data).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions).toMatchObject([
+      { predicate: { lemma: "drink" }, polarity: "negate", args: [{ role: "substance" }] },
+      { predicate: { lemma: "take" }, polarity: "negate", args: [
+        { role: "amount", quantity: { value: 2 } }, { role: "time", coding: { code: "BID" } },
+        { role: "time", text: clock, clockAlternatives: directions.map((relation, i) => ({ relation, time: times[i] })) }
+      ] }
+    ]);
+    expect(nextDueDoses(data, query)).toEqual(["2027-01-04T10:00:00+00:00", "2027-01-05T10:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...week, ...query, dosage: data }).totalUnits).toBe(7);
+  }
+});

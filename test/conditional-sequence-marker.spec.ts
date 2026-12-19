@@ -244,3 +244,27 @@ it("keeps the weekday on a measured prohibition and the separate bedtime dose da
       .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-11T08:00:00+00:00"]);
   }
 });
+
+it.each([
+  ["No water or taking 1 tablet daily.", "water", "take", "tab", "QD"],
+  ["No alcohol or using 1 drop twice daily.", "alcohol", "use", "drop", "BID"],
+  ["ห้ามดื่มแอลกอฮอล์หรือรับประทานครั้งละ 1 เม็ด วันละครั้ง", "alcohol", "take", "tab", "QD"]
+])("keeps the selected negative nominal and its distinct measured alternative: %s", (source, substance, verb, unit, cadence) => {
+  const p = parseSig(source);
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(input));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts).toBeUndefined();
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(action => [action.polarity, action.predicate.lemma])).toEqual([["negate", "drink"], ["negate", verb]]);
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    expect(graph.actions[0].args).toMatchObject([{ role: "substance", normalized: substance }]);
+    expect(graph.actions[1].args.find(arg => arg.role === "amount")?.quantity).toMatchObject({ value: 1, unit });
+    expect(graph.actions[1].args.find(arg => arg.role === "time")?.normalized).toBe(cadence);
+    expect(nextDueDoses(wire, { from, orderedAt: from, timeZone: "UTC", limit: 1 })).toEqual([]);
+  }
+});

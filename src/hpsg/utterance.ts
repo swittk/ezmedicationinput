@@ -2424,8 +2424,17 @@ export function markedAdjunctRule(
           if (candidate?.clinicalCondition && !candidate.prnReading) { absent = false; break; }
         }
       }
-      if (absent && !prepareInstructionCandidates(context).actions.some(({ frame }) =>
-        frame.polarity === AdvicePolarity.Negate)) return;
+      // A selected nominal Directive is an original signed governor too,
+      // even if the preparatory verb inventory contains no negative head.
+      if (absent && !context.clinicalCache.signedCoordinationIncoming?.size) {
+        let signedOrLocal = false;
+        for (const { frame } of prepareInstructionCandidates(context).actions)
+          if (frame.polarity === AdvicePolarity.Negate || independentProcedureNominal(frame, context.options, true)) {
+            signedOrLocal = true;
+            break;
+          }
+        if (!signedOrLocal) return;
+      }
     }
     const query = utteranceCurrentQuery(independentActions, utteranceProduction, context);
     return { ...query, project(producer, active, input, start, end) {
@@ -2437,7 +2446,10 @@ export function markedAdjunctRule(
         source.directiveScope === "target" && !source.pendingEnd;
       const governedSigned = source.governedActivity?.stage === "selected" && source.signedNegative &&
         source.directiveScope === "target" && source.pendingEnd === undefined;
-      if (!guarded && !sharedSigned && !governedSigned) return undefined;
+      const datedSigned = source.signedNegative && source.directiveScope === "target" &&
+        source.calendarHold === "closed" && source.measuredProhibition === "time" &&
+        source.pendingEnd === undefined;
+      if (!guarded && !sharedSigned && !governedSigned && !datedSigned && source.procedureCadence !== "bound") return undefined;
       return query.project(producer, active, body, start, end);
     } };
   },
@@ -19885,13 +19897,13 @@ function terminalInstruction(sign: HpsgSign): boolean {
 
 /** Withhold is an affirmative directive. Its selected Target and Time
  * belong to that same Action even when no administration precedes it. */
-function localWithholdingDirective(sign: HpsgSign, selectedSense = false): boolean {
+function localWithholdingDirective(sign: HpsgSign, selectedSense = false, headOffset = 0): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   if (head.method || head.dose || valence.site || valence.prn || cont.utterance ||
       cont.condition || cont.guard || actions?.length !== 1)
     return false;
   const action = actions[0], origin = selectedActionOrigin(action);
-  if (action.span.start !== sign.tokens[0].sourceStart ||
+  if (action.span.start !== sign.tokens[headOffset]?.sourceStart ||
       action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       !valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === origin))
     return false;
@@ -21320,15 +21332,29 @@ interface ClockRankFacts {
   hasMethod: boolean;
 }
 
+/** The Clock and distributed-Time rank families license only affirmative administrations. */
+function rankAdministration(frame: AdviceFrame): boolean {
+  return frame.predicate.semanticClass === "administration" && frame.force === AdviceForce.Sequence && !frame.polarity;
+}
+function rankClinicalPredicate(s: HpsgSynsem): boolean {
+  if (s.valence.instructionCondition) return true;
+  const actions = s.valence.instructionActions;
+  if (actions) for (const frame of actions) if (!rankAdministration(frame)) return true;
+  return false;
+}
+function rankAdministrationCandidate(s: HpsgSynsem): boolean {
+  return !!(s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
+    s.cont.utterance || s.cont.condition || s.valence.instructionCondition || s.valence.prn);
+}
+
 function actionClockFeatureBound(
   context: HpsgClauseContext, signs: readonly HpsgSign[], facts: ClockRankFacts, from: number
 ): 6 | 7 | false | undefined {
   let { single, origin, hasAction, hasMethod } = facts;
   const owner = (frame: AdviceFrame): boolean => {
     if (!onlyDefinedFields(frame, ["predicate", "force", "args", "span", "sourceText", "polarity", "relation", "sequenceIndex"]) ||
-        frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
-        frame.relation && frame.relation !== AdviceRelation.On ||
-        frame.polarity || frame.args.some(argument => argument.role !== AdviceArgumentRole.Object &&
+        !rankAdministration(frame) || frame.relation && frame.relation !== AdviceRelation.On ||
+        frame.args.some(argument => argument.role !== AdviceArgumentRole.Object &&
           argument.role !== AdviceArgumentRole.Amount && argument.role !== AdviceArgumentRole.Time)) return false;
     if (single) {
       const selected = selectedActionOrigin(frame);
@@ -21443,8 +21469,7 @@ function distributedTimeFamily(
   // recipient or predicate. Keep their position agreement open.
   let { general, owner, days, clock, event, inRelation, measured } = facts;
   const admits = (frame: AdviceFrame): boolean => {
-    if (frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
-        frame.polarity || frame.relation && frame.relation !== AdviceRelation.On && frame.relation !== AdviceRelation.In ||
+    if (!rankAdministration(frame) || frame.relation && frame.relation !== AdviceRelation.On && frame.relation !== AdviceRelation.In ||
         !onlyDefinedFields(frame, ["predicate", "force", "args", "span", "sourceText", "relation", "sequenceIndex"])) return false;
     for (const arg of frame.args) {
       if (arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time) continue;
@@ -21755,9 +21780,7 @@ function utteranceMemberRankBound(
   if (context.clinicalCache.closedProcedureCover) {
     function administrationCandidate(from: number): boolean {
       for (let i = from; i < signs.length; i++) {
-        const s = signs[i].synsem;
-        if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
-            s.cont.utterance || s.cont.condition || s.valence.instructionCondition || s.valence.prn) return true;
+        if (rankAdministrationCandidate(signs[i].synsem)) return true;
       }
       return false;
     }
@@ -21781,11 +21804,13 @@ function utteranceMemberRankBound(
   // consume an utterance-phrase sign (meal-pattern lexical utterances or
   // event-constituent before/after/without/activity-connector heads).
   let utterances = 0, eventHeads = 0, eventConnectors = 0, activityDirectives = 0;
-  let connectors = 0, conditions = 0;
-  function generalContribution(sign: HpsgSign, change: number): void {
+  let connectors = 0, clinicalPredicates = 0, administrations = 0;
+  function generalContribution(sign: HpsgSign, change: number,
+    predicate = !!retain && rankClinicalPredicate(sign.synsem), administration = !!retain && rankAdministrationCandidate(sign.synsem)): void {
     const s = sign.synsem;
     if (sign.type === "connector-sign") connectors += change;
-    if (s.valence.instructionCondition) conditions += change;
+    if (predicate) clinicalPredicates += change;
+    if (administration) administrations += change;
     if (s.cont.utterance) utterances += change;
     const ev = s.cont.eventSyntax;
     if (ev?.kind === "head") {
@@ -21829,23 +21854,23 @@ function utteranceMemberRankBound(
   const times: DistributedTimeFacts = {};
   let distributed = distributedTimeFamily(context, signs, false, times);
   const bound = distributed || 12;
-  // An actual condition input contradicts every finite input certificate
-  // and satisfies the closed-procedure administration premise. Its retained
-  // presence therefore proves the GENERAL representation independently of
-  // whether outgoing consumers currently allow this family to be ranked.
-  // The same original fold owns these counts; publication reads only the
-  // supplied members and never revisits its native inventory.
+  // A condition or Action outside affirmative administration contradicts every finite
+  // input family. A distinct daughter can supply the administration
+  // witness for the closed-procedure test. Neither fact depends on
+  // whether a later native product makes GENERAL temporarily ineligible.
   const source: HpsgNativeRankSource | undefined = retain && bound === 12 &&
-    clocks === false && distributed === false && conditions > 0 ? {
+    clocks === false && distributed === false && clinicalPredicates && administrations ? {
       get bound() { return connectors && generalValid() ? 12 : undefined; },
       publish(previous, next) {
         if (previous === next) return;
-        const remaining = conditions - (previous?.synsem.valence.instructionCondition ? 1 : 0) +
-          (next?.synsem.valence.instructionCondition ? 1 : 0);
-        if (!remaining)
+        const oldPredicate = !!previous && rankClinicalPredicate(previous.synsem);
+        const newPredicate = !!next && rankClinicalPredicate(next.synsem);
+        const oldAdmin = !!previous && rankAdministrationCandidate(previous.synsem);
+        const newAdmin = !!next && rankAdministrationCandidate(next.synsem);
+        if (clinicalPredicates === 1 && oldPredicate && !newPredicate || administrations === 1 && oldAdmin && !newAdmin)
           throw new TypeError("Missing original Utterance finite-mode counterexample after rank publication");
-        if (previous) generalContribution(previous, -1);
-        if (next) generalContribution(next, 1);
+        if (previous) generalContribution(previous, -1, oldPredicate, oldAdmin);
+        if (next) generalContribution(next, 1, newPredicate, newAdmin);
       }
     } : undefined;
   // A contradictory daughter remains in the prefix. A missing witness
@@ -24829,7 +24854,7 @@ interface UtteranceScalarSourceCurrent {
   readonly memberRead: ProcedureMemberRead;
   readonly receiving?: ScalarReceivingRead;
   readonly localAlternateDirective?: true;
-  readonly pendingPreparationAmount?: TextRange;
+  readonly pendingPreparation?: { readonly amount: TextRange; readonly time?: TextRange };
 }
 
 interface UtteranceBoundAmountCurrent {
@@ -25438,18 +25463,28 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
   if (sign.type !== "utterance-adjunct-phrase" ||
       sign.construction?.kind !== "head-marker" || sign.construction.leftType !== "connector-sign" ||
-      head.dose || !selectedDirectiveClosure(sign).closed) return;
-  // A negative coordination may retain the lexical Method selected by
-  // its leading Action. The established signed links, not the absence
-  // of a Method, certify the whole unmeasured adjunct.
-  if (!cont.scopeClosed && sharedProhibition(sign))
+      !selectedDirectiveClosure(sign).closed) return;
+  // A shared prohibition may retain its Method and final Action's local
+  // Amount. Neither is a positive administration in the preceding clause.
+  const owners = valence.instructionActions;
+  if (!cont.scopeClosed && owners?.length && sharedProhibition(sign) &&
+      (!head.dose || localSignedMeasure(sign.synsem) === owners[owners.length - 1]))
     return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
+  if (head.dose) return;
   if (markedClosedAdviceScope(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4);
   if (head.method) return;
   if (closedRecipientAdvice(sign, 1)) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
     return { ...bound, independentAdvice: true, key: bound.key + ":advice" };
   }
+  // The native marker wraps the selected withholding head even when its
+  // lexical Object is not a medication target. Its count and local Time
+  // remain on the original Action; they are not slots of the earlier dose.
+  if (!valence.instructionWithholding?.length && !valence.instructionCondition &&
+      !valence.instructionConditionAntecedents?.length && !head.schedule &&
+      !cont.clinicalAdjunct && !cont.scopeClosed &&
+      valence.instructionActions?.[0]?.args[0]?.role === AdviceArgumentRole.Object && localWithholdingDirective(sign, false, 1))
+    return markedDirectiveBound(2 * sign.tokens.length + 4);
   const authoredScope = closedAuthoredAdministrationAdjunct(sign);
   if (authoredScope) {
     const read = markedDirectiveBound(2 * sign.tokens.length + 4);
@@ -25761,7 +25796,7 @@ interface UtteranceScalarSourceQuery extends HpsgActiveConstraint {
   readonly memberFields: number;
   readonly receiving?: ScalarReceivingRead;
   readonly localAlternateDirective?: true;
-  readonly pendingPreparationAmount?: TextRange;
+  readonly pendingPreparation?: { readonly amount: TextRange; readonly time?: TextRange };
 }
 
 interface UtteranceBoundAmountQuery extends HpsgActiveConstraint {
@@ -25828,7 +25863,7 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
       (source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
-          (source.calendarHold === "attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
+          (source.calendarHold === "attached" || source.calendarHold === "direct-attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "scalar-unification" && source.members === 1 &&
             (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
@@ -25898,14 +25933,18 @@ function measuredMaterialReceiving(context: HpsgClauseContext, source: ScalarUni
 }
 
 function completedPreparationReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
-  amount: TextRange, role: AdviceArgumentRole | undefined, start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  amount: TextRange, role: AdviceArgumentRole | undefined, start: number, end: number,
+  time?: ScalarModifierReceivingRead): ScalarAdministrationReceivingRead | undefined {
   if (!source.preparationBinding || source.members !== 1 || source.pendingStart !== undefined ||
-      source.pendingEnd !== undefined || source.prn || source.schedule || source.route || source.cycle) return;
+      source.pendingEnd !== undefined || source.prn || source.schedule !== !!time || source.route || source.cycle) return;
   return scalarAdministrationReceiving(context, {
-    kind: "scalar-administration", key: "", bound: true, completedPreparation: role ? "participant" : "site",
+    kind: "scalar-administration", key: "", bound: true, completedPreparation: time ? undefined : role ? "participant" : "site",
     doseRange: amount, directiveClosed: true, guarded: false,
-    indicationEligible: false, timed: false, hasClock: false, dimensions: 0,
-    left: UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following,
+    ownedEventRange: time?.timeFrontier?.event, clockRange: time?.timeFrontier?.clock,
+    hasEventSelection: time?.eventFragment || undefined, indicationEligible: false,
+    timed: time?.timed ?? false, hasClock: time?.hasClock ?? false, dimensions: time?.dimensions ?? 0,
+    left: UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following |
+      (time ? UtteranceRole.TreatmentIndex : 0),
     right: 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning,
     constraints: { administration: true, juxtaposition: true, terminalBody: true, acceptsMarker: 8,
       terminal: false, adjunct: false, frontedPendingRight: role === AdviceArgumentRole.Material
@@ -25918,14 +25957,41 @@ function completedPreparationReceiving(context: HpsgClauseContext, source: Scala
 function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
-  start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  start: number, end: number): ScalarAdministrationReceivingRead | null | undefined {
+  // The signed head can receive its overt OR without becoming a Dose or
+  // losing its already selected restriction. Only its original peer can
+  // discharge the now marked operand.
+  if (source?.signedAlternative === "marked" && left.stage === "terminal-directive-observation" &&
+      right.stage === "alternative-marker" && right.receiving?.marker.coordination === "disjunction" &&
+      !right.receiving.marker.implicit) return null;
+  // The native UNIFY recipient is the preceding administration. The signed
+  // operand keeps its own canonical restriction; it contributes no schedule.
+  if (source?.calendarHold === "direct-attached" && (right.stage === "terminal-directive-observation" ||
+      right.stage === "scalar-source" && right.source.calendarHold === "direct-target" && right.source.signedAlternative === "closed-action")) {
+    const read = left.stage === "bound-amount-owner" ? left.read :
+      left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
+    if (read?.doseRange && read.bound) return scalarAdministrationReceiving(context, read, start, end);
+    // A complete coordinated scalar can itself have no extra receiving port.
+    // Attaching the signed target preserves that reading, not a fabricated
+    // subsequent Dose receiver; the native forest retains its alternatives.
+    if (left.stage === "scalar-source" && !left.receiving && left.source.scopeOwner &&
+        left.source.members === 1 && left.source.schedule && left.source.traits & SIGN_TRAIT_BITS.dose) return null;
+  }
   if (source?.materialAttachment && left.stage === "scalar-source" && left.source.materialValence &&
       right.stage === "instruction-text") return measuredMaterialReceiving(context, source, start, end);
-  if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparationAmount &&
-      right.stage === "scalar-source" && right.receiving?.kind === "scalar-recipient" &&
-      right.source.lexicalSiteTarget && right.receiving.siteRange &&
-      left.source.pendingEnd === right.receiving.siteRange.end && source.traits & SIGN_TRAIT_BITS.site)
-    return completedPreparationReceiving(context, source, left.pendingPreparationAmount, undefined, start, end);
+  if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparation && right.stage === "scalar-source") {
+    const { amount, time } = left.pendingPreparation, read = right.receiving;
+    if (read?.kind === "scalar-recipient" && right.source.lexicalSiteTarget && read.siteRange &&
+        left.source.pendingEnd === read.siteRange.end && source.traits & SIGN_TRAIT_BITS.site)
+      return completedPreparationReceiving(context, source, amount, undefined, start, end);
+    if (time && (source.type === "head-adjunct-phrase" || source.type === "clause-sign") && read?.kind === "scalar-modifier" &&
+        read.dimensions === ScalarModifierDimension.Time && !read.coordinationMarker && !read.route && !read.procedureSchedule) {
+      const observed = read.timeFrontier?.event ?? read.timeFrontier?.clock;
+      if (observed && amount.end <= observed.start && observed.start <= time.start && observed.end === time.end &&
+          observed.end === context.tokens[end - 1].sourceEnd)
+        return completedPreparationReceiving(context, source, amount, undefined, start, end, read);
+    }
+  }
   if (!source?.attachedInstructionAdjunct) return;
   const owner = left.stage === "bound-amount-owner" ? left.read :
     left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
@@ -25965,11 +26031,12 @@ function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScal
 }
 
 function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number,
-  receiving?: ScalarReceivingRead, localAlternateDirective?: true, pendingPreparationAmount?: TextRange): UtteranceScalarSourceQuery {
-  return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective, pendingPreparationAmount,
+  receiving?: ScalarReceivingRead, localAlternateDirective?: true, pendingPreparation?: UtteranceScalarSourceCurrent["pendingPreparation"]): UtteranceScalarSourceQuery {
+  return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective, pendingPreparation,
     key: "utterance-current-scalar-source:" + source.key + ":" + memberFields +
       (receiving ? ":" + receiving.key : "") + (localAlternateDirective ? ":local-withholding" : "") +
-      (pendingPreparationAmount ? ":open-preparation:" + pendingPreparationAmount.start + ":" + pendingPreparationAmount.end : "") };
+      (pendingPreparation ? ":open-preparation:" + pendingPreparation.amount.start + ":" + pendingPreparation.amount.end +
+        (pendingPreparation.time ? ":time:" + pendingPreparation.time.start + ":" + pendingPreparation.time.end : "") : "") };
 }
 
 /** An unmeasured Method and its overt outgoing linker do not fill a
@@ -26052,9 +26119,23 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
     const site = sign.synsem.valence.site;
     if (range && original?.preparation && !original.administration &&
         sign.synsem.valence.instructionActions?.length === 1) {
-      if (!site && scalar.pendingEnd !== undefined)
+      if (!site && scalar.pendingEnd !== undefined) {
+        // This Amount and any still-open Time belong to the same original
+        // Action. A different outstanding role cannot close as that Time.
+        const boundary = sign.tokens[sign.tokens.length - 1].sourceEnd;
+        let time: TextRange | undefined;
+        for (const arg of original.frame.args) {
+          const span = arg.span;
+          if (!span || span.end <= boundary) continue;
+          if (time || arg.role !== AdviceArgumentRole.Time || span.start < boundary || span.end !== scalar.pendingEnd) {
+            time = undefined;
+            break;
+          }
+          time = span;
+        }
         return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem),
-          pendingPreparationAmount: range, receiving: scalarReceivingRead(context, sign, scalar) };
+          pendingPreparation: { amount: range, time }, receiving: scalarReceivingRead(context, sign, scalar) };
+      }
       if (site?.range?.end === original.frame.span.end && range.end <= site.range.start &&
           selectedDirectiveClosure(sign).closed) {
         const completed = completedPreparationReceiving(context, scalar, range, undefined, sign.span.start, sign.span.end);
@@ -30320,7 +30401,7 @@ export function utteranceCurrentQuery(
       if (current.stage === "open-measured-phase") return openMeasuredPhaseQuery(current);
       if (current.stage === "bound-time-choice") return boundTimeChoiceQuery(current);
       if (current.stage === "closed-procedural-conjunct") return current;
-      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective, current.pendingPreparationAmount);
+      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective, current.pendingPreparation);
       if (current.stage === "bound-amount-owner") return { ...current, key: "bound-amount-owner:" + current.fields + ":" + current.read.key };
 
       if (current.stage === "scope-predicate")
@@ -30596,8 +30677,8 @@ export function utteranceCurrentQuery(
       if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
         return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
 
-      const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
-        adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
+      const closed = closedInstructionReceiving(context, scalar, left, right, start, end);
+      const complement = closed !== undefined ? closed : adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement ?? undefined);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return scalarSourceQuery(scopedProcedure, 0);
@@ -30847,8 +30928,8 @@ export function utteranceCurrentQuery(
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
-      const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
-        adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
+      const closed = closedInstructionReceiving(context, scalar, left, right, start, end);
+      const complement = closed !== undefined ? closed : adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return { stage: "scalar-source", source: scalar, receiving: complement ?? undefined,
         memberRead: { fields: scalarProcedureFields(scalar, 0) } };
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
