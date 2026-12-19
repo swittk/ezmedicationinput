@@ -1124,3 +1124,32 @@ it.each([
     expect(calculateTotalUnits({ ...query, ...week, dosage: wire }).totalUnits).toBe(13);
   }
 });
+
+it.each([
+  ["before 8 am on Fridays", "before", "07:59", "08:01"],
+  ["on Fridays after 8 am", "after", "08:01", "07:59"]
+])("uses a signed directional Clock and Day without creating an administration point: %s", (suffix, relation, inside, outside) => {
+  const parsed = parseSig("Take 1 tablet daily. No water or taking 1 tablet daily " + suffix + " if dizzy.");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const order of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(order));
+    const rows = importCanonicalCourse(wire).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+    expect(rows[0].conditionTarget).toMatchObject({ dose: { value: 1, unit: "tab" }, excludedWeekdays: ["fri"],
+      clockLimit: { relation, time: "08:00:00" }, condition: { kind: "not" } });
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({ coordination: "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }));
+    expect(graph.actions.map(a => a.polarity)).toEqual(["negate", "negate"]);
+    for (const t of [inside, "08:00", outside]) {
+      let invoked = 0;
+      const plan = { ...query, ...week, from: "2027-01-08T00:00:00Z", limit: 1,
+        frequencyDefaults: { byFrequency: { "freq:1/d": [t] } },
+        evaluateCondition: () => { invoked++; return false; } };
+      expect(nextDueDoses(wire, plan)[0]).toBe("2027-01-" + (t === inside ? "09" : "08") + "T" + t + ":00+00:00");
+      expect(calculateTotalUnits({ ...plan, dosage: wire }).totalUnits).toBe(t === inside ? 6 : 7);
+      expect(invoked > 0).toBe(t === inside);
+    }
+  }
+});

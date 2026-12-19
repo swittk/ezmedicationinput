@@ -1520,6 +1520,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly positionedTime?: true;
   /** A complete registered clock interval, including an explicitly unresolved one. */
   readonly clockIntervalOperand?: true;
+  /** An original governed weekday joined to an individually sourced Clock. */
+  readonly datedClockOperand?: true;
   /** Orthogonal local Time facet still selectable on this measured prohibition. */
   readonly nextMeasuredQualifier?: "weekday" | "interval";
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
@@ -4190,16 +4192,17 @@ function composeScalarConstraintFields(
   if (left.signedAlternative === "closed-action" && right.schedule && !right.members && !right.prn && !right.cycle) {
     const first = left.procedureCadence === "bound";
     const weekday = right.governedCalendar && right.type === "head-marker-phrase";
-    if (weekday && (first || left.nextMeasuredQualifier === "weekday") ||
+    const paired = first && right.datedClockOperand;
+    if (paired || weekday && (first || left.nextMeasuredQualifier === "weekday") ||
         right.clockIntervalOperand && (first || left.nextMeasuredQualifier === "interval")) {
       const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
       if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
           schema.construction.headSide !== "left") return;
-      const traits = weekday ? left.traits | SIGN_TRAIT_BITS["clinical-adjunct"] : left.traits;
+      const traits = weekday || paired ? left.traits | SIGN_TRAIT_BITS["clinical-adjunct"] : left.traits;
       const scoped = scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
         left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
         undefined, undefined, "target", true);
-      const nextMeasuredQualifier = first ? (weekday ? "interval" : "weekday") : undefined;
+      const nextMeasuredQualifier = first && !paired ? (weekday ? "interval" : "weekday") : undefined;
       const suffix = "|measured-prohibition:time" + (nextMeasuredQualifier ? "|next:" + nextMeasuredQualifier : "");
       return signedAlternativeScope({ ...scoped, measuredProhibition: "time", nextMeasuredQualifier,
         key: scoped.key + suffix, countFreeKey: scoped.countFreeKey + suffix }, "closed-action");
@@ -6300,6 +6303,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
+        if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
+            !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
+          const clock = leftScalar.governedCalendar ? rightScalar : rightScalar.governedCalendar ? leftScalar : undefined;
+          if (clock?.type === "schedule-sign" && (clock.displacedClock === "argument" ||
+              clock.displacedClock === "point" && clock.localClockIdentity)) {
+            const suffix = "|dated-clock";
+            return { ...result, datedClockOperand: true, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+          }
+        }
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
             leftScalar.displacedClock === "delimited") {
           return clockSourceRole(result, "selected");

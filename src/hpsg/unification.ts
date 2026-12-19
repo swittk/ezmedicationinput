@@ -5100,12 +5100,24 @@ function selectedActionCalendarDaughters(
     const calendarField = (key: string) =>
       key === "sourceRanges" || key === "attachmentClass" || key === "dayOfWeek" ||
       selector && (key === "frequency" || key === "period" || key === "periodUnit");
+    // A directional Clock is intentionally absent from the positive schedule.
+    // The intact Clock daughter and the adjacent registered Day phrase still
+    // fill the signed Action's restriction, in either source order.
+    const dayRange = weekdays && constraints!.length === 1 && constraints![0].sourceRange;
+    let dayWithLimit = false;
+    if (direction && dayRange && clock && !schedule?.timeOfDay && !calendar.cont.coordinationMarker && context.sourceText) {
+      const clockRange = clock.sourceRange, clockFirst = clockRange.start < dayRange.start;
+      const first = clockFirst ? clockRange : dayRange, last = clockFirst ? dayRange : clockRange;
+      dayWithLimit = first.start === conditionInputToken(calendarSign.tokens, 0)!.sourceStart &&
+        last.end === conditionInputToken(calendarSign.tokens, calendarSign.tokens.length - 1)!.sourceEnd &&
+        first.end <= last.start && !context.sourceText(first.end, last.start).trim();
+    }
     const anchored = clock && !clock.owner && (!clock.relation || direction) && clock.arguments?.length &&
-      clock.arguments.length === clock.values.length && (measuredPoint || equalStructuredValues(schedule?.timeOfDay, clock.values)) &&
+      clock.arguments.length === clock.values.length && (measuredPoint || dayWithLimit || equalStructuredValues(schedule?.timeOfDay, clock.values)) &&
       clock.arguments.every((point, i) => point.role === AdviceArgumentRole.Time &&
         point.relation === (direction ?? AdviceRelation.On) && point.normalized === clock.values[i] && point.span &&
         clock.sourceRange.start <= point.span.start && point.span.end <= clock.sourceRange.end) &&
-      (measuredPoint || schedule?.sourceRanges?.some(range =>
+      (measuredPoint || dayWithLimit || schedule?.sourceRanges?.some(range =>
         range.start === clock.sourceRange.start && range.end === clock.sourceRange.end)) &&
       (!schedule || Object.keys(schedule).every(key => calendarField(key) ||
         key === "timeOfDay" || key === "calendarEvents" ||
