@@ -42,6 +42,7 @@ it.each([
 
 it.each([
   ["Take 1 mL at 06:00. Take 2 mL at 08:00. Hold 2 mL on Wednesday. Hold 1 mL on Tuesday.", "en"],
+  ["Take 1 mL at 06:00 and 2 mL at 08:00. Hold 2 mL on Wednesday. Hold 1 mL on Tuesday.", "en"],
   ["Take 1 mL at 06:00. Take 2 mL at 08:00. Hold 0.001 L on Tuesday. Hold 0.002 L on Wednesday.", "en"],
   ["กิน 1 เม็ด เวลา 06:00. กิน 2 เม็ด เวลา 08:00. งด 2 เม็ด วันพุธ. งด 1 เม็ด วันอังคาร.", "th"],
   ["กิน 1 มล เวลา 06:00 น. กิน 2 มล เวลา 08:00 น. งด 2 มล วันพุธ. งด 1 มล วันอังคาร.", "th"]
@@ -73,5 +74,23 @@ it("keeps a duplicate measured recipient unresolved instead of excluding both sc
     expect(rows).toHaveLength(2);
     expect(rows.every(r => !r.excludedWeekdays?.length)).toBe(true);
     expect(rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []).map(a => a.predicate.lemma)).toContain("hold");
+  }
+});
+
+it("keeps four separately selected calendar restrictions on four distinct original recipients", () => {
+  const source = "กิน 1 มล เวลา 06:00 น. กิน 2 มล เวลา 07:00 น. กิน 3 มล เวลา 08:00 น. กิน 4 มล เวลา 09:00 น. " +
+    "งด 4 มล วันเสาร์. งด 3 มล วันศุกร์. งด 2 มล วันพุธ. งด 1 มล วันอังคาร.";
+  const p = parseSig(source, { locale: "th" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", limit: 32, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => [r.amounts?.[0].quantity.value, r.excludedWeekdays])).toEqual([
+      [1, ["tue"]], [2, ["wed"]], [3, ["fri"]], [4, ["sat"]]
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(60);
+    expect(nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-11")).toHaveLength(24);
   }
 });

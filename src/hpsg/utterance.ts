@@ -6353,8 +6353,21 @@ function uniqueTimedCalendarRecipient(
         cont.guard || cont.condition || !independentlyTimedAmount(memberSigns.get(item)!)) return;
     // Existing unconditional exclusions do not change the recipient's
     // stated dose or timing. A clinical guard or course boundary still does.
-    if (postposed ? !selectedCalendarAmount(item) || head.schedule?.duration !== undefined ||
-        cont.clinicalAdjunct?.condition || valence.instructionCondition : cont.clinicalAdjunct) return;
+    if (postposed) {
+      if (head.schedule?.duration !== undefined || cont.clinicalAdjunct?.condition || valence.instructionCondition) return;
+      if (!selectedCalendarAmount(item)) {
+        // A coordination can share its selected Method while each conjunct
+        // contributes its own distinct Amount and all of its own timing.
+        const prior = i > from && value.members[i - 1], method = head.method;
+        const ranges = valence.temporal?.doseRanges, timing = head.schedule?.sourceRanges;
+        if (!prior || value.links[i - 1].kind !== "coordination" ||
+            !method || method !== prior.synsem.head.method || method.headClass !== "administration" ||
+            !dose.unit || dose.defaulted || dose.actionBinding || dose.value === undefined || ranges?.length !== 1 ||
+            item.sourceRange.start > ranges[0].start || ranges[0].end > item.sourceRange.end ||
+            !separateMeasuredAmounts(prior, item) || !timing?.length) return;
+        for (const span of timing) if (span.start < ranges[0].end || span.end > item.sourceRange.end) return;
+      }
+    } else if (cont.clinicalAdjunct) return;
     const same = sameScalarTargetDose(amount, dose);
     if (same === undefined || same && owner !== undefined) return;
     if (same) owner = i;
@@ -13453,7 +13466,31 @@ function extendSelectedScope(
 ): HpsgUtteranceAdjunct | undefined {
   if (scope.boundaryPending) return movedScope(scope, from, to);
   const adjunct = utteranceAdjunctSigns.get(scope)!, anatomical = anatomicalCalendarTargets(adjunct);
-  if (!scope.alternativeGroup && scope.from === scope.to && (from < scope.from || to > scope.to)) {
+  const expanding = from < scope.from || to > scope.to;
+  const targetFrame = scope.synsem.valence.instructionActions;
+  if (expanding && !scope.alternativeGroup && targetFrame?.length === 1) {
+    // A late join must respect the same selected nominal as direct attachment.
+    // Re-check the scope's actual occurrence, even when an earlier bracket
+    // retained the unmatched warning on several members as plain advice.
+    const target = scope.synsem.cont.clinicalAdjunct?.conditionTarget;
+    const ending = doseSource(memberSigns.get(members[to])!);
+    if (target?.dose && !target.members && ending && ending.end <= scope.sourceRange.start &&
+        !pendingConditionalTarget(adjunct.synsem) && selectedMedicationCalendarTarget(target, adjunct.synsem) &&
+        eventCalendarTargets(adjunct)?.length === 1) {
+      const owner = uniqueTimedCalendarRecipient({ members, links }, target.dose, true, from, to);
+      if (owner !== undefined && eventCalendarTargetMatches(target, members[owner], false, adjunct.synsem)) {
+        let retained = false;
+        for (let i = scope.from; i <= scope.to; i++) {
+          const actions = members[i].synsem.valence.instructionActions;
+          if (!actions || !selectedActionOccurrences(actions).current(targetFrame[0])) continue;
+          if (i !== owner) return;
+          retained = true;
+        }
+        if (retained) return scope.from === owner && scope.to === owner ? scope : movedScope(scope, owner, owner);
+      }
+    }
+  }
+  if (!scope.alternativeGroup && scope.from === scope.to && expanding) {
     // A marked warning can have gained a coordinated predicate on the
     // selected recipient after its initial attachment. Its original daughter
     // cannot carry just one half of shared negation to another recipient.
@@ -13462,17 +13499,6 @@ function extendSelectedScope(
     const actionLinks = recipient.synsem.valence.instructionCoordinations;
     const scoped = scope.synsem.valence.instructionActions;
     if (scoped?.length && actions?.length && selectedActionOccurrences(actions).current(scoped[0])) {
-      // A late join must respect the same selected nominal as direct attachment.
-      // A locally retained warning cannot then license a copy on its true owner.
-      const target = scope.synsem.cont.clinicalAdjunct?.conditionTarget;
-      const ending = doseSource(memberSigns.get(members[to])!);
-      if (ending && ending.end <= scope.sourceRange.start && target?.dose && !target.members &&
-          !pendingConditionalTarget(adjunct.synsem) && selectedMedicationCalendarTarget(target, adjunct.synsem) &&
-          eventCalendarTargets(adjunct)?.length === 1) {
-        const owner = uniqueTimedCalendarRecipient({ members, links }, target.dose, true, from, to);
-        if (owner !== undefined && eventCalendarTargetMatches(target, members[owner], false, adjunct.synsem))
-          return owner === scope.from ? scope : undefined;
-      }
       const owner = measuredManipulationRecipient(adjunct, members, from, to);
       if (owner === scope.from) return scope;
       // A trailing warning can attach to the group as a whole. A competing
