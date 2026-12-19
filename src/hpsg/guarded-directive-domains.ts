@@ -5177,13 +5177,15 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // A selected Object may observe a local cadence without becoming an
   // Amount. Keep the pending ownership until its actual later receiver.
   const nominalModifier = !!a.repeatSlots && !!(a.repeatSlots & RepeatFields.OpenNominal) &&
-    !!fields && !(fields & ~(RepeatFields.Cadence | RepeatFields.Course | RepeatFields.Day | RepeatFields.Origin));
+    !!fields && !(fields & ~(RepeatFields.Cadence | RepeatFields.Course | RepeatFields.Day | RepeatFields.Origin | RepeatFields.Event));
+  const completeEvent = b.repeatModifier === RepeatFields.Event && !b.members &&
+    (b.eventTail === "whole" || b.localProcedureActivity === "open");
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
       (nominalModifier || a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
-      b.schedule && (b.type === "schedule-sign" || nominalModifier && b.type === "clause-sign" &&
-        !!b.repeatModifier && !b.members && !b.prn && !b.directiveScope)) {
+      (completeEvent || b.schedule && (b.type === "schedule-sign" || nominalModifier && b.type === "clause-sign" &&
+        !!b.repeatModifier && !b.members && !b.prn && !b.directiveScope))) {
     const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify") return;
     // A following indication, continuation or recipient can still own the interval.
@@ -5593,6 +5595,14 @@ function hasSelectedConsequent(context: HpsgClauseContext, end: number): boolean
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     const value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign);
+    // A complete unowned Event can fill a recurrence's adjunct port even
+    // when its original producer is a procedure Activity rather than Time.
+    // Its lexical material, owner and any competing attachment stay native.
+    if (value?.kind === "scalar-unification" && context.clinicalCache.immediateSuccessors &&
+        !value.members && !value.prn && !value.repeatModifier &&
+        (value.eventTail === "whole" || value.localProcedureActivity === "open") &&
+        sign.synsem.cont.eventSelections?.length === 1 && fullUnownedEventTail(sign, context))
+      return withRepeatModifier(value, RepeatFields.Event);
     if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.pendingProcedureAdjunctEnd === undefined && value.siteBoundary) {
       return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
         sign.span.start, sign.span.end, value.owned) };
