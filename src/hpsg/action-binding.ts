@@ -1439,15 +1439,14 @@ export function selectedSiteOwnerView(
 }
 
 /** The caller proves the existing independent-Action AND certificate:
- * nonempty ordered/disjoint Actions, no Method, and at most one Site.
+ * nonempty ordered/disjoint Actions, no Method, and local Site owners.
  * This advances only that source view; later scope/Amount refinements
  * require their actual current operation. No Action prefix is rebuilt. */
 export function appendIndependentSiteOwnerViews(
   left: SelectedSiteOwnerView & { readonly tail: AdviceFrame },
   right: SelectedSiteOwnerView & { readonly tail: AdviceFrame }
 ): SelectedSiteOwnerView & { readonly tail: AdviceFrame } {
-  return { site: left.site ?? right.site, tail: right.tail,
-    ownerAtTail: !left.site && right.ownerAtTail };
+  return { site: right.site ?? left.site, tail: right.tail, ownerAtTail: !!right.site && right.ownerAtTail };
 }
 
 /** The selected weekday must still supply the scheduled Calendar field. */

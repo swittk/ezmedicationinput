@@ -30566,9 +30566,8 @@ export function utteranceCurrentQuery(
       const source = active as IndependentActionConstraint | undefined;
       if (source?.kind !== "independent-actions" ||
           left.stage !== "independent-source" || right.stage !== "independent-source") return null;
-      // The original V9 operation has nonempty, ordered, disjoint Action
-      // daughters and at most one Site. Its native treatment step preserves
-      // that Site object and owner. Only a right-owned Site can stay at tail.
+      // With ordered independent Actions, a right-owned Site remains on the
+      // active outgoing frontier. The earlier Site stays on its own Action.
       return independentSourceQuery(source, right.source.site && right.ownerAtTail, left.memberFields | right.memberFields);
     },
     transfer(producer, active, left, right, start, split, end) {

@@ -167,3 +167,22 @@ it("never rejects a valid original guarded two-Site combination", () => {
     if (guard && (link === "" || link === "and ")) expect(combined).toBeDefined();
   }
 });
+
+it("retains two original selected Sites in the packed and ordinary coordination equations", () => {
+  const fixture = nativeIndependentOwnerReadings();
+  const left = fixture.bodies[0].located;
+  const right = required(UNIFY_ADJACENT.combine(fixture.context, fixture.connectors[0], fixture.bodies[1].located));
+  const ordinary = required(UNIFY_ADJACENT.combine(fixture.context, left, right));
+  const rule = required(UNIFY_ADJACENT.restricted);
+  const fact = required(rule.compose(fixture.context,
+    required(independentActionConstraint(left)), required(independentActionConstraint(right)),
+    left.span.start, right.span.start, right.span.end));
+  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+  const packed = factory.compose(fact, required(factory.native(left)), required(factory.native(right)),
+    left.span.start, right.span.start, right.span.end);
+  const actual = factory.materialize(packed);
+  expect(actual.synsem.valence.instructionActions).toEqual(ordinary.synsem.valence.instructionActions);
+  expect(actual.synsem.valence.site).toEqual(ordinary.synsem.valence.site);
+  expect(actual.siteTokenIndices).toEqual(ordinary.siteTokenIndices);
+  expect(packed.site?.actionOwner).toBe(right.synsem.valence.site?.actionOwner);
+});

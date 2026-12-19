@@ -5794,6 +5794,24 @@ function closedSequenceSites(a: HpsgSynsem, b: HpsgSynsem,
   return owned(left!, x) && owned(right!, y);
 }
 
+export function groundedProcedureSite(source: HpsgSynsem | IndependentActionSource, site: HpsgSiteFeature): boolean {
+  const frame = site.actionOwner;
+  if (!frame) return false;
+  const range = site.nominalRange ?? site.range;
+  if (!range || source.head.method || source.head.dose ||
+      source.head.schedule && source.head.schedule.attachmentClass !== "procedure" ||
+      !("producing" in source) && (source.valence.prn || source.valence.instructionCondition ||
+        source.valence.instructionReferences?.length || source.cont.scopedAdministrations?.length || source.nonlocal?.scopeRequirements?.length) ||
+      frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+      site.attachmentClass !== "procedure" || site.administrationOwner || site.destination ||
+      site.coordination || site.distributive || site.lateralComplement || site.lateralComplementRequired ||
+      site.administrationTargetCount || site.restrictions?.length || site.spatialRelation || site.preparationHeads?.length ||
+      !sourceHasAction(source, frame)) return false;
+  for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
+    arg.span.end === range.end && sameCoding(arg.coding, site.coding)) return true;
+  return false;
+}
+
 /** A Site grounded in its own affirmative Action is local to that conjunct.
  * An overt later Action with its own Site cannot continue the earlier
  * treatment locus (continuingTreatmentAction requires an unlocated step).
@@ -5809,22 +5827,7 @@ function independentlyGroundedProcedureSites(a: HpsgSynsem | IndependentActionSo
   if (!link || mark.implicit || mark.coordination !== "conjunction" ||
       first.actionOwner.span.end > link.start || second.actionOwner.span.start < link.end ||
       selectedActionOrigin(first.actionOwner) === selectedActionOrigin(second.actionOwner)) return false;
-  function grounded(source: HpsgSynsem | IndependentActionSource, site: HpsgSiteFeature, frame: AdviceFrame): boolean {
-    const range = site.nominalRange ?? site.range;
-    if (!range || source.head.method || source.head.dose ||
-        source.head.schedule && source.head.schedule.attachmentClass !== "procedure" ||
-        !("producing" in source) && (source.valence.prn || source.valence.instructionCondition ||
-          source.valence.instructionReferences?.length || source.cont.scopedAdministrations?.length || source.nonlocal?.scopeRequirements?.length) ||
-        frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
-        site.attachmentClass !== "procedure" || site.administrationOwner || site.destination ||
-        site.coordination || site.distributive || site.lateralComplement || site.lateralComplementRequired ||
-        site.administrationTargetCount || site.restrictions?.length || site.spatialRelation || site.preparationHeads?.length ||
-        !sourceHasAction(source, frame)) return false;
-    for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
-      arg.span.end === range.end && sameCoding(arg.coding, site.coding)) return true;
-    return false;
-  }
-  return grounded(a, first, first.actionOwner) && grounded(b, second, second.actionOwner);
+  return groundedProcedureSite(a, first) && groundedProcedureSite(b, second);
 }
 
 /** With two distinct actual owners, unifySelectedSite needs a Method
@@ -14444,7 +14447,7 @@ export function independentActionPayload(_context: HpsgUnificationContext,
         firstAction: left.firstAction, lastAction: right.lastAction,
         firstDirective: left.firstDirective, lastDirective: right.lastDirective,
         incoming: undefined, terminal: right.terminal,
-        site: left.site ?? right.site,
+        site: right.site ?? left.site,
         siteIndices: left.siteIndices?.length && right.siteIndices?.length
           ? new JoinedVector(left.siteIndices, right.siteIndices) : left.siteIndices?.length ? left.siteIndices : right.siteIndices,
         technique, path, selected

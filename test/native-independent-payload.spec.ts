@@ -303,7 +303,7 @@ it("matches the original nine Site-position pairs before payload realization", (
     right.push(required(UNIFY_ADJACENT.combine(fixture.context,
       fixture.connectors[1], pair(2, state)), "marked right pair"));
   }
-  let accepted = 0, excluded = 0;
+  let accepted = 0;
   for (let i = 0; i < states.length; i++) for (let j = 0; j < states.length; j++) {
     const a = required(factory.native(left[i]), "left native source");
     const b = required(factory.native(right[j]), "right native source");
@@ -312,12 +312,6 @@ it("matches the original nine Site-position pairs before payload realization", (
       required(independentActionConstraint(right[j]), "right interface"),
       left[i].span.start, right[j].span.start, right[j].span.end);
     const actual = UNIFY_ADJACENT.combine(fixture.context, left[i], right[j]);
-    if (i > 0 && j > 0) {
-      expect(active).toBeUndefined();
-      expect(actual).toBeUndefined();
-      excluded++;
-      continue;
-    }
     const source = factory.compose(required(active, "admitted original pair"), a, b,
       left[i].span.start, right[j].span.start, right[j].span.end);
     for (const slot of slots) {
@@ -328,11 +322,11 @@ it("matches the original nine Site-position pairs before payload realization", (
     expectNativeResult(result, required(actual, "original native result"));
     expect(result.fs.features.LEFT_DTR).toBe(left[i].fs);
     expect(result.fs.features.RIGHT_DTR).toBe(right[j].fs);
-    expect(result.synsem.valence.site).toBe(left[i].synsem.valence.site ?? right[j].synsem.valence.site);
+    expect(result.synsem.valence.site).toBe(right[j].synsem.valence.site ?? left[i].synsem.valence.site);
     expect(independentActionConstraint(result)).toEqual(active);
     accepted++;
   }
-  expect({ accepted, excluded }).toEqual({ accepted: 5, excluded: 4 });
+  expect(accepted).toBe(states.length * states.length);
 });
 
 
