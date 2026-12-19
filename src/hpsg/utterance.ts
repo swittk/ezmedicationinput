@@ -22699,6 +22699,8 @@ interface ScalarEmptyMarkerRead {
   readonly key: "empty-marker";
 }
 interface ScalarAdministrationReceivingRead {
+  /** A procedural Time on the original frame is not yet a dosing schedule. */
+  readonly preparationHasUnscheduledTime?: true;
   readonly completedPreparation?: "participant" | "site";
   readonly kind: "scalar-administration";
   /** A measured-reference follow-up keeps its dependent Action and Amount. */
@@ -22870,6 +22872,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
     (read.clinicalQuantity ? "|clinical-quantity" : "") +
     (read.constraints.durationBoundRate ? "|rate-owner:" + read.constraints.durationBoundRate.start + ":" + read.constraints.durationBoundRate.end : "") +
+    (read.preparationHasUnscheduledTime ? "|procedural-time" : "") +
     (read.localPrnOnly ? "|local-prn" : "") +
     (read.boundStandaloneNeed ? "|standalone-need" : "") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
@@ -23737,8 +23740,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     right?.kind === "scalar-modifier" ? right : undefined;
   const recipient = left?.kind === "scalar-recipient" ? left :
     right?.kind === "scalar-recipient" ? right : undefined;
+  // The same measured head survives whether its original PRN and cadence
+  // attach together or one at a time. An unselected need has no such port.
   if (source.preparationBinding && source.members === 1 && administration?.bound &&
-      administration.doseRange && source.schedule && modifier && !modifier.coordinationMarker &&
+      administration.doseRange && modifier &&
+      (source.schedule || source.prn && !administration.preparationHasUnscheduledTime &&
+        modifier.dimensions === ScalarModifierDimension.Prn &&
+        modifier.initialIndicationRange) && !modifier.coordinationMarker &&
       !modifier.procedureSchedule && !modifier.route && !(administration.dimensions & modifier.dimensions)) {
     return scalarAdministrationReceiving(context, { ...administration,
       ...(administration.completedPreparation ? {
@@ -25912,8 +25920,16 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
       // The selected preparation supplies its own Amount, but its bare
       // occurrence is not an independent timed member. A real scalar Time
       // daughter must close its receiving dependencies.
+      let preparationHasUnscheduledTime: true | undefined;
+      const frame = dose.actionBinding?.frame;
+      if (frame) for (const argument of frame.args) {
+        if (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) {
+          preparationHasUnscheduledTime = true;
+          break;
+        }
+      }
       const reading = scalarAdministrationReceiving(context, {
-        kind: "scalar-administration", key: "", bound: true, doseRange: range,
+        kind: "scalar-administration", key: "", bound: true, doseRange: range, preparationHasUnscheduledTime,
         literalAmount: fixedScalarDose(dose), directiveClosed: true, guarded: false,
         indicationEligible: false, timed: false, hasClock: false, dimensions: 0,
         left: UtteranceRole.Pending | UtteranceRole.TreatmentIndex | UtteranceRole.Juxtaposition |
