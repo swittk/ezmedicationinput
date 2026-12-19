@@ -31,7 +31,7 @@ import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-c
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayAdjunct } from "./rules/timing-rules";
+import { cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -2197,7 +2197,7 @@ function completePendingWeekdaySuffix(context: HpsgClauseContext, start: number,
   const before = exactSourceTokenIndex(context.tokens, "ends", start);
   const last = exactSourceTokenIndex(context.tokens, "ends", end);
   if (before < 0 || last <= before) return false;
-  return closedWeekdayAdjunct(context, before + 1, last + 1);
+  return closedWeekdayPositionTail(context, before + 1, last + 1);
 }
 
 /** Do not register a free-standing elapsed offer where the local
