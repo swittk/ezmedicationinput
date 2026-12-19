@@ -1933,13 +1933,13 @@ function frontedMeasuredWarning(sign: HpsgSign): boolean {
 }
 
 // An overt conjunction cannot supply the implicit delimiter required
-// by an ordinary local adjunct. The three remaining licenses each need
+// by an ordinary local adjunct. The remaining licenses each need
 // an actual right-hand feature. This only tests necessary support.
 // Full closure and scope still belong to selectedClauseAdjunct.
 function overtAdjunctOperand(sign: HpsgSign): boolean {
   const s = sign.synsem;
   const schedule = s.head.schedule;
-  return !!(s.valence.instructionCoordinations?.length || pendingConditionalTarget(s) ||
+  return !!(s.valence.instructionCoordinations?.length || pendingConditionalTarget(s) || finiteMaterialInstruction(sign) ||
     schedule && LIMITS.some(key => schedule[key] !== undefined));
 }
 function adjunctLink(sign: HpsgSign): HpsgUtterance["pending"] {
@@ -2067,27 +2067,42 @@ function ownsGroundedMaterial(action: AdviceFrame): boolean {
 
 /** A non-dosing follow-up or complete local instruction stays on its own
  * Action when attached as advice to an existing medication. */
-function closedRecipientAdvice(sign: HpsgSign, offset = 0): boolean {
+function closedRecipientAdvice(sign: HpsgSign, offset = 0, finiteMaterial = false): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, []) ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
   const action = actions[0];
+  if (finiteMaterial) {
+    const directives = valence.instructionDirectives;
+    if (sign.type !== "instruction-sign" || directives?.length !== 1) return false;
+    const directive = directives[0];
+    if (directive.frame !== action || directive.activityForm === "nonfinite" ||
+        directive.dependent || directive.complementRelation) return false;
+  }
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    (isFollowUpAction(action) || ownsGroundedMaterial(action) && !!valence.instructions?.some(row =>
+    (!finiteMaterial && isFollowUpAction(action) || ownsGroundedMaterial(action) && !!valence.instructions?.some(row =>
       row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
 }
 
+/** An overt AND can mark a complete finite instruction, not the
+ * nonfinite Activity reading of the same registered predicate. The
+ * selected Substance/Material and its registered row must share the head. */
+function finiteMaterialInstruction(sign: HpsgSign): boolean {
+  return sign.type === "instruction-sign" && closedRecipientAdvice(sign, 0, true);
+}
+
 function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): MarkedAdjunctSelection | undefined {
   const implicit = slot !== AdjunctSlot.Conjunction;
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
-  if (slot === AdjunctSlot.Independent && adjacent && right.type !== "utterance-adjunct-phrase" &&
-      closedRecipientAdvice(right))
+  if (adjacent && right.type !== "utterance-adjunct-phrase" &&
+      (slot === AdjunctSlot.Independent && closedRecipientAdvice(right) ||
+        slot === AdjunctSlot.Conjunction && finiteMaterialInstruction(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
   if (!implicit && !overtAdjunctOperand(right)) return;

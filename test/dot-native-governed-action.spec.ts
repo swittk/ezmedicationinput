@@ -96,3 +96,37 @@ it("does not make an oral administration instruction modify an ophthalmic dose",
     expect(eye?.syntax?.instructionGraph?.actions?.some(a => a.predicate.lemma === "swallow") ?? false).toBe(false);
   }
 });
+
+it.each([
+  ["and drink water", false],
+  ["and drinking water", true]
+] as const)("distinguishes an independent finite Act from a selected nonfinite Activity: %s", (ending, negative) => {
+  const parsed = parseSig("Take 1 tablet daily; swallow whole without chewing " + ending);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const form of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+    expect(actions.map(f => f.predicate.lemma)).toEqual(["swallow", "chew", "drink"]);
+    expect(actions[1].polarity).toBe(AdvicePolarity.Negate);
+    expect(actions[2].polarity === AdvicePolarity.Negate).toBe(negative);
+    expect(actions[2].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: "water" }));
+  }
+});
+
+it("keeps a registered Substance on the independent finite instruction, not as another dose", () => {
+  const parsed = parseSig("Take 1 tablet daily and drink nectar", { instructionConceptMap: {
+    nectar: { role: AdviceArgumentRole.Substance, display: "nectar", code: "nectar-local" }
+  } });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const form of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(members[0].schedule?.recurrence?.frequency).toBe(1);
+    expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([
+      { predicate: { lemma: "drink" }, args: [{ role: AdviceArgumentRole.Substance, conceptId: "nectar-local" }] }
+    ]);
+  }
+});
