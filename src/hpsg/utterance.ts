@@ -1,3 +1,4 @@
+import { hasExactScheduleDuration } from "../schedule-duration";
 import { statedProcedurePhaseDuration } from "../instruction-phase-duration";
 import { clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../timing-period";
 import {
@@ -16405,9 +16406,7 @@ function join(
   // An explicit sequence into a positive, independently timed procedure must
   // retain its own completion when the preceding treatment has a finite end.
   const timedProcedurePhase = procedureInPhase && !connective.implicit && !predecessor.choice &&
-    !successor.choice && priorCourse?.duration !== undefined && priorCourse.duration > 0 &&
-    !priorCourse.durationComparator && !priorCourse.durationIsRange &&
-    (priorCourse.durationMax === undefined || priorCourse.durationMax === priorCourse.duration) &&
+    !successor.choice && hasExactScheduleDuration(priorCourse) && priorCourse.duration > 0 &&
     statedProcedurePhaseDuration(successor.synsem.valence.instructionActions);
   const separate = periodBoundary || !!intervalRepeat || pauseBoundary || !!timedProcedurePhase ||
     sequential && !procedureInPhase && !clockSequenceWithinPhase(predecessor, successor) ||
