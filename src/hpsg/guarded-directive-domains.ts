@@ -2506,11 +2506,19 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const binding = head.dose?.actionBinding;
   const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
+  const localPreparation = !prepared && !method && binding?.preparation === "amount" && !binding.administration &&
+    actions?.length === 1 && actions[0] === binding.frame && directives?.length === 1 &&
+    selectedActionOrigin(directives[0].frame) === selectedActionOrigin(actions[0]) &&
+    actions[0].force === AdviceForce.Sequence && !actions[0].polarity && !actions[0].modality &&
+    actions[0].args.indexOf(binding.argument) >= 0 && binding.argument.role === AdviceArgumentRole.Amount &&
+    binding.argument.span && binding.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    valence.instructionAmounts?.length === 1 && !valence.instructionCoordinations?.length;
   const expectsOwnAmount = !localObject && !prepared && method?.procedureHead && !binding;
   if (method && !localObject && (method.headClass !== "administration" ||
       expectsOwnAmount && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
   let action: AdviceFrame | undefined;
   if (prepared) action = prepared;
+  else if (localPreparation) action = binding!.frame;
   else if (actions?.length) {
     if (actions.length !== 1 || (measuredFollowUp ? actions[0] !== measuredFollowUp : !method || !selectedActionOwnsMethod(actions[0], method)) ||
         directives?.length !== 1 || selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(actions[0]) ||
@@ -2790,11 +2798,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     return { ...scalar, key, countFreeKey: key, amountOwner: { ...frame.span, site,
       measuredNominal: measuredNominal ? true : undefined, directObject: directObject ? true : undefined } };
   }
-  if (binding && (!action || binding.preparation && !prepared ||
+  if (binding && (!action || binding.preparation && !prepared && !localPreparation ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
   for (const value of valence.instructionAmounts ?? []) {
     if (!head.dose) return;
-    if (prepared) {
+    if (prepared || localPreparation) {
       const original = value.dose.actionBinding;
       if (!original || original.argument !== binding!.argument ||
           selectedActionOrigin(original.frame) !== selectedActionOrigin(binding!.frame)) return;
@@ -3930,7 +3938,7 @@ function composeScalarConstraintFields(
   // or scope equation; none can be a modifier of this material occurrence.
   const preparation = left.preparationBinding && left.members === 1 ? right :
     right.preparationBinding && right.members === 1 ? left : undefined;
-  if (preparation && (!preparation.schedule || preparation.route || preparation.members ||
+  if (preparation && (!(preparation.schedule || preparation.prn || preparation.lexicalSiteTarget) || preparation.route || preparation.members ||
       preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const localClock = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
     !!left.localClockIdentity && left.localClockIdentity === right.localClockIdentity && right.positionedTime;
@@ -4386,7 +4394,9 @@ function independentAdviceOperand(value: ScalarUnificationConstraint | GuardedSc
 function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   return value.kind === "scalar-unification" && value.members === 1 &&
     value.pendingProcedureAdjunctEnd === undefined && !value.directiveScope &&
-    (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget === true);
+    (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget === true ||
+      value.preparationBinding && value.scopeOwner && !value.signedNegative &&
+      value.pendingStart === undefined && value.pendingEnd === undefined && !!(value.traits & SIGN_TRAIT_BITS.dose));
 }
 
 /** The scalar unifier retains the exact prepared Amount and its selected

@@ -2140,6 +2140,13 @@ function locallyTimedPreparation(context: HpsgClauseContext, starts: Inventory,
         sign.span.end >= context.limit || sign.warnings?.length || sem?.valence.instructionActions?.length !== 1 ||
         frame !== binding.frame || frame.polarity || frame.modality ||
         !binding.argument.span || binding.argument.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
+    // A lexical preparation can contain an opaque Object around its known
+    // Amount. An attested constituent inside that undischarged nominal can
+    // independently refine its meaning; the time suffix proves no uniqueness.
+    const amountRange = binding.argument.span;
+    if (frame.args.some(arg => arg !== binding.argument && arg.span?.start === amountRange.start &&
+        arg.span.end > amountRange.end && (arg.role === AdviceArgumentRole.Object ||
+        arg.role === AdviceArgumentRole.Theme))) continue;
     let local = true;
     let cadenceEnd = 0, cadenceCount: number | undefined;
     for (let i = sign.span.end; local && i < context.limit; i++) for (const { sign: lexical } of starts[i] ?? []) {

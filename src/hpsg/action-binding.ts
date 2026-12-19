@@ -2859,7 +2859,16 @@ export function completeSelectedAdministrationNominal(
     if (!span || span.start !== source.start || span.end < source.end) return false;
     if (spatial && argument.role === AdviceArgumentRole.Theme && argument.quantity &&
         equalStructuredValues(argument.quantity, amount.quantity)) {
-      if (hasAdviceArgumentFacts({ ...argument, quantity: undefined })) return false;
+      // A selected Theme may already carry this same target and operator as
+      // coded components. They are accounted for only if the actual Site
+      // preserves their entire value, including wording and coding metadata.
+      const components = argument.components, relation = site?.spatialRelation;
+      if (components?.length && (!relation || components.length !== 2 ||
+          !components.some(c => c.role === "head" && equalStructuredValues(c, {
+            role: "head", text: relation.targetText, coding: relation.targetCoding })) ||
+          !components.some(c => c.role === "qualifier" && equalStructuredValues(c, {
+            role: "qualifier", text: relation.relationText, coding: relation.relationCoding })))) return false;
+      if (hasAdviceArgumentFacts({ ...argument, quantity: undefined, components: undefined })) return false;
     } else if (argument.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(argument)) return false;
     if (spatial) {
       if (spatial.start < source.end || span.end < spatial.end ||

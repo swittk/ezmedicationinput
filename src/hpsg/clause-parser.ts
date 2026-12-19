@@ -712,6 +712,19 @@ function selectedAmountGovernor(sign: HpsgSign) {
     return selectedActionOrigin(binding.administration ?? binding.frame);
 }
 
+/** The selected lexical Action can govern an Amount even without a separately
+ * coded administration Method. Its directive must cover exactly this head. */
+function selectedAmountHead(sign: HpsgSign): TextRange | undefined {
+  if (sign.synsem.head.method) return sign.type === "method-sign" || selectedDirectiveMethod(sign)
+    ? sign.synsem.head.method.sourceRange : undefined;
+  const actions = sign.synsem.valence.instructionActions, directives = sign.synsem.valence.instructionDirectives;
+  if (sign.type !== "instruction-sign" || actions?.length !== 1 || directives?.length !== 1 ||
+      selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(actions[0])) return;
+  const head = directives[0].head;
+  if (head?.start === sign.tokens[0]?.sourceStart && head.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd)
+    return head;
+}
+
 const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.selected-amount-daughter",
   daughterPorts: context => unificationDaughterPorts(context.deps, !!context.options?.routeMap),
@@ -727,16 +740,16 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
     };
   },
   daughterKeys: [{
-    left: sign => (sign.type === "method-sign" || selectedDirectiveMethod(sign)) && !!sign.synsem.head.method?.sourceRange && !sign.synsem.head.dose &&
+    left: sign => !sign.synsem.head.dose && !!selectedAmountHead(sign) &&
       sign.synsem.valence.instructionActions?.length === 1,
     right: sign => !!sign.synsem.head.dose?.actionBinding
   }],
   selectedDaughters(context, owner) {
-    const method = owner.synsem.head.method, head = method?.sourceRange;
+    const head = selectedAmountHead(owner);
     const actions = owner.synsem.valence.instructionActions;
     if (!head || owner.synsem.head.dose || actions?.length !== 1 ||
         !selectedDirectiveMethod(owner) &&
-          (owner.type !== "method-sign" || owner.tokens.some(token => token.sourceStart < head.start || token.sourceEnd > head.end))) return [];
+          owner.tokens.some(token => token.sourceStart < head.start || token.sourceEnd > head.end)) return [];
     let spans: Map<string, HpsgSign["span"]> | undefined;
     for (const argument of actions[0].args) {
       if (!argument.span || argument.role !== AdviceArgumentRole.Amount &&

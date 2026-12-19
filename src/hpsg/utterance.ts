@@ -25714,7 +25714,10 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
       (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined));
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
   const scalar = scalarProcedureSource(source);
-  if (scalar && preparation && context) {
+  const localAmount = scalar?.kind === "scalar-unification" && scalar.preparationBinding &&
+    scalar.members === 1 && scalar.pendingStart === undefined && scalar.pendingEnd === undefined &&
+    !scalar.route && !scalar.schedule && !scalar.prn && !scalar.cycle && !sign.synsem.valence.site;
+  if (scalar && (preparation || localAmount) && context) {
     const dose = sign.synsem.head.dose!, range = doseSource(sign);
     if (range) {
       // The selected preparation supplies its own Amount, but its bare
