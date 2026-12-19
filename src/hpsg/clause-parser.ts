@@ -736,8 +736,8 @@ function selectedOpenPreparationSource(action: AdviceFrame, context?: HpsgClause
         !equalStructuredValues(selected.quantity, argument.quantity))) return;
     selected = argument;
   }
-  const source = selected?.span;
-  if (!source) return;
+  if (!selected?.span) return;
+  const source = selected.span;
   let firstClock: TextRange | undefined;
   for (const argument of action.args) {
     const span = argument.span;
