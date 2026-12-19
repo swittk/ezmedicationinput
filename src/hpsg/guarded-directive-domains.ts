@@ -3194,6 +3194,16 @@ function activityDayOperand(sign: HpsgSign): ScalarUnificationConstraint | undef
 }
 
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  // A plain registered replacement selects an amount or cadence. Addition and
+  // named-target replacement carry different valence and retain their own ports.
+  if (sign.type === "adjustment-sign" && !sign.warnings?.length && sign.synsem.cont.regimenAdjustment === "replace" &&
+      onlyProcedureFields(sign.synsem.head, []) && onlyProcedureFields(sign.synsem.valence, []) &&
+      onlyProcedureFields(sign.synsem.cont, ["regimenAdjustment"]) &&
+      (!sign.synsem.nonlocal || onlyProcedureFields(sign.synsem.nonlocal, []))) {
+    const owned = scalarSourceOwned(sign);
+    if (owned !== undefined) return scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      undefined, 0, owned, false, sign.tokens.length, false);
+  }
   const result = completeCalendarGuardTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
@@ -3915,6 +3925,11 @@ function composeScalarConstraintFields(
   // The provisional lexical Method may close its original Amount port,
   // but cannot license a schedule, marker or unrelated recipient alone.
   if (right.expectsOwnAmount || left.expectsOwnAmount && !right.amountOwner) return;
+  if (right.type === "adjustment-sign") return;
+  if (left.type === "adjustment-sign") {
+    if (right.members || right.traits & SIGN_TRAIT_BITS["administration-head"] ||
+        (!(right.traits & SIGN_TRAIT_BITS.dose) && !right.schedule)) return;
+  }
   const earlier = left.boundedEventMeasure, later = right.boundedEventMeasure;
   if (earlier?.kind === "supply" && !earlier.compoundEventEnd || later?.kind === "demand") return;
   const demand = earlier?.kind === "demand" ? earlier : undefined;
@@ -4143,6 +4158,7 @@ function composeScalarConstraintFields(
   if (selected.motherType !== "site-sign" && selected.motherType !== "restricted-site-phrase")
     traits &= ~(SIGN_TRAIT_BITS["site-head"] | SIGN_TRAIT_BITS["site-location"]);
   if (selected.construction.kind === "head-marker") traits |= SIGN_TRAIT_BITS.marked;
+  if (traits & SIGN_TRAIT_BITS.dose) traits &= ~SIGN_TRAIT_BITS["regimen-adjustment-head"];
   if (members) traits &= ~SIGN_TRAIT_BITS["event-adjunct"];
   const owner = left.members ? left : right.members ? right : undefined;
   const pendingStart = owner?.pendingStart !== undefined && owner.pendingStart < sourceStart ? owner.pendingStart : undefined;

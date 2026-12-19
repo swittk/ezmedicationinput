@@ -25691,6 +25691,21 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   return scalarAdministrationReceiving(context, owner, start, end);
 }
 
+/** The registered adjustment head changes the relation to the preceding phase,
+ * not the Dose or cadence selected in its own complement. Keep that original
+ * receiving read; the native payload retains the adjustment operator. */
+function adjustmentComplementReceiving(context: HpsgClauseContext,
+  source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  start: number, split: number, end: number): ScalarReceivingRead | undefined {
+  if (!source || left.stage !== "regimen-adjustment" || left.range.start !== context.tokens[start].sourceStart ||
+      left.range.end !== context.tokens[split - 1].sourceEnd) return;
+  const amount = scalarAmountRead(right);
+  if (amount) return scalarAdministrationReceiving(context, amount, start, end);
+  if (right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" && source.schedule)
+    return right.receiving;
+}
+
 function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   methodFields: number): number {
   let fields = source.traits & SIGN_TRAIT_BITS.dose ? ProcedureMemberField.Dose | (source.preparationBinding ? ProcedureMemberField.Preparation : 0) :
@@ -30315,8 +30330,9 @@ export function utteranceCurrentQuery(
       if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
         return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
 
-      const instruction = closedInstructionReceiving(context, scalar, left, right, start, end);
-      if (instruction && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), instruction);
+      const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
+        adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
+      if (complement && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return scalarSourceQuery(scopedProcedure, 0);
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
@@ -30558,8 +30574,9 @@ export function utteranceCurrentQuery(
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
-      const instruction = closedInstructionReceiving(context, scalar, left, right, start, end);
-      if (instruction && scalar) return { stage: "scalar-source", source: scalar, receiving: instruction,
+      const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
+        adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
+      if (complement && scalar) return { stage: "scalar-source", source: scalar, receiving: complement,
         memberRead: { fields: scalarProcedureFields(scalar, 0) } };
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return { stage: "scalar-source", source: scopedProcedure, memberRead: { fields: 0 } };
