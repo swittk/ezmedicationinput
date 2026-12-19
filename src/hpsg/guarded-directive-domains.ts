@@ -3927,8 +3927,10 @@ function composeScalarConstraintFields(
   // The provisional lexical Method may close its original Amount port,
   // but cannot license a schedule, marker or unrelated recipient alone.
   if (right.expectsOwnAmount || left.expectsOwnAmount && !right.amountOwner) return;
-  if (right.type === "adjustment-sign") return;
-  if (left.type === "adjustment-sign") {
+  // The lexical type also realizes dosing-by-symptom adjuncts. Only a
+  // registered regimen operator selects a replacement Dose or cadence.
+  if (right.type === "adjustment-sign" && right.traits & SIGN_TRAIT_BITS["regimen-adjustment-head"]) return;
+  if (left.type === "adjustment-sign" && left.traits & SIGN_TRAIT_BITS["regimen-adjustment-head"]) {
     if (right.members || right.traits & SIGN_TRAIT_BITS["administration-head"] ||
         (!(right.traits & SIGN_TRAIT_BITS.dose) && !right.schedule)) return;
   }
