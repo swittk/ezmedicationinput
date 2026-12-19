@@ -98,3 +98,11 @@ describe("a closing wait after the dose", () => {
     expect(result.meta.leftoverText).toBeUndefined();
   });
 });
+
+describe("a closing rinse after punctuation", () => {
+  it("keeps the dose beside a gargle", () => {
+    const result = parseSig("Take 1 tablet. Gargle for 30 seconds");
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1]);
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
+});

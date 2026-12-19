@@ -1984,7 +1984,7 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
 }
 /** Care steps that follow a dose. Course, cessation and preparation steps
  * keep their own receivers. */
-const FOLLOWING_STEP_CLASSES = new Set(["wait", "ingest", "position", "course-completion", "apply", "administration_pattern"]);
+const FOLLOWING_STEP_CLASSES = new Set(["cleanse", "wait", "ingest", "position", "course-completion", "apply", "administration_pattern"]);
 
 /** One complete affirmative step that is not itself an administration. */
 function standaloneStep(sign: HpsgSign): boolean {
@@ -2000,7 +2000,10 @@ function standaloneStep(sign: HpsgSign): boolean {
     !owner.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
       arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.MealState ||
       // A wait that names a food is waiting relative to that meal.
-      owner.predicate.semanticClass === "wait" && arg.role === AdviceArgumentRole.Substance) &&
+      owner.predicate.semanticClass === "wait" && arg.role === AdviceArgumentRole.Substance ||
+      // A cleanse with its own material or activity is a fuller procedure.
+      owner.predicate.semanticClass === "cleanse" && (arg.role === AdviceArgumentRole.Substance ||
+        arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Activity)) &&
     owner.span.start === sign.tokens[0].sourceStart &&
     owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
@@ -2151,7 +2154,9 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
   // A written conjunction can also join one complete warning of its own.
-  const ownStep = standaloneStep(right);
+  // A conjoined rinse can still belong to the preceding instruction.
+  const ownStep = standaloneStep(right) && (implicit ||
+    right.synsem.valence.instructionActions![0].predicate.semanticClass !== "cleanse");
   const ownWarning = standaloneWarning(right) || ownStep;
   if (!implicit && !ownWarning && !overtAdjunctOperand(right)) return;
   // An alternative marker can first take its punctuation while still
