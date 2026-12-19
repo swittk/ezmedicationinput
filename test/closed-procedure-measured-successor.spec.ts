@@ -34,13 +34,26 @@ it.each([
   }
 });
 
-it("does not compute administrations or supply from an incomplete conditional procedure", () => {
+it("keeps a conditional rinse distinct from the subsequent application without inventing administrations or supply", () => {
   const parsed = parseSig("Rinse mouth with 15 mL saline only if needed then apply 1 g gel BID");
-  expect(parsed.meta.leftoverText).toContain("only if needed");
+  expect(parsed.meta.leftoverText).toBeFalsy();
   for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhirNext), parsed.fhirNext]) {
     const dosage = JSON.parse(JSON.stringify(wire));
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    const rinse = members.find(member => member.syntax?.instructionGraph?.actions.some(action =>
+      action.predicate.lemma === "rinse_mouth"));
+    expect(rinse?.predicate).toMatchObject({ kind: "state", name: "needed" });
+    const rinseAction = rinse!.syntax!.instructionGraph!.actions.find(action => action.predicate.lemma === "rinse_mouth")!;
+    expect(rinseAction.args).toContainEqual(expect.objectContaining({
+      role: "substance", relation: "with", quantity: { value: 15, unit: "mL" }
+    }));
+    const apply = members.find(member => member.syntax?.instructionGraph?.actions.some(action =>
+      action.predicate.lemma === "apply"));
+    expect(apply?.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+    expect(apply?.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(apply?.predicate).toBeUndefined();
     expect(nextDueDosesDetailed(dosage, query)).toEqual([]);
-    expect(() => calculateTotalUnits({ ...query, dosage })).toThrow();
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
 
