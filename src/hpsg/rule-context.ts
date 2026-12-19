@@ -159,6 +159,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Exact Event words and their closed timing edges in this lexical inventory. */
     eventDaughters?: {
       words: (HpsgSign[] | undefined)[];
+      nextCoordinator?: Int32Array;
       observations?: WeakMap<HpsgSign, ReadonlyMap<() => unknown, unknown>>;
       materials?: Map<AdviceArgument, { context: HpsgClauseContext; selection: HpsgEventSelection }>;
       complements?: Map<HpsgSign, { context: HpsgClauseContext; noun: HpsgSign; phrase: HpsgSign;

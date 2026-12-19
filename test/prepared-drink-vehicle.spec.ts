@@ -90,3 +90,20 @@ it("keeps an independently measured Drink amount apart from the vehicle and the 
       .toThrowError(expect.objectContaining({ code: "incompatible-dose-units" }));
   }
 });
+
+it("keeps a caller-registered vehicle separate from its independently measured consuming action", () => {
+  const parsed = parseSig("Mix 1 sachet once daily with 30 mL Qfoam and drink 10 mL twice daily", {
+    instructionConceptMap: { qfoam: { role: AdviceArgumentRole.Substance, code: "clinic-foam", display: "Clinic foam" } }
+  });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of views(parsed)) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity)).toMatchObject([
+      { value: 1, unit: "sachet" }, { value: 10, unit: "mL" }
+    ]);
+    expect(rows.map(row => row.schedule?.recurrence?.frequency)).toEqual([1, 2]);
+    expect(rows[0].syntax?.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({
+      conceptId: "clinic-foam", relation: "with", quantity: expect.objectContaining({ value: 30, unit: "mL" })
+    }));
+  }
+});

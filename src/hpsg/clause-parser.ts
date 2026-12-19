@@ -725,10 +725,33 @@ function selectedPhaseOperatorHead(sign: HpsgSign): TextRange | undefined {
   return directive.head;
 }
 
-/** This native request exposes the selected Amount only when the same Action
- * still has a nominal or material to compose. An already complete procedure
- * (including a separately admitted Time) has no open Amount request here. */
-function selectedOpenPreparationSource(action: AdviceFrame, context?: HpsgClauseContext): TextRange | undefined {
+// This is a daughter request, not a second Event recognizer. Only the original
+// Event rule may compose the coordinated interpretation. Its lexical marker
+// already has to lie strictly inside this Action's own governed Time argument.
+function hasSelectedEventCoordination(context: HpsgClauseContext, range: TextRange): boolean {
+  const inventory = context.clinicalCache.eventDaughters;
+  if (!inventory) return false;
+  const span = tokenSpanForSource(context, range);
+  if (!span || span.end - span.start < 3) return false;
+  let next = inventory.nextCoordinator;
+  if (!next) {
+    next = inventory.nextCoordinator = new Int32Array(context.limit + 1);
+    let nearest = context.limit;
+    next[context.limit] = nearest;
+    for (let i = context.limit - 1; i >= 0; i--) {
+      for (const sign of inventory.words[i] ?? []) {
+        if (sign.synsem.cont.eventSyntax?.kind === "connector") { nearest = i; break; }
+      }
+      next[i] = nearest;
+    }
+  }
+  return next[span.start + 1] < span.end - 1;
+}
+
+/** The original lexical Action either explicitly defines this dose or still
+ * has a preparation argument to compose. A procedural quantity alone is not
+ * an independently executable dose. */
+function selectedInstructionAmountSource(action: AdviceFrame, context?: HpsgClauseContext): TextRange | undefined {
   let selected: AdviceArgument | undefined;
   for (const argument of action.args) {
     if (argument.role !== AdviceArgumentRole.Amount || !argument.span || !argument.quantity) continue;
@@ -738,6 +761,26 @@ function selectedOpenPreparationSource(action: AdviceFrame, context?: HpsgClause
   }
   if (!selected?.span) return;
   const source = selected.span;
+  // The static daughter key has no provider registry. Keep this exact
+  // argument as a candidate; the contextful nomination checks its valence.
+  if (!context) return source;
+  const definition = frameActionDefinition(action, context.options);
+  if (definition?.definesDose === true && acceptsElidedRepeatDose(definition)) return source;
+  // A shorter reading can close at its own Amount while a competing
+  // reading of that head retains further arguments. The original Amount
+  // remains a possible daughter of the shorter reading, not a feature
+  // copied from the larger one.
+  if (source.end === action.span.end) {
+    const head = intrinsicActionDirective(action)?.head;
+    if (head) for (const alternate of actionValencesEndingAtHead(context, head.end)) {
+      const binding = alternate.dose?.actionBinding, argument = binding?.argument;
+      if (alternate.frame === action || alternate.frame.span.start !== action.span.start ||
+          alternate.frame.span.end <= action.span.end || !binding?.preparation || binding.administration ||
+          binding.frame !== alternate.frame || argument?.span?.start !== source.start ||
+          argument.span.end !== source.end || !equalStructuredValues(argument.quantity, selected.quantity)) continue;
+      return source;
+    }
+  }
   let firstClock: TextRange | undefined;
   for (const argument of action.args) {
     const span = argument.span;
@@ -748,6 +791,12 @@ function selectedOpenPreparationSource(action: AdviceFrame, context?: HpsgClause
           equalStructuredValues(argument.quantity, selected.quantity) && argument.components?.length)) return source;
     if (argument.role === AdviceArgumentRole.Material && span.start >= source.end && span.end <= action.span.end &&
         (argument.coding?.code || argument.conceptId)) return source;
+    if (argument.role === AdviceArgumentRole.Time && argument.relation && span.start >= source.end &&
+        span.end <= action.span.end) {
+      // Its single lexical argument may still select several registered Event daughters.
+      // The native Event coordinator, not the Amount request, decides their relation.
+      if (hasSelectedEventCoordination(context, span)) return source;
+    }
     if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On &&
         argument.normalized && span.start >= source.end && span.end <= action.span.end) {
       if (firstClock && firstClock.start !== span.start) return source;
@@ -757,7 +806,6 @@ function selectedOpenPreparationSource(action: AdviceFrame, context?: HpsgClause
   // A lone complete clock still belongs to ordinary procedure composition;
   // it is an open timed recipient when an original predicate starts at its end.
   if (firstClock?.end === action.span.end) {
-    if (!context) return source; // Static admission is only an upper bound.
     const after = tokenSpanForSource(context, action.span)?.end;
     if (after !== undefined)
       for (const sign of context.clinicalCache.conditionLookahead?.get(after) ?? [])
@@ -774,7 +822,7 @@ function selectedAmountHead(sign: HpsgSign, context?: HpsgClauseContext): TextRa
       selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(actions[0])) return;
   const head = directives[0].head;
   if (head?.start !== sign.tokens[0]?.sourceStart || head.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
-  const source = selectedOpenPreparationSource(actions[0], context);
+  const source = selectedInstructionAmountSource(actions[0], context);
   if (source && source.start >= head.end) return head;
 }
 
@@ -825,15 +873,15 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
     const dose = daughter.synsem.head.dose, binding = dose?.actionBinding;
     const source = binding?.argument.span;
     const governor = selectedAmountGovernor(daughter);
-    const openPreparation = !owner.synsem.head.method && owner.type !== "adjustment-sign" &&
+    const openAmount = !owner.synsem.head.method && owner.type !== "adjustment-sign" &&
       owner.synsem.valence.instructionActions?.[0]
-      ? selectedOpenPreparationSource(owner.synsem.valence.instructionActions[0], context) : undefined;
+      ? selectedInstructionAmountSource(owner.synsem.valence.instructionActions[0], context) : undefined;
     // The lexical request covers the exact adjacent Amount, never an interval
     // after a separate Theme or a different selected administration.
     if (!binding || !source || !governor || !owner.synsem.head.method &&
         (owner.type === "adjustment-sign" ? binding.preparation || binding.administration :
           !binding.preparation || binding.administration || owner.span.end !== daughter.span.start ||
-          openPreparation?.start !== source.start || openPreparation.end !== source.end) ||
+          openAmount?.start !== source.start || openAmount.end !== source.end) ||
         !doseBindingAcceptsMethod(dose, owner.synsem.head.method) ||
         owner.span.end > daughter.span.start ||
         !owner.synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === governor)) return;
