@@ -1461,16 +1461,29 @@ export function selectedActionWeekdayTime(
   // selected weekday, complete span and procedural owner in either case.
   if (!time?.span || time.relation !== AdviceRelation.On && time.relation !== AdviceRelation.In ||
       !constraints?.length) return undefined;
-  let start = Infinity, end = -Infinity;
+  let start = Infinity, end = -Infinity, nominalStart = Infinity, nominalEnd = -Infinity;
   for (const constraint of constraints) {
     if (!constraint.owner || occurrences.current(constraint.owner) !== action ||
         constraint.selectedScope !== "procedure" || !constraint.value.dayOfWeek?.length) return undefined;
-    start = Math.min(start, constraint.sourceRange.start);
-    end = Math.max(end, constraint.sourceRange.end);
+    const phrase = constraint.sourceRange;
+    start = Math.min(start, phrase.start);
+    end = Math.max(end, phrase.end);
+    // The calendar phrase owns its governor; the Action's Time argument
+    // can select the nominal inside it. Both come from this same daughter.
+    const nominals = constraint.value.sourceRanges;
+    if (nominals?.length) {
+      for (const range of nominals) {
+        if (range.start < phrase.start || range.end > phrase.end) return undefined;
+        nominalStart = Math.min(nominalStart, range.start);
+        nominalEnd = Math.max(nominalEnd, range.end);
+      }
+    } else {
+      nominalStart = Math.min(nominalStart, phrase.start);
+      nominalEnd = Math.max(nominalEnd, phrase.end);
+    }
   }
-  // Exact hull equality also entails containment of each constraint range.
-  // Return the actual selected argument, without copying or rewriting it.
-  return time.span.start === start && time.span.end === end ? time : undefined;
+  return time.span.start === start && time.span.end === end ||
+    time.span.start === nominalStart && time.span.end === nominalEnd ? time : undefined;
 }
 
 export interface SelectedEventChange {

@@ -5084,6 +5084,43 @@ function emptyCalendarMarker(entries: LexicalBoundaries[number], end: number) {
   return emptyArgumentMarker(entries, end, "calendar");
 }
 
+/** Only an original governor and its successfully selected lexical noun can
+ * exclude generic empty marking. All other senses and attachments survive. */
+function governedMarkerRelation(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  let exclusions: WeakMap<HpsgSign, WeakSet<HpsgSign>> | undefined;
+  const governed = new WeakSet<HpsgSign>();
+  for (const row of starts) {
+    if (!row) continue;
+    for (const { sign: governor } of row) {
+      if (!governor || !isCalendarGovernor(governor.synsem.cont.eventSyntax)) continue;
+      const end = governor.span.end;
+      const marker = emptyCalendarMarker(row, end);
+      if (!marker) continue;
+      for (const { sign: nominal } of starts[end] ?? []) {
+        if (!nominal?.synsem.valence.temporal?.constraints?.length) continue;
+        const phrase = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, nominal);
+        if (phrase?.construction?.kind !== "head-marker") continue;
+        exclusions ??= new WeakMap();
+        let nouns = exclusions.get(marker);
+        if (!nouns) exclusions.set(marker, nouns = new WeakSet());
+        nouns.add(nominal);
+        governed.add(nominal);
+      }
+    }
+  }
+  if (!exclusions) return;
+  const rhs = (sign: HpsgSign) => governed.has(sign) ? sign : undefined;
+  const left = (sign: HpsgSign) => exclusions.get(sign);
+  return {
+    left, right: rhs,
+    sourceTerm(payload, isLeft) {
+      const sign = (payload as NativeUnificationSource).nativeSign;
+      return sign && (isLeft ? left(sign) : rhs(sign));
+    },
+    admits: (nouns, nominal) => !(nouns as WeakSet<HpsgSign>).has(nominal as HpsgSign)
+  } satisfies HpsgDaughterRelation;
+}
+
 /** A following explicit Then can open a new measured phase. The
  * new Method must select a separate Amount and a complete cadence.
  * Neither anaphora nor an incomplete timing is a boundary. */
@@ -13759,7 +13796,11 @@ function lexicalCompanionTime(sign: HpsgSign): boolean {
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
-  observeLexicalInventory: certifyAuthoredText,
+  observeLexicalInventory(context, starts, grammar) {
+    certifyAuthoredText(context, starts);
+    if (nativePhraseGrammar(context, grammar) && grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1)
+      context.clinicalCache.governedMarkerRelation = governedMarkerRelation(context, starts);
+  },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
       return serialProcedureCoverage(context, starts,
@@ -19466,6 +19507,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     });
     if (position) relations.push(position, eventPositionRelation(context), measuredIndicationRelation(context.tokens));
     if (directive && schedule) relations.push(measuredSequenceRelation());
+    if (context.clinicalCache.governedMarkerRelation) relations.push(context.clinicalCache.governedMarkerRelation);
     if (context.clinicalCache.measuredInterval) relations.push(context.clinicalCache.measuredInterval);
     if (context.clinicalCache.calendarArguments)
       relations.push(calendarArgumentRelation(context.clinicalCache.calendarArguments));

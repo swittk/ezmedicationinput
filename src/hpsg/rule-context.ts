@@ -270,6 +270,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     displacedEventGaps?: Set<number>;
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
+    /** Empty marking cannot govern a complement selected by the typed homograph. */
+    governedMarkerRelation?: HpsgDaughterRelation;
     /** Live chart admission of the opening Action and all of its arguments. */
     measuredOpening?: ChartGuard<HpsgSign | NativeUnificationSource>;
     measuredInterval?: HpsgDaughterRelation;
