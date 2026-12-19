@@ -17212,14 +17212,17 @@ function selectedLeadingImplicitThen(sign: HpsgSign): HpsgInstructionRelationMar
  * quantified Duration can supply that course to a preceding administration.
  * The generated schedule is the same native feature a lexical Duration uses;
  * the original Action keeps its authored argument. */
+function courseContinuationOperand(s: HpsgSynsem) {
+  const actions = s.valence.instructionActions;
+  if (s.head.method || s.head.dose || s.head.schedule || s.valence.site || actions?.length !== 1) return;
+  return courseContinuationDuration(actions[0]);
+}
 function courseContinuationAdjunct(sign: HpsgSign): HpsgSign | undefined {
-  const s = sign.synsem, actions = s.valence.instructionActions;
+  const s = sign.synsem, argument = courseContinuationOperand(s);
+  if (!argument) return;
   const selectedMarker = selectedLeadingImplicitThen(sign);
-  if (s.head.method || s.head.dose || s.head.schedule || s.valence.site ||
-      actions?.length !== 1 || !closed(sign, false, undefined, selectedMarker)) return undefined;
-  const frame = actions[0];
-  const argument = courseContinuationDuration(frame);
-  if (!argument) return undefined;
+  if (!closed(sign, false, undefined, selectedMarker)) return;
+  const frame = s.valence.instructionActions![0];
   const closure = selectedDirectiveClosure(sign);
   if (!closure.closed || !closure.heads.some(head => selectedActionOrigin(head.frame) === selectedActionOrigin(frame))) return undefined;
   const quantity = argument.quantity;
@@ -17227,6 +17230,7 @@ function courseContinuationAdjunct(sign: HpsgSign): HpsgSign | undefined {
   const schedule = buildDurationScheduleFeature(low, quantity.unit as FhirPeriodUnit, high);
   if (!schedule) return undefined;
   const synsem: HpsgSynsem = { ...s,
+    ...(selectedMarker ? { cont: { ...s.cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } } : {}),
     head: { ...s.head, schedule: { ...schedule, sourceRanges: [argument.span] } },
     valence: { ...s.valence, temporal: { ...s.valence.temporal, durations: [{
       kind: "duration", sourceRange: argument.span,
@@ -31439,13 +31443,14 @@ function continuationCourseJoin(
   left: HpsgSign, right: HpsgSign, context: HpsgClauseContext,
   acceptMother: HpsgMotherAcceptance | undefined, rule: string
 ): HpsgSign | undefined {
-  if (left.synsem.cont.utterance?.pending || !(administration(left) || left.synsem.cont.utterance) ||
+  if (!(administration(left) || left.synsem.cont.utterance) ||
       right.synsem.cont.utterance || right.synsem.valence.instructionCondition ||
       right.synsem.cont.guard) return undefined;
-  const base = left.synsem.cont.utterance ?? utterance(left);
-  if (!base || base.pending || base.members.length !== 1 || base.members[0].choice) return undefined;
   const adjunct = courseContinuationAdjunct(right);
   if (!adjunct) return undefined;
+  const base = left.synsem.cont.utterance ?? utterance(left);
+  if (!base || !base.members.length) return undefined;
+  for (const member of base.members) if (member.choice) return undefined;
   const phrase: HpsgSign = left.synsem.cont.utterance ? left : {
     ...left,
     synsem: { ...left.synsem, cont: { ...left.synsem.cont, utterance: base } }
@@ -31487,7 +31492,7 @@ export function utterancePhraseRule(
       sign.synsem.cont.eventSyntax?.kind === "positions" ||
       !sign.synsem.head.dose && !sign.synsem.head.method && sign.synsem.cont.eventSelections?.length === 1 ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) || markedRecipientCalendar(sign) ||
-      postposedTextCandidate(sign) }
+      postposedTextCandidate(sign) || !!courseContinuationOperand(sign.synsem) }
   ],
   restricted: {
     ...restrictedUtteranceProduction,

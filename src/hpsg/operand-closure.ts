@@ -26,14 +26,20 @@ export function closedWithholding(sign: HpsgSign | NativeUnificationSource): boo
 }
 // None of these open slots can be discharged by selecting the calendar
 // targets or by inheriting a dose owner after local scope composition.
-export function closedScope(s: HpsgSynsem): boolean {
-  return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
+export function closedScope(s: HpsgSynsem, selected?: HpsgInstructionRelationMarker): boolean {
+  const marker = s.cont.coordinationMarker;
+  // A local delimiter has both relation and coordination projections. It is
+  // consumed once, only by the construction selecting its own original span.
+  const consumed = !!selected?.implicit && selected.kind === AdviceRelation.Then &&
+    !!marker?.implicit && marker.coordination === "conjunction" &&
+    marker.sourceRange?.start === selected.sourceRange.start && marker.sourceRange.end === selected.sourceRange.end;
+  return !s.nonlocal?.scopeRequirements?.length && (!marker || consumed) &&
     !s.valence.opaqueInstruction && !s.valence.instructionCondition && !s.valence.maximumBound &&
     !s.valence.instructionSiteEllipsis && (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
 }
 export function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: HpsgSynsem,
   selectedRelation?: HpsgInstructionRelationMarker): boolean {
-  return closedScope(s) &&
+  return closedScope(s, selectedRelation) &&
     !s.cont.instructionRelationMarkers?.some(link => link !== selectedRelation && link.kind === AdviceRelation.Then &&
       // A selected consequent has already used its own Then marker.
       (link.implicit || measuredIndication(s)?.consequentMarker !== link) &&
