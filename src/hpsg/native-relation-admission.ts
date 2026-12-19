@@ -653,7 +653,9 @@ function equalInstructionExpr(a: HpsgInstructionFeature | undefined, b: HpsgInst
   const leftWording = a.wordingIntent, rightWording = b.wordingIntent;
   if (leftWording !== rightWording) {
     if (typeof leftWording !== "object" || typeof rightWording !== "object") return false;
-    if (leftWording.kind === "selected-advice-argument-label") {
+    if (leftWording.kind === "selected-meal-qualification") {
+      if (rightWording.kind !== leftWording.kind || !equalStringList(leftWording.events, rightWording.events)) return false;
+    } else if (leftWording.kind === "selected-advice-argument-label") {
       if (rightWording.kind !== leftWording.kind || leftWording.label !== rightWording.label) return false;
     } else {
       if (rightWording.kind !== leftWording.kind || !equalAdviceFrame(leftWording.source, rightWording.source)) return false;
@@ -1970,7 +1972,8 @@ export class NativeRelationAdmissionHash {
       const intent = inst.wordingIntent;
       let wording = typeof intent === "string" ? hashStr(intent)
         : Math.imul(hashStr(intent.kind) ^ (intent.kind === "selected-advice-argument-label"
-          ? hashStr(intent.label) : this.hashAdviceFrame(intent.source)), 0x01000193);
+          ? hashStr(intent.label) : intent.kind === "selected-meal-qualification"
+            ? hashStringList(intent.events) : this.hashAdviceFrame(intent.source)), 0x01000193);
       if (typeof intent !== "string" && intent.kind === "default-accompaniment-if-stock" && intent.prior) {
         wording = Math.imul(wording ^ hashStr(intent.prior.mode), 0x01000193);
         wording = Math.imul(wording ^ this.hashAdviceFrame(intent.prior.frame), 0x01000193);

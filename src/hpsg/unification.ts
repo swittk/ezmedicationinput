@@ -62,7 +62,7 @@ import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../snomed";
 import { registeredBilateralBodySiteDefinition } from "../body-site-target";
 import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -8693,7 +8693,8 @@ export function fixedClockEventAdjunctSynsem(
   }
   const instruction: HpsgInstructionFeature =
     meal.offset === undefined && meal.offsetMin === undefined && meal.offsetMax === undefined
-      ? mealInstructionWording(meal.when, text) : { text };
+      ? { text, wordingIntent: { kind: "selected-meal-qualification", events: meal.when } }
+      : { text };
   instruction.evidence = [{ rule: "hpsg.cx.schedule.fixed-clock-meal-qualification",
     spans: [{ start: mealStart, end: mealEnd, text }] }];
   return { synsem: {

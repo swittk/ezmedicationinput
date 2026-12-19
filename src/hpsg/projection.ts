@@ -1,3 +1,4 @@
+import { mealInstructionWording } from "../selected-meal-instruction-wording";
 import { selectedSiteCoordinationLabels } from "../selected-argument-wording";
 import { localeKeys } from "../localization";
 import type { renderOpaqueInstructionScope } from "../opaque-directive-wording";
@@ -692,6 +693,12 @@ function materializeInstructionWording(
   let selected: CanonicalAdditionalInstructionExpr[] | undefined;
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
+    if (typeof row.wordingIntent === "object" && row.wordingIntent.kind === "selected-meal-qualification") {
+      if (!selected) selected = rows.slice(0, index);
+      const { wordingIntent, ...rest } = row;
+      selected.push({ ...rest, ...mealInstructionWording(wordingIntent.events, row.text ?? "") });
+      continue;
+    }
     if (!row.wordingIntent || row.frames?.length !== 1) {
       if (selected) selected.push(row);
       continue;
@@ -703,7 +710,7 @@ function materializeInstructionWording(
       let text = row.text;
       if (wordingIntent.kind === "selected-advice-argument-label") {
         text = presentation.renderSelectedAdvice(frame, wordingIntent.label) ?? text;
-      } else {
+      } else if (wordingIntent.kind === "default-accompaniment-if-stock") {
         const prior = wordingIntent.prior;
         if (prior?.mode === "selected-action-or-source")
           text = presentation.renderSelectedInstruction(prior.frame) || text;

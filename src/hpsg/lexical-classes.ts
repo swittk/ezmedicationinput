@@ -10,15 +10,12 @@ import { EVENT_TIMING_TOKENS } from "../maps";
 import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement, type CanonicalScheduleExpr } from "../types";
 import { baseLanguageTag } from "../localization";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
-import { registeredInstructionActionLocaleAdapters } from "../instruction-locale-providers";
 import {
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_SURFACES,
   BODY_SITE_EXTERNAL_LOCATIVE_PREFIXES,
   BODY_SITE_LOCATIVE_LEAD_TOKENS,
   listBodySiteRelationDefinitions,
-  localizeAdviceRelation,
   resolveEventOffsetRelationSurface, resolveActionRelationSurface, relationHasSemanticClass,
   getAdviceRelationCanonicalSetByGrammarFeature
 } from "../relation-terminology";
@@ -664,35 +661,6 @@ export function eventTimingExpressionAt(
   tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>, limit = tokens.length
 ): EventTimingExpression | undefined {
   return resolveEventTimingExpression(tokens, start, limit, consumed);
-}
-
-/** Realize the existing meal lexicon's instruction wording and translations.
- * Typed qualification and offset scope remain with the HPSG construction. */
-export function mealInstructionWording(
-  events: readonly EventTiming[], sourceText: string
-): { text: string; i18n?: Record<string, string> } {
-  const i18n: Record<string, string> = {};
-  for (const provider of registeredInstructionActionLocaleAdapters()) {
-    const locale = provider.locale;
-    const descriptions: string[] = [];
-    for (const event of events) {
-      for (const [relation, values] of MEAL_TIMING_BY_RELATION) {
-        for (const [anchor, value] of values) {
-          if (value !== event) continue;
-          const kind = relation === "before" ? AdviceRelation.Before :
-            relation === "after" ? AdviceRelation.After : AdviceRelation.With;
-          descriptions.push(joinLocalizedTokens(locale, [
-            localizeAdviceRelation(kind, locale), localizedTimeArgument(anchor, locale)
-          ]));
-        }
-      }
-    }
-    if (descriptions.length) {
-      const defaultText = descriptions.join(", ");
-      i18n[locale] = provider.mealInstruction?.(events, defaultText) ?? defaultText;
-    }
-  }
-  return { text: i18n.en ?? sourceText, ...(Object.keys(i18n).length ? { i18n } : {}) };
 }
 
 export const SLEEP_EVENT_ALIASES = setOf(source.sleepEventAliases);
