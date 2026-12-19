@@ -1539,20 +1539,21 @@ function equalProcedureSource(a: NativeProcedureSequenceSource, b: ActualNativeM
   let events: PhaseList<HpsgEventSelection> | undefined;
   if (isProcedureMeaning(b)) {
     const other = b.procedure;
-    if (source.clause !== other.clause || !equalAdminTechnique(source.path, other.path)) return false;
+    if (source.clause !== other.clause || !equalAdminTechnique(source.path, other.path) ||
+        !equalSiteFeature(source.site, other.site)) return false;
     actions = other.actions; directives = other.directives;
     instructions = other.instructions; events = other.events;
   } else {
     if (b.head.route !== undefined || b.head.dose !== undefined || b.head.schedule !== undefined) return false;
     if ("producing" in b) {
-      if (!equalValenceLocal(sourceEventValence, { site: b.site }) ||
+      if (!equalSiteFeature(source.site, b.site) ||
           !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path }, {
             clauseKind: b.clause, administrationTechnique: b.path
           })) return false;
       actions = b.actions; directives = b.directives; coordinations = b.coordinations;
       instructions = b.instructions; events = b.events;
     } else {
-      if (!equalNonlocal({}, b.nonlocal) || !equalValenceLocal(sourceEventValence, b.valence) ||
+      if (!equalNonlocal({}, b.nonlocal) || !equalValenceLocal(source.site ? { site: source.site } : sourceEventValence, b.valence) ||
           !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path }, b.cont)) return false;
       actions = b.valence.instructionActions; directives = b.valence.instructionDirectives;
       coordinations = b.valence.instructionCoordinations;
@@ -2652,7 +2653,7 @@ export class NativeRelationAdmissionHash {
     const v: HpsgSynsem["valence"] = native ? {} : value as HpsgSynsem["valence"];
     const cached = native ? undefined : this.values.get(v);
     if (cached !== undefined) return cached;
-    const site = coordinate ? coordinate.site : v.site;
+    const site = procedure ? procedure.site : coordinate ? coordinate.site : v.site;
     const actions = procedure ? procedure.actions : coordinate ? coordinate.actions : v.instructionActions;
     const directives = procedure ? procedure.directives : coordinate ? coordinate.directives : v.instructionDirectives;
     const coordinations = coordinate ? coordinate.coordinations : v.instructionCoordinations;
@@ -3598,13 +3599,16 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
     name(method?.doseReference?.frame);
     name(method?.doseReference?.argument);
   }
-  function administration(h: HpsgSynsem["head"], site?: HpsgSiteFeature, prn?: HpsgSynsem["valence"]["prn"]) {
-    methodOwners(h.method);
-    binding(h.dose);
+  function siteOwners(site?: HpsgSiteFeature) {
     name(site?.actionOwner);
     name(site?.administrationOwner);
     name(site?.destination);
     for (const frame of site?.preparationHeads ?? []) name(frame);
+  }
+  function administration(h: HpsgSynsem["head"], site?: HpsgSiteFeature, prn?: HpsgSynsem["valence"]["prn"]) {
+    methodOwners(h.method);
+    binding(h.dose);
+    siteOwners(site);
     for (const arg of prn?.instructionArguments ?? []) name(arg);
   }
   function condition(selected: NonNullable<HpsgSynsem["cont"]["condition"]>) {
@@ -3627,6 +3631,7 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
   if (isProcedureMeaning(s)) {
     const source = s.procedure;
     methodOwners(source.method?.fields);
+    siteOwners(source.site);
     column(source.actions, observeNominalOwner);
     column(source.directives, observeDirectiveOwners);
     if (relations && observeRelations) observeRelations(relations);
