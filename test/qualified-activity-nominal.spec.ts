@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, nextDueDoses, parseSig } from "../src";
+import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
 const week = { durationValue: 7, durationUnit: FhirPeriodUnit.Day };
@@ -9,6 +9,39 @@ function views(parsed: ReturnType<typeof parseSig>) {
 }
 
 describe("A product label with a timed activity", () => {
+  it("keeps an exterior dose clock separate from the clock in the product name", () => {
+    const parsed = parseSig("Take 1 tablet labelled for 8 pm use at 10 am.");
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const fresh = JSON.parse(JSON.stringify(wire));
+      const rows = importCanonicalCourse(fresh).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(nextDueDoses(fresh, query)).toEqual(["2027-01-04T10:00:00+00:00", "2027-01-05T10:00:00+00:00"]);
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("labelled for 8 pm use");
+    }
+  });
+
+  it("keeps a registered Method's product purpose separate from its own dose clock", () => {
+    const options: ParseOptions = { instructionActionMap: { daub: {
+      code: "daub", display: "Daub", semanticClass: "administration", procedural: false,
+      acceptsAmount: true, definesDose: true,
+      administrationMethod: { system: "urn:clinic:method", code: "daub" }
+    } } };
+    const label = "labelled for 11 pm use";
+    const parsed = parseSig("Daub 1 patch " + label + " twice daily.", options);
+    for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const fresh = JSON.parse(JSON.stringify(wire));
+      const members = importCanonicalCourse(fresh).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].method?.coding).toContainEqual(expect.objectContaining({ system: "urn:clinic:method", code: "daub" }));
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "patch" } }]);
+      expect(nextDueDoses(fresh, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase().split(label)).toHaveLength(2);
+    }
+  });
+
   it.each(["labelled for evening use", "labelled for 8 pm use", "marked for morning use only"])(
     "keeps the whole qualification and a single unscheduled dose in %s", label => {
       const parsed = parseSig("Take 1 tablet " + label);
@@ -881,6 +914,27 @@ describe("A product qualifier on the measured dose", () => {
 });
 
 describe("A punctuated amount after a complete product purpose", () => {
+  it("preserves a provider-selected reason without making the other amount optional", () => {
+    const purpose = "evening use";
+    const source = "Take 1 tablet as needed for evening use, inhale 2 puffs daily.";
+    for (const registered of [false, true]) {
+      const parsed = parseSig(source, registered ? { prnReasonMap: { [purpose]: {
+        text: purpose, coding: { system: "urn:clinic", code: "RX9", display: "Registered indication" }
+      } } } : undefined);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+        const fresh = JSON.parse(JSON.stringify(wire));
+        const rows = importCanonicalCourse(fresh).stages[0].administrations;
+        expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 2]);
+        expect(rows[0].asNeeded).toBe(true);
+        expect(rows[0].syntax?.prn?.reasons?.[0]?.coding?.code).toBe(registered ? "RX9" : undefined);
+        expect(rows[1].asNeeded).not.toBe(true);
+        expect(rows[1].syntax?.prn?.reasons).toBeUndefined();
+        expect(nextDueDoses(fresh, query)).toEqual(["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"]);
+      }
+    }
+  });
+
   it("separates a daily tablet from the as-needed tablet", () => {
     const parsed = parseSig("Take 1 tablet as needed for 8 pm use, 2 tablets daily.");
     expect(parsed.fhir).toHaveLength(2);

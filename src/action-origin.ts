@@ -14,6 +14,17 @@ export interface BoundAction {
 }
 export const bindings = new WeakMap<AdviceFrame, BoundAction>();
 
+// A product qualifier can have exactly the same words as an independent
+// Time or Action. Only the original argument selected by the grammar owns it.
+const productPurposes = new WeakSet<AdviceArgument>();
+export function selectProductPurpose(argument: AdviceArgument): AdviceArgument {
+  productPurposes.add(argument);
+  return argument;
+}
+export function isSelectedProductPurpose(argument: AdviceArgument): boolean {
+  return productPurposes.has(argument);
+}
+
 export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
   return bindings.get(frame)?.origin ?? frame;
 }

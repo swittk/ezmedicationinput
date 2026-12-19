@@ -64,6 +64,23 @@ describe("textual maximum ownership", () => {
       expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" })).toThrow();
     }
   });
+  it("keeps a review-only range on its own measured stage across both wire versions", () => {
+    const text = "max 3–5 doses per day";
+    const p = parseSig("Take 1 tablet every 6 hours for 2 days then 2 tablets every 8 hours " + text);
+    for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const stages = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages;
+      expect(stages).toHaveLength(2);
+      const first = stages[0].administrations[0], second = stages[1].administrations[0];
+      expect(first.amounts?.[0].quantity?.value).toBe(1);
+      expect(first.limits?.length ?? 0).toBe(0);
+      expect(second.amounts?.[0].quantity?.value).toBe(2);
+      expect(second.limits).toEqual([expect.objectContaining({ scope: "period", valueAsText: "count", text })]);
+      expect(second.limits?.[0].count).toBeUndefined();
+      expect(second.safety?.requiresReview).toBe(true);
+    }
+    expect(p.meta.leftoverText).toBe(text);
+  });
+
   it("retains the numeric API for an exact count in a civil window", () => {
     const text = "maximum 3 doses in any day";
     const p = parseSig("Take 1 tablet every 6 hours for 3 days, " + text);
@@ -130,6 +147,27 @@ describe("textual maximum ownership", () => {
       const row = c.additionalInstructions?.find(r => r.textualMaximum);
       if (text === whole) expect(row).toBeUndefined();
       else expect(row).toMatchObject({ text: maximum, textualMaximum: { valueAsText: "count", scope: "period" } });
+    }
+  });
+
+  it.each(["", " max 3-5 doses"])("retains a registered local Activity and distinct warning%s", (limit) => {
+    const p = parseSig("Take 1 tablet before care review" + limit + ". Do not drive.", { instructionConceptMap: {
+      "care review": { code: "care-review", display: "care review", role: AdviceArgumentRole.Activity }
+    } });
+    for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(view)), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const owner = course.stages[0].administrations[0];
+      expect(owner.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(owner.syntax?.instructionGraph?.actions).toMatchObject([
+        { predicate: { lemma: "take" }, args: expect.arrayContaining([expect.objectContaining({
+          role: "activity", relation: "before", coding: expect.objectContaining({ code: "care-review" })
+        })]) }, { predicate: { lemma: "drive" }, polarity: "negate" }
+      ]);
+      if (limit) expect(owner.limits).toMatchObject([{ text: limit.trim(), valueAsText: "count" }]);
+      else expect(owner.limits?.length ?? 0).toBe(0);
+      expect(nextDueDoses(input, query)).toEqual([]);
     }
   });
 

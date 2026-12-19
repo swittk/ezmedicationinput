@@ -59,3 +59,27 @@ it.each([
     expect(calculateTotalUnits({ ...query, dosage: view }).totalUnits).toBe(warning ? 31 : 23);
   }
 });
+
+it("keeps a registered safety sequel's condition off the measured recurrence", () => {
+  const source = "Take 1 tablet now, then repeat for 3 doses every 6 hours then sit down if dizzy";
+  const action = { code: "clinic-seat", display: "Sit down", semanticClass: "procedure", procedural: false };
+  for (const declared of [false, true]) {
+    const parsed = parseSig(source, { instructionActionMap: { "sit down": declared
+      ? { ...action, safetyScopeTarget: true } : action } });
+    if (declared) expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const value of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const view = JSON.parse(JSON.stringify(value));
+      const stages = importCanonicalCourse(view).stages;
+      expect(stages.map(stage => stage.administrations.map(row => row.amounts?.[0].quantity?.value))).toEqual([[1], [1]]);
+      const later = stages[1].administrations[0], graph = later.syntax?.instructionGraph;
+      expect(later.schedule?.recurrence).toMatchObject({ count: 3, period: 6, periodUnit: "h" });
+      if (declared) {
+        expect(graph?.actions.map(member => member.predicate.lemma)).toEqual(["clinic-seat"]);
+        expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      } else expect(graph?.relations?.some(relation => relation.kind === "if") ?? false).toBe(false);
+      const due = nextDueDosesDetailed(view, query);
+      expect(due).toHaveLength(4);
+      expect(due.every(hit => !hit.asNeeded)).toBe(true);
+    }
+  }
+});

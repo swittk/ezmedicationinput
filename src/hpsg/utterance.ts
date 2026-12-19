@@ -1939,13 +1939,13 @@ function frontedMeasuredWarning(sign: HpsgSign): boolean {
 }
 
 // An overt conjunction cannot supply the implicit delimiter required
-// by an ordinary local adjunct. The three remaining licenses each need
+// by an ordinary local adjunct. The remaining licenses each need
 // an actual right-hand feature. This only tests necessary support.
 // Full closure and scope still belong to selectedClauseAdjunct.
 function overtAdjunctOperand(sign: HpsgSign): boolean {
   const s = sign.synsem;
   const schedule = s.head.schedule;
-  return !!(s.valence.instructionCoordinations?.length || pendingConditionalTarget(s) ||
+  return !!(s.valence.instructionCoordinations?.length || pendingConditionalTarget(s) || finiteMaterialInstruction(sign) ||
     schedule && LIMITS.some(key => schedule[key] !== undefined));
 }
 /** Care steps that follow a dose. Course, cessation and preparation steps
@@ -2102,26 +2102,41 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
 
 /** A non-dosing follow-up or complete local instruction stays on its own
  * Action when attached as advice to an existing medication. */
-function closedRecipientAdvice(sign: HpsgSign, offset = 0, allowFollowUp = true): boolean {
+function closedRecipientAdvice(sign: HpsgSign, offset = 0, finiteMaterial = false): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, []) ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
   const action = actions[0];
+  if (finiteMaterial) {
+    const directives = valence.instructionDirectives;
+    if (sign.type !== "instruction-sign" || directives?.length !== 1) return false;
+    const directive = directives[0];
+    if (directive.frame !== action || directive.activityForm === "nonfinite" ||
+        directive.dependent || directive.complementRelation) return false;
+  }
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    (allowFollowUp && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action)) &&
+    (!finiteMaterial && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
+}
+
+/** An overt AND can mark a complete finite instruction, not the
+ * nonfinite Activity reading of the same registered predicate. The
+ * selected Substance/Material and its registered row must share the head. */
+function finiteMaterialInstruction(sign: HpsgSign): boolean {
+  return sign.type === "instruction-sign" && closedRecipientAdvice(sign, 0, true);
 }
 
 function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): MarkedAdjunctSelection | undefined {
   const implicit = slot !== AdjunctSlot.Conjunction;
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
-  if (adjacent && implicit && right.type !== "utterance-adjunct-phrase" &&
-      closedRecipientAdvice(right, 0, !coordination))
+  if (adjacent && right.type !== "utterance-adjunct-phrase" &&
+      (slot === AdjunctSlot.Independent && closedRecipientAdvice(right) ||
+        slot === AdjunctSlot.Conjunction && finiteMaterialInstruction(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
   // A written conjunction can also join one complete warning of its own.
@@ -2139,7 +2154,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
-  if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" && closedScopedAdvice(right))
+  if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" &&
+      (closedScopedAdvice(right) || localMannerAdvice(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
   if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
@@ -2295,7 +2311,7 @@ function markedAdjunctDaughterRelation(): HpsgDaughterJoin {
     right(sign) {
       // The punctuated alternative and a Method with Manner can be open.
       // Every other reading requires the complete selected operand.
-      if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign)) return 0;
+      if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign) && !localMannerAdvice(sign)) return 0;
       let slots = 0;
       if (selectedAdjunctOperand(sign, AdjunctSlot.Independent, true)) slots |= AdjunctSlot.Independent;
       if (selectedAdjunctOperand(sign, AdjunctSlot.Implicit, true))
@@ -2439,7 +2455,7 @@ export function markedAdjunctRule(
       if (absent && !context.clinicalCache.signedCoordinationIncoming?.size) {
         let signedOrLocal = false;
         for (const { frame } of prepareInstructionCandidates(context).actions)
-          if (frame.polarity === AdvicePolarity.Negate || independentProcedureNominal(frame, context.options, true)) {
+          if (frame.polarity === AdvicePolarity.Negate || frame.args.some(arg => arg.role === AdviceArgumentRole.Manner) || independentProcedureNominal(frame, context.options, true)) {
             signedOrLocal = true;
             break;
           }
@@ -2452,6 +2468,12 @@ export function markedAdjunctRule(
       if (body.stage !== "scalar-source") return undefined;
       const source = body.source;
       const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice);
+      const manner = source.kind === "scalar-unification" && source.localArgument;
+      if (producer === independentActions && source.key === active.key && !source.signedNegative && !source.directiveScope &&
+          manner && manner.mode === "attached" && manner.role === AdviceArgumentRole.Manner && source.members === 1 &&
+          manner.owner.start === context.tokens[start].sourceStart && source.pendingEnd === undefined &&
+          (source.governedActivity?.stage === "selected" || manner.argument.end === context.tokens[end - 1].sourceEnd))
+        return active; // The ordinary marker still selects this exact native daughter.
       // The marker selects the same closed signed target whether its own
       // argument is measured, coordinated, or a governed activity. Leaving
       // the measured family out makes an adjacent prescription erase its cadence.
@@ -7855,6 +7877,17 @@ function separateNeedRecipient(
   // needs the separate selected Site and differing unit.
   if (marked && (!implicitCoordinationDelimiter(delimiter) || right.actionBinding ||
       right.occurrenceMaximum || right.attachmentClass === "procedure")) return false;
+  // A complete local need can itself close the first measured recipient.
+  // The original delimiter, not the second dose's trailing Time, establishes
+  // the boundary. An explicit coordinator still licenses a shared reading.
+  if (need && from.end <= need.start && need.end === sourceRange(first).end &&
+      implicitCoordinationDelimiter(delimiter) && !right.actionBinding &&
+      !right.occurrenceMaximum && right.attachmentClass !== "procedure" &&
+      (first.synsem.valence.instructionConditionAntecedents
+        ? measuredGuardOwnsDose(first, from)
+        : qualifiedMeasuredDirective(first) && first.synsem.valence.prn?.instructionArguments?.some(arg =>
+          arg.role === AdviceArgumentRole.Manner && arg.authoredPhrase &&
+          arg.span?.start === need.start && arg.span.end === need.end))) return true;
   const instructions = first.synsem.valence.instructions;
   if (!instructions?.length) return false;
   if (!need) {
@@ -8477,6 +8510,14 @@ function composeAdjunct(
 
   let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible, inherited) : adjunct.synsem;
+  if (headSide === "left" && !inherited && adjunct.type === "utterance-adjunct-phrase" && localMannerAdvice(adjunct)) {
+    const method = head.synsem.head.method, dose = head.synsem.head.dose;
+    const recipientRoute = head.synsem.head.route?.code ?? method?.defaultRoute;
+    const localRoute = targetDaughter.head.route?.code ?? targetDaughter.head.method?.defaultRoute;
+    if (!dose?.actionBinding || dose.actionBinding.preparation || !method || method.headClass !== "administration" ||
+        !recipientRoute || recipientRoute !== localRoute) return;
+    targetDaughter = { ...targetDaughter, head: { ...targetDaughter.head, route: undefined, method: undefined } };
+  }
   // The preceding guard has already selected a measured clock. Carry
   // the following weekday's selected recipient through the same merge
   // that composes the two targets in the opposite order.
@@ -11436,6 +11477,42 @@ function localMethodManner(b: HpsgSynsem, scheduled = false) {
       site && (site.actionOwner !== frame || !frame.args.some(arg => arg.role === AdviceArgumentRole.Site &&
         arg.span && arg.span.start <= site.range!.start && arg.span.end === site.range!.end))) return undefined;
   return manner;
+}
+
+/** A registered manner row may select other governed instruction Actions.
+ * All its occurrences must be owned by this authored row. This is an
+ * administration instruction, not a second dose or new administration Method. */
+function localMannerAdvice(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, rows = valence.instructions;
+  const methods = valence.instructionManners, actions = valence.instructionActions, method = head.method;
+  if (!method?.procedureHead || method.headClass !== "administration" || head.dose || head.schedule || valence.site || valence.prn ||
+      cont.condition || cont.guard || cont.utterance || !actions?.length || methods?.length !== 1 ||
+      !rows?.length) return false;
+  const marked = sign.construction?.kind === "head-marker" && sign.type === "utterance-adjunct-phrase";
+  const owner = actions[0], manner = methods[0], end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality || !selectedActionOwnsMethod(owner, method) ||
+      owner.span.start !== sign.tokens[marked ? 1 : 0]?.sourceStart || owner.args.length !== 1 ||
+      owner.args[0] !== manner.argument || selectedActionOrigin(owner) !== selectedActionOrigin(manner.frame) ||
+      manner.argument.role !== AdviceArgumentRole.Manner || manner.argument.span?.end !== owner.span.end ||
+      !selectedDirectiveClosure(sign).closed) return false;
+  let index = 0;
+  for (const instruction of rows) {
+    if (instruction.attachment !== "administration" || !instruction.frames?.length) return false;
+    for (const row of instruction.frames) {
+      const frame = actions[index];
+      if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(row) ||
+          frame.span.end !== row.span.end || frame.span.end > end) return false;
+      if (index++ === 0) {
+        // The original lexical instruction may start on the Manner itself.
+        if (row !== frame && !(instruction === manner.instruction && row.args.length === 1 &&
+            row.args[0] === manner.argument && row.span.start === manner.argument.span?.start &&
+            row.force === frame.force && !row.modality && (!row.polarity || row.polarity === AdvicePolarity.Affirm))) return false;
+      } else if (row !== frame && !preservesAdviceFrameFacts(frame, row) ||
+          frame.span.start !== row.span.start || frame.polarity !== AdvicePolarity.Negate ||
+          frame.force !== AdviceForce.Warning || frame.span.start < owner.span.end) return false;
+    }
+  }
+  return index === actions.length && actions[index - 1].span.end === end;
 }
 
 function mannerFragment(sign: HpsgSign): boolean {
@@ -16116,11 +16193,11 @@ function join(
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
   }
-  const afterPurpose = connective.kind === "coordination" && connective.implicit && !connective.condition &&
+  const separateRecipient = connective.kind === "coordination" && connective.implicit && !connective.condition &&
     administered && occurrence && separateNeedRecipient(memberSigns.get(prior)!, memberSigns.get(next)!, context,
       connectiveSigns.get(connective));
   if (connective.kind === "coordination" && connective.implicit && !connective.condition &&
-      (afterPurpose || prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange) ||
+      (separateRecipient || prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange) ||
         independentlyScheduledActions(prior.synsem, next.synsem, connective.sourceRange))) {
     const delimiter = connectiveSigns.get(connective);
     if (!delimiter) connective = { ...connective, kind: "independent" };
@@ -16721,9 +16798,9 @@ function join(
       ? selectSequenceAmount(rightMembers[index], [predecessor], predecessor)
       : prnEllipsis && index === 0
       ? selectSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
-      // A different measured product beyond a closed purpose does not
+      // A different measured product beyond a closed recipient does not
       // inherit the earlier product's Method or Route.
-      : index === 0 && afterPurpose && administered?.unit !== occurrence?.unit
+      : index === 0 && separateRecipient && administered?.unit !== occurrence?.unit
       ? rightMembers[index]
       : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     // A leading elapsed complement awaiting a head must be discharged
@@ -18910,7 +18987,7 @@ function extendCore(
   // The coordination production joins both occurrences, with their Times.
   if (adjunct.synsem.cont.coordinationMarker &&
       distinctMeasuredAdministrations(adjunct.synsem, edgeMember.synsem)) return undefined;
-  const style = adjunct.type === "utterance-adjunct-phrase" && mannerFragment(adjunct);
+  const style = adjunct.type === "utterance-adjunct-phrase" && mannerFragment(adjunct) && !localMannerAdvice(adjunct);
   if (style) {
     const member = edgeMember, dose = member.synsem.head.dose;
     if (headSide !== "left" || value.pending || member.choice || member.allowance || !dose || dose.defaulted ||
@@ -18992,7 +19069,7 @@ function extendCore(
           : adjunct.synsem.valence.temporal?.independentCadence && !adjacent.valence.prn && !adjunct.synsem.valence.prn))) return;
   // A closed advice scope has an authored Action and predicate of its
   // own. It does not distribute that Action across preceding dose phases.
-  const localAdvice = headSide === "left" && (locallyOwnedScopedAdvice(adjunct) ||
+  const localAdvice = headSide === "left" && (localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
     closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0));
   const distribute = !localAdvice && (earlier !== undefined || preparation || markedCalendar && anatomical || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
@@ -23065,7 +23142,7 @@ function authoredScalarQualifier(sign: HpsgSign): TextRange | undefined {
       !onlyDefinedFields(schedule, ["attachmentClass", "sourceRanges"]) ||
       schedule.attachmentClass !== "administration" || schedule.sourceRanges?.length !== 1 ||
       notes?.length !== 1 || notes[0].attachment !== "administration" ||
-      !notes[0].unresolvedMaximum || notes[0].frames?.length || !notes[0].text) return;
+      !(notes[0].unresolvedMaximum || notes[0].textualMaximum) || notes[0].frames?.length || !notes[0].text) return;
   return schedule.sourceRanges[0];
 }
 
@@ -23849,6 +23926,16 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // Native unification verified this displaced argument belongs to the selected
     // body, not its schedule. The original measured receiver can still take Then.
     return scalarAdministrationReceiving(context, right, start, end);
+  // A successfully bound native relative-Activity equation closes its own Event
+  // on the existing measured head; it does not introduce a second administration.
+  if (source.measuredRelativeActivity && left?.kind === "scalar-administration" && left.bound &&
+      left.doseRange && !left.guarded && !left.requiredSite && !left.activityRange && !right) {
+    const activityRange = { start: context.tokens[split].sourceStart, end: context.tokens[end - 1].sourceEnd };
+    if (left.doseRange.end <= activityRange.start)
+      return scalarAdministrationReceiving(context, { ...left, activityRange, hasEventSelection: true,
+        dimensions: left.dimensions | ScalarModifierDimension.ActivityTime,
+        openDirectiveEnd: source.pendingEnd, directiveClosed: source.pendingEnd === undefined }, start, end);
+  }
   if (source.localArgument?.mode === "attached" && left?.kind === "scalar-administration" &&
       left.doseRange && !left.guarded && !left.requiredSite && !right &&
       source.localArgument.argument.start === context.tokens[split].sourceStart &&
@@ -23865,6 +23952,15 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     if (left?.kind === "scalar-administration") return scalarAdministrationReceiving(context, left, start, end);
   }
   if (source.localProcedureActivity === "marked" && right?.kind === "coordination-marker") return right;
+  if (source.kind === "scalar-unification" && source.type === "head-adjunct-phrase" &&
+      source.members === 1 && source.scopeOwner && source.pendingEnd === undefined && !source.preparationBinding &&
+      left?.kind === "scalar-administration" && left.bound && left.doseRange && left.directiveClosed &&
+      !left.requiredSite && !left.requiredTime && !left.incoming && !left.outgoing && !left.guarded &&
+      right?.kind === "scalar-modifier" && !right.dimensions && !right.coordinationMarker &&
+      right.authoredQualifier?.start === context.tokens[split].sourceStart &&
+      right.authoredQualifier.end === context.tokens[end - 1].sourceEnd && left.doseRange.end <= right.authoredQualifier.start)
+    // Review-only evidence attaches to this administration without introducing an executable dimension.
+    return scalarAdministrationReceiving(context, left, start, end);
   if (left?.kind === "scalar-administration" && left.doseRange &&
       (source.calendarHold === "attached" && left.bound ||
        source.treatmentInterruption?.state === "bound" && left.constraints.administration))
@@ -24823,10 +24919,9 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | clause,
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
   }
-  if (source.directiveCoordination && source.signedAlternative !== "closed-action") {
-    // The original unscoped coordinator and closed Action are adjunct
-    // operands, not measured, independent or terminal members. The actual
-    // marker remains only in their native source until coordination C.
+  if (source.sequencedDirective || source.directiveCoordination && source.signedAlternative !== "closed-action") {
+    // The marked Action is an adjunct, not another administration. The
+    // original source retains the explicit Then or coordination marker.
     return { key: "foreign-action-adjunct:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
@@ -25338,6 +25433,14 @@ function measuredRepeatObservation(active: HpsgActiveConstraint | undefined): Me
   return { stage: "measured-repeat", source, key: "measured-repeat:" + source.key };
 }
 
+/** Transport the actual Then and its selected directive, not just a matching abstract key. */
+function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
+  const source = scalarProcedureSource(active);
+  return source?.sequencedDirective && left.stage === "sequence-marker" && !left.pending.implicit &&
+    right.stage === "scalar-source" && right.source.declaredSafetyScope ? source : undefined;
+}
+
 /** A local explicit coordinator selects an elapsed Action, not a new
  * medication member. Preserve the original peer for the exterior owner. */
 function markedRepeatPeerSource(active: HpsgActiveConstraint | undefined,
@@ -25508,6 +25611,10 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
     return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
   if (head.dose) return;
   if (markedClosedAdviceScope(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4);
+  if (localMannerAdvice(sign)) {
+    const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
+    return { ...bound, independentAdvice: true, key: bound.key + ":local-manner:" + (head.route?.code ?? head.method?.defaultRoute ?? "") };
+  }
   if (head.method) return;
   if (closedRecipientAdvice(sign, 1)) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
@@ -25997,7 +26104,7 @@ function completedPreparationReceiving(context: HpsgClauseContext, source: Scala
 function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
-  start: number, end: number): ScalarAdministrationReceivingRead | null | undefined {
+  start: number, split: number, end: number): ScalarAdministrationReceivingRead | null | undefined {
   // The signed head can receive its overt OR without becoming a Dose or
   // losing its already selected restriction. Only its original peer can
   // discharge the now marked operand.
@@ -26017,6 +26124,17 @@ function closedInstructionReceiving(context: HpsgClauseContext,
     if (left.stage === "scalar-source" && !left.receiving && left.source.scopeOwner &&
         left.source.members === 1 && left.source.schedule && left.source.traits & SIGN_TRAIT_BITS.dose) return null;
   }
+  const attached = source?.localArgument;
+  if (source && attached?.mode === "attached" && right.stage === "instruction-text" &&
+      right.textEvidence?.start === attached.argument.start && right.textEvidence.end === attached.argument.end &&
+      left.stage === "scalar-source" && left.source.localArgument?.mode === "required" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.doseRange &&
+      !left.receiving.guarded && !left.receiving.requiredSite) {
+    // The admitted equation has matched both the original Action and its
+    // exact local argument. Realizing its wording introduces no dose time.
+    return scalarAdministrationReceiving(context, { ...left.receiving, openDirectiveEnd: source.pendingEnd,
+      directiveClosed: source.pendingEnd === undefined }, start, end);
+  }
   if (source?.materialAttachment && left.stage === "scalar-source" && left.source.materialValence &&
       right.stage === "instruction-text") return measuredMaterialReceiving(context, source, start, end);
   if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparation && right.stage === "scalar-source") {
@@ -26035,8 +26153,15 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   if (!source?.attachedInstructionAdjunct) return;
   const owner = left.stage === "bound-amount-owner" ? left.read :
     left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
-  if (!owner?.doseRange || owner.guarded || owner.requiredSite || owner.openDirectiveEnd) return;
-  if (right.stage !== "scalar-source" || !right.source.closedInstructionAdjunct) return;
+  if (!owner?.doseRange || owner.requiredSite || owner.openDirectiveEnd) return;
+  if (source.attachedInstructionAdjunct === "purpose") {
+    // A closed purpose following the selected PRN is wording of this
+    // measured dose. Its internal Time and the next Dose are not arguments.
+    if (!source.prn || !owner.bound || !owner.boundPrn || !owner.directiveClosed || owner.guarded || right.stage !== "instruction-text" ||
+        !right.textEvidence || owner.doseRange.end > owner.boundPrn.start ||
+        owner.boundPrn.end !== context.tokens[split - 1].sourceEnd || right.textEvidence.start !== context.tokens[split].sourceStart ||
+        right.textEvidence.end !== context.tokens[end - 1].sourceEnd) return;
+  } else if (owner.guarded || right.stage !== "scalar-source" || right.source.closedInstructionAdjunct !== "event") return;
   return scalarAdministrationReceiving(context, owner, start, end);
 }
 
@@ -26224,6 +26349,7 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
         !closedLiteralActionObject(sign, context, true) &&
         (!method || method.headClass !== "administration" ||
           method.procedureHead && !sign.synsem.head.dose?.actionBinding &&
+            !(scalar.localArgument?.role === AdviceArgumentRole.Manner && scalar.localArgument.mode !== "operand") &&
             !lexicalMethodAmountOwner(sign, method, actions, context?.options) ||
           !selectedActionOwnsMethod(actions[0], method))) return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
@@ -30712,7 +30838,7 @@ export function utteranceCurrentQuery(
       const marked = markedPreparationReceiving(context, active, left, right, start, split);
       if (marked && left.stage === "scalar-source")
         return scalarSourceQuery(left.source, left.memberFields, marked);
-      const repeatPeer = markedRepeatPeerSource(active, left, right);
+      const repeatPeer = sequencedDirectiveSource(active, left, right) ?? markedRepeatPeerSource(active, left, right);
       if (repeatPeer) return scalarSourceQuery(repeatPeer, 0);
       const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active);
       if (program) return program;
@@ -30733,7 +30859,7 @@ export function utteranceCurrentQuery(
       if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
         return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
 
-      const closed = closedInstructionReceiving(context, scalar, left, right, start, end);
+      const closed = closedInstructionReceiving(context, scalar, left, right, start, split, end);
       const complement = closed !== undefined ? closed : adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement ?? undefined);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
@@ -30960,7 +31086,7 @@ export function utteranceCurrentQuery(
       }
       const marked = producer === independentActions && markedPreparationReceiving(context, active, left, right, start, split);
       if (marked && left.stage === "scalar-source") return { ...left, receiving: marked };
-      const repeatPeer = producer === independentActions && markedRepeatPeerSource(active, left, right);
+      const repeatPeer = producer === independentActions && (sequencedDirectiveSource(active, left, right) ?? markedRepeatPeerSource(active, left, right));
       if (repeatPeer) return { stage: "scalar-source", source: repeatPeer, memberRead: { fields: 0 } };
       const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active) : undefined;
       if (program) return program;
@@ -30984,7 +31110,7 @@ export function utteranceCurrentQuery(
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
-      const closed = closedInstructionReceiving(context, scalar, left, right, start, end);
+      const closed = closedInstructionReceiving(context, scalar, left, right, start, split, end);
       const complement = closed !== undefined ? closed : adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return { stage: "scalar-source", source: scalar, receiving: complement ?? undefined,
         memberRead: { fields: scalarProcedureFields(scalar, 0) } };

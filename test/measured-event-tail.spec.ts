@@ -25,3 +25,16 @@ it("does not turn a prohibited measured Event into an executable dose", () => {
       .toContain("Do not take 2 tablets between 30 and 60 minutes before breakfast");
   }
 });
+
+it("keeps both conjunctive qualifiers when the known event precedes the authored one", () => {
+  const p = parseSig("Take 3 tablets at bedtime and before the staff meal daily");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 3, unit: "tab" });
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["HS"] });
+    expect(rows[0].additionalInstructions?.map(x => x.text)).toEqual(["before the staff meal"]);
+    expect(rows[0].choice).toBeUndefined();
+  }
+});

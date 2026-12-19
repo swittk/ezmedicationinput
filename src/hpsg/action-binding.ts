@@ -1,4 +1,4 @@
-import { bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
+import { isSelectedProductPurpose, bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
   selectedActionOrigin, type BoundAction } from "../action-origin";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels, recurringEventLabels } from "../locale-realization";
@@ -4041,7 +4041,11 @@ export function opaqueInstructionDaughters(
             for (const argument of action.args) {
               if (!argument.relation && argument.span?.start === source.start && argument.span.end === source.end &&
                   argument.text === source.text && (argument.role === AdviceArgumentRole.Object ||
-                    argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Container)) return false;
+                    argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Container)) {
+                // A measured affirmative Action projects its Amount and Method,
+                // not its product qualifier. Keep the one selected wording row.
+                return isSelectedProductPurpose(argument) && !action.polarity && !action.modality;
+              }
             }
           }
           const isPreparationOwner = (binding: HpsgDoseFeature["actionBinding"]): boolean =>

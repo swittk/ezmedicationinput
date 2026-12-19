@@ -1352,8 +1352,25 @@ function closesSelectedTemporalCoordination(
   return true;
 }
 
-/** Actual authored Time and another selected Event complement share a conjunction
- * only when both retain the same selected owner and condition. */
+/** A registered non-executable Event is also an actual conjunct. Its
+ * original nominal, local frame and (if bound) Action all select the same
+ * argument. A merely similar label or inherited lexical origin is not enough. */
+function locallySelectedRegisteredEvent(event: HpsgEventSelection, unheaded: boolean): boolean {
+  const arg = event.arguments?.[0], d = event.daughters[0], row = event.instruction;
+  const frame = row?.frames?.length === 1 ? row.frames[0] : undefined;
+  if (event.kind !== "complement" || event.representation !== "instruction" || event.condition || event.initialActivity ||
+      !d || event.daughters.length !== 1 || d.unresolved || d.quantity || d.nominal.action || d.nominal.actionSynsem ||
+      event.arguments?.length !== 1 || !arg?.conceptId || !arg.span || !arg.relation || arg.quantity ||
+      d.nominal.argument?.conceptId !== arg.conceptId || d.nominal.argument.role !== arg.role ||
+      row?.attachment !== "administration" || !frame || frame.polarity || frame.modality ||
+      frame.args.length !== 1 || frame.args[0] !== arg || frame.span.start !== event.source.start ||
+      frame.span.end !== event.source.end || arg.span.start < event.source.start || arg.span.end > event.source.end) return false;
+  return event.owner ? !event.owner.polarity && !event.owner.modality &&
+    !!selectedLocalEventInstruction(event) && event.owner.args.indexOf(arg) >= 0 : unheaded;
+}
+
+/** Authored Time or a registered instruction Event can join another selected
+ * Event only when both retain the same actual owner and condition. */
 function closesInstructionEventCoordination(
   left: HpsgSynsem, right: HpsgSynsem,
   marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
@@ -1390,25 +1407,30 @@ function closesInstructionEventCoordination(
             owner.args.indexOf(argument) >= 0)) return true;
     }
   }
-  if (!before?.length) return false;
-  let authoredTime = false;
-  let first: NonNullable<typeof selected>[number] | undefined;
+  if (!before?.length || !selected?.length) return false;
+  let localInstruction = false;
+  let first: HpsgEventSelection | undefined;
+  const bySource = new Map<TextRange, HpsgEventSelection>();
+  for (const current of selected) if (!bySource.has(current.source)) bySource.set(current.source, current);
+  const unheaded = !left.head.method && !left.head.dose && !left.valence.instructionActions?.length;
   for (const side of [before, after]) for (const event of side) {
     if (side === before ? event.source.end > range.start : range.end > event.source.start) return false;
-    const current = selected?.find(value => value.source === event.source);
+    const current = bySource.get(event.source);
     if (!current) return false;
     if (!current.timing) {
-      if (current.representation !== "instruction" || !current.arguments?.length ||
+      const registered = locallySelectedRegisteredEvent(current, unheaded);
+      if (current.representation !== "instruction" || !current.arguments?.length || !registered &&
           !current.daughters.every(daughter => daughter.relation === "before" || daughter.relation === "after"))
         return false;
-      authoredTime ||= current.arguments.some(argument => argument.role === AdviceArgumentRole.Time && argument.authoredPhrase);
+      localInstruction ||= registered || current.arguments.some(argument =>
+        argument.role === AdviceArgumentRole.Time && argument.authoredPhrase);
     }
     if (first && (current.condition !== first.condition ||
         (current.owner ? selectedActionOrigin(current.owner) : undefined) !==
         (first.owner ? selectedActionOrigin(first.owner) : undefined))) return false;
     first ??= current;
   }
-  return authoredTime;
+  return localInstruction;
 }
 
 /** Ordinary unification has one unresolved coordination slot. Two
@@ -7399,6 +7421,26 @@ function unifyClinicalAdjunctsAndCoordination(
       rightCadenceRanges.every(range => cadenceJoin.end <= range.start)) {
     closedTemporalDelimiter = cadenceJoin;
     coordinationMarker = undefined;
+  }
+  // An occurrence ceiling and its independently stated cadence select one another,
+  // not the surrounding sequence. A ceiling alone cannot supply a recurrence.
+  if (cadenceJoin && coordinationMarker?.implicit && coordinationMarker.coordination === "conjunction" &&
+      !right.head.method && !right.head.dose && !right.valence.instructionActions?.length &&
+      !left.cont.utterance && !right.cont.utterance && leftSchedule && rightSchedule && schedule?.occurrenceCap) {
+    const limitFirst = !!leftSchedule.occurrenceCap;
+    const limit = limitFirst ? leftTemporal : rightTemporal, cadence = limitFirst ? rightTemporal : leftTemporal;
+    const bound = limit?.constraints?.length === 1 && limit.constraints[0];
+    const capSource = (limitFirst ? leftSchedule : rightSchedule).sourceRanges;
+    const position = cadence?.independentCadence && cadence.recurrenceRanges?.length === 1 && cadence.recurrenceRanges[0];
+    if (bound && !bound.owner && bound.occurrenceScope === "medication" &&
+        sameOccurrenceCap(bound.value.occurrenceCap, schedule.occurrenceCap) && capSource?.length === 1 &&
+        capSource[0].start === bound.sourceRange.start && capSource[0].end === bound.sourceRange.end &&
+        !limit?.independentCadence && position && !cadence?.constraints?.length &&
+        (limitFirst ? bound.sourceRange.end <= cadenceJoin.start && cadenceJoin.end <= position.start
+          : position.end <= cadenceJoin.start && cadenceJoin.end <= bound.sourceRange.start)) {
+      closedTemporalDelimiter = cadenceJoin;
+      coordinationMarker = undefined;
+    }
   }
   const elapsedJoin = coordinationMarker?.sourceRange;
   const beforeDuration = left.valence.temporal?.durations;

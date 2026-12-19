@@ -1,3 +1,4 @@
+import { isSelectedProductPurpose, selectProductPurpose } from "./action-origin";
 import { argumentPresentation, type ArgumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
@@ -3846,11 +3847,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     rangeFor(parts, qualifiedSite.start, segmentEnd, offset))) };
   const measuredTime = measuredFirstDoseTime(c);
   if (measuredTime) return measuredTime;
-  // A withholding target owns both the qualified Object and its
-  // measured Amount. The event inside the qualification cannot set
-  // the clock of the restriction.
+  // A measured administration or withholding target owns the whole product
+  // purpose as its Object. The nominal’s internal Time is not a dose time.
   if (relation === AdviceRelation.For && c.amount?.span && c.amount.quantity?.unit &&
-      isMedicationWithholdingHeadCandidate(c.definition, c.polarity === AdvicePolarity.Negate) && !duration &&
+      (definitionCanRepresentPrimaryAdministration(c.definition) ||
+        isMedicationWithholdingHeadCandidate(c.definition, c.polarity === AdvicePolarity.Negate)) && !duration &&
       c.amount.span.start === offset + parts[argumentStart].sourceStart &&
       relIndex > argumentStart && c.amount.span.end <= offset + parts[relIndex - 1].sourceEnd) {
     const purpose = timedActivityNominalAt({ tokens: parts, options, limit: segmentEnd }, relIndex + 1);
@@ -3863,15 +3864,18 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         !timeArgumentFromParts(parts, purpose.end + 1, segmentEnd, input, false, options)
       ? nominalAccompanimentArgument(parts, purpose.end + 1, segmentEnd, input, offset, following, options)
       : undefined;
-    const from = purpose && (purpose.end === segmentEnd || companion)
+    const localTime = purpose && following && relationHasGrammarFeature(following, "timeComplement") &&
+      timeArgumentFromParts(parts, purpose.end + 1, segmentEnd, input, true, options, true, following);
+    const from = purpose && (purpose.end === segmentEnd || companion || localTime)
       ? partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, offset) : undefined;
     const object = purpose && from !== undefined && (from < relIndex || from === relIndex &&
         isMedicationAdministrationMethod(key(parts[purpose.start]), options))
       ? argumentFromParts(parts, from, purpose.end, input, undefined, options) : undefined;
     if (purpose && object && from !== undefined && object.role === AdviceArgumentRole.Object) {
-      const args = [{ ...object, span: rangeFor(parts, from, purpose.end, offset) }, c.amount];
+      const qualifier = selectProductPurpose({ ...object, span: rangeFor(parts, from, purpose.end, offset) });
+      const args = [qualifier, c.amount];
       if (companion) args.push(companion);
-      return { args, ownsFrameRelation: true, tailRelationIndex: -1 };
+      return { args, ownsFrameRelation: true, tailRelationIndex: localTime ? purpose.end : -1 };
     }
   }
   // This valence owns one nominal complement. An unparsed negative tail must
@@ -9341,6 +9345,7 @@ export function instructionActionLexicalCandidates(
     const governingRelation = !measured && start > 0 ? actionArgumentRelation(key(parts[start - 1])) : undefined;
     let activityRelationStart: number | undefined;
     let purpose: ReturnType<typeof timedActivityNominalAt>;
+    let measuredProductNominal: ReturnType<typeof buildActionFrame>;
     let accompanimentRelationStart: number | undefined;
     let measuredAccompaniment: { start: number; end: number; amount: number } | undefined;
     let mediumStart = incorporatesMedium(definition, parts, actionStart, argumentStart)
@@ -10468,9 +10473,19 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
-      if (argumentRelation === AdviceRelation.For && primaryAmount?.unit && primaryAmount.end <= index &&
-          isMedicationWithholdingHeadCandidate(definition, prefix?.polarity === AdvicePolarity.Negate))
+      if (argumentRelation === AdviceRelation.For && primaryAmount?.unit && primaryAmount.end <= index) {
         purpose = timedActivityNominalAt({ tokens: parts, options, limit: end }, index + 1);
+        if (purpose && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+            purpose.end < end && !measuredProductNominal) {
+          const next = purpose.end + (isPunctuation(key(parts[purpose.end])) ? 1 : 0);
+          const separate = medicationAmountAt({ tokens: parts, options, limit: end }, next);
+          if (separate?.unit) {
+            const nominal = buildActionFrame(parts, start, purpose.end, argumentStart, sourceText, 0, 0,
+              options, prefix, undefined, undefined, elapsed, match, routeEndAt);
+            if (nominal?.frame.args.some(isSelectedProductPurpose)) measuredProductNominal = nominal;
+          }
+        }
+      }
       if (relationHasSemanticClass(argumentRelation, "temporal")) activityRelationStart = index;
       if (relationHasSemanticClass(argumentRelation, "accompaniment") ||
           relationHasGrammarFeature(argumentRelation, "accompanimentComplement"))
@@ -11157,6 +11172,10 @@ export function instructionActionLexicalCandidates(
       directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
+    // A following independent measure can select the competing verbal head.
+    // It cannot prevent this head from closing its already complete nominal.
+    if (measuredProductNominal && built.frame.span.end !== measuredProductNominal.frame.span.end &&
+        governedNominal?.frame.span.end !== measuredProductNominal.frame.span.end) candidates.push(measuredProductNominal);
     // Retain the source Method and Amount if the initial native Time
     // actually has a compatible adjacent named qualifier. A separate
     // conjunct or an inherited Time is not evidence for this extra view.
