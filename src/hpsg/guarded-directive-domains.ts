@@ -12,7 +12,7 @@ import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } f
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
-import { bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
+import { bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, inertThenSiteArity, spansSitePair,
@@ -1598,11 +1598,17 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
 }
 
 function scalarConstraint(
-  type: HpsgSign["type"], traits: number, route: boolean, schedule: boolean, prn: boolean, cycle: boolean,
+  selection: HpsgSign["type"] | HpsgConstructionSelection, traits: number, route: boolean, schedule: boolean, prn: boolean, cycle: boolean,
   clause: HpsgSynsem["cont"]["clauseKind"], members: number, owned: number,
   scopeOwner: boolean, sourceWidth: number, preparationBinding: boolean,
   pendingStart?: number, pendingEnd?: number, directiveScope?: DirectiveScope, signedNegative?: true
 ): ScalarUnificationConstraint {
+  const type = typeof selection === "string" ? selection : selection.motherType;
+  const operation = typeof selection === "string" ? undefined : selection.construction.operation;
+  // These special scalar equations have their own native deduction. Scope
+  // is separately executed against the actual predicate Sign.
+  const sourceOperation = operation === "coordinate-actions" || operation === "form-site-relative" ||
+    operation === "restrict-site" ? operation : undefined;
   // Registered scalar lexical sources have R <= T frame-free rows: an
   // invalid-fraction Amount can own one row on one token, and presentation
   // with strength adds one row with a nonempty source complement. Every
@@ -1625,8 +1631,9 @@ function scalarConstraint(
     Number(cycle) + Number(!!clause) + Number(!!(traits & SIGN_TRAIT_BITS.site)) + members + instructionFeatureBound;
   const key = ["scalar-unification", type, traits, Number(route), Number(schedule), Number(prn), Number(cycle),
     clause, members, Number(scopeOwner), sourceWidth, Number(preparationBinding), pendingStart, pendingEnd, owned].join("|") +
-    (directiveScope ? "|" + directiveScope + (signedNegative ? "-" : "+") : "");
-  return { kind: "scalar-unification", type, traits, route, schedule, prn, cycle, clause, members,
+    (directiveScope ? "|" + directiveScope + (signedNegative ? "-" : "+") : "") +
+    (sourceOperation ? "|operation:" + sourceOperation : "");
+  return { kind: "scalar-unification", type, sourceOperation, traits, route, schedule, prn, cycle, clause, members,
     scopeOwner, sourceWidth, preparationBinding, pendingStart, pendingEnd, directiveScope, signedNegative, features, owned, key, countFreeKey: key };
 }
 
@@ -3226,10 +3233,9 @@ function localTreatmentInterruption(sign: HpsgSign, context: HpsgClauseContext |
 }
 
 function interruptedCourse(value: ScalarUnificationConstraint, state: NonNullable<ScalarUnificationConstraint["treatmentInterruption"]>["state"],
-  range: TextRange, operation?: "unify" | "coordinate-actions"): ScalarUnificationConstraint {
+  range: TextRange): ScalarUnificationConstraint {
   const key = value.key + "|interruption:" + state + ":" + range.start + ":" + range.end;
-  return { ...value, treatmentInterruption: { state, range }, key, countFreeKey: key,
-    sourceOperation: operation === "coordinate-actions" ? operation : undefined };
+  return { ...value, treatmentInterruption: { state, range }, key, countFreeKey: key };
 }
 
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -3735,14 +3741,14 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   if (signedAlternativeGovernor(a) && b.signedAlternative === "connector") {
     const mark = selectSchema(a.traits, b.traits);
     if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
-    return signedAlternativeScope(scalarConstraint(mark.motherType, a.traits | SIGN_TRAIT_BITS.marked,
+    return signedAlternativeScope(scalarConstraint(mark, a.traits | SIGN_TRAIT_BITS.marked,
       false, false, false, false, a.clause, a.members, a.owned + b.owned, true,
       a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "marked");
   }
   if (a.signedAlternative === "list-connector" && signedAlternativePeer(b)) {
     const mark = selectSchema(a.traits, b.traits);
     if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "right") return;
-    return signedAlternativeScope(scalarConstraint(mark.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+    return signedAlternativeScope(scalarConstraint(mark, b.traits | SIGN_TRAIT_BITS.marked,
       false, false, false, false, b.clause, b.members, a.owned + b.owned, true,
       a.sourceWidth + b.sourceWidth, false), "right-marked");
   }
@@ -3755,7 +3761,7 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   if (selected?.construction.operation !== "coordinate-actions") return;
   const traits = (a.traits | b.traits) & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose |
     SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS["method-specialization"]);
-  const coordinated = withDirectiveCoordination(scalarConstraint(selected.motherType, traits,
+  const coordinated = withDirectiveCoordination(scalarConstraint(selected, traits,
     false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, true,
     a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "coordinated");
   // The selected measured peer is a conjunct just like an unmeasured peer.
@@ -3825,8 +3831,7 @@ function retainRegisteredFollowUp<T extends ScalarUnificationConstraint>(value: 
 function withDirectiveCoordination(value: ScalarUnificationConstraint,
   role: NonNullable<ScalarUnificationConstraint["directiveCoordination"]>): ScalarUnificationConstraint {
   const key = value.key + "|" + role;
-  return { ...value, key, countFreeKey: key, directiveCoordination: role,
-    sourceOperation: role === "coordinated" ? "coordinate-actions" : value.sourceOperation };
+  return { ...value, key, countFreeKey: key, directiveCoordination: role };
 }
 
 function signedConjunct(value: Pick<ScalarUnificationConstraint, "directiveScope" | "pendingEnd">): boolean {
@@ -3859,7 +3864,7 @@ function scopedProcedureConjunction(a: IndependentActionInput, b: IndependentAct
       !b.scopedProcedureLink || b.outgoingScopedProcedureLink) return;
   const choice = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"]);
   if (choice?.construction.operation !== "coordinate-actions") return;
-  const value = scalarConstraint(choice.motherType, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+  const value = scalarConstraint(choice, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
     false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, false,
     a.sourceWidth + b.sourceWidth, false);
   return guardedScalarDescriptor(retainLocalProcedureScope(
@@ -3882,7 +3887,7 @@ function prohibitedModifier(left: ScalarConstraintFields, right: ScalarConstrain
   if (target.measuredProhibition === slot) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
   if (selected?.construction.operation !== "unify" || selected.motherType !== "clause-sign") return;
-  const result = scalarConstraint(selected.motherType, target.traits, false, false, false, false,
+  const result = scalarConstraint(selected, target.traits, false, false, false, false,
     target.clause, target.members, left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth,
     false, undefined, undefined, "target", true);
   if (receivesSharedSignedClock(target)) return clockSourceRole(signedAlternativeScope(result, "closed-action"), "signed-argument");
@@ -3915,7 +3920,7 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     const schema = selectSchema(markerFirst ? connector : source.traits, markerFirst ? source.traits : connector);
     if (schema?.construction.kind !== "head-marker" ||
         schema.construction.headSide !== (markerFirst ? "right" : "left")) return;
-    const result = scalarConstraint(schema.motherType, source.traits | SIGN_TRAIT_BITS.marked, source.route,
+    const result = scalarConstraint(schema, source.traits | SIGN_TRAIT_BITS.marked, source.route,
       source.schedule, false, false, source.clause, source.members, source.owned + marker.owned,
       source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
       source.directiveScope, source.signedNegative);
@@ -3943,7 +3948,7 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   // sibling is signed. Its presence does not make that sibling independent.
   const hasIndependentAdvice = independent || marked.directiveCoordination === "marked-ancillary" &&
     !!marked.independentAdvice && signedConjunct(plain);
-  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(withPositionedWithhold(withDirectiveCoordination(scalarConstraint(schema.motherType,
+  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(withPositionedWithhold(withDirectiveCoordination(scalarConstraint(schema,
     (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
     target.route, target.schedule, false, false, target.clause, first.members + second.members,
     first.owned + second.owned, !independent, first.sourceWidth + second.sourceWidth, false,
@@ -3966,10 +3971,10 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
       b.traits | (marked ? SIGN_TRAIT_BITS["marked-action"] : 0), undefined, undefined, false);
     if (schema && (marked ? schema.construction.operation === "coordinate-actions" :
         schema.construction.kind === "procedure-sequence" && schema.construction.operation === "unify")) {
-      const result = scalarConstraint(schema.motherType, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+      const result = scalarConstraint(schema, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
         a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members, a.owned + b.owned,
         true, a.sourceWidth + b.sourceWidth, false);
-      return marked ? withDirectiveCoordination(result, "coordinated") : result;
+      return result;
     }
   }
 }
@@ -4022,7 +4027,7 @@ function composeScalarConstraintFields(
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
         selected.construction.headSide !== "left") return;
-    const result = scalarConstraint(selected.motherType, left.traits, false, false, false, false,
+    const result = scalarConstraint(selected, left.traits, false, false, false, false,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
     const key = result.key + "|local-procedure-activity-bound" +
       (left.localProcedureAnchor ? "|bound-material" : "");
@@ -4036,7 +4041,7 @@ function composeScalarConstraintFields(
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
         selected.construction.headSide !== "left") return;
-    const result = scalarConstraint(selected.motherType, left.traits, left.route, left.schedule, left.prn,
+    const result = scalarConstraint(selected, left.traits, left.route, left.schedule, left.prn,
       left.cycle, left.clause, 1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
       left.pendingStart, left.pendingEnd !== undefined && left.pendingEnd > sourceEnd ? left.pendingEnd : undefined);
     const key = result.key + "|bound-measured-relative-activity";
@@ -4047,7 +4052,7 @@ function composeScalarConstraintFields(
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
         selected.construction.headSide !== "left") return;
-    const value = scalarConstraint(selected.motherType, left.traits, left.route, left.schedule, left.prn, left.cycle,
+    const value = scalarConstraint(selected, left.traits, left.route, left.schedule, left.prn, left.cycle,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
       undefined, undefined, left.directiveScope, left.signedNegative);
     const key = value.key + "|selected-activity:" + right.governedActivity.actions;
@@ -4075,7 +4080,7 @@ function composeScalarConstraintFields(
         !(schema.construction.kind === "head-adjunct" && schema.construction.headSide === "left" ||
           localClock && schema.construction.kind === "generic" && schema.motherType === "clause-sign")) return;
     const traits = left.traits;
-    const value = scalarConstraint(schema.motherType, traits, false, left.schedule || right.schedule, left.prn || right.prn,
+    const value = scalarConstraint(schema, traits, false, left.schedule || right.schedule, left.prn || right.prn,
       false, left.clause, 1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
     return procedureSiteScalar(value, "closed", left.siteBoundary);
   }
@@ -4093,7 +4098,7 @@ function composeScalarConstraintFields(
     const traits = ((left.traits | right.traits | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["closed-action-site"]) &
       ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["site-head"] |
         SIGN_TRAIT_BITS["site-location"] | SIGN_TRAIT_BITS["event-adjunct"]));
-    const value = procedureSiteScalar(scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
+    const value = procedureSiteScalar(scalarConstraint(schema, traits, false, false, false, false, left.clause,
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
     return procedureAdjunctExtent(left.localClockIdentity ? withLocalClockIdentity(value, left.localClockIdentity) : value, left.pendingProcedureAdjunctEnd);
   }
@@ -4108,14 +4113,14 @@ function composeScalarConstraintFields(
       if (!right.positionedTime || right.type !== "schedule-sign") return;
       // The local Clock closes an actual withholding directive, not a
       // clinical exclusion until an administration selects this target.
-      const selected = scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
+      const selected = scalarConstraint(schema, traits, false, false, false, false, left.clause,
         1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
         undefined, undefined, "target", left.signedNegative);
       const key = selected.key + "|selected-withhold-clock";
       return { ...selected, measuredWithholdTarget: true, measuredProhibition: "time",
         positionedWithholdTarget: true, key, countFreeKey: key };
     }
-    const held = scalarConstraint(schema.motherType, traits | SIGN_TRAIT_BITS["clinical-adjunct"],
+    const held = scalarConstraint(schema, traits | SIGN_TRAIT_BITS["clinical-adjunct"],
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target");
     if (left.calendarHold === "targeted") return calendarState(held, "dated");
@@ -4133,7 +4138,7 @@ function composeScalarConstraintFields(
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left") return;
     const traits = (left.traits | SIGN_TRAIT_BITS["event-adjunct"]) & ~SIGN_TRAIT_BITS.marked;
-    return scalarConstraint(selected.motherType, traits, false, false, false, false, left.clause,
+    return scalarConstraint(selected, traits, false, false, false, false, left.clause,
       1, left.owned + right.owned, left.scopeOwner, left.sourceWidth + right.sourceWidth,
       false, undefined, undefined, "target", left.signedNegative);
   }
@@ -4205,22 +4210,22 @@ function composeScalarConstraintFields(
     // Only the operations in the existing construction table can close a
     // relative marker or consume the resulting relative as a Site modifier.
     if (operation === "form-site-relative") {
-      const body = scalarConstraint(selected.motherType, SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["site-relative"],
+      const body = scalarConstraint(selected, SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["site-relative"],
         false, false, false, false, undefined, 0, left.owned + right.owned, true,
         left.sourceWidth + right.sourceWidth, false);
-      return { ...body, sourceOperation: operation };
+      return body;
     }
     if (operation !== "restrict-site" || selected.construction.headSide !== "left" || members) return;
-    const body = scalarConstraint(selected.motherType, left.traits & ~SIGN_TRAIT_BITS["site-location"],
+    const body = scalarConstraint(selected, left.traits & ~SIGN_TRAIT_BITS["site-location"],
       left.route, left.schedule, left.prn, left.cycle, left.clause, 0, left.owned + right.owned,
       left.scopeOwner, left.sourceWidth + right.sourceWidth, false);
     const suffix = "|restricted-site-onset:" + sourceStart;
     return { ...body, key: body.key + suffix, countFreeKey: body.countFreeKey + suffix,
-      restrictedSiteStart: sourceStart, sourceOperation: operation };
+      restrictedSiteStart: sourceStart };
   }
   if (left.localProcedureActivity === "bound" && right.type === "connector-sign" &&
       operation === "unify" && selected.construction.kind === "head-marker" && selected.construction.headSide === "left") {
-    const value = scalarConstraint(selected.motherType, left.traits | SIGN_TRAIT_BITS.marked,
+    const value = scalarConstraint(selected, left.traits | SIGN_TRAIT_BITS.marked,
       false, false, false, false, left.clause, left.members, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false);
     const key = value.key + "|marked-procedure-activity";
@@ -4244,7 +4249,7 @@ function composeScalarConstraintFields(
   // so the same source has one bound across all lexical partitions.
   const scopeOwner = owner?.scopeOwner ?? true;
   const sourceWidth = left.sourceWidth + right.sourceWidth;
-  let result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
+  let result = scalarConstraint(selected, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
   if (left.materialAttachment && !right.members && right.schedule && selected.construction.headSide === "left")
@@ -4602,7 +4607,7 @@ export function composeScopePredicateConstraint(
   if (target.members) traits |= SIGN_TRAIT_BITS.procedure;
   if (measuredAdvice) traits &= ~(SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.complement);
   if (predicate.executable && !directive) traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
-  let original = scalarConstraint(selected.motherType, traits,
+  let original = scalarConstraint(selected, traits,
     target.route, target.schedule, target.prn || !directive && !advice && !procedure && !predicate.executable, target.cycle, target.clause, target.members,
     left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth, target.preparationBinding,
     undefined, undefined, directive ? leftPredicate ? "fronted" : "postposed" : undefined,
@@ -4692,7 +4697,7 @@ export function composeScalarScopeConstraint(
   if (closedSignedConsequent(right) && left.kind === "scalar-unification" && independentMeasuredRecipient(left)) {
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.kind === "procedure-sequence" && selected.construction.operation === "unify")
-      return scalarConstraint(selected.motherType, left.traits, left.route, left.schedule, left.prn, left.cycle,
+      return scalarConstraint(selected, left.traits, left.route, left.schedule, left.prn, left.cycle,
         left.clause, left.members + right.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
   }
   const direct = right.directCourseResult;
@@ -4796,8 +4801,7 @@ function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNull
   const calendarSiteReference = calendarNominalStart === undefined ? undefined : true;
   const key = value.key + "|calendar:" + calendarHold + (calendarSequence ? ":sequence" : "") +
     (calendarSiteReference ? ":site-reference:" + calendarNominalStart : "");
-  return { ...value, calendarHold, calendarSequence, calendarSiteReference, calendarNominalStart, key, countFreeKey: key,
-    sourceOperation: calendarHold === "attached" && !calendarSequence ? "coordinate-actions" : value.sourceOperation };
+  return { ...value, calendarHold, calendarSequence, calendarSiteReference, calendarNominalStart, key, countFreeKey: key };
 }
 const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
@@ -4880,8 +4884,7 @@ function independentMeasuredRecipient(value: IndependentActionInput): value is S
 
 function localSiteCoordination(value: ScalarUnificationConstraint, phase: NonNullable<ScalarUnificationConstraint["localSiteCoordination"]>) {
   const key = value.key + "|local-site-coordination:" + phase;
-  return { ...value, key, countFreeKey: key, localSiteCoordination: phase,
-    sourceOperation: phase === "closed" ? "coordinate-actions" : value.sourceOperation };
+  return { ...value, key, countFreeKey: key, localSiteCoordination: phase };
 }
 
 function unlocatedCleansingSequence(value: ProcedureSequenceInputConstraint | undefined): value is ProcedureSequenceConstraint {
@@ -4899,7 +4902,7 @@ function composeLocalSiteCoordination(a: IndependentActionInput, b: IndependentA
     if (!unlocatedCleansingSequence(sequence)) return;
     const schema = selectSchema(a.traits | SIGN_TRAIT_BITS["marked-action"], sequence.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "coordinate-actions") return;
-    return localSiteCoordination(scalarConstraint(schema.motherType, (a.traits | sequence.traits) & ~SIGN_TRAIT_BITS.marked,
+    return localSiteCoordination(scalarConstraint(schema, (a.traits | sequence.traits) & ~SIGN_TRAIT_BITS.marked,
       false, false, false, false, a.clause, a.members + sequence.members, a.owned + sequence.owned,
       true, a.sourceWidth + sequence.spanEnd - sequence.spanStart, false), "closed");
   }
@@ -4907,7 +4910,7 @@ function composeLocalSiteCoordination(a: IndependentActionInput, b: IndependentA
     if (!independentMeasuredRecipient(b)) return;
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" || schema.construction.kind !== "procedure-sequence") return;
-    return retainProceduralAdministration(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement,
+    return retainProceduralAdministration(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement,
       b.route, b.schedule, b.prn, b.cycle, b.clause, a.members + b.members, a.owned + b.owned,
       true, a.sourceWidth + b.sourceWidth, false));
   }
@@ -4920,7 +4923,7 @@ function composeLocalSiteCoordination(a: IndependentActionInput, b: IndependentA
   const schema = selectSchema(a.traits, SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker, undefined, undefined, false);
   if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "left") return;
   const covered = conjunction ? b.sourceWidth : sequence!.spanEnd - sequence!.spanStart;
-  return localSiteCoordination(scalarConstraint(schema.motherType, a.traits | SIGN_TRAIT_BITS.marked,
+  return localSiteCoordination(scalarConstraint(schema, a.traits | SIGN_TRAIT_BITS.marked,
     false, false, false, false, a.clause, a.members, a.owned + b.owned,
     true, a.sourceWidth + covered, false), conjunction ? "marked-conjunct" : "marked-successor");
 }
@@ -5117,13 +5120,7 @@ function dependentRepeat(slots: number): boolean {
 
 function repeatState(value: ScalarUnificationConstraint, repeatSlots: number): ScalarUnificationConstraint {
   const key = value.key + "|repeat:" + repeatSlots;
-  // The peer join coordinates actions. Later marking and sequencing
-  // use ordinary unification even when the daughter contains a peer.
-  const peers = repeatSlots & RepeatFields.Peer ? 2 : 1;
-  const coordinate = repeatSlots & RepeatFields.Attached
-    ? !(repeatSlots & RepeatFields.Sequence) && value.members > peers
-    : peers === 2 && !(repeatSlots & RepeatFields.Marked);
-  return { ...value, repeatSlots, sourceOperation: coordinate ? "coordinate-actions" : value.sourceOperation, key, countFreeKey: key };
+  return { ...value, repeatSlots, key, countFreeKey: key };
 }
 
 function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -5225,7 +5222,7 @@ function repeatPredicateReceiver(slots: number | undefined, fronted: boolean): s
 function markAncillaryPeer(a: ScalarUnificationConstraint, b: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
   const schema = selectSchema(a.traits, b.traits);
   if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "right") return;
-  const marked = withDirectiveCoordination(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+  const marked = withDirectiveCoordination(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.marked,
     b.route, b.schedule, false, false, b.clause, b.members, a.owned + b.owned, b.scopeOwner,
     a.sourceWidth + b.sourceWidth, false), "marked-ancillary");
   if (!a.repeatAlternative) return marked;
@@ -5251,7 +5248,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       fronted ? receiver.traits : predicate.traits, undefined, undefined, true);
     if (selected?.construction.operation !== "scope" ||
         selected.construction.headSide !== (fronted ? "right" : "left")) return;
-    return guardedScalarDescriptor(repeatState(scalarConstraint(selected.motherType, receiver.traits | SIGN_TRAIT_BITS.adjunct,
+    return guardedScalarDescriptor(repeatState(scalarConstraint(selected, receiver.traits | SIGN_TRAIT_BITS.adjunct,
       false, false, false, false, receiver.clause, 1, receiver.owned + predicate.owned, false, receiver.sourceWidth + predicate.sourceWidth, false),
       (receiver.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need));
   }
@@ -5286,7 +5283,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
         a.pendingEnd !== end || hasOpenElapsedDependent(context, rightEnd)) return;
     const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify") return;
-    const selected = scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, false, false,
+    const selected = scalarConstraint(schema, a.traits | b.traits, a.route, true, false, false,
       a.clause, 1, a.owned + b.owned, a.scopeOwner, a.sourceWidth + b.sourceWidth, false);
     const course = a.repeatSlots ? repeatState(selected, RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Elapsed) : selected;
     const key = course.key + "|closed-elapsed-point";
@@ -5297,7 +5294,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       b.directiveCoordination === "marked-ancillary" && b.members === 1) {
     const schema = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false);
     if (schema?.construction.operation !== "coordinate-actions") return;
-    return repeatState(scalarConstraint(schema.motherType, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+    return repeatState(scalarConstraint(schema, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
       false, false, a.prn, false, a.clause, 2, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
       a.repeatSlots | RepeatFields.Peer);
   }
@@ -5334,7 +5331,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
     const closed = terminal && (slots === bare || slots === (bare | RepeatFields.Count) ||
       slots === (bare | RepeatFields.Course));
-    return repeatState(scalarConstraint(selected.motherType, a.traits | b.traits, false, false, a.prn, false,
+    return repeatState(scalarConstraint(selected, a.traits | b.traits, false, false, a.prn, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
       closed ? slots | RepeatFields.ClosedInterval : slots);
   }
@@ -5352,7 +5349,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   if (b.repeatSlots && (b.repeatSlots & RepeatFields.Marked || dependentRepeat(b.repeatSlots)) && !a.repeatSlots &&
       a.immediate && a.traits & SIGN_TRAIT_BITS.dose && a.pendingEnd === undefined && a.members <= 1) {
     const sequence = !(b.repeatSlots & RepeatFields.Marked) || !!(b.repeatSlots & RepeatFields.Sequence);
-    return repeatState(scalarConstraint(a.members && !sequence ? "coordination-phrase" : "clause-sign",
+    const coordinate = !!a.members && !sequence;
+    const schema = coordinate ? selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false) : undefined;
+    if (coordinate && schema?.construction.operation !== "coordinate-actions") return;
+    return repeatState(scalarConstraint(schema ?? "clause-sign",
       a.traits | b.traits, a.route, true, a.prn, false,
       a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Attached | (b.repeatSlots & RepeatFields.Peer) | (sequence ? RepeatFields.Sequence : 0));
   }
@@ -5941,7 +5941,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "right") return;
           let owned = b.owned;
           for (let i = start; i < _split; i++) owned += context.tokens[i].sourceEnd - context.tokens[i].sourceStart;
-          return interruptedCourse(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+          return interruptedCourse(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.marked,
             false, false, false, false, b.clause, 1, owned, false, end - start, false),
             measureDelimiter.coordinates ? "coordinated" : "marked", pause.range);
         }
@@ -5961,10 +5961,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           if (schema?.construction.kind !== construction ||
               schema.construction.operation !== (construction === "coordination" ? "coordinate-actions" : "unify")) return;
           const consumed = SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"];
-          return interruptedCourse(scalarConstraint(schema.motherType, a.traits | (b.traits & ~consumed),
+          return interruptedCourse(scalarConstraint(schema, a.traits | (b.traits & ~consumed),
             a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members, a.owned + b.owned,
-            true, end - start, false), "bound", pause.range,
-            schema.construction.operation === "coordinate-actions" ? "coordinate-actions" : "unify");
+            true, end - start, false), "bound", pause.range);
         }
         return;
       }
@@ -5976,7 +5975,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (selected?.construction.kind !== "head-marker" || selected.construction.headSide !== "right") return;
         // Keep this as local measured valence. Its original native
         // construction checks the target before consuming the delimiter.
-        return withAdministrationMeasure(scalarConstraint(selected.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+        return withAdministrationMeasure(scalarConstraint(selected, b.traits | SIGN_TRAIT_BITS.marked,
           b.route, b.schedule, b.prn, b.cycle, b.clause, 0, b.owned, false,
           b.sourceWidth + measureDelimiter.spanEnd - measureDelimiter.spanStart, false), "marked");
       }
@@ -5998,7 +5997,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
             selected.construction.headSide !== "left") return;
-        const value = scalarConstraint(selected.motherType, a.traits | SIGN_TRAIT_BITS.dose,
+        const value = scalarConstraint(selected, a.traits | SIGN_TRAIT_BITS.dose,
           false, nested.schedule, false, false, "administration", a.members + nested.actions, a.owned + b.owned,
           true, end - start, false);
         const key = value.key + "|nested-administration-bound:" + nested.source.start + ":" + nested.source.end;
@@ -6014,7 +6013,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
             selected.construction.headSide !== "left") return;
-        return withMaterialAttachment(scalarConstraint(selected.motherType, a.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS.procedure,
+        return withMaterialAttachment(scalarConstraint(selected, a.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS.procedure,
           a.route, a.schedule, a.prn, a.cycle, a.clause, a.members, a.owned + b.owned, a.scopeOwner,
           end - start, a.preparationBinding, a.pendingStart), b.role, participant.amount);
       }
@@ -6029,7 +6028,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const original = selectSchema(leftSequence.traits, b.traits, undefined, undefined, false);
         if (original?.construction.kind === "procedure-sequence" && original.construction.operation === "unify") {
           const traits = leftSequence.ownerClosedSite ? b.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement : b.traits;
-          const value = scalarConstraint(original.motherType, traits,
+          const value = scalarConstraint(original, traits,
             b.route, b.schedule, b.prn, b.cycle, b.clause, leftSequence.members + b.members,
             leftSequence.owned + b.owned, true, end - start, false);
           return retainProceduralAdministration(value);
@@ -6086,7 +6085,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (calendarBoundary && b.kind === "scalar-unification" && b.calendarHold === "targeted") {
         const schema = selectSchema(calendarBoundary.traits, b.traits, undefined, undefined, false);
         if (schema?.motherType !== "head-marker-phrase") return;
-        return calendarState(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+        return calendarState(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.marked,
           false, false, false, false, b.clause, 1, calendarBoundary.owned + b.owned, true,
           calendarBoundary.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"), "marked",
           a.kind === "implicit-then-marker" ? true : undefined, b.calendarNominalStart);
@@ -6101,7 +6100,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const schema = selectSchema(a.traits, traits, undefined, undefined, false);
         if (!schema || (b.calendarSequence ? schema.construction.kind !== "procedure-sequence" ||
             schema.construction.operation !== "unify" : schema.construction.operation !== "coordinate-actions")) return;
-        return calendarState(scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, a.prn, a.cycle,
+        return calendarState(scalarConstraint(schema, a.traits | b.traits, a.route, true, a.prn, a.cycle,
           a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), "attached", b.calendarSequence);
       }
       // For independently closed guarded clauses under the same overt
