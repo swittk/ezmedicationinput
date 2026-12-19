@@ -26400,9 +26400,11 @@ function nativeMeasuredGroup(context: HpsgClauseContext, sign: HpsgSign,
       const link = value.links[i - 1];
       if (link.from !== i - 1 || link.to !== i || link.condition || link.replacedPosition ||
           (independent ? link.kind !== "independent" || !link.implicit : link.kind !== "coordination" || link.phaseBoundary) ||
-          lastEnd > link.sourceRange.start || link.sourceRange.end > source.tokens[0].sourceStart) return;
+          lastEnd > link.sourceRange.start || link.sourceRange.end > member.sourceRange.start) return;
     }
-    lastEnd = source.tokens[source.tokens.length - 1].sourceEnd;
+    // A shared adjunct can extend the retained Sign beyond the next linker.
+    // The original member records its own position within the coordination.
+    lastEnd = member.sourceRange.end;
     bound += 2 * source.tokens.length + 4;
   }
   // Both closed groups are one native operand. Only same-phase coordination
