@@ -47,7 +47,7 @@ import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRe
 import { selectedSignedActionContinuations, scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
-import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, sharedSignedClockRecipients, bindFrontedSignedClockPositions, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, relativeClockOptions, bindSelectedRelativeClockDaughters, sharedSignedClockRecipients, bindFrontedSignedClockPositions, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
 import { localSignedMeasure, directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
@@ -5145,8 +5145,20 @@ function selectedActionCalendarDaughters(
             (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After)))
           ? temporal.clocks : undefined
       : undefined;
+    // A complete relative Time nominal has already discharged its explicit
+    // connective. The same Clock arguments and links, not two new dose
+    // schedules, denote the options of its adjacent signed Action.
+    const closedClocks = edge?.polarity === AdvicePolarity.Negate && !join && !constraints?.length &&
+      temporal?.coordinationRanges?.length && temporal?.clocks && schedule?.timeOfDay &&
+      schedule.sourceRanges?.length === temporal.clocks.length && Object.keys(schedule).every(key =>
+        key === "timeOfDay" || key === "sourceRanges" || key === "attachmentClass") && temporal.clocks.every((c, i) =>
+        !c.owner && c.sourceRange.start <= schedule.sourceRanges![i].start &&
+        c.sourceRange.end === schedule.sourceRanges![i].end) ? temporal.clocks : undefined;
+    const limits = closedClocks && relativeClockOptions(closedClocks, undefined, temporal?.coordinationRanges);
+    const relativeChoice = limits && { start: closedClocks![0].sourceRange.start,
+      end: closedClocks![closedClocks!.length - 1].sourceRange.end };
     const lexicalChoice = edge && !calendar.cont.coordinationMarker && closedClockChoiceOperand(schedule);
-    const alternatives = lexicalChoice || (link && operands?.length === 2 &&
+    const alternatives = relativeChoice || lexicalChoice || (link && operands?.length === 2 &&
       operands[0].sourceRange.end <= link.start && link.end <= operands[1].sourceRange.start &&
       operands.every((part, i) => {
         const nominal = schedule!.sourceRanges![i];
@@ -5397,6 +5409,12 @@ function selectedActionCalendarDaughters(
     // complete Time phrase rather than add another point-time preposition.
     let argument = point ? anchored ? anchored.arguments![0] :
       { ...eventPoint!, relation: AdviceRelation.On } : existing[0];
+    if (limits) {
+      const text = context.sourceText?.(span.start, span.end) ?? tokens.map(t => t.original).join(" ");
+      argument = selectedCalendarArgument(context, action, {
+        role: AdviceArgumentRole.Time, span, text, authoredPhrase: true, clockAlternatives: limits
+      });
+    }
     if (course && schedule) {
       const text = context.sourceText?.(course.start, course.end) ?? tokens.map(token => token.original).join(" ");
       argument = selectedCalendarArgument(context, action, procedureDuration(schedule, course, text, courseBound?.relation));

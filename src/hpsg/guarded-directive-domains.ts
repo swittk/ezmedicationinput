@@ -6333,9 +6333,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             // Keep the disjunctive linker on its own actual Clock daughter.
             // A lexical list denotes a single operand; a structural OR closes
             // only after its other real position has been joined.
-            const open = role === "open-point" && (leftScalar.signedAlternative === "connector" ||
+            const open = (role === "open-point" || role === "open-argument") && (leftScalar.signedAlternative === "connector" ||
               rightScalar.signedAlternative === "connector");
-            const closed = role === "point" && (leftScalar.clockChoiceOperand === "open" ||
+            const closed = (role === "point" || role === "argument") && (leftScalar.clockChoiceOperand === "open" ||
               rightScalar.clockChoiceOperand === "open");
             if (open || closed) {
               const port = open ? "open" : "closed", suffix = "|clock-choice:" + port;
