@@ -1,3 +1,4 @@
+import { selectedSpatialRelation } from "../body-site-spatial-wording";
 import { mealInstructionWording } from "../selected-meal-instruction-wording";
 import { selectedSiteCoordinationLabels } from "../selected-argument-wording";
 import { localeKeys } from "../localization";
@@ -352,6 +353,27 @@ function appendRange(target: TextRange[], value: TextRange): void {
   )) target.push({ ...value });
 }
 
+type ConditionTarget = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
+
+/** Independent dose selectors keep their own selected spatial wording. */
+function selectedConditionTarget(target: ConditionTarget): ConditionTarget {
+  let result = target;
+  if (target.site?.spatialRelation) {
+    const relation = selectedSpatialRelation(target.site.spatialRelation);
+    if (relation !== target.site.spatialRelation)
+      result = { ...target, site: { ...target.site, spatialRelation: relation } };
+  }
+  if (target.members) {
+    let members: ConditionTarget[] | undefined;
+    for (let i = 0; i < target.members.length; i++) {
+      const member = selectedConditionTarget(target.members[i]);
+      if (member !== target.members[i]) (members ??= target.members.slice())[i] = member;
+    }
+    if (members) result = { ...result, members };
+  }
+  return result;
+}
+
 function applyClinicalAdjunct(
   state: ParserState,
   adjunct: HpsgClinicalAdjunctFeature
@@ -364,7 +386,7 @@ function applyClinicalAdjunct(
     // Only a selected recipient with positions awaiting allocation may
     // carry a window to execution. Other intervals remain local advice.
     const { clockWindow, clockLimit, ...target } = adjunct.conditionTarget;
-    clinical.conditionTarget = (clockWindow || clockLimit) && !target.allocationUnresolved ? target : adjunct.conditionTarget;
+    clinical.conditionTarget = selectedConditionTarget((clockWindow || clockLimit) && !target.allocationUnresolved ? target : adjunct.conditionTarget);
     // A complete domain can rule out every recipient while retaining the
     // unresolved reference and its condition. That still needs a warning.
     // An active withholding antecedent may instead scope a separate fallback.
@@ -414,6 +436,16 @@ function applyClinicalAdjunct(
   return unresolvedRanges;
 }
 
+function selectedSiteRequest(
+  request: ParserState["siteLookupRequest"],
+  native?: ParserState["siteSpatialRelation"], selected?: ParserState["siteSpatialRelation"]
+): ParserState["siteLookupRequest"] {
+  if (!request?.spatialRelation) return request;
+  const relation = request.spatialRelation === native && selected
+    ? selected : selectedSpatialRelation(request.spatialRelation);
+  return relation === request.spatialRelation ? request : { ...request, spatialRelation: relation };
+}
+
 function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["site"]>, state: ParserState): void {
   const labels = site.coordination?.wording ? selectedSiteCoordinationLabels(site.coordination.wording) : site.i18n;
   const text = site.coordination?.wording ? labels?.en ?? site.text : site.text;
@@ -426,7 +458,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     state.siteCoding = site.coding;
   }
   if (site.spatialRelation !== undefined) {
-    state.siteSpatialRelation = site.spatialRelation;
+    state.siteSpatialRelation = selectedSpatialRelation(site.spatialRelation);
   }
   if (site.restrictions?.length) {
     state.primaryClause.site = {
@@ -435,7 +467,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     };
   }
   if (site.lookupRequest !== undefined) {
-    state.siteLookupRequest = site.lookupRequest;
+    state.siteLookupRequest = selectedSiteRequest(site.lookupRequest, site.spatialRelation, state.siteSpatialRelation);
   }
   if (site.administrationTargetCount !== undefined) {
     state.siteAdministrationTargetCount = site.administrationTargetCount;
@@ -471,7 +503,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
           display: target.coding.display,
           i18n: target.coding.i18n ? { ...target.coding.i18n } : undefined
         } : undefined,
-        spatialRelation: target.spatialRelation ? { ...target.spatialRelation } : undefined,
+        spatialRelation: target.spatialRelation ? { ...selectedSpatialRelation(target.spatialRelation) } : undefined,
         ...(target.restrictions?.length
           ? { restrictions: cloneSiteRestrictions(target.restrictions) } : {}),
         administrationTargetCount: target.administrationTargetCount,
@@ -987,7 +1019,7 @@ export function projectHpsgSignToState(
 
   const site = sign.synsem.valence.site;
   if (site && site.attachmentClass !== "procedure") {
-    if (site.destination) state.siteLookupRequest = site.lookupRequest;
+    if (site.destination) state.siteLookupRequest = selectedSiteRequest(site.lookupRequest);
     else projectSiteToState(site, state);
   }
 
@@ -1367,7 +1399,7 @@ function cloneAdministrationTarget(site: CanonicalSiteExpr): CanonicalSiteExpr {
       ...site.coding,
       i18n: site.coding.i18n ? { ...site.coding.i18n } : undefined
     } : undefined,
-    spatialRelation: site.spatialRelation ? { ...site.spatialRelation } : undefined,
+    spatialRelation: site.spatialRelation ? { ...selectedSpatialRelation(site.spatialRelation) } : undefined,
     ...(site.restrictions?.length ? {
       restrictions: cloneSiteRestrictions(site.restrictions)
     } : {}),

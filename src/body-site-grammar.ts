@@ -1,3 +1,4 @@
+import { selectedSpatialRelation, spatialTargetPresentation, type NativeSpatialRelation } from "./body-site-spatial-wording";
 import { inferMedicationLocale } from "./locale-detection";
 import { applyBodySiteNominalModifiersEnglish } from "./body-site-nominal";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
@@ -215,13 +216,13 @@ export function bodySiteModifierNominalAt(
     if (end <= index + 1) continue;
     const daughter = parts.slice(start, end);
     const authored = daughter.map(part => part.original).join(" ");
-    let resolved = resolveBodySiteLexeme(authored, customSiteMap, context);
+    let resolved = resolveBodySiteLexemeMeaning(authored, customSiteMap, context);
     if (!resolved?.coding && !resolved?.definition) {
       // The lexer already selected the modifier's meaning. Keep the anatomical
       // head's exact authored/provider identity while composing that modifier.
       const selected = daughter.map(part => isBodySiteNominalModifier(normalizeTokenLower(part))
         ? normalizeTokenLower(part) : part.original).join(" ");
-      if (selected !== authored) resolved = resolveBodySiteLexeme(selected, customSiteMap, context);
+      if (selected !== authored) resolved = resolveBodySiteLexemeMeaning(selected, customSiteMap, context);
     }
     if (resolved?.coding || resolved?.definition) {
       nominalEnd = end;
@@ -791,7 +792,7 @@ function partitiveWhole(
   if (!definition) {
     const nominal = withoutBodySiteNominalArticles(text);
     if (nominal !== text) {
-      const site = resolveBodySiteLexeme(nominal, customSiteMap);
+      const site = resolveBodySiteLexemeMeaning(nominal, customSiteMap);
       if (site?.features.kind === "nominal" && (site.coding || site.definition)) return site.features;
     }
   }
@@ -869,7 +870,7 @@ function bodySiteStructure(
       !lookupDefinitionForCanonical(normalized, customSiteMap)) {
     const nominal = withoutBodySiteNominalArticles(text);
     if (nominal !== text) {
-      const resolved = resolveBodySiteLexeme(nominal, customSiteMap);
+      const resolved = resolveBodySiteLexemeMeaning(nominal, customSiteMap);
       if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding?.code)
         return resolved.features;
     }
@@ -979,10 +980,6 @@ function renderBodySiteObject(features: BodySiteFeatureStructure): string {
   return getInstructionActionLocaleAdapter("en").bodySiteObject!(features);
 }
 
-function featureDisplayText(features: BodySiteFeatureStructure): string {
-  return getInstructionActionLocaleAdapter("en").bodySiteDisplay!(features);
-}
-
 /** Compose resolved modifiers in the selected wording's registered locale.
  * A missing capability leaves the caller's complete authored wording intact. */
 export function composeBodySiteNominalModifiers(text: string, modifiers: readonly string[]): string | undefined {
@@ -1013,18 +1010,20 @@ function resolveFeatureCoding(
 function buildSpatialRelation(
   features: BodySiteFeatureStructure,
   sourceText: string,
-  customSiteMap?: Record<string, BodySiteDefinition>
-): BodySiteSpatialRelation | undefined {
+  customSiteMap?: Record<string, BodySiteDefinition>,
+  native = false
+): NativeSpatialRelation | undefined {
   switch (features.kind) {
     case "locative": {
       const relationCoding = BODY_SITE_SPATIAL_RELATION_CODINGS.get(features.relation);
-      return {
-        relationText: features.relation,
-        relationCoding,
-        targetText: featureDisplayText(features.target),
+      const relation = {
+        relationText: features.relation, relationCoding,
+        targetText: features.target.kind === "nominal" ? features.target.text : features.target.canonical,
+        [spatialTargetPresentation]: features.target,
         targetCoding: resolveFeatureCoding(features.target, customSiteMap),
         sourceText
       };
+      return native ? relation : selectedSpatialRelation(relation);
     }
     case "partitive": {
       const relationCoding = BODY_SITE_SPATIAL_RELATION_CODINGS.get(features.relationKey ?? features.part);
@@ -1419,7 +1418,7 @@ function bodySiteLexeme(
     ? { ...features, text: englishNominal } : features;
   const spatialRelation =
     definition?.spatialRelation ??
-    buildSpatialRelation(features, finalDisplayText, customSiteMap);
+    buildSpatialRelation(features, finalDisplayText, customSiteMap, deferred);
 
   return {
     lookupCanonical,
