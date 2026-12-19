@@ -75,7 +75,7 @@ describe("actual native current Site owner query", () => {
     expect(pure.key).toBe(required(query.classify(native), "native mother query interface").key);
     if (transferred.stage !== "independent-source") throw new TypeError("Unexpected transfer stage");
     expect(transferred.owner.site).toBe(native.owner.site);
-    expect(transferred.owner.site).toBe(a.owner.site ?? b.owner.site);
+    expect(transferred.owner.site).toBe(b.owner.site ?? a.owner.site);
     expect(transferred.owner.tail).toBe(native.owner.tail);
     expect(transferred.owner.tail).toBe(b.owner.tail);
     expect(transferred.owner.ownerAtTail).toBe(native.owner.ownerAtTail);
@@ -112,7 +112,7 @@ describe("actual native current Site owner query", () => {
     }
   });
 
-  it("closes all nine actual V9 Site-position pairs, including the four two-Site exclusions", () => {
+  it("preserves the last independently grounded Site across all nine actual V9 pairs", () => {
     // A certified native Site has one actual current owner. Its reachable
     // relation to this source is absent, at tail, or before tail.
     const states = ["absent", "tail", "earlier"] as const;
@@ -125,7 +125,7 @@ describe("actual native current Site owner query", () => {
     const left = states.map(state => pair(0, state));
     const right = states.map(state => required(UNIFY_ADJACENT.combine(fixture.context,
       fixture.connectors[1], pair(2, state)), "marked right pair"));
-    let accepted = 0, excluded = 0;
+    let accepted = 0;
     for (let i = 0; i < states.length; i++) for (let j = 0; j < states.length; j++) {
       const a = source(left[i]), b = source(right[j]);
       expect(Boolean(a.owner.site)).toBe(i > 0);
@@ -134,18 +134,20 @@ describe("actual native current Site owner query", () => {
       expect(b.owner.ownerAtTail).toBe(j === 1);
       const active = production.compose(fixture.context, a.source, b.source,
         left[i].span.start, right[j].span.start, right[j].span.end);
-      if (i > 0 && j > 0) {
-        // The original V9 producer excludes two selected Sites. A null query
-        // transfer cannot override that producer decision.
-        expect(active).toBeUndefined();
-        excluded++;
-        continue;
-      }
+      expect(active).toBeDefined();
       const mother = required(UNIFY_ADJACENT.combine(fixture.context, left[i], right[j]), "admitted actual AND");
-      agree(left[i], right[j], mother);
+      const current = agree(left[i], right[j], mother);
+      // Each Site remains on its own Action. Only the last selected
+      // Site is available to a subsequent treatment.
+      expect(current.transferred.owner.site).toBe(b.owner.site ?? a.owner.site);
+      for (const site of [a.owner.site, b.owner.site]) {
+        if (!site) continue;
+        expect(selectedActionOccurrences(mother.synsem.valence.instructionActions!).current(site.actionOwner!))
+          .toBe(site.actionOwner);
+      }
       accepted++;
     }
-    expect({ accepted, excluded }).toEqual({ accepted: 5, excluded: 4 });
+    expect(accepted).toBe(9);
   });
 
   it("keeps unsupported native/current producer stages explicitly unknown", () => {

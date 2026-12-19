@@ -4012,13 +4012,15 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const maximal = clockListSign(consumed, timeOfDay, clockArguments, clockConnectors);
     // A registered Clock suffix can share its final stop with a sentence
-    // boundary. Offer the delimiter reading only when the selected Time
-    // already ends before that stop, retaining the full suffix as well.
-    const stop = consumed[consumed.length - 1], following = context.tokens[cursor];
+    // boundary before another Action. At the end only an existing
+    // procedure Time selects the shorter argument, leaving the stop free.
+    const stop = consumed[consumed.length - 1], following = cursor < context.limit && context.tokens[cursor];
+    const lastTime = clockArguments?.[clockArguments.length - 1].span;
     if (stop.kind === LexKind.Separator && !choiceRun &&
-        clockArguments?.[clockArguments.length - 1].span?.end === consumed[consumed.length - 2]?.sourceEnd &&
+        lastTime && lastTime.end === consumed[consumed.length - 2]?.sourceEnd &&
         terminalClockStop(consumed, { start: consumed[0].sourceStart, end: stop.sourceEnd }) &&
-        (cursor === context.limit || following && framesStartingAt(context, following.sourceStart).length))
+        (following ? framesStartingAt(context, following.sourceStart).length :
+          selectedActionValenceAt(context, lastTime.start, lastTime.end)?.attachmentClass === "procedure"))
       (prefixes ??= []).push(clockListSign(consumed.slice(0, -1), timeOfDay, clockArguments, clockConnectors));
     if (maximal.synsem.head.schedule?.eventAlternatives) {
       const close = maximal.span.end;
