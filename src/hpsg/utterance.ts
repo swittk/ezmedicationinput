@@ -2058,16 +2058,20 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
 }
 
 /** A complete selected participant belongs to its own Action, not to the
- * medication's Amount. An open nominal or reference is not this proof. */
+ * medication's Amount. A selected local Time qualifies the same material
+ * Action; time alone, an open nominal or a reference is not this proof. */
 function ownsGroundedMaterial(action: AdviceFrame): boolean {
-  if (!action.args.length) return false;
+  let material = false;
   for (const arg of action.args) {
     if (!arg.span || arg.span.start < action.span.start || action.span.end < arg.span.end ||
-        arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material ||
-        !(arg.conceptId || arg.coding || arg.codings?.length) ||
         arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
+    if (arg.role === AdviceArgumentRole.Time &&
+        (argumentEventTiming(arg) || isClockTimeArgument(arg) || isCadenceArgument(arg))) continue;
+    if (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material ||
+        !(arg.conceptId || arg.coding || arg.codings?.length)) return false;
+    material = true;
   }
-  return true;
+  return material;
 }
 
 /** A non-dosing follow-up or complete local instruction stays on its own
