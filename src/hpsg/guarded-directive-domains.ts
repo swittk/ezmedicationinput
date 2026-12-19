@@ -1561,7 +1561,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
   readonly calendarNominalStart?: number;
-  readonly governedCalendar?: true;
+  readonly calendarDay?: "nominal" | "governed";
   readonly measuredProhibition?: ProhibitionSlot;
   readonly relativeTime?: true;
   readonly lexicalSiteTarget?: string;
@@ -2244,6 +2244,11 @@ function boundedRecurrenceBody(source: ScalarUnificationConstraint): boolean {
 function boundedRecurrenceSource(source: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = source.key + "|bounded-recurrence";
   return { ...source, key, countFreeKey: key, boundedRecurrence: true };
+}
+
+function calendarDaySource(source: ScalarUnificationConstraint, day: "nominal" | "governed"): ScalarUnificationConstraint {
+  const key = source.key + "|calendar-day:" + day;
+  return { ...source, key, countFreeKey: key, calendarDay: day };
 }
 
 function positionedCalendarSource(source: ScalarUnificationConstraint): ScalarUnificationConstraint {
@@ -2981,12 +2986,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // Only a registered Calendar-governor construction owns the tokens
   // before its typed nominal. A generic connector can cover the same
   // tokens but cannot discharge that dependency on a signed selector.
-  if (timing?.dayOfWeek?.length && valence.temporal?.constraints?.some(constraint =>
+  if (timing?.dayOfWeek?.length) {
+    const governed = valence.temporal?.constraints?.some(constraint =>
       constraint.value.dayOfWeek?.length && constraint.value.sourceRanges?.[0] &&
       constraint.sourceRange.start === sign.tokens[0].sourceStart &&
-      constraint.sourceRange.start < constraint.value.sourceRanges[0].start)) {
-    const key = result.key + "|governed-calendar";
-    result = { ...result, governedCalendar: true, key, countFreeKey: key };
+      constraint.sourceRange.start < constraint.value.sourceRanges[0].start);
+    if (governed || !action && !head.method && !head.dose && !site && !valence.prn)
+      result = calendarDaySource(result, governed ? "governed" : "nominal");
   }
   if (!calendarExclusion && timing?.duration !== undefined && valence.temporal?.durations?.length === 1 &&
       valence.temporal.durations[0].kind === "duration" && !timing.timingReference && boundedRecurrenceBody(result))
@@ -4101,11 +4107,11 @@ function composeScalarConstraintFields(
   if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle) {
     if (right.prn && !right.schedule && right.type === "prn-sign")
       return prohibitedModifier(left, right, left, ProhibitionSlot.Need);
-    if (right.schedule && !right.prn && (right.type === "schedule-sign" || right.governedCalendar &&
+    if (right.schedule && !right.prn && (right.type === "schedule-sign" || right.calendarDay &&
         (right.type === "head-marker-phrase" || right.type === "clause-sign"))) {
       // An independently selected cadence does not fill a weekday or a
       // clock. A single governed weekday+clock daughter occupies both.
-      const slots = (right.governedCalendar ? ProhibitionSlot.Day : 0) |
+      const slots = (right.calendarDay ? ProhibitionSlot.Day : 0) |
         (right.positionedTime ? ProhibitionSlot.Time : 0) |
         (right.courseQualifier ? ProhibitionSlot.Course : 0) |
         (right.traits & SIGN_TRAIT_BITS["local-cadence-indication"] ? ProhibitionSlot.Cadence : 0);
@@ -4275,6 +4281,11 @@ function composeScalarConstraintFields(
       !(left.repeatModifier & right.repeatModifier) &&
       boundedRepeatSchedule(left.repeatModifier | right.repeatModifier))
     return withRepeatModifier(result, left.repeatModifier | right.repeatModifier);
+  // A pure Calendar+Clock phrase keeps its nominal Day. The composed
+  // phrase is not itself proof of a governor at the outer boundary.
+  if (!members && result.schedule && !result.route && !result.prn && !result.cycle &&
+      (left.positionedTime || right.positionedTime) && (left.calendarDay || right.calendarDay))
+    result = calendarDaySource(result, "nominal");
   if (left.positionedTime || right.positionedTime) {
     const positioned = positionedCalendarSource(result);
     return left.immediate || right.immediate ? immediateSource(positioned) : positioned;
@@ -6052,7 +6063,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // Without that daughter it cannot license a standalone hold.
       if (a.kind === "scalar-unification" && a.calendarHold === "marked" &&
           a.calendarNominalStart !== undefined && context.tokens[_split].sourceStart < a.calendarNominalStart &&
-          b.kind === "scalar-unification" && !b.governedCalendar) return;
+          b.kind === "scalar-unification" && b.calendarDay !== "governed") return;
       if (a.kind === "scalar-unification" && a.calendarHold === "targeted" &&
           !context.clinicalCache.conditionLookahead?.get(end)?.some(sign =>
             sign.synsem.valence.instructionCondition?.clinicalCondition)) return;
