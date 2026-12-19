@@ -9233,7 +9233,7 @@ export function instructionActionLexicalCandidates(
       ? medicationConditionLexicalFeatures(options?.locale).calendar.startCue : undefined;
     let courseDurationEnd = argumentStart;
     let localCourseCut: { start: number; end: number } | undefined;
-    let reachedMeasuredCourseBoundary = false;
+    let reachedMeasuredMemberBoundary = false;
     let cadenceBoundary: number | undefined;
     let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
     if (!wholeNominal) for (let index = objectEnd; index < end; index++) {
@@ -9695,12 +9695,11 @@ export function instructionActionLexicalCandidates(
             recurringEventTime(parts, primaryAmount.end, accompanimentRelationStart, sourceText, 0, options))
           measuredAccompaniment = { start: accompanimentRelationStart + 1, end: index, amount: joined ? index + 1 : index };
       }
-      // An authored Course can close a measured member before the next
-      // Amount without requiring that the Method be repeated. The already
-      // registered duration nominal sets the candidate boundary; exact
-      // original Amount and Time witnesses distinguish it from cadence,
-      // an uncoded Object, or a shared trailing qualifier.
-      if (!measuredTimeBeforeEllipsis && !reachedMeasuredCourseBoundary && primaryAmount?.unit &&
+      // A selected Time, optionally followed by its own Course, can
+      // complete a measured member before the next actual Amount.
+      // Preserve both lexical alternatives, leaving the Course relation
+      // and possible Method inheritance to native chart composition.
+      if (!measuredTimeBeforeEllipsis && !reachedMeasuredMemberBoundary && primaryAmount?.unit &&
           index > primaryAmount.end && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
         if (DURATION_LEAD_TOKENS.has(key(parts[index]))) {
           const course = durationNominalAt(parts, index, end);
@@ -9708,16 +9707,17 @@ export function instructionActionLexicalCandidates(
           const courseEnd = duration?.kind === "duration" && duration.introducer
             ? partIndexAfterAbsoluteSourceEnd(parts, duration.sourceRange.end, 0, index) : undefined;
           if (courseEnd !== undefined) localCourseCut = { start: index, end: courseEnd };
-        } else if (localCourseCut?.end === index && coordinationConnectorKind(key(parts[index])) === "conjunction") {
+        } else if (coordinationConnectorKind(key(parts[index])) === "conjunction") {
           const next = medicationAmountAt({ tokens: parts, options, limit: end }, index + 1);
           if (next?.unit === primaryAmount.unit && next.end < end && !heads[index + 1]) {
             // A later peer cannot prove this earlier member's own boundary.
             // Retain the wider native alternatives without rescanning the prefix.
-            reachedMeasuredCourseBoundary = true;
+            reachedMeasuredMemberBoundary = true;
             const local = buildActionFrame(parts, start, index, argumentStart, sourceText,
               0, 0, options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
             const amountEnd = parts[primaryAmount.end - 1].sourceEnd;
-            const timeEnd = parts[localCourseCut.start - 1].sourceEnd;
+            const localTimeEnd = localCourseCut?.end === index ? localCourseCut.start : index;
+            const timeEnd = parts[localTimeEnd - 1].sourceEnd;
             if (local?.frame.span.end === parts[index - 1].sourceEnd &&
                 local.frame.args.some(a => a.role === AdviceArgumentRole.Amount &&
                   a.quantity?.unit === primaryAmount.unit && a.span?.end === amountEnd) &&

@@ -39,3 +39,20 @@ it.each([
     expect(nextDueDoses(wire, { ...query, from: "2026-03-13T00:00:00Z" })).toEqual([]);
   }
 });
+
+it("preserves a shared trailing Course without replacing either member's local clocks", () => {
+  const parsed = parseSig("Instill 1 drop in right eye at 08:00, 12:00 and 20:00 and 1 drop in left eye at 08:00 and 20:00 for 7 days.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const orderedAt = "2026-03-06T00:00:00Z";
+  for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.target?.text ?? row.site?.text, row.amounts?.[0]?.quantity?.value,
+      row.schedule?.recurrence?.courseLength?.value, row.schedule?.recurrence?.clocks])).toEqual([
+      ["right eye", 1, 7, ["08:00:00", "12:00:00", "20:00:00"]],
+      ["left eye", 1, 7, ["08:00:00", "20:00:00"]]
+    ]);
+    expect(calculateTotalUnits({ dosage, orderedAt, from: orderedAt, timeZone: "UTC", durationValue: 10, durationUnit: "d" }).totalUnits).toBe(35);
+    expect(nextDueDoses(dosage, { orderedAt, from: "2026-03-13T00:00:00Z", timeZone: "UTC", limit: 1 })).toEqual([]);
+  }
+});
