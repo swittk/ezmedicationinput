@@ -25242,6 +25242,29 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   return { ...bound, anatomicalCalendar, key: bound.key + ":site-calendar:" + anatomicalCalendar.start + ":" + anatomicalCalendar.end };
 }
 
+/** A clause boundary can mark an already selected safety condition whose own
+ * consequent Actions are complete. It carries those original actions and
+ * IF targets; it does not publish a new executable withholding recipient. */
+function markedClosedAdviceScope(sign: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem, clinical = cont.clinicalAdjunct;
+  const boundary = clinical?.programBoundary, guards = valence.instructionConditionAntecedents;
+  const scopes = cont.scopedAdministrations, actions = valence.instructionActions;
+  if (!cont.scopeClosed || !clinical || !boundary?.implicit || clinical.withholding || clinical.conditionTarget ||
+      clinical.condition || clinical.unresolved || !onlyDefinedFields(head, []) ||
+      nonlocal?.scopeRequirements?.length || valence.instructionCondition || valence.instructionWithholding?.length ||
+      valence.prn || valence.temporal || scopes?.length !== 1 || guards?.length !== 1 || !actions?.length) return false;
+  const scope = scopes[0].condition, guard = guards[0];
+  if (!scope.safety || scope.boundWithholdingActions?.length || !guard.clinicalCondition || !guard.predicate ||
+      scope.predicate !== guard.predicate || scope.predicateDaughter?.clinicalCondition !== guard.clinicalCondition ||
+      guard.alternative || scope.sourceStart !== guard.sourceStart || scope.sourceEnd !== guard.sourceEnd ||
+      scope.targetStart !== guard.targetStart || scope.targetEnd !== guard.targetEnd ||
+      boundary.sourceRange.end > scope.sourceStart || scope.frames.length !== actions.length ||
+      guard.frames.length !== actions.length) return false;
+  for (let i = 0; i < actions.length; i++)
+    if (scope.frames[i] !== actions[i] || guard.frames[i] !== actions[i]) return false;
+  return true;
+}
+
 function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
   if (sign.type !== "utterance-adjunct-phrase" ||
@@ -25252,6 +25275,7 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   // of a Method, certify the whole unmeasured adjunct.
   if (!cont.scopeClosed && sharedProhibition(sign))
     return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
+  if (markedClosedAdviceScope(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4);
   if (head.method) return;
   if (closedRecipientAdvice(sign, 1)) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);

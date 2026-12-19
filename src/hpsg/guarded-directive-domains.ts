@@ -5743,7 +5743,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        if (state.displacedClock === "signed-recipient") return { left: 0, right: SignedTimeScopeRole };
+        // A closed signed Action may also receive an original scope or
+        // coordinator. An additional Clock port does not consume either.
+        if (state.displacedClock === "signed-recipient") return {
+          left: scalar | (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
+          right: SignedTimeScopeRole | scalar | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0)
+        };
         if (state.displacedClock === "delimited-point") return { left: SignedTimeScopeRole, right: 0 };
         if (state.displacedClock === "delimited") return { left: scalar | SignedTimeScopeRole, right: 0 };
         const activityGovernor = governedActivityReceiver(state);
