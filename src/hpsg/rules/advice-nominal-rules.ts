@@ -1,7 +1,7 @@
 import { preserveSelectedActionOrigin } from "../../action-origin";
 import { connectorLexicalRule, measuredClockSeparator, productLexicalRule } from "./core-rules";
 import { combineSigns } from "../unification";
-import { unannotatedCoordinatedArgument } from "../action-binding";
+import { registerIntrinsicActionDirective, unannotatedCoordinatedArgument } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { selectedWarningWording, resolveAdviceEllipticalEffectAt,
@@ -203,9 +203,9 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         instructions: [row],
         // The overt negative head still governs its selected nominal frame
         // when a coordinator supplies another Activity.
-        ...(negative ? { instructionDirectives: [{
-          frame: selectedFrame, head: { start: first.sourceStart, end: first.sourceEnd }, explicit: true
-        }] } : {}),
+        ...(negative ? { instructionDirectives: [registerIntrinsicActionDirective(selectedFrame, {
+          head: { start: first.sourceStart, end: first.sourceEnd }, explicit: true
+        })] } : {}),
         ...(owner && argument.role === AdviceArgumentRole.Manner ? {
           instructionManners: [{ frame: owner.frame, argument, instruction: row }]
         } : {})

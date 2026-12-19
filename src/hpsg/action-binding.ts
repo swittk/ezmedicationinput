@@ -344,8 +344,10 @@ export function selectsCompleteSite(frame: AdviceFrame, site: HpsgSiteFeature): 
 const actionDirectives = new WeakMap<AdviceFrame, HpsgInstructionDirective>();
 
 /** Lexical prefix/head facts carry no inherited scope. */
-export function registerIntrinsicActionDirective(frame: AdviceFrame, facts: Omit<HpsgInstructionDirective, "frame">): void {
-  actionDirectives.set(frame, { frame, ...facts });
+export function registerIntrinsicActionDirective(frame: AdviceFrame, facts: Omit<HpsgInstructionDirective, "frame">): HpsgInstructionDirective {
+  const directive = { frame, ...facts };
+  actionDirectives.set(frame, directive);
+  return directive;
 }
 export function intrinsicActionDirective(frame: AdviceFrame): HpsgInstructionDirective | undefined {
   return actionDirectives.get(selectedActionOrigin(frame));
