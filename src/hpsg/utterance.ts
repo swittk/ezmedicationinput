@@ -20603,6 +20603,44 @@ function unboundUtteranceOperand(sign: HpsgSign, context: HpsgClauseContext): bo
     signed.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd && !head.dose && !head.schedule;
 }
 
+/** Right-side roles of the original registered Sign, shared by ordinary
+ * chart joins and native leaves in the bounded graph. */
+function utteranceRightRoles(context: HpsgClauseContext, sign: HpsgSign, marked: boolean | undefined): number {
+  if (unboundUtteranceOperand(sign, context)) return 0;
+  const consumer = markedConsumer(sign) ? UtteranceRole.PreparationUse : 0;
+  if (sign.synsem.cont.eventSyntax?.kind === "positions")
+    return consumer | UtteranceRole.Following | UtteranceRole.Terminal;
+  const body = sign.synsem.cont.utterance;
+  if (body) return body.pending ? UtteranceRole.Link | UtteranceRole.Pending | pendingSlots(body.pending) |
+      acceptedUtteranceLinks(sign, false, context) : 8 |
+    UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase |
+      (directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
+  const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
+  const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
+  if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
+  if (closedMaterialProcedure(sign, context.options))
+    return recipient | delimiter | UtteranceRole.Following | UtteranceRole.AfterPhrase | acceptedUtteranceLinks(sign, false, context);
+  if (postposedAuthoredText(sign, context)) return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
+  if (openTemporalGovernor(sign)) return recipient | delimiter;
+  let roles = acceptedUtteranceLinks(sign, false, context) | recipient | delimiter |
+    (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
+  if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
+    roles |= UtteranceRole.Juxtaposition;
+  if (context.clinicalCache.explicitConjunction && proceduralOperand(sign)) roles |= UtteranceRole.Juxtaposition;
+  // A selected connector cannot also extend the preceding scope.
+  if (utteranceLink(sign) || !scopeOperand(sign)) return roles;
+  if (!selectedDirectiveClosure(sign).closed) return roles;
+  const link = marked ? sign.synsem.cont.instructionRelationMarkers?.[0] : undefined;
+  roles |= link?.kind === AdviceRelation.Then && !link.implicit && !sign.synsem.head.dose &&
+    scalarScheduleOperand(sign) ? UtteranceRole.AfterMarkedSchedule :
+    requiresDistantRecipient(sign) ? UtteranceRole.AfterDistant :
+    openExteriorAfterPort(sign, context) ? UtteranceRole.AfterOpenExterior : UtteranceRole.AfterPhrase;
+  if (sign.type === "utterance-adjunct-phrase" || pendingConditionalTarget(sign.synsem) ||
+      unmarkedCalendarAdjunct(sign) || markedRecipientCalendar(sign) || markedInstructionWarning(sign) || eventCalendarTargets(sign))
+    roles |= UtteranceRole.Following;
+  return roles;
+}
+
 function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
   const marked = context.clinicalCache.explicitPhaseSequence && canPlanNativeUnification(context.deps);
   return {
@@ -20658,41 +20696,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       }
       return roles | ports;
     },
-    right(sign) {
-      if (unboundUtteranceOperand(sign, context)) return 0;
-      const consumer = markedConsumer(sign) ? UtteranceRole.PreparationUse : 0;
-      if (sign.synsem.cont.eventSyntax?.kind === "positions")
-        return consumer | UtteranceRole.Following | UtteranceRole.Terminal;
-      const body = sign.synsem.cont.utterance;
-      if (body) return body.pending ? UtteranceRole.Link | UtteranceRole.Pending | pendingSlots(body.pending) |
-          acceptedUtteranceLinks(sign, false, context) : 8 |
-        UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase |
-          (directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
-      const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
-      const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
-      if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
-      if (closedMaterialProcedure(sign, context.options))
-        return recipient | delimiter | UtteranceRole.Following | UtteranceRole.AfterPhrase | acceptedUtteranceLinks(sign, false, context);
-      if (postposedAuthoredText(sign, context)) return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
-      if (openTemporalGovernor(sign)) return recipient | delimiter;
-      let roles = acceptedUtteranceLinks(sign, false, context) | recipient | delimiter |
-        (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
-      if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
-        roles |= UtteranceRole.Juxtaposition;
-      if (context.clinicalCache.explicitConjunction && proceduralOperand(sign)) roles |= UtteranceRole.Juxtaposition;
-      // A selected connector cannot also extend the preceding scope.
-      if (utteranceLink(sign) || !scopeOperand(sign)) return roles;
-      if (!selectedDirectiveClosure(sign).closed) return roles;
-      const link = marked ? sign.synsem.cont.instructionRelationMarkers?.[0] : undefined;
-      roles |= link?.kind === AdviceRelation.Then && !link.implicit && !sign.synsem.head.dose &&
-        scalarScheduleOperand(sign) ? UtteranceRole.AfterMarkedSchedule :
-        requiresDistantRecipient(sign) ? UtteranceRole.AfterDistant :
-        openExteriorAfterPort(sign, context) ? UtteranceRole.AfterOpenExterior : UtteranceRole.AfterPhrase;
-      if (sign.type === "utterance-adjunct-phrase" || pendingConditionalTarget(sign.synsem) ||
-          unmarkedCalendarAdjunct(sign) || markedRecipientCalendar(sign) || markedInstructionWarning(sign) || eventCalendarTargets(sign))
-        roles |= UtteranceRole.Following;
-      return roles;
-    },
+    right: sign => utteranceRightRoles(context, sign, marked),
     admits(left, right) { return !!((left as number) & (right as number)); }
   };
 }
@@ -20725,34 +20729,24 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
     return { left, right };
   }
   let left = n.connective ? markerDomain(n.connective) | UtteranceRole.Link : 0;
-  let right = n.acceptsMarker;
   if (bareProcedurePredecessor(a)) left |= UtteranceRole.BeforeSequence;
   if (preparationDayChoice(a.synsem)) left |= UtteranceRole.PreparationUse;
-  if (markedConsumer(a)) right |= UtteranceRole.PreparationUse;
   if (clockPositionChoice(a.synsem)) left |= UtteranceRole.ClockRecipient;
-  if (clockRecipient(a.synsem)) right |= UtteranceRole.ClockRecipient;
-  if (a.synsem.cont.eventSyntax?.kind === "positions") right |= UtteranceRole.Following | UtteranceRole.Terminal;
   if (n.terminalBody) left |= UtteranceRole.Terminal;
-  if (n.terminal) right |= UtteranceRole.Terminal;
   if (n.administration) {
     left |= UtteranceRole.Pending | UtteranceRole.TreatmentIndex;
-    right |= UtteranceRole.Warning;
-    if (n.juxtaposition || n.durationBoundRate) {
-      left |= UtteranceRole.Juxtaposition;
-      right |= UtteranceRole.Juxtaposition;
-    }
-    if (a.synsem.valence.temporal?.independentPhaseOrigin) right |= UtteranceRole.TreatmentIndex;
+    if (n.juxtaposition || n.durationBoundRate) left |= UtteranceRole.Juxtaposition;
   } else if (!a.span.start && a.synsem.valence.instructionActions?.length === 1) {
     left |= UtteranceRole.Pending;
   }
-  if (!n.administration && n.juxtaposition && (proceduralOperand(a) || eventFragment(a))) right |= UtteranceRole.Juxtaposition;
   if (n.administration || weekdayProcedure(a) || independentInstructionBody(a)) left |= UtteranceRole.Following;
   if (n.adjunct) {
     if (!n.postposedText) left |= UtteranceRole.BeforePhrase | n.frontedPendingRight;
     if (a.synsem.valence.instructionWithholding?.length) left |= UtteranceRole.Warning;
-    right |= UtteranceRole.AfterPhrase | UtteranceRole.Following;
   }
-  return { left: n.dependentManner ? 0 : left, right };
+  const treatment = n.administration && a.synsem.valence.temporal?.independentPhaseOrigin;
+  return { left: n.dependentManner ? 0 : left,
+    right: active.nativeRight! | (treatment ? UtteranceRole.TreatmentIndex : 0) };
 }
 
 interface NativeUtteranceConstraints {
@@ -20921,6 +20915,8 @@ interface UtteranceConstraint extends HpsgActiveConstraint {
   ownFull?: number;
   hasExternalRange?: boolean;
   native?: HpsgSign;
+  /** Original registered right roles for a materialized native Sign. */
+  nativeRight?: number;
   scalarTemporal?: true;
   nativeConstraints?: NativeUtteranceConstraints;
   /** A foreign producer transports these exact receiving observations
@@ -31086,6 +31082,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const own = rankMode !== undefined ? leafOwnedSourceBounds(sign, context, sharedSources) : undefined;
     const active: UtteranceConstraint = {
       key: "native:" + identity, native: sign, nativeConstraints, identity, members: 1, rankMode,
+      nativeRight: utteranceRightRoles(context, sign,
+        context.clinicalCache.explicitPhaseSequence && canPlanNativeUnification(context.deps)),
       ownCore: own?.ownCore, ownFull: own?.ownFull, hasExternalRange: own?.external
     };
     if (rankMode === 8) active.position = schedulePosition(s);
