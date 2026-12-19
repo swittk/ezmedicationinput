@@ -18,7 +18,7 @@ import {
   normalizeBodySiteKey
 } from "./maps";
 import { ParserState, Token } from "./parser-state";
-import { buildInstructionGraph } from "./instruction-graph";
+import { buildInstructionGraph, realizeSelectedInstructionAction } from "./instruction-graph";
 import { resolveMedicationAdministrationMethod } from "./hpsg/method-lexicon";
 export {
   applyPrnReasonCoding,
@@ -379,6 +379,7 @@ function parseTypedClauseSign(
 
 export function clauseProjectionPresentation(options?: ParseOptions) {
   return {
+    renderSelectedInstruction: (frame: AdviceFrame) => realizeSelectedInstructionAction(frame, "en"),
     renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
       resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
   };

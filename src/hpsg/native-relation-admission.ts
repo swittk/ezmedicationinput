@@ -34,6 +34,7 @@ import type {
   HpsgInstructionRelation,
   HpsgInstructionRelationEndpoint,
   HpsgInstructionRelationMarker,
+  HpsgInstructionFeature,
   HpsgInstructionWithholdingDaughter,
   HpsgMethodFeature,
   HpsgRouteFeature,
@@ -632,10 +633,10 @@ function equalCanonicalEvidenceList(a: readonly CanonicalEvidence[] | undefined,
   return true;
 }
 
-function equalInstructionExpr(a: CanonicalAdditionalInstructionExpr | undefined, b: CanonicalAdditionalInstructionExpr | undefined): boolean {
+function equalInstructionExpr(a: HpsgInstructionFeature | undefined, b: HpsgInstructionFeature | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (a.text !== b.text || a.attachment !== b.attachment) return false;
+  if (a.text !== b.text || a.attachment !== b.attachment || a.wordingIntent !== b.wordingIntent) return false;
   if (a.unresolvedMaximum !== b.unresolvedMaximum) {
     if (!a.unresolvedMaximum || !b.unresolvedMaximum ||
         a.unresolvedMaximum.count !== b.unresolvedMaximum.count ||
@@ -1909,7 +1910,7 @@ export class NativeRelationAdmissionHash {
     return result;
   }
 
-  private hashInstructionExpr(inst: CanonicalAdditionalInstructionExpr): number {
+  private hashInstructionExpr(inst: HpsgInstructionFeature): number {
     const cached = this.values.get(inst);
     if (cached !== undefined) return cached;
     let hash = 0x6a09e667, count = 0;
@@ -1926,6 +1927,7 @@ export class NativeRelationAdmissionHash {
         Math.imul(hashKey("scope") ^ hashStr(tm.scope), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
       hash = (hash + Math.imul(K_TEXT_MAX ^ th, 0x01000193)) >>> 0; count++;
     }
+    if (inst.wordingIntent !== undefined) { hash = (hash + Math.imul(hashKey("wordingIntent") ^ hashStr(inst.wordingIntent), 0x01000193)) >>> 0; count++; }
     if (inst.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(inst.text), 0x01000193)) >>> 0; count++; }
     if (inst.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(inst.i18n), 0x01000193)) >>> 0; count++; }
     if (inst.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(inst.coding), 0x01000193)) >>> 0; count++; }

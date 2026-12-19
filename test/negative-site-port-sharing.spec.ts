@@ -1,6 +1,8 @@
 import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
-import { tokenize } from "../src/parser";
+import { tokenize, clauseProjectionDependencies, clauseProjectionPresentation } from "../src/parser";
+import { ParserState } from "../src/parser-state";
+import { projectHpsgSignToState } from "../src/hpsg/projection";
 import { lexicalSign, type HpsgSign, type HpsgSynsem } from "../src/hpsg/signature";
 import { featureAtom } from "../src/hpsg/type-system";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
@@ -44,6 +46,20 @@ it("shares an omitted verb occurrence while publishing the current source proof 
     expect(actual?.kind).toBe("node");
     if (actual?.kind !== "node") throw new Error("Missing actual omission daughter");
     expect(actual.features.WITNESS).toBe(b.fs.features.WITNESS);
+    if (rank === 0) {
+      const pending = result.synsem.valence.instructions?.find(row => row.wordingIntent === "selected-action");
+      expect(pending?.text).toBe("not to eyes");
+      const state = new ParserState(input, tokens);
+      const rendered: AdviceFrame[] = [];
+      projectHpsgSignToState(result, state, tokens, clauseProjectionDependencies(state), {
+        ...clauseProjectionPresentation(),
+        renderSelectedInstruction: frame => { rendered.push(frame); return "Do not apply to eyes"; }
+      });
+      expect(rendered).toEqual(pending?.frames);
+      expect(state.additionalInstructions).toContainEqual(expect.objectContaining({ text: "Do not apply to eyes" }));
+      expect(state.additionalInstructions.find(row => row.text === "Do not apply to eyes"))
+        .not.toHaveProperty("wordingIntent");
+    }
     const frames = result.synsem.valence.instructionActions!;
     expect(frames[0]).toBe(current);
     const negative = frames.find(action => action.polarity === AdvicePolarity.Negate)!;

@@ -465,7 +465,10 @@ export interface HpsgPrnFeature {
   lookupRequests?: PrnReasonLookupRequest[];
 }
 
-export interface HpsgInstructionFeature extends CanonicalAdditionalInstructionExpr {}
+export interface HpsgInstructionFeature extends CanonicalAdditionalInstructionExpr {
+  /** Generate display wording for the selected singleton only after the chart closes. */
+  wordingIntent?: "selected-action";
+}
 
 /** A support method is an actual selected head awaiting its condition daughter.
  * A bound administration records the selected antecedent of that support head. */

@@ -111,7 +111,7 @@ import {
   tokensAvailable,
   startsMedicationGuard
 } from "../rule-context";
-import { HpsgLexicalRule, type HpsgInstructionDirective, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
+import { HpsgLexicalRule, type HpsgInstructionDirective, type HpsgInstructionFeature, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, prefixOfSelectedTreatmentIndex, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
@@ -272,9 +272,9 @@ export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgNativePhraseRule<HpsgClause
     if (!ellipsis || !governor || left.span.end !== right.span.start || governor.end > ellipsis.span.start) return;
     const { owner } = governor;
     const frame = siteEllipsisFrame(context, owner, ellipsis);
-    const row: CanonicalAdditionalInstructionExpr = {
-      ...selectAdditionalInstructionFromFrames(ellipsis.text, [frame]), frames: [frame],
-      text: realizeSelectedInstructionAction(frame, "en"), attachment: "independent"
+    const row: HpsgInstructionFeature = {
+      ...selectAdditionalInstructionFromFrames(ellipsis.text, [frame], ellipsis.text), frames: [frame],
+      wordingIntent: "selected-action", attachment: "independent"
     };
     // Project the selected negative frame in the requested locale.
     // A generated translation here would freeze provider wording into

@@ -41,6 +41,7 @@ import {
 import {
   HpsgClinicalAdjunctFeature,
   HpsgClinicalQuantityFeature,
+  type HpsgInstructionFeature,
   HpsgScheduleFeature,
   HpsgSign
 } from "./signature";
@@ -64,6 +65,7 @@ export interface HpsgProjectionDeps {
 }
 
 export interface HpsgProjectionPresentation {
+  renderSelectedInstruction: (frame: AdviceFrame) => string;
   renderUnresolvedCycle: (reason: string) => string;
 }
 
@@ -678,6 +680,23 @@ function newInstructions<T extends CanonicalAdditionalInstructionExpr>(
   return rows.filter((_, i) => !rejected.has(i));
 }
 
+function materializeInstructionWording(
+  rows: readonly HpsgInstructionFeature[], presentation: HpsgProjectionPresentation
+): readonly CanonicalAdditionalInstructionExpr[] {
+  let selected: CanonicalAdditionalInstructionExpr[] | undefined;
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index];
+    if (!row.wordingIntent || row.frames?.length !== 1) {
+      if (selected) selected.push(row);
+      continue;
+    }
+    if (!selected) selected = rows.slice(0, index);
+    const { wordingIntent, ...rest } = row;
+    selected.push({ ...rest, text: presentation.renderSelectedInstruction(row.frames[0]) });
+  }
+  return selected ?? rows;
+}
+
 function projectInstructionsToState(
   instructions: readonly CanonicalAdditionalInstructionExpr[],
   state: ParserState, synsem: HpsgSign["synsem"]
@@ -895,7 +914,7 @@ export function projectHpsgSignToState(
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
   if (instructions?.length) {
-    projectInstructionsToState(newInstructions(instructions, state.additionalInstructions), state, sign.synsem);
+    projectInstructionsToState(newInstructions(materializeInstructionWording(instructions, presentation), state.additionalInstructions), state, sign.synsem);
   }
 
   // The selected unheaded Amount has no action graph to carry a
