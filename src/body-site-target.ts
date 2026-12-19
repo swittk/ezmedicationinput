@@ -835,7 +835,7 @@ export function resolveBodySiteSpatialTargetText(
   if (locale && (resolved === targetText || placedTarget || selectedConcept)) {
     const translated = ((resolved === targetText || placedTarget) && targetText === relation.targetText
       ? getPrimitiveTranslation(relation.targetTextSource?._valueString, locale) : undefined) ??
-      (selectedConcept
+      ((selectedConcept || (placedTarget && targetText === conceptText))
         ? getPrimitiveTranslation(relation.targetConcept?._text, locale) : undefined);
     if (translated !== undefined) return placedTarget ? placedBodySite(relation.targetCoding!, translated, targetPlacement) : translated;
   }

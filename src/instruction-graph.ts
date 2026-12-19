@@ -6139,7 +6139,7 @@ function composeInstructionNodes(
               ownerIndex === previous.actionIndex + 1 &&
               left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
               right.polaritySource === "shared" && previous.completeAction === true && node.completeAction === true &&
-              node.rowIndex !== undefined && !node.sharedGuardContinuation;
+              node.rowIndex !== undefined;
           }
         }
         if (actionConnector) {

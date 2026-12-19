@@ -1744,7 +1744,8 @@ function expandSelectedAdjustments(
                 const events = schedule.when?.length ?? 0;
                 if (!schedule.eventAlternatives?.length && schedule.frequency === oldClocks.length + events &&
                     schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
-                    schedule.period === 1 && schedule.periodUnit === 'd') {
+                    (schedule.periodUnit === 'd' && schedule.period === 1 ||
+                      schedule.periodUnit === 'wk' && schedule.dayOfWeek?.length === 1)) {
                   schedule.frequency = remaining.length + events;
                   // The surviving partition has its own cadence; the donor's
                   // coded frequency no longer describes this administration.

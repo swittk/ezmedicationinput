@@ -2433,6 +2433,7 @@ function readAdministrationDetails(
     const siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(dosage.site);
     if (
       siteText ||
+      siteI18n.text ||
       siteCoding?.code ||
       siteSpatialRelation ||
       siteRestrictions?.length ||
@@ -2706,8 +2707,11 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     if (extracted.range) {
       const endpoint = doseAndRate.doseRange.low?.value !== undefined
         ? doseAndRate.doseRange.low : doseAndRate.doseRange.high;
-      const translatedUnit = getPrimitiveTranslation(endpoint?._unit,
-        resolveSigWordingLocale(options?.locale, options?.i18n));
+      const alternateEndpoint = endpoint === doseAndRate.doseRange.low
+        ? doseAndRate.doseRange.high : doseAndRate.doseRange.low;
+      const wordingLocale = resolveSigWordingLocale(options?.locale, options?.i18n);
+      const translatedUnit = getPrimitiveTranslation(endpoint?._unit, wordingLocale) ??
+        getPrimitiveTranslation(alternateEndpoint?._unit, wordingLocale);
       clause.dose = {
         range: extracted.range,
         unit: translatedUnit?.trim() ? translatedUnit : extracted.unit ?? firstTranslationContent(endpoint?._unit)

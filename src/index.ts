@@ -1523,7 +1523,7 @@ export function formatSigBatch(
     const value=formatSig(dosage,style,options),trimmed=value.trim();
     if(!trimmed)continue;
     text.push(value);
-    if(completeSentences&&!/[.!?]$/.test(trimmed))completeSentences=false;
+    if(completeSentences&&!/[.!?。]$/.test(trimmed))completeSentences=false;
   }
   // Keep each row's wording intact, including custom fragments and punctuation.
   return text.join(completeSentences ? " " : separator);

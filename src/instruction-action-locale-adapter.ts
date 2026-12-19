@@ -1264,8 +1264,10 @@ export function selectedConditionTimeWording(
         }
       }
       if (start === partialStart && (start > token.sourceStart! || !index ||
-          tokens[index - 1].sourceEnd! < start || tokens[index - 1].kind === LexKind.Word))
+          tokens[index - 1].sourceEnd! < start || tokens[index - 1].kind === LexKind.Word)) {
+        if (suffix) suffix.start = start;
         return wording.slice(0, start) + ownedWording + wording.slice(semanticEnd);
+      }
       const end = start + ownedWording.length;
       if (!ownedWording || wording.slice(start, end) !== ownedWording) continue;
       for (let last = index; last < limit; last++) {

@@ -339,13 +339,15 @@ function isBoundaryLabelSet(value: unknown): value is BoundaryLabelSet {
 
 function boundaryMeaning(boundary: CanonicalBoundary, exact = false) {
   const concept = boundary.contextCode;
-  const phase = concept?.coding?.[0] as FhirCoding | undefined;
+  const phase = (concept?.coding?.find(item =>
+    item.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" &&
+    item.code === boundary.anchor) ?? concept?.coding?.[0]) as FhirCoding | undefined;
   const isPhaseAnchor = boundary.anchor === "previous-phase-end" ||
     boundary.anchor === "previous-phase-next-day" ||
     boundary.anchor === "treatment-day-start";
   if (concept && isPhaseAnchor && (!concept.coding?.length ||
       phase?.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" &&
-      phase.code === boundary.anchor && concept.coding.length === 1)) {
+      phase.code === boundary.anchor)) {
     const primary = new Set<string>();
     const all = new Set<string>();
     const add = (slot: string, text: string | undefined, isPrimary: boolean, locale?: string) => {
@@ -1376,7 +1378,7 @@ export function memberTimingIdentity(a: CanonicalAdministration): string | undef
   const repeat = timing?.recurrence;
   const fields = [timing?.explicitEvents, repeat?.clocks, repeat?.anchors, repeat?.dayOfWeek, repeat?.monthDays];
   if (fields.every(field => !field?.length)) return undefined;
-  return fields.map(field => field?.slice().sort().join(",") ?? "").join("|");
+  return (a.schedule ? "s:" : "p:") + fields.map(field => field?.slice().sort().join(",") ?? "").join("|");
 }
 
 export { sameDuration };

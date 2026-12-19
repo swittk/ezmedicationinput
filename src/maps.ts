@@ -70,15 +70,20 @@ export const ROUTE_BY_SNOMED = objectFromEntries(
 
 /** Prefer the first explicitly identified route; keep a systemless legacy fallback. */
 export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code">[] | undefined): RouteCode | undefined {
+  let selected: RouteCode | undefined;
   let fallback: RouteCode | undefined;
   for (const coding of codings ?? []) {
     if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) continue;
     const route = ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes];
     if (!route) continue;
-    if (coding.system === SNOMED_SYSTEM) return route;
+    if (coding.system === SNOMED_SYSTEM) {
+      if (coding.code !== "47625008") return route;
+      selected ??= route;
+      continue;
+    }
     fallback ??= route;
   }
-  return fallback;
+  return selected ?? fallback;
 }
 
 

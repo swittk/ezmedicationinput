@@ -1235,7 +1235,7 @@ function optionalUpperPlan<T>(run: () => T, shortfall: SupplyShortfall | undefin
 function concreteSupplyCadence(dosage: CanonicalAdministration): CanonicalAdministration {
   const repeat = dosage.schedule?.recurrence;
   if (!repeat || repeat.frequencyMax === undefined || !positiveInteger(repeat.frequency) ||
-      dosage.schedule!.code || repeat.clocks?.length || repeat.anchors?.length) return dosage;
+      dosage.schedule!.code?.coding?.length || repeat.clocks?.length || repeat.anchors?.length) return dosage;
   return { ...dosage, schedule: { ...dosage.schedule!, recurrence: { ...repeat, frequencyMax: undefined } } };
 }
 

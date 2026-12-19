@@ -386,11 +386,12 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
     // Inflect the licensed verb for this daughter. Keep the selected
     // verb family (persist, continue, remain, worsen, get worse).
     sharedAspectName(subject, suffix) {
-      // Regular plural nouns keep their number even when the symptom is
-      // not in the stock vocabulary. Singular s-endings remain singular.
-      const plural = /\b(?:feet|teeth|children)$/iu.test(subject) || /\b[a-z]+s$/iu.test(subject) &&
-        !/(?:ss|us|is)$/iu.test(subject) &&
-        !/\b(?:gas|diabetes|herpes|measles|mumps|rabies|news)$/iu.test(subject);
+      // Derive number from the head noun, stripping trailing prepositional modifiers
+      // (e.g. "swelling in both ankles" -> "swelling").
+      const head = subject.trim().split(/\s+(?:in|of|with|on|at|around|above|below|under|over|near|to|for|from|after|before)\b/iu)[0];
+      const plural = /\b(?:feet|teeth|children)$/iu.test(head) || /\b[a-z]+s$/iu.test(head) &&
+        !/(?:ss|us|is)$/iu.test(head) &&
+        !/\b(?:gas|diabetes|herpes|measles|mumps|rabies|news)$/iu.test(head);
       return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
         (_, verb) => " " + verb + (plural ? "" : "s"));
     },

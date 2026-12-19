@@ -931,7 +931,9 @@ function formatSite(
   const spatial = clause.site?.spatialRelation;
   // An exact base-language target label owns the preview. With only regional
   // variants, the requested region selects among them.
-  const baseLabelled = spatial && [spatial.targetTextSource?._valueString, spatial.targetConcept?._text]
+  const hasExactRegional = spatial && wordingLocale !== locale && [spatial.targetTextSource?._valueString, spatial.targetConcept?._text]
+    .some(element => getPrimitiveTranslations(element)?.[wordingLocale]);
+  const baseLabelled = !hasExactRegional && spatial && [spatial.targetTextSource?._valueString, spatial.targetConcept?._text]
     .some(element => getPrimitiveTranslations(element)?.[locale]);
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, baseLabelled ? locale : wordingLocale);
   const targetText = renderedSpatialSite?.targetText;

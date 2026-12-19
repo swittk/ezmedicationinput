@@ -136,6 +136,9 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
               value.operation === condition.operation && value.value === condition.value &&
               (!value.unit || measurementUnitIdentity(value.unit) === measurementUnitIdentity(condition.unit));
           }
+        } else if (!match && !isMeasurementName(authored, condition.name) &&
+            authored.toLowerCase().includes(condition.name.toLowerCase())) {
+          preserveAuthored = true;
         }
       }
       return realizeMedicationMeasurement(condition, words, preserveAuthored);
