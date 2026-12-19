@@ -1326,18 +1326,25 @@ function finalizeInstructionGraph(
     let instructionOnly = true;
     instructionOwnership: for (const action of graph.actions) {
       const definition = frameActionDefinition(action, options);
-      if (definition?.semanticClass !== "observe" || !definition.procedural || definition.definesDose ||
-          definition.primaryAdministrationHead || definition.administrationMethod ||
-          action.polarity || action.modality || !action.args.some(isCadenceArgument)) {
+      if (!definition?.procedural || definition.definesDose || action.polarity || action.modality) {
         instructionOnly = false;
         break;
       }
-      // An unresolved Amount remains a possible medication quantity.
-      // A procedure-only Method does not prove what that Amount measures.
+      const observation = definition.semanticClass === "observe" && !definition.primaryAdministrationHead &&
+        !definition.administrationMethod;
+      const site = action.args[0]?.role === AdviceArgumentRole.Site;
+      let ownsQualifier = false;
       for (const argument of action.args) {
-        if (argument.role !== AdviceArgumentRole.Amount) continue;
+        // A procedure-only Method cannot decide what an unresolved Amount measures.
+        if (argument.role === AdviceArgumentRole.Amount) {
+          instructionOnly = false;
+          break instructionOwnership;
+        }
+        if (observation && isCadenceArgument(argument) || site && ownsProcedureIndication(action, argument)) ownsQualifier = true;
+      }
+      if (!ownsQualifier) {
         instructionOnly = false;
-        break instructionOwnership;
+        break;
       }
     }
     if (instructionOnly) ownership.instructionOnly = true;

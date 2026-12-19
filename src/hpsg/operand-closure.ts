@@ -1,3 +1,4 @@
+import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceArgumentRole, AdviceRelation } from "../types";
 import { hasOpenActionDose, ownsProcedureIndication } from "./action-binding";
@@ -76,7 +77,7 @@ export function closedOperand(sign: HpsgSign | NativeUnificationSource, lateralC
 export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, site = valence.site;
   const actions = valence.instructionActions, owner = site?.actionOwner;
-  if (!owner || actions?.length !== 1 || actions[0] !== owner || !site?.coding?.code ||
+  if (!owner || actions?.length !== 1 || actions[0] !== owner || !site ||
       site.attachmentClass !== "procedure" || site.destination || site.coordination ||
       head.method || head.dose || head.route || cont.utterance || cont.condition || cont.guard ||
       cont.clinicalAdjunct || cont.coordinationMarker || valence.instructionCondition ||
@@ -84,12 +85,25 @@ export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
       owner.polarity || owner.modality || owner.span.start !== sign.tokens[0].sourceStart ||
       !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
   const siteArgument = owner.args[0];
-  if (siteArgument?.role !== AdviceArgumentRole.Site || !siteArgument.span ||
-      siteArgument.coding?.code !== site.coding.code || siteArgument.coding.system !== site.coding.system) return false;
-  const manner = owner.args[1];
-  if (!head.schedule && !valence.prn && owner.args.length === 2 && manner.role === AdviceArgumentRole.Manner &&
-      manner.span && siteArgument.span.end <= manner.span.start && manner.span.end === owner.span.end &&
-      owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && ownsProcedureIndication(owner, manner)) return true;
+  if (siteArgument?.role !== AdviceArgumentRole.Site || !siteArgument.span) return false;
+  if (site.coding?.code) {
+    if (siteArgument.coding?.code !== site.coding.code || siteArgument.coding.system !== site.coding.system) return false;
+  } else if (!siteArgument.conceptId || !siteArgument.normalized || siteArgument.coding ||
+      !site.lookupRequest || site.lookupRequest.isProbe || site.text !== siteArgument.normalized ||
+      (site.nominalRange ?? site.range)?.start !== siteArgument.span.start || site.range?.end !== siteArgument.span.end) return false;
+  // These qualifiers were discharged into the Action itself, not into the
+  // independent medication schedule. An unresolved complement cannot close.
+  if (!head.schedule && !valence.prn && owner.args.length > 1 && owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+    let end = siteArgument.span.end, indicated = false;
+    for (let i = 1; i < owner.args.length; i++) {
+      const arg = owner.args[i];
+      if (!arg.span || arg.span.start < end) return false;
+      if (ownsProcedureIndication(owner, arg)) indicated = true;
+      else if (!isCadenceArgument(arg)) return false;
+      end = arg.span.end;
+    }
+    return indicated && end === owner.span.end;
+  }
   if (siteArgument.span.end !== owner.span.end) return false;
   const ranges = valence.temporal?.recurrenceRanges, indications = valence.prn;
   const cadence = head.schedule && valence.temporal?.independentCadence && ranges?.length === 1

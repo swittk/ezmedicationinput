@@ -1063,8 +1063,11 @@ export function projectHpsgSignToState(
 
   const selectedActions = selectedInstructionActions(sign.synsem);
   const site = sign.synsem.valence.site;
-  const localProcedure = site?.actionOwner && selectedActions.length === 1 && site.actionOwner === selectedActions[0] &&
-    closedLocalSiteQualifier(sign) ? selectedActions[0] : undefined;
+  // A procedure can carry its Site, indication and cadence entirely in its
+  // own Action. Only independent row fields require a projected primary head.
+  const localProcedure = (sign.synsem.head.schedule || sign.synsem.valence.prn) && site?.actionOwner &&
+    selectedActions.length === 1 && site.actionOwner === selectedActions[0] && closedLocalSiteQualifier(sign)
+    ? selectedActions[0] : undefined;
   const procedureOwner = localProcedure ?? scheduledProcedureOwner(sign, selectedActions);
   const rowSite = site?.attachmentClass !== "procedure" || !!procedureOwner;
   if (site && rowSite) {

@@ -12,8 +12,11 @@ function check(source: string, unit: string, expected: number, reversed: boolean
   for (const v of [p.meta.canonical.course!, JSON.parse(JSON.stringify(p.fhir)), JSON.parse(JSON.stringify(p.fhirNext)),
     JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course)))]) {
     const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
-    expect(rows).toHaveLength(1);
-    const clean = rows[0].syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "clean");
+    const doses = rows.filter(row => row.amounts?.length);
+    expect(doses).toHaveLength(1);
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []).filter(a => a.predicate.lemma === "clean");
+    expect(actions).toHaveLength(1);
+    const [clean] = actions;
     const manner = { role: "manner", text: "as needed" };
     const cadence = { role: "time", normalized: "BID", coding: { code: "BID" } };
     expect(clean?.args).toMatchObject([
@@ -21,8 +24,8 @@ function check(source: string, unit: string, expected: number, reversed: boolean
       ...(reversed ? [manner, cadence] : [cadence, manner]),
       ...(bound ? [{ role: "duration", relation: "for", quantity: { value: 5, unit: "d" } }] : [])
     ]);
-    expect(rows[0].asNeeded).toBeFalsy();
-    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit });
+    expect(doses[0].asNeeded).toBeFalsy();
+    expect(doses[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit });
     const due = nextDueDosesDetailed(v, query);
     expect(due).toHaveLength(4);
     expect(due.some(d => d.asNeeded)).toBe(false);

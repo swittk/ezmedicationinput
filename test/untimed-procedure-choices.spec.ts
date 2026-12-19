@@ -14,13 +14,21 @@ it.each([
   const source = step + ". Take 1 tablet by mouth in the morning and at bedtime on Thursdays or Tuesdays, hold the bedtime dose on Tuesday.";
   const parsed = parseSig(source);
   const course = parsed.meta.canonical.course!;
-  expect(parsed.longText.split(step)).toHaveLength(4);
-  expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" }).split(thai)).toHaveLength(4);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.longText.split(step)).toHaveLength(2);
+  expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" }).split(thai)).toHaveLength(2);
   for (const view of [course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
     const dosage = JSON.parse(JSON.stringify(view));
     const { stages } = importCanonicalCourse(dosage);
     expect(stages).toHaveLength(1);
-    const rows = stages[0].administrations;
+    const all = stages[0].administrations;
+    const procedures = all.filter(row => !row.amounts?.length);
+    expect(procedures).toHaveLength(1);
+    expect(procedures[0].choice).toBeUndefined();
+    const selected = procedures[0].syntax?.instructionGraph?.actions;
+    expect(selected).toMatchObject([{ predicate: { lemma: verb }, span: { start: 0, end: step.length },
+      args: [{ role: "site", text: site }, { role: "manner", text: "as needed", asNeeded: true }] }]);
+    const rows = all.filter(row => row.amounts?.length);
     expect(rows).toHaveLength(3);
     const group = rows[0].choice!.groupId;
     const branches = new Set<string>();
@@ -30,10 +38,7 @@ it.each([
       expect(row.target).toBeUndefined();
       expect(row.asNeeded).toBeFalsy();
       expect(row.route?.coding).toContainEqual(expect.objectContaining({ code: "26643006" }));
-      const action = row.syntax!.instructionGraph!.actions[0];
-      expect(action.predicate.lemma).toBe(verb);
-      expect(action.span).toEqual({ start: 0, end: step.length });
-      expect(action.args.map(a => [a.role, a.text])).toEqual([["site", site], ["manner", "as needed"]]);
+      expect(row.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === verb) ?? false).toBe(false);
     }
     const times = [], totals = [];
     for (const branch of branches) {
