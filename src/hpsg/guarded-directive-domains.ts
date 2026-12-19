@@ -2555,7 +2555,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
               course[0].sourceRange.end === action.span.end) continue;
         }
       }
-      if (pending?.span?.end !== action.span.end) return;
+      if (pending?.span?.end !== action.span.end) {
+        if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
+            pending?.role === AdviceArgumentRole.Time && pending.span &&
+            pending.span.end < action.span.end &&
+            (hold.target.when?.length || hold.target.timeOfDay?.length) &&
+            selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) continue;
+        return;
+      }
       if (!guarded && binding && !binding.preparation && binding.argument.span?.end === end &&
           !head.schedule && context?.clinicalCache.immediateSuccessors?.has(sign.span.start) &&
           isElapsedRepeatReference(pending) && !pending.quantity?.range && !pending.quantity?.comparator) {
