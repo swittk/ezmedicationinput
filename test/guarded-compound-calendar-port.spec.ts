@@ -64,9 +64,12 @@ it.each([
   ["Hold 5 mL before 9 pm on Friday if dizzy.", "before", "21:00:00", "08:00:00"],
   ["Withhold 5 mL after 8 am on Friday if dizzy.", "after", "08:00:00", "21:00:00"],
   ["Avoid 5 mL on Friday before 9 pm if dizzy.", "before", "21:00:00", "08:00:00"],
-  ["Do not take 5 mL on Friday before 9 pm if dizzy.", "before", "21:00:00", "08:00:00"]
+  ["Do not take 5 mL on Friday before 9 pm if dizzy.", "before", "21:00:00", "08:00:00"],
+  ["กิน 5 มล เวลา 08:00 และ 21:00 น. ห้ามกิน 5 มล วันศุกร์ หลังเวลา 08:00 ถ้าเวียนศีรษะ", "after", "08:00:00", "21:00:00"],
+  ["กิน 5 มล เวลา 08:00 และ 21:00 น. ห้ามกิน 5 มล วันศุกร์ ก่อนเวลา 21:00 ถ้าเวียนศีรษะ", "before", "21:00:00", "08:00:00"],
+  ["กิน 5 มล เวลา 08:00 และ 21:00 น. ห้ามกิน 5 มล ก่อนเวลา 21:00 วันศุกร์ ถ้าเวียนศีรษะ", "before", "21:00:00", "08:00:00"]
 ] as const)("preserves the owned directional clock in %s", (source, relation, boundary, held) => {
-  const p = parseSig(standing + source);
+  const p = parseSig(source.startsWith("กิน") ? source : standing + source);
   expect(p.meta.leftoverText?.trim() ?? "").toBe("");
   for (const dosage of [p.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course))),
     JSON.parse(JSON.stringify(p.fhirNext))]) {

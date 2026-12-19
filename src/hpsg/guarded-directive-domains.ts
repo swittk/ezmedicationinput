@@ -2954,7 +2954,8 @@ function activityDayOperand(sign: HpsgSign): ScalarUnificationConstraint | undef
 }
 
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
-  const result = readScalarConstraint(sign, false, context) ?? activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
+  const result = completeCalendarGuardTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
+    activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
   return result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
@@ -3080,6 +3081,40 @@ function authoredRelativeDirectiveTime(sign: HpsgSign): ScalarUnificationConstra
     0, owned, true, sign.tokens.length, false);
   const key = scalar.key + "|relative-time";
   return { ...scalar, key, countFreeKey: key, relativeTime: true };
+}
+
+/** An already composed measured Calendar can select a predicate without
+ * reopening either Time argument or borrowing the standing administration. */
+function completeCalendarGuardTarget(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  if (sign.type !== "clause-sign") return;
+  const { head, valence, cont } = sign.synsem;
+  const target = cont.clinicalAdjunct?.conditionTarget, holds = valence.instructionWithholding;
+  const frame = valence.instructionActions?.[0];
+  if (!target?.dose || !target.excludedWeekdays?.length || !target.clockLimit || target.condition ||
+      target.hasUnconsumedSource || target.allocationUnresolved || target.durationBounded || target.members ||
+      target.sourceActionRanges?.length !== 1 || valence.instructionActions?.length !== 1 ||
+      holds?.length !== 1 || holds[0].adviceOnly || !frame || cont.scopeClosed ||
+      head.method || head.route || head.schedule || head.dose && head.dose.attachmentClass !== "procedure" || !context) return;
+  let clinicalPredicate = false;
+  for (const condition of context.clinicalCache.conditionLookahead?.get(sign.span.end) ?? []) {
+    if (!condition.synsem.valence.instructionCondition?.clinicalCondition) continue;
+    // An opaque longer reading cannot absorb the registered consequent
+    // of a complete shorter predicate before this local scope is admitted.
+    if (hasSelectedConsequent(context, condition.span.end)) return;
+    clinicalPredicate = true;
+  }
+  if (!clinicalPredicate) return;
+  const source = target.sourceActionRanges[0];
+  const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (source.start !== sign.tokens[0].sourceStart || source.end !== high ||
+      source.start !== frame.span.start || source.end !== frame.span.end ||
+      selectedActionOrigin(holds[0].frame) !== selectedActionOrigin(frame) ||
+      !valence.temporal?.constraints?.some(time => time.owner && time.selectedScope === "procedure" &&
+        time.value.dayOfWeek?.length && selectedActionOrigin(time.owner) === selectedActionOrigin(frame))) return;
+  const owned = scalarSourceOwned(sign);
+  return owned === undefined ? undefined : calendarState(scalarConstraint(sign.type, signTraits(sign),
+    false, false, false, false, cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, undefined,
+    "target", frame.polarity === AdvicePolarity.Negate ? true : undefined), "dated");
 }
 
 /** The original signed directive can receive a clinical predicate without
