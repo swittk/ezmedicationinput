@@ -435,7 +435,7 @@ function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"],
   if (closedLiteralInstructionOperand(sign)) return true;
   if (scheduledNominalAction(sign) ||
       (link.kind === "independent" && link.implicit || link.kind === "sequence") &&
-        (closedIndependentProcedure(sign, context.options) || closedLocalSiteQualifier(sign) ||
+        (closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign, context.options) || closedLocalSiteQualifier(sign) ||
           closedElapsedProcedureStep(sign, context))) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
   if (sign.span.start !== 0) return false;
@@ -24330,8 +24330,8 @@ function measuredAdministrationObservation(
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(source, start);
-  if (source.nestedAdministration?.bound)
-    return measuredAdministrationObservation(source, "foreign-nested-administration:");
+  if (source.precedingProcedure || source.nestedAdministration?.bound)
+    return measuredAdministrationObservation(source, "foreign-procedure-administration:");
   if (source.calendarHold === "dated" || source.calendarHold === "conditioned") {
     const open = source.calendarHold === "dated";
     const slots = UtteranceRole.BeforeIndependent |
@@ -24366,7 +24366,7 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
   }
   const anchoredActivity = source.localProcedureActivity === "bound" && source.localProcedureAnchor;
-  if (anchoredActivity || source.selectedProcedureSite === "closed" && (source.schedule || source.prn)) {
+  if (anchoredActivity || source.selectedProcedureSite === "closed" && source.pendingProcedureAdjunctEnd === undefined) {
     // A bound local Activity consumes the elected procedure's final port.
     // At the initial boundary it can receive a separately marked warning;
     // the actual daughter still has to prove independent head and row closure.
@@ -29361,13 +29361,23 @@ function closedProcedureScopeReceipt(
       left.stage === "scope-predicate" && left.source.marked && right.stage === "terminal-directive-observation") return source;
 }
 
-/** Reuse the original selected Event carrier in both native current views. */
-function selectedNestedAdministration(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+/** A selected procedure followed by a measured Action, or selecting a
+ * measured Action inside its Event, contributes one actual administration.
+ * The original producing edge retains the operator and both Action owners. */
+function selectedProcedureAdministration(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   split: number, end: number): ScalarUnificationConstraint | undefined {
   const source = active as ScalarUnificationConstraint | undefined;
   const prior = source?.kind === "scalar-unification" ? source.nestedAdministration : undefined;
   const operand = right.stage === "scalar-source" ? right.source.nestedAdministration : undefined;
+  if (source?.kind === "scalar-unification" && source.precedingProcedure &&
+      left.stage === "scalar-source" && left.source.precedingProcedure &&
+      right.stage === "scalar-source" && !right.source.members) return source;
+  if (source?.kind === "scalar-unification" && source.precedingProcedure &&
+      left.stage === "procedure-program-observation" && left.source.markerSide === "trailing" &&
+      right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose &&
+      left.source.marker?.sourceEnd !== undefined && left.source.marker.sourceEnd <= context.tokens[split].sourceStart)
+    return source;
   if (!prior?.bound || left.stage !== "terminal-directive-observation" || !operand || operand.bound ||
       prior.source.start !== operand.source.start || prior.source.end !== operand.source.end ||
       operand.source.start !== context.tokens[split].sourceStart || operand.source.end !== context.tokens[end - 1].sourceEnd) return;
@@ -29771,7 +29781,7 @@ export function utteranceCurrentQuery(
     },
     compose(producer, active, leftInput, rightInput, start, split, end) {
       const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
-      const nested = producer === independentActions && selectedNestedAdministration(context, active, left, right, split, end);
+      const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return scalarSourceQuery(nested, scalarProcedureFields(nested, 0));
 
 
@@ -30228,7 +30238,7 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = producer === independentActions
         ? scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right) : undefined;
-      const nested = producer === independentActions && selectedNestedAdministration(context, active, left, right, split, end);
+      const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
       const instruction = closedInstructionReceiving(context, scalar, left, right, start, end);

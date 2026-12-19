@@ -18953,6 +18953,17 @@ export function procedureSequenceBoundPayload(context: HpsgClauseContext) {
   };
 }
 
+/** Obtain the selected daughter's original semantic/source equation.
+ * Sparse sequences expose it only when an admitted scalar actually needs
+ * it; neither the posting index nor this boundary publishes a Sign. */
+function scalarDaughterInput(source: NativeUnificationSource) {
+  if (source.nativeSign) return source.nativeSign;
+  if ("conditionInput" in source) return source.conditionInput;
+  if ("kind" in source && source.kind === "procedure-sequence")
+    return { type: source.type, span: source.span, tokens: source.tokens, coverage: source.coverage, history: source.history,
+      construction: source.traits.construction, warnings: source.traits.warnings, synsem: source.selected() };
+}
+
 function independentActionBoundPayload(context: HpsgClauseContext,
   ports: HpsgDaughterPorts | undefined, equations: readonly HpsgDaughterRelation[]): HpsgNativePayload {
   const payload = independentActionPayload(context.deps,
@@ -19008,8 +19019,7 @@ function independentActionBoundPayload(context: HpsgClauseContext,
       // operation; the daughter's retained source kind does not choose it.
       const scalar = producing as ScalarScopeConstraint;
       if (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar" || scalar.kind === "scope-predicate") {
-        const leftInput = left.nativeSign ?? ("conditionInput" in left ? left.conditionInput : undefined);
-        const rightInput = right.nativeSign ?? ("conditionInput" in right ? right.conditionInput : undefined);
+        const leftInput = scalarDaughterInput(left), rightInput = scalarDaughterInput(right);
         if (!leftInput || !rightInput)
           throw new TypeError("The declared scalar operation requires its actual semantic source inputs");
         const repeatIndication = markedRepeatIndication(rightInput as HpsgSign);

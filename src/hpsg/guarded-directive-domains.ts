@@ -1552,6 +1552,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localSiteGovernor?: { readonly relation: AdviceRelation; readonly system?: string; readonly code: string };
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
+  /** One measured administration preceded by a closed, unmeasured Action program. */
+  readonly precedingProcedure?: true;
   readonly measuredClinicalScope?: true;
   readonly declaredSafetyScope?: true;
   readonly directiveCoordination?: "ancillary" | "marked-ancillary" | "marked-target" | "coordinated";
@@ -4484,6 +4486,7 @@ const SignedAlternativeMarkerRole = 1 << 25, SignedAlternativePeerRole = 1 << 26
 const LocalProcedureActivityRole = 1 << 23;
 const SignedTimeScopeRole = 8192;
 const GovernedActivityRole = 1 << 30;
+const MeasuredSuccessor = 8;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
 const PreparedNeedRole = 1 << 27, LocalMeasureDelimiter = 1 << 28, RepeatPredicateRole = 1 << 29;
 const DirectiveConjunctLeft = 65536, DirectiveConjunctRight = 131072;
@@ -4526,6 +4529,26 @@ function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputCo
   if (active.kind === "procedure-action" || active.kind === "implicit-then-marker" || active.kind === "predicate-boundary") return active.sequence;
   if (active.kind === "scalar-unification") return active.procedureSequence;
   if (active.kind === "procedure-atom") return procedureSequenceConstraintFromAtom(active);
+}
+
+/** This source has closed its own Site and all Events. Only its overt Then
+ * remains open; the Site is not a request for a medication target. */
+function procedureBeforeAdministration(value: ProcedureSequenceInputConstraint | undefined) {
+  if (value?.kind === "procedure-sequence" && value.markerSide === "trailing" && value.marker &&
+      value.marker.relation === AdviceRelation.Then && !value.marker.implicit && value.siteMembers &&
+      value.method.kind === "absent-method" && !value.events && !value.rows &&
+      value.sourceEnd <= value.marker.sourceStart) return value.marker;
+}
+
+function retainProceduralAdministration(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|preceding-procedure";
+  return { ...value, precedingProcedure: true, key, countFreeKey: key };
+}
+
+function independentMeasuredRecipient(value: IndependentActionInput): value is ScalarUnificationConstraint {
+  return value.kind === "scalar-unification" && value.scopeOwner && value.members === 1 && !value.preparationBinding &&
+    value.pendingStart === undefined && value.pendingEnd === undefined && !value.directiveScope &&
+    !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["administration-head"]);
 }
 
 function sequenceRoles(value: ProcedureSequenceInputConstraint | undefined): { left: number; right: number } {
@@ -5309,6 +5332,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const sparse = sequenceRoles(sequenceInput(state));
       if (state.kind === "procedure-sequence-marker" && state.relation === AdviceRelation.Then)
         return { left: sparse.left | RepeatMarker | (state.implicit ? LocalMeasureDelimiter : 0), right: sparse.right };
+      if (state.kind === "procedure-sequence" && procedureBeforeAdministration(state))
+        return { left: sparse.left | MeasuredSuccessor, right: sparse.right };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
         return { left: sparse.left | 32, right: sparse.right };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
@@ -5368,7 +5393,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
+          right: scalar | sparse.right | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
@@ -5377,8 +5402,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "conjunction-marker")
         return { left: RepeatMarker | scalar | DirectiveMarkerFromRight, right: 4 | scalar | DirectiveMarkerFromLeft };
       if (state.kind === "prepared-transfer") return {
-        left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? 8 : 0) | scalar,
-        right: (state.stage === "recipient" ? 8 : 0) | scalar |
+        left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? MeasuredSuccessor : 0) | scalar,
+        right: (state.stage === "recipient" ? MeasuredSuccessor : 0) | scalar |
           (state.scalar?.kind === "scalar-unification" && signedAlternativePeer(state.scalar) ? SignedAlternativePeerRole : 0)
       };
       if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left | (state.calendarBoundary ? HoldBoundary : 0) |
@@ -5480,6 +5505,18 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const method = composeProcedureMethodConstraint(a, b);
       if (method) return method;
       const leftSequence = sequenceInput(a), rightSequence = sequenceInput(b);
+      const marker = procedureBeforeAdministration(leftSequence);
+      if (leftSequence?.kind === "procedure-sequence" && marker &&
+          marker.sourceEnd <= context.tokens[_split].sourceStart && independentMeasuredRecipient(b)) {
+        const original = selectSchema(leftSequence.traits, b.traits, undefined, undefined, false);
+        if (original?.construction.kind === "procedure-sequence" && original.construction.operation === "unify") {
+          const traits = leftSequence.ownerClosedSite ? b.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement : b.traits;
+          const value = scalarConstraint(original.motherType, traits,
+            b.route, b.schedule, b.prn, b.cycle, b.clause, leftSequence.members + b.members,
+            leftSequence.owned + b.owned, true, end - start, false);
+          return retainProceduralAdministration(value);
+        }
+      }
       if (leftSequence && rightSequence) {
         const sequence = composeProcedureSequenceConstraint(context, leftSequence, rightSequence, packed);
         if (sequence) return sequence;
@@ -5615,6 +5652,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
+        if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
+            leftScalar.precedingProcedure && rightScalar.kind === "scalar-unification" && !rightScalar.members &&
+            !(rightScalar.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marker |
+              SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.condition)) && result.members === leftScalar.members &&
+            (result.type === "head-adjunct-phrase" || result.type === "head-complement-phrase"))
+          return retainProceduralAdministration(result);
         if (result?.kind === "scalar-unification" && result.selectedProcedureSite === "closed" && result.pendingProcedureAdjunctEnd === undefined && result.siteBoundary)
           return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary,
             start, end, result.owned) };
