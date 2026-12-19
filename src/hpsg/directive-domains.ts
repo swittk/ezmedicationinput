@@ -1990,7 +1990,9 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       // selected recipient. Reexpression of its anatomical Destination
       // proves only the Site alias, not an equivalent producing Amount.
       // Keep this source in its original preparation-use operation.
-      if (head.dose) continue;
+      if (head.dose && (measuredLinks?.has(start) || head.dose.actionBinding?.frame !== origin ||
+          head.dose.actionBinding.preparation !== "amount" ||
+          head.dose.actionBinding.administration || head.dose.actionBinding.nominal)) continue;
       // Reexpression requires the argument's own concept to agree
       // with a selected Site. If even that premise is absent no later
       // combination can witness this deferred lexical occurrence.
