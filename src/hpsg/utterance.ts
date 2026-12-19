@@ -1992,13 +1992,14 @@ function adjunctLink(sign: HpsgSign): HpsgUtterance["pending"] {
  * sharing its source with Then can also introduce an occurrence count.
  * The concrete left edge still owns punctuation and source evidence. */
 const enum AdjunctSlot {
-  Independent = 1, Implicit = 2, Counted = 4, Conjunction = 8
+  Independent = 1, Implicit = 2, Counted = 4, Conjunction = 8, Sequence = 16
 }
 
 function adjunctSlot(sign: HpsgSign): AdjunctSlot | 0 {
   const link = adjunctLink(sign);
   if (!link) return 0;
-  if (link.kind === "independent" || link.kind === "sequence") return AdjunctSlot.Independent;
+  if (link.kind === "sequence") return AdjunctSlot.Sequence;
+  if (link.kind === "independent") return AdjunctSlot.Independent;
   if (!link.implicit) return AdjunctSlot.Conjunction;
   return implicitCoordinationDelimiter(sign) ? AdjunctSlot.Counted : AdjunctSlot.Implicit;
 }
@@ -2014,6 +2015,10 @@ interface MarkedAdjunctSelection {
    * several-Amount regimen has no receiver for it. */
   closingStep?: boolean;
   affirmativeWarning?: boolean;
+  localSafety?: boolean;
+}
+function sequenceAdvice(selected: MarkedAdjunctSelection): boolean {
+  return !!(selected.standaloneAdvice || selected.localSafety);
 }
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
 
@@ -2048,11 +2053,15 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
 // those remain on the actual application, including after retirement.
 const markedOperandSelections = new WeakMap<HpsgSign, (MarkedAdjunctSelection | false | undefined)[]>();
 function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): MarkedAdjunctSelection | undefined {
+  // A sequence can introduce closed advice. It cannot turn a new phase's
+  // schedule, adjustment or allowance into a modifier of the prior dose.
+  const base = slot === AdjunctSlot.Sequence ? AdjunctSlot.Independent : slot;
   let values = markedOperandSelections.get(right);
   if (!values) markedOperandSelections.set(right, values = []);
-  const key = slot | (adjacent ? 0 : 16);
+  const key = base | (adjacent ? 0 : 16);
   let selected = values[key];
-  if (selected === undefined) values[key] = selected = deduceAdjunctOperand(right, slot, adjacent) ?? false;
+  if (selected === undefined) values[key] = selected = deduceAdjunctOperand(right, base, adjacent) ?? false;
+  if (slot === AdjunctSlot.Sequence && selected && !sequenceAdvice(selected)) return;
   return selected || undefined;
 }
 /** A selected, closed Scope whose consequent is advice, not an
@@ -2296,7 +2305,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
     ? "head-marker-phrase" : "utterance-adjunct-phrase";
   // A standalone warning closes the earlier clauses as a prohibition does.
-  return { type, closingStep: ownStep, affirmativeWarning: independentWarningAdvice(right), clauseFinal: ownStep || !implicit && !overtAdjunctOperand(right),
+  return { type, closingStep: ownStep, localSafety, affirmativeWarning: independentWarningAdvice(right), clauseFinal: ownStep || !implicit && !overtAdjunctOperand(right),
     boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
@@ -2322,7 +2331,11 @@ function markedAdjunctDaughterRelation(): HpsgDaughterJoin {
       // Every other reading requires the complete selected operand.
       if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign) && !localMannerAdvice(sign)) return 0;
       let slots = 0;
-      if (selectedAdjunctOperand(sign, AdjunctSlot.Independent, true)) slots |= AdjunctSlot.Independent;
+      const independent = selectedAdjunctOperand(sign, AdjunctSlot.Independent, true);
+      if (independent) {
+        slots |= AdjunctSlot.Independent;
+        if (sequenceAdvice(independent)) slots |= AdjunctSlot.Sequence;
+      }
       if (selectedAdjunctOperand(sign, AdjunctSlot.Implicit, true))
         slots |= AdjunctSlot.Implicit | AdjunctSlot.Counted;
       else if (sign.synsem.head.schedule && selectedOccurrenceCount(sign) &&
