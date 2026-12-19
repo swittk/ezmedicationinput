@@ -23526,6 +23526,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
   start: number, split: number, end: number): ScalarReceivingRead | undefined {
   if (!context || source.preparationBinding && source.members !== 1) return;
+  if (source.displacedClock === "selected" && right?.kind === "scalar-administration" && right.bound && right.doseRange)
+    // Native unification verified this displaced argument belongs to the selected
+    // body, not its schedule. The original measured receiver can still take Then.
+    return scalarAdministrationReceiving(context, right, start, end);
   if (source.localArgument?.mode === "attached" && left?.kind === "scalar-administration" &&
       left.doseRange && !left.guarded && !left.requiredSite && !right &&
       source.localArgument.argument.start === context.tokens[split].sourceStart &&

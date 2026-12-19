@@ -13598,6 +13598,22 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   if (!selected) return;
   const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
+  if ("kind" in leftSource && leftSource.kind === "scalar-unification" &&
+      leftSource.producing.kind === "scalar-unification" && leftSource.producing.displacedClock === "delimited") {
+    // A lexical head beside the boundary is only a candidate. The actual
+    // native Clock must survive on that selected Action and consume its own
+    // punctuation, not become a free schedule or migrate to another member.
+    const point = leftInput.synsem.valence.temporal?.clocks?.[0]?.arguments?.[0];
+    const body = rightInput.synsem.valence.instructionActions;
+    const edge = leftInput.synsem.cont.coordinationMarker?.sourceRange;
+    if (!point || !edge || body?.length !== 1) return;
+    const sameBoundary = (range?: TextRange) => range?.start === edge.start && range.end === edge.end;
+    if (sameBoundary(semantic.cont.coordinationMarker?.sourceRange) ||
+        semantic.cont.instructionRelationMarkers?.some(link => sameBoundary(link.sourceRange)) ||
+        !semantic.valence.temporal?.clocks?.some(clock => clock.arguments?.[0] === point &&
+          clock.selectedScope === "procedure" && clock.owner &&
+          selectedActionOrigin(clock.owner) === selectedActionOrigin(body[0]))) return;
+  }
   const fs = combineSignFeatureStructures(leftSource.fs, rightSource.fs, construction.motherType,
     construction.construction.headSide, combinedFeatureSelection(leftInput, rightInput, construction, prepared, finalized, semantic));
   if (!fs) return;

@@ -1505,6 +1505,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly boundedRecurrence?: true;
   readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
+  readonly displacedClock?: "argument" | "delimited" | "selected";
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time argument occurrence and value: the receiving Clock must match both. */
@@ -2796,8 +2797,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (value.selectedScope === "procedure" || value.owner &&
           (!action || selectedActionOrigin(value.owner) !== selectedActionOrigin(action))) return;
   }
-  if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && !authoredTime && !calendarExclusion &&
-      !unmeasuredManner && sign.type !== "connector-sign" && !completeRelativeClockOperand(sign)) return;
+  const unheadedClock = !method && !head.route && !head.dose && !head.schedule && !site && !valence.prn &&
+    !authoredTime && !calendarExclusion && !unmeasuredManner && sign.type !== "connector-sign";
+  if (unheadedClock && !completeRelativeClockOperand(sign)) return;
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
@@ -2805,6 +2807,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (unheadedClock) {
+    const key = result.key + "|displaced-clock";
+    result = { ...result, displacedClock: "argument", key, countFreeKey: key };
+  }
   if (requiresEventTail) return withEventTail(result, "required");
   if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
       fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
@@ -5453,8 +5459,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
+        if (state.displacedClock === "delimited") return { left: scalar, right: 0 };
         const activityGovernor = governedActivityReceiver(state);
-        return { left: (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
+        return { left: (state.displacedClock === "argument" ? PredicateBoundaryRole : 0) |
+            (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
@@ -5689,6 +5697,23 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
 
+      // A fronted argument and the implicit local boundary retain their
+      // actual native daughters. Only the adjacent selected Action may
+      // consume the marked Clock; it never becomes a scheduling point.
+      if (a.kind === "scalar-unification" && a.displacedClock === "delimited" &&
+          (b.kind !== "scalar-unification" || b.members !== 1 || !b.scopeOwner || b.directiveScope ||
+            !(b.traits & SIGN_TRAIT_BITS["administration-head"]))) return;
+      if (a.kind === "scalar-unification" && a.displacedClock === "argument" && b.kind === "predicate-boundary") {
+        const next = end < context.limit && context.tokens[end];
+        if (!b.localDelimiter || b.scalar?.kind !== "scalar-unification" || !next ||
+            !framesStartingAt(context, next.sourceStart).length) return;
+        const closed = composeScalarUnificationConstraint(a, b.scalar, context.tokens[start].sourceStart,
+          context.tokens[end - 1].sourceEnd);
+        if (closed?.type !== "head-marker-phrase") return;
+        const key = closed.key + "|delimited-clock";
+        return { ...closed, displacedClock: "delimited", key, countFreeKey: key };
+      }
+
       if (a.kind === "predicate-boundary" &&
           !(b.kind === "scalar-unification" && b.schedule && b.members === 0 &&
             !(b.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked)) &&
@@ -5717,6 +5742,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
+        if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
+            leftScalar.displacedClock === "delimited") {
+          const key = result.key + "|selected-clock";
+          return { ...result, displacedClock: "selected", key, countFreeKey: key };
+        }
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
             leftScalar.precedingProcedure && rightScalar.kind === "scalar-unification" && !rightScalar.members &&
             !(rightScalar.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marker |

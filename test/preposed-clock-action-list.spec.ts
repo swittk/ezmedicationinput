@@ -4,8 +4,8 @@ import {
   importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 
-function orders(source: string) {
-  const p = parseSig(source);
+function orders(source: string | ReturnType<typeof parseSig>) {
+  const p = typeof source === "string" ? parseSig(source) : source;
   const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   return [p.meta.canonical.course!, wire(p.fhir), wire(p.fhirNext), wire(toFhirR5Dosages(p.fhir, p.course))];
 }
@@ -72,6 +72,53 @@ describe("preposed relative clocks and their action", () => {
       expect(actions.map(a => a.predicate.lemma)).toEqual(["swish", "spit"]);
       expect(actions[0].args.find(a => a.role === AdviceArgumentRole.Time)?.clockAlternatives).toMatchObject(limits);
       expect(actions[1].args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
+    }
+  });
+
+  it.each([
+    "15 minutes before 8 am, gargle 5 mL for 30 seconds.",
+    "15 นาทีก่อน 08:00, กลั้วคอ 5 มล. นาน 30 วินาที"
+  ])("binds the displaced Clock across its own local delimiter in %s", source => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const order of orders(parsed)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      const frames = rows[0].syntax!.instructionGraph!.actions;
+      expect(frames).toHaveLength(1);
+      expect(frames[0].predicate.lemma).toBe("gargle");
+      expect(frames[0].args.filter(a => a.role === AdviceArgumentRole.Time))
+        .toMatchObject([{ normalized: "08:00:00", relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" } }]);
+      expect(frames[0].args.filter(a => a.role === AdviceArgumentRole.Duration)).toMatchObject([{ quantity: { value: 30, unit: "s" } }]);
+    }
+  });
+
+  it("keeps the independent next action after its measured clock recipient", () => {
+    const parsed = parseSig("15 minutes before 8 am, gargle 5 mL for 30 seconds, then spit.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const order of orders(parsed)) {
+      const members = importCanonicalCourse(order).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      const actions = members[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(a => a.predicate.lemma)).toEqual(["gargle", "spit"]);
+      expect(actions[0].args.find(a => a.role === AdviceArgumentRole.Time)).toMatchObject({
+        normalized: "08:00:00", relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" }
+      });
+      expect(actions[0].args.find(a => a.role === AdviceArgumentRole.Duration)?.quantity).toMatchObject({ value: 30, unit: "s" });
+      expect(actions[1].args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
+    }
+  });
+
+  it("does not attach a detached clock across a sentence", () => {
+    for (const order of orders("15 minutes before 8 am. Gargle 5 mL for 30 seconds.")) {
+      const members = importCanonicalCourse(order).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      const frame = members[0].syntax!.instructionGraph!.actions[0];
+      expect(frame.predicate.lemma).toBe("gargle");
+      expect(frame.args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
     }
   });
 });
