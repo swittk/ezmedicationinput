@@ -161,4 +161,22 @@ describe("preposed relative clocks and their action", () => {
       expect(second.administrations[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
     }
   });
+  it("keeps a measured Clock on the prohibition and only executes the independently stated dose", () => {
+    const parsed = parseSig("15 minutes before 8 am or before 8 pm, do not take 1 tablet, then take 2 tablets at 10 pm.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const order of orders(parsed)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+      const warning = actions.find(frame => frame.polarity === AdvicePolarity.Negate);
+      expect(warning?.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
+      expect(warning?.args.find(arg => arg.clockAlternatives)?.clockAlternatives).toEqual([
+        { relation: AdviceRelation.Before, time: "08:00:00", quantity: { value: 15, unit: "min" } },
+        { relation: AdviceRelation.Before, time: "20:00:00" }
+      ]);
+      expect(rows.flatMap(row => row.amounts?.map(amount => amount.quantity?.value) ?? [])).toEqual([2]);
+      const start = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(order, { from: start, orderedAt: start, timeZone: "UTC", limit: 2 }))
+        .toEqual(["2027-01-04T22:00:00+00:00", "2027-01-05T22:00:00+00:00"]);
+    }
+  });
 });
