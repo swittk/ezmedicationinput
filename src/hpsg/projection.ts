@@ -1,3 +1,4 @@
+import { localeKeys } from "../localization";
 import type { renderOpaqueInstructionScope } from "../opaque-directive-wording";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { timingCodeForDailyFrequency } from "../timing-period";
@@ -66,8 +67,9 @@ export interface HpsgProjectionDeps {
 
 export interface HpsgProjectionPresentation {
   renderOpaqueInstructionScope: typeof renderOpaqueInstructionScope;
-  renderSelectedInstruction: (frame: AdviceFrame) => string;
-  renderSelectedAdvice: (frame: AdviceFrame) => string | undefined;
+  renderSelectedInstruction: (frame: AdviceFrame, locale?: string) => string;
+  renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => string | undefined;
+  localizeSelectedSource: (text: string) => Record<string, string> | undefined;
   renderUnresolvedCycle: (reason: string) => string;
 }
 
@@ -696,6 +698,28 @@ function materializeInstructionWording(
     if (!selected) selected = rows.slice(0, index);
     const { wordingIntent, ...rest } = row;
     const frame = row.frames[0];
+    if (typeof wordingIntent === "object") {
+      selected.push({ ...rest, text: presentation.renderSelectedAdvice(frame, wordingIntent.label) ?? row.text });
+      continue;
+    }
+    if (wordingIntent === "selected-action-with-locales") {
+      const labels: Record<string, string> = {};
+      for (const locale of localeKeys(frame.predicate.i18n, ...frame.args.map(argument => argument.i18n)))
+        labels[locale] = presentation.renderSelectedInstruction(frame, locale);
+      selected.push({ ...rest, text: presentation.renderSelectedInstruction(frame),
+        ...(Object.keys(labels).length ? { i18n: labels } : {}) });
+      continue;
+    }
+    if (wordingIntent === "source-with-selected-advice-initial" ||
+        wordingIntent === "localized-source-with-selected-advice-initial") {
+      const initial = presentation.renderSelectedAdvice(frame)?.charAt(0);
+      const text = row.text && initial && initial.toLowerCase() === row.text.charAt(0).toLowerCase()
+        ? initial + row.text.slice(1) : row.text;
+      const labels = text !== undefined && wordingIntent === "localized-source-with-selected-advice-initial"
+        ? presentation.localizeSelectedSource(text) : undefined;
+      selected.push({ ...rest, text, ...(labels ? { i18n: { ...labels, ...rest.i18n } } : {}) });
+      continue;
+    }
     const rendered = wordingIntent === "selected-advice-or-source"
       ? presentation.renderSelectedAdvice(frame) ?? row.text
       : presentation.renderSelectedInstruction(frame);

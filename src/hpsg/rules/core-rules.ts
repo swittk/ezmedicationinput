@@ -33,7 +33,8 @@ import {
   ROUTE_TEXT
 } from "../../maps";
 import { getRouteMeaning, getDayOfWeekMeaning } from "../../lexer/meaning";
-import { selectAdditionalInstructionFromFrames, registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
+import { registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
+import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
@@ -1940,7 +1941,7 @@ function matchDoseQualitative(
         value.span.start <= source.start && value.span.end === source.end)) return [];
   const argument = selected?.complements.find(complement =>
     complement.span?.start === source?.start && complement.span?.end === source?.end)?.argument;
-  const matched = selectAdditionalInstructionFromFrames(phrase, selected && argument
+  const matched = selectNativeAdditionalInstruction(phrase, selected && argument
     ? [{ ...selected.frame, args: [argument], sourceText: phrase, span: source! }] : []);
   const coded = matched.coding?.code ? { ...matched, attachment: "administration" as const } : undefined;
   return [lexicalSign({

@@ -1,3 +1,4 @@
+import { withMedicationSourceI18n } from "./locale-detection";
 import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
 import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
@@ -382,8 +383,10 @@ function parseTypedClauseSign(
 export function clauseProjectionPresentation(options?: ParseOptions) {
   return {
     renderOpaqueInstructionScope,
-    renderSelectedInstruction: (frame: AdviceFrame) => realizeSelectedInstructionAction(frame, "en"),
-    renderSelectedAdvice: (frame: AdviceFrame) => realizeAdviceFramesText([frame], "en"),
+    renderSelectedInstruction: (frame: AdviceFrame, locale = "en") => realizeSelectedInstructionAction(frame, locale),
+    renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([frame], "en",
+      argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel }),
+    localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
     renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
       resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
   };

@@ -467,7 +467,9 @@ export interface HpsgPrnFeature {
 
 export interface HpsgInstructionFeature extends CanonicalAdditionalInstructionExpr {
   /** Generate display wording for the selected singleton only after the chart closes. */
-  wordingIntent?: "selected-action" | "selected-action-or-source" | "selected-advice-or-source";
+  wordingIntent?: "selected-action" | "selected-action-or-source" | "selected-advice-or-source"
+    | "source-with-selected-advice-initial" | "localized-source-with-selected-advice-initial" | "selected-action-with-locales"
+    | { kind: "selected-advice-argument-label"; label: string };
 }
 
 /** A support method is an actual selected head awaiting its condition daughter.

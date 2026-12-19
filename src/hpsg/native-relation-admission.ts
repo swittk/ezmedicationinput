@@ -636,7 +636,11 @@ function equalCanonicalEvidenceList(a: readonly CanonicalEvidence[] | undefined,
 function equalInstructionExpr(a: HpsgInstructionFeature | undefined, b: HpsgInstructionFeature | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (a.text !== b.text || a.attachment !== b.attachment || a.wordingIntent !== b.wordingIntent) return false;
+  if (a.text !== b.text || a.attachment !== b.attachment) return false;
+  if (a.wordingIntent !== b.wordingIntent) {
+    if (typeof a.wordingIntent !== "object" || typeof b.wordingIntent !== "object" ||
+        a.wordingIntent.kind !== b.wordingIntent.kind || a.wordingIntent.label !== b.wordingIntent.label) return false;
+  }
   if (a.unresolvedMaximum !== b.unresolvedMaximum) {
     if (!a.unresolvedMaximum || !b.unresolvedMaximum ||
         a.unresolvedMaximum.count !== b.unresolvedMaximum.count ||
@@ -1927,7 +1931,12 @@ export class NativeRelationAdmissionHash {
         Math.imul(hashKey("scope") ^ hashStr(tm.scope), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
       hash = (hash + Math.imul(K_TEXT_MAX ^ th, 0x01000193)) >>> 0; count++;
     }
-    if (inst.wordingIntent !== undefined) { hash = (hash + Math.imul(hashKey("wordingIntent") ^ hashStr(inst.wordingIntent), 0x01000193)) >>> 0; count++; }
+    if (inst.wordingIntent !== undefined) {
+      const intent = inst.wordingIntent;
+      const value = typeof intent === "string" ? hashStr(intent)
+        : Math.imul(hashKey(intent.kind) ^ hashStr(intent.label), 0x01000193) >>> 0;
+      hash = (hash + Math.imul(hashKey("wordingIntent") ^ value, 0x01000193)) >>> 0; count++;
+    }
     if (inst.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(inst.text), 0x01000193)) >>> 0; count++; }
     if (inst.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(inst.i18n), 0x01000193)) >>> 0; count++; }
     if (inst.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(inst.coding), 0x01000193)) >>> 0; count++; }

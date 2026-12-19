@@ -3078,11 +3078,11 @@ export function partitionSelectedAdviceInstruction(
     typeof wording === "string" ? instruction : { ...instruction, text: realize(wording.frame) });
 }
 
-export function selectAdditionalInstructionFromFrames(
+export function planAdditionalInstructionFromFrames(
   sourceText: string, frames: readonly AdviceFrame[],
   /** Stock Event callers supply their own uncoded wording. */
   uncodedText?: string
-): ParsedAdditionalInstruction {
+): { instruction: ParsedAdditionalInstruction; realizeSelectedAdvice: boolean } {
   const text = cleanFreeText(sourceText);
   const normalized = normalizeAdditionalInstructionKey(text);
   // A flat registered template cannot erase a selected relation alternative.
@@ -3100,14 +3100,21 @@ export function selectAdditionalInstructionFromFrames(
       rule.frames[0].predicate.lemma !== frame.predicate.lemma) {
     const i18n = composeLocalizedRecords([frame.predicate.i18n, style.i18n],
       (parts, locale) => joinLocalizedTokens(locale, parts));
-    return { text: realizeAdviceFramesText(frames) ?? text, i18n, coding: style.coding,
-      frames: frames.slice() };
+    return { instruction: { text, i18n, coding: style.coding, frames: frames.slice() },
+      realizeSelectedAdvice: true };
   }
-  return {
-    text: rule?.definition.text ?? (!rule ? uncodedText : undefined) ?? realizeAdviceFramesText(frames) ?? text,
-    coding: cloneDefinitionCoding(rule?.definition.coding, rule?.definition.i18n),
-    frames: frames.slice()
-  };
+  const literal = rule?.definition.text ?? (!rule ? uncodedText : undefined);
+  return { instruction: { text: literal ?? text,
+    coding: cloneDefinitionCoding(rule?.definition.coding, rule?.definition.i18n), frames: frames.slice() },
+    realizeSelectedAdvice: literal === undefined && frames.length === 1 };
+}
+
+export function selectAdditionalInstructionFromFrames(
+  sourceText: string, frames: readonly AdviceFrame[], uncodedText?: string
+): ParsedAdditionalInstruction {
+  const { instruction, realizeSelectedAdvice } = planAdditionalInstructionFromFrames(sourceText, frames, uncodedText);
+  return realizeSelectedAdvice
+    ? { ...instruction, text: realizeAdviceFramesText(frames) ?? instruction.text } : instruction;
 }
 
 /** Complete registered wording permits only the existing presentation variants.

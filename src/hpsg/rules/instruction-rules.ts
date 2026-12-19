@@ -1,4 +1,4 @@
-import { hasRegisteredInstructionActionWording } from "../../instruction-locale-providers";
+import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
@@ -25,10 +25,10 @@ import { selectedActionDose, selectedActionValenceAt, widerResultValence } from 
 import { medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
-import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
+import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { hasAdviceArgumentFacts, adviceTemplateRepresentedActions, selectedWarningWording, selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
+import { hasAdviceArgumentFacts, adviceTemplateRepresentedActions, selectedWarningWording, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -274,7 +274,7 @@ export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgNativePhraseRule<HpsgClause
     const { owner } = governor;
     const frame = siteEllipsisFrame(context, owner, ellipsis);
     const row: HpsgInstructionFeature = {
-      ...selectAdditionalInstructionFromFrames(ellipsis.text, [frame], ellipsis.text), frames: [frame],
+      ...selectNativeAdditionalInstruction(ellipsis.text, [frame], ellipsis.text), frames: [frame],
       wordingIntent: "selected-action", attachment: "independent"
     };
     // Project the selected negative frame in the requested locale.
@@ -1893,12 +1893,12 @@ function matchProceduralActionAt(
       const directiveInstructions: HpsgInstructionFeature[] =
         frame.polarity === AdvicePolarity.Negate || frame.modality
           ? [{
-            ...selectAdditionalInstructionFromFrames(text, directiveFrames),
+            ...selectNativeAdditionalInstruction(text, directiveFrames),
             attachment: "independent"
           }]
           : frame.predicate.semanticClass === "medical_advice" ||
               definition?.adviceClauseHead && (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction)
-            ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
+            ? [selectNativeAdditionalInstruction(text, directiveFrames)] : [];
       // A complete warning with its own Object and coded WITH Site
       // already owns the full instruction, including authored number
       // and determiner. It needs no provisional administration row.
@@ -1913,7 +1913,7 @@ function matchProceduralActionAt(
         frame.args[0].role === AdviceArgumentRole.Substance && !frame.args[0].relation;
       if (!directiveInstructions.length &&
           (avoidance || frame.predicate.semanticClass === "prepare" || frame.predicate.semanticClass === "storage")) {
-        const instruction = selectAdditionalInstructionFromFrames(text, directiveFrames);
+        const instruction = selectNativeAdditionalInstruction(text, directiveFrames);
         if (instruction.coding?.code) {
           if (avoidance) instruction.attachment = "independent";
           directiveInstructions.push(instruction);
@@ -1956,29 +1956,39 @@ function matchProceduralActionAt(
           // that wording. Generated modal normalization still owns default
           // labels and frames whose source omits inherited meaning.
           if (sourceI18n) {
+            delete instruction.wordingIntent;
             instruction.text = text;
             instruction.i18n = { ...sourceI18n, ...instruction.i18n };
           } else if (frame.modality && directiveFrames.length === 1) {
-            if (!instruction.coding?.code && !instruction.i18n &&
-                !hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate)) {
-              instruction.text = frame.sourceText;
-              instruction.wordingIntent = "selected-action";
-            } else instruction.text = realizeSelectedInstructionAction(frame, "en");
-          } else instruction.text = initial.toLowerCase() === text.charAt(0).toLowerCase()
-            ? initial + text.slice(1) : text;
+            instruction.text = frame.sourceText;
+            instruction.wordingIntent = "selected-action";
+          } else {
+            if (instruction.wordingIntent === "selected-advice-or-source" && instruction.frames.length === 1) {
+              instruction.wordingIntent = "source-with-selected-advice-initial";
+              instruction.text = text;
+            } else {
+              delete instruction.wordingIntent;
+              instruction.text = initial.toLowerCase() === text.charAt(0).toLowerCase()
+                ? initial + text.slice(1) : text;
+            }
+          }
           // A complete, uncoded prohibition may already be the registered
           // source label. Preserve the selected row's own initial casing.
           if (!frame.modality && !instruction.coding?.code && directiveFrames.length === 1 &&
               directiveHead?.explicit && frame.polarity === AdvicePolarity.Negate &&
               frame.polaritySource !== "shared" && frame.sourceText === text && sourceTextCoversFrameMeaning(frame)) {
-            const labels = withMedicationSourceI18n(instruction.text, undefined, true);
-            if (labels) instruction.i18n = { ...labels, ...instruction.i18n };
+            if (instruction.wordingIntent === "source-with-selected-advice-initial") {
+              instruction.wordingIntent = "localized-source-with-selected-advice-initial";
+            } else {
+              const labels = withMedicationSourceI18n(instruction.text, undefined, true);
+              if (labels) instruction.i18n = { ...labels, ...instruction.i18n };
+            }
           }
         }
       }
       if (hasPartialCodedDirective) for (const sibling of directiveFrames) {
         if (directiveInstructions.some(instruction => instruction.frames && instruction.frames.indexOf(sibling) >= 0)) continue;
-        directiveInstructions.push({ text: realizeSelectedInstructionAction(sibling, "en"), frames: [sibling] });
+        directiveInstructions.push({ text: sibling.sourceText, frames: [sibling], wordingIntent: "selected-action" });
       }
       // This constituent selected the complete directive group, including
       // shared polarity and arguments. Single actions keep their existing carrier.
@@ -2540,8 +2550,8 @@ function selectInstructionRows(
   // constructor or the exact selected-frame branch in matchLicensedInstructionBody.
   // This remaining lexical fallback owns literal registered advice or opaque
   // prose. Contained intrinsic candidates cannot jointly select a reading.
-  const selected: ReturnType<typeof selectAdditionalInstructionFromFrames> & CanonicalAdditionalInstructionExpr =
-    selectAdditionalInstructionFromFrames(text, []);
+  const selected: ReturnType<typeof selectNativeAdditionalInstruction> & CanonicalAdditionalInstructionExpr =
+    selectNativeAdditionalInstruction(text, []);
   // A declared conjunction alone is an open grammatical daughter, not opaque
   // advice. Preserve any actual frame, code or caller-supplied nominal meaning.
   if (!selected.coding?.code &&
@@ -3537,7 +3547,8 @@ function matchLicensedInstructionBody(
         tokens: [...consumed, ...tokens],
         synsem: {
           head: {}, valence: { instructions: [{
-            text: attachedMaterial ? selected.sourceText : realizeSelectedInstructionAction(selected, "en") || selected.sourceText,
+            text: selected.sourceText,
+            ...(attachedMaterial ? {} : { wordingIntent: "selected-action-or-source" as const }),
             frames: [selected],
             evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
               spans: [{ ...selected.span, text: selected.sourceText }] }]
@@ -3573,8 +3584,8 @@ function matchLicensedInstructionBody(
       const frame = adviceFrame;
       const tokens = frameTokens(context, frame);
       if (!tokens.length || tokens.some(token => context.state.consumed.has(token.index))) return [];
-      const instruction = registeredAdvice ?? {
-        text: realizeSelectedInstructionAction(frame, "en") || frame.sourceText, frames: [frame]
+      const instruction: HpsgInstructionFeature = registeredAdvice ?? {
+        text: frame.sourceText, frames: [frame], wordingIntent: "selected-action-or-source"
       };
       // The exact same style is already the actual Action's selected
       // Manner. Do not also admit a template that turns its argument
@@ -3914,8 +3925,8 @@ function matchLicensedInstructionBody(
     const selectedPrefix = selectedFrame && intrinsicActionDirective(selectedFrame);
     if (!completeSelectedFrame && selectedFrame && selectedPrefix?.explicit &&
         range.start === selectedFrame.span.start && range.end <= selectedPrefix.head.start) return [];
-    const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = completeSelectedFrame
-      ? { text: realizeSelectedInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
+    const selectedInstruction: HpsgInstructionFeature | undefined = completeSelectedFrame
+      ? { text, frames: [selectedFrame], wordingIntent: "selected-action-or-source",
           evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
             spans: [{ ...selectedFrame.span, text: selectedFrame.sourceText }] }] } : undefined;
     const relativeActivity = !selectedInstruction &&

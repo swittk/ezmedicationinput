@@ -1,3 +1,5 @@
+import { selectNativeAdditionalInstruction } from "./instruction-wording";
+import type { HpsgInstructionFeature } from "./signature";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { EventEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
@@ -22,7 +24,7 @@ import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "../
 import { normalizeUnit } from "../unit-lexicon";
 import { inferMedicationLocale } from "../locale-detection";
 import { actionMatchAt, administrationSiteHead, nativeDeclaredMaterial } from "../instruction-action-parser";
-import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, selectAdditionalInstructionFromFrames, resolveSelectedRelationAlternativeInstruction } from "../advice";
+import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, resolveSelectedRelationAlternativeInstruction } from "../advice";
 import {
   qualifiedMealStateNominalAt, eventTimingExpressionAt, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary, isExplicitPrnClauseLead,
   type EventTimingExpression
@@ -31,7 +33,7 @@ import {
   argumentFromConceptDefinition, medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept, medicationInstructionConceptCodings, registeredConceptSurfaceState
 } from "../instruction-concept-terminology";
-import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
+import { frameActionDefinition } from "../instruction-graph";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
@@ -899,7 +901,7 @@ function instructionForSelectedNominal(
   text: string, frame: AdviceFrame, event?: HpsgEventSelection
 ): CanonicalAdditionalInstructionExpr {
   // Only the completed local frame supplies the uncoded wording.
-  const selected = selectAdditionalInstructionFromFrames(text, [frame], text);
+  const selected = selectNativeAdditionalInstruction(text, [frame], text);
   // Whole-action terminology keeps the actual authored frame. An uncoded
   // nominal row owns only its completed Event arguments and source.
   const local = !selected.coding && event?.arguments?.length
@@ -907,8 +909,10 @@ function instructionForSelectedNominal(
         relation: event.arguments.find(argument => argument.relation)?.relation,
         span: event.source, sourceText: text })
     : frame;
-  return { ...selected, text: selected.coding ? selected.text : realizeSelectedInstructionAction(local, "en") || text,
+  const row: HpsgInstructionFeature = { ...selected,
+    ...(selected.coding ? {} : { text, wordingIntent: "selected-action-or-source" }),
     ...(local !== frame ? { frames: [local] } : {}), attachment: "administration" };
+  return row;
 }
 
 function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSelection): CanonicalAdditionalInstructionExpr {
