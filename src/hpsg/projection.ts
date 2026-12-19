@@ -20,6 +20,7 @@ import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
+import { closedLocalSiteQualifier } from "./utterance";
 import { exactPointSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
@@ -1061,8 +1062,10 @@ export function projectHpsgSignToState(
   }
 
   const selectedActions = selectedInstructionActions(sign.synsem);
-  const procedureOwner = scheduledProcedureOwner(sign, selectedActions);
   const site = sign.synsem.valence.site;
+  const localProcedure = site?.actionOwner && selectedActions.length === 1 && site.actionOwner === selectedActions[0] &&
+    closedLocalSiteQualifier(sign) ? selectedActions[0] : undefined;
+  const procedureOwner = localProcedure ?? scheduledProcedureOwner(sign, selectedActions);
   const rowSite = site?.attachmentClass !== "procedure" || !!procedureOwner;
   if (site && rowSite) {
     if (site.destination) state.siteLookupRequest = selectedSiteRequest(site.lookupRequest);

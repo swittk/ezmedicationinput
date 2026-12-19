@@ -3084,6 +3084,9 @@ export function procedureSequenceConstraintFromAtom(atom: ProcedureAtomConstrain
  * observation; the actual Site owner stays on the original source. */
 export function procedureSequenceConstraintForSite(context: HpsgClauseContext, boundary: ProcedureSequenceBoundary,
   spanStart: number, spanEnd: number, owned: number): ProcedureSequenceConstraint | undefined {
+  // This zero-row projection represents only the selected Action. A local
+  // qualifier outside that Action needs its own scheduling/indication row.
+  if (context.tokens[spanEnd - 1].sourceEnd !== boundary.actionEnd) return;
   const technique = procedureSequenceLeafTechnique(boundary.technique);
   if (!technique) return;
   const method = procedureMethodInterfaceIndex(context).native(undefined);

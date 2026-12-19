@@ -1297,7 +1297,9 @@ export function instructionGraphRichPrimaryAction(
   const suppliesMissingHead = !clause.method && clause.dose && action.args.some((arg, argumentIndex) =>
     arg.role === AdviceArgumentRole.Amount && (quantityCoveredByDose(arg, clause.dose) ||
       ownership.dose?.actionIndex === index && ownership.dose?.argumentIndex === argumentIndex));
-  return rich || suppliesMissingHead ? action : undefined;
+  const suppliesSiteHead = !clause.method && !clause.dose && !clause.route && !!clause.site &&
+    action.args.some(arg => arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause));
+  return rich || suppliesMissingHead || suppliesSiteHead ? action : undefined;
 }
 
 /** A detached row can retain its own complete primary wording even when its

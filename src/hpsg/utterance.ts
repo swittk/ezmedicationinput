@@ -395,7 +395,7 @@ function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions): boo
 
 /** A complete selected anatomical Action keeps its own local
  * cadence/indication across an independent utterance boundary. */
-function closedLocalSiteQualifier(sign: HpsgSign): boolean {
+export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, site = valence.site;
   const actions = valence.instructionActions, owner = site?.actionOwner;
   if (!owner || actions?.length !== 1 || actions[0] !== owner || !site?.coding?.code ||
@@ -405,16 +405,20 @@ function closedLocalSiteQualifier(sign: HpsgSign): boolean {
       valence.instructionConditionAntecedents?.length || valence.instructionReferences?.length ||
       owner.polarity || owner.modality || owner.span.start !== sign.tokens[0].sourceStart ||
       !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  const siteArgument = owner.args[0];
+  if (siteArgument?.role !== AdviceArgumentRole.Site || !siteArgument.span ||
+      siteArgument.coding?.code !== site.coding.code || siteArgument.coding.system !== site.coding.system) return false;
+  const manner = owner.args[1];
+  if (!head.schedule && !valence.prn && owner.args.length === 2 && manner.role === AdviceArgumentRole.Manner &&
+      manner.span && siteArgument.span.end <= manner.span.start && manner.span.end === owner.span.end &&
+      owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && ownsProcedureIndication(owner, manner)) return true;
+  if (siteArgument.span.end !== owner.span.end) return false;
   const ranges = valence.temporal?.recurrenceRanges, indications = valence.prn;
   const cadence = head.schedule && valence.temporal?.independentCadence && ranges?.length === 1
     ? ranges[0] : undefined;
   const need = indications?.enabled && !indications.conditional && !indications.reasonText
     ? indications.sourceRange : undefined;
   if ((!cadence && !need) || head.schedule && !cadence || indications && !need) return false;
-  const siteArgument = owner.args[0];
-  if (siteArgument?.role !== AdviceArgumentRole.Site || !siteArgument.span ||
-      siteArgument.coding?.code !== site.coding.code || siteArgument.coding.system !== site.coding.system ||
-      siteArgument.span.end !== owner.span.end) return false;
   let offset = 0, end = owner.span.end;
   while (offset < sign.tokens.length && sign.tokens[offset].sourceEnd <= end) offset++;
   if (cadence) {
