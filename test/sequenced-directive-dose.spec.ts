@@ -106,3 +106,17 @@ describe("a closing rinse after punctuation", () => {
     expect(result.meta.leftoverText).toBeUndefined();
   });
 });
+
+describe("a closing timed removal or eye-closing step", () => {
+  it.each([
+    "Apply 1 patch and remove after 12 hours",
+    "Apply 1 patch. Remove after 12 hours",
+    "Instill 1 drop and close eyes for 1 minute",
+    "แปะ 1 แผ่น แล้วลอกออกหลัง 12 ชั่วโมง"
+  ])("stays beside the dose: %s", (input) => {
+    const result = parseSig(input);
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1]);
+    expect(result.meta.leftoverText).toBeUndefined();
+    expect(result.items[0].fhir.timing?.repeat).toBeUndefined();
+  });
+});

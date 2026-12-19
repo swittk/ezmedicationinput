@@ -1984,7 +1984,7 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
 }
 /** Care steps that follow a dose. Course, cessation and preparation steps
  * keep their own receivers. */
-const FOLLOWING_STEP_CLASSES = new Set(["cleanse", "wait", "ingest", "position", "course-completion", "apply", "administration_pattern"]);
+const FOLLOWING_STEP_CLASSES = new Set(["manipulate", "cleanse", "wait", "ingest", "position", "course-completion", "apply", "administration_pattern"]);
 
 /** One complete affirmative step that is not itself an administration. */
 function standaloneStep(sign: HpsgSign): boolean {
@@ -1996,6 +1996,9 @@ function standaloneStep(sign: HpsgSign): boolean {
   const owner = actions[0];
   return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
     FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
+    // An untimed manipulation can still belong to a longer procedure.
+    (owner.predicate.semanticClass !== "manipulate" ||
+      owner.args.some(arg => arg.role === AdviceArgumentRole.Duration)) &&
     // A measured, clocked or meal-relative step has its own schedule receiver.
     !owner.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
       arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.MealState ||
