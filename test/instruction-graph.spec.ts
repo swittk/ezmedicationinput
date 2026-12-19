@@ -6197,6 +6197,26 @@ describe("round68 graph relation metadata and precise realization", () => {
     }
   });
 
+  it("preserves a qualified event label despite an unqualified legacy normalized value", () => {
+    const expression = "morning of surgery", normalized = "morning";
+    const frame = parseInstructionActions("Swallow 1 tablet whole")[0];
+    frame.args.push({ role: AdviceArgumentRole.Time, text: expression, normalized });
+    const primaryOwnership = manualPrimaryAmount(frame, 0);
+    const row: FhirDosage = { method: { text: "Swallow" },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { when: [EventTiming.Morning] } }, extension: [buildInstructionGraphExtension({
+        sourceText: "", sourceLocale: "en", primaryAdministrationSpan: frame.span, primaryOwnership, actions: [frame]
+      })!] };
+    for (const input of [fresh([row]), fresh(toDosageDetails([row]))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(primaryOwnership);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/\bmorning\b/gu)).toHaveLength(2);
+      expect(text).toContain(expression);
+      expect(text).toContain("in the morning");
+    }
+  });
+
   it.each([false, true])("renders the first mixing companion quantity once with a named material=%s", named => {
     const frame = parseInstructionActions("Mix powder with water")[0];
     frame.sourceText = "";

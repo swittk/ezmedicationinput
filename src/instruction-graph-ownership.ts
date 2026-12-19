@@ -17,14 +17,13 @@ import {
 } from "./advice";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
-import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
   getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording, qualifiedConditionTime,
   instructionActionDefinitionForRealization
 } from "./instruction-action-locale-adapter";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { PRODUCT_METHOD_REALIZATIONS, coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, relatedEventTimingExpression, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { PRODUCT_METHOD_REALIZATIONS, coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import {
   getMedicationInstructionAction,
   normalizeActionSurface,
@@ -54,7 +53,8 @@ import {
 import { definitionCanRepresentPrimaryAdministration } from "./instruction-action-terminology";
 import { SNOMED_SYSTEM } from "./snomed";
 import type { MedicationInstructionActionDefinition } from "./types";
-import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
+import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText,
+  normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
   frame: AdviceFrame,
@@ -915,18 +915,17 @@ export function timeArgumentCoversSingleScheduledEvent(
   if (hasOffset) return false;
   if (timeArgumentCoveredBySchedule(frame, arg, clause)) return true;
   if (arg.normalized && KNOWN_EVENT_TIMINGS.has(arg.normalized)) return false;
-  const words = normalizeActionSurface(arg.normalized ?? arg.text)
-    .split(/\s+/u).filter((word) => word.length > 0 && !EVENT_ARTICLE_TOKENS.has(word));
-  const expression = resolveEventTimingExpression(words, 0);
-  if (expression && expression.length === words.length &&
-      timeArgumentCoveredBySchedule(frame, arg, clause, expression.timing)) return true;
-  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
-  if (arg.quantity || arg.relationAlternatives?.length || relation !== AdviceRelation.Before &&
-      relation !== AdviceRelation.After && relation !== AdviceRelation.With) return false;
-  // Reuse the same lexical relation selection that admitted the encoded
-  // Event. For example, a sleep-relative daughter already renders HS.
-  const selected = relatedEventTimingExpression(words, relation);
-  return selected?.length === words.length && selected.timing === point;
+  const timing = argumentEventTiming(arg);
+  if (timing !== undefined) return timeArgumentCoveredBySchedule(frame, arg, clause, timing);
+  // Imported labels without a selected concept can duplicate the rendered
+  // event. Compare the entire declared label for display only. Do not infer
+  // a clinical Time from raw wording or suppress an independent qualifier.
+  if (arg.span || arg.conceptId || arg.coding || arg.codings?.length || arg.authoredPhrase ||
+      arg.quantity || arg.i18n || arg.relationAlternatives?.length || !arg.normalized ||
+      normalizeConceptSurface(arg.text) !== normalizeConceptSurface(arg.normalized)) return false;
+  const label = resolveMedicationInstructionConcept(arg.normalized);
+  return label?.role === AdviceArgumentRole.Time && label.eventTiming !== undefined &&
+    timeArgumentCoveredBySchedule(frame, arg, clause, label.eventTiming);
 }
 
 /** A primary administration and its indication can select the same

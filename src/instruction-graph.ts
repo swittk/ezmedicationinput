@@ -1627,7 +1627,16 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
     // The selected nominal owns its wording; a broad event code supplies
     // only the fallback when that occurrence has no requested translation.
-    const localized = localizedValue(arg.i18n, locale) ?? localizedTimeArgument(arg.normalized, locale);
+    const supplied = localizedValue(arg.i18n, locale);
+    if (!supplied && !arg.span && !arg.conceptId && !arg.coding && !arg.codings?.length &&
+        arg.text && arg.text !== arg.normalized) {
+      // Registered aliases may localize the same whole label, but a broad
+      // normalized legacy value cannot discard the caller's qualification.
+      const event = resolveMedicationInstructionConcept(arg.normalized)?.eventTiming;
+      if (event !== undefined && resolveMedicationInstructionConcept(arg.text)?.eventTiming !== event)
+        return arg.text;
+    }
+    const localized = supplied ?? localizedTimeArgument(arg.normalized, locale);
     if (localized) return qualifiedConditionTime(arg, inferMedicationLocale(arg.text) ?? "en", locale)?.anchor ?? localized;
   }
   const direct = localizedValue(arg.i18n, locale);
