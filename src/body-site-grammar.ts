@@ -1,5 +1,5 @@
 import { inferMedicationLocale } from "./locale-detection";
-import { applyBodySiteNominalModifiersEnglish } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersEnglish } from "./body-site-nominal";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
 import { localizedValue } from "./localization";
 import type { Token } from "./parser-state";

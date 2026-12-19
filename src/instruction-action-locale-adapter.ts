@@ -12,10 +12,11 @@ import { getPrimitiveTranslation } from "./fhir-translations";
 import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, weeklyWeekdayFromSurface,
   eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { quantityOnlyInstructionArgument, selectedActionSiteRelation } from "./action-complements";
+import { applyBodySiteNominalModifiersEnglish } from "./body-site-nominal";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
-  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
+  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
   INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, eventTimingExpressionAt, parseClockAt, relativeNoonAt, CLOCK_LEAD_TOKENS, normalizeTokenLower } from "./hpsg/lexical-classes";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
@@ -2665,14 +2666,6 @@ export function selectThaiApplyLabel(
     (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
       (arg.conceptId === "patch" || arg.conceptId === "transdermal-patch"));
   return patch ? getMedicationInstructionAction("apply_patch")?.i18n?.th : undefined;
-}
-
-/** Reuse the registered nominal classes for both site and action realization. */
-export function applyBodySiteNominalModifiersEnglish(text: string, modifiers: readonly string[]): string {
-  const before: string[] = [], after: string[] = [];
-  for (const modifier of modifiers)
-    (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
-  return [...before, text, ...after].join(" ");
 }
 
 export function applyBodySiteNominalModifiersThai(
