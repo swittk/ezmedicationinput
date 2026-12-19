@@ -6437,6 +6437,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { ...body, sequencedDirective: true as const, key, countFreeKey: key };
       }
       if (a.kind === "scalar-unification" && b.kind === "scalar-unification" && b.sequencedDirective) {
+        // A course endpoint still needs its dose. It cannot host a sequenced
+        // instruction before that measured recipient has selected it.
+        if (a.directCourseResult && !a.members) return;
         const slots = a.repeatSlots;
         const interval = a.members === 1 && slots && (slots & RepeatFields.ClosedInterval) &&
           !(slots & (RepeatFields.Marked | RepeatFields.Attached)) ? slots : undefined;
