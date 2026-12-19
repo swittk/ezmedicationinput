@@ -21,7 +21,8 @@ import { incompleteClockRangeAt, clinicalMassTerm, directDoseUnitAfter, medicati
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveRegisteredAdditionalInstruction } from "../../advice";
-import { getInstructionActionLocaleAdapter, isRecurringWeekdayForm } from "../../instruction-action-locale-adapter";
+import { isRecurringWeekdayForm } from "../../instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "../../instruction-locale-providers";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition } from "../../instruction-graph";

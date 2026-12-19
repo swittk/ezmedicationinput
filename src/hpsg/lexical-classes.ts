@@ -11,7 +11,7 @@ import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTimin
 import { baseLanguageTag } from "../localization";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
-import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
+import { registeredInstructionActionLocaleAdapters } from "../instruction-locale-providers";
 import {
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_SURFACES,

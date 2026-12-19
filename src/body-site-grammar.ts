@@ -1,5 +1,6 @@
 import { inferMedicationLocale } from "./locale-detection";
-import { applyBodySiteNominalModifiersEnglish, getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersEnglish } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
 import { localizedValue } from "./localization";
 import type { Token } from "./parser-state";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";

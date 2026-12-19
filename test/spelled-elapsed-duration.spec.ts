@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, type InstructionActionRealizationInput } from "../src/instruction-action-locale-adapter";
+import { type InstructionActionRealizationInput } from "../src/instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-locale-providers";
 import { formatSig, importCanonicalCourse, parseSig } from "../src";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, type AdviceLocaleRealizationInput } from "../src/advice-locale-adapter";
 

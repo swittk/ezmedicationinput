@@ -1,4 +1,4 @@
-import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-locale-providers";
 import { expect, it } from "vitest";
 import { importCanonicalCourse, parseSig } from "../src/index";
 import { AdviceArgumentRole, type ParseOptions } from "../src/types";

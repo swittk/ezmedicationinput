@@ -18,10 +18,8 @@ import {
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import {
-  getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording, qualifiedConditionTime,
-  instructionActionDefinitionForRealization
-} from "./instruction-action-locale-adapter";
+import { hasRegisteredInstructionActionWording, qualifiedConditionTime, instructionActionDefinitionForRealization } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { PRODUCT_METHOD_REALIZATIONS, coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import {

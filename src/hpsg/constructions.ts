@@ -14,7 +14,8 @@ import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "../action-complements";
 import { clockAlternativeOwner, intrinsicActionDirective } from "./action-binding";
-import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
+import { realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
 import { inferMedicationLocale, medicationSourceLocales } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import {

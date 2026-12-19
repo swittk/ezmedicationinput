@@ -144,7 +144,7 @@ import { HpsgLexicalRule, HpsgSign, HpsgDoseFeature, emptySynsem, lexicalSign } 
 import { combineSigns } from "../unification";
 import { combineSignFeatureStructures, signFeatureStructure } from "../feature-structure";
 import { clinicalQuantityLexicalRule, dividedDoseCountAt } from "./clinical-quantity-rules";
-import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "../../instruction-locale-providers";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
 import { inferMedicationLocale } from "../../locale-detection";

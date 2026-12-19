@@ -58,7 +58,8 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
-import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument, weekdayListLabels } from "./instruction-action-locale-adapter";
+import { quantityOnlyInstructionArgument, weekdayListLabels } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
 import { clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, occurrenceCountLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,

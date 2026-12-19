@@ -12,7 +12,8 @@ import {
 } from "./types";
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { baseLanguageTag } from "./localization";
-import { getInstructionActionLocaleAdapter, selectedSiteModifierText, selectedSiteWording } from "./instruction-action-locale-adapter";
+import { selectedSiteModifierText, selectedSiteWording } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition as lookupSiteDefinition, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, getBodySiteAdministrationTargetCount } from "./body-site-target";

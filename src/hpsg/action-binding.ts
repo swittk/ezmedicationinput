@@ -10,7 +10,8 @@ import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { introducedAmountRange, selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
-import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
+import { hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
 import { getMedicationInstructionConcept, isReciprocalManner, repeatObject, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,

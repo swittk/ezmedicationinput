@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { formatSig, importCanonicalCourse, parseSig } from "../src/index";
-import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-locale-providers";
 import { AdviceArgumentRole, AdvicePolarity } from "../src/types";
 
 it("keeps Rinse, its qualified Material and the separate prohibition under a registered qualifier", () => {

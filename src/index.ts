@@ -235,10 +235,7 @@ export {
   parseInstructionActions,
   realizeInstructionGraph
 } from "./instruction-graph";
-export {
-  getInstructionActionLocaleAdapter,
-  registerInstructionActionLocaleAdapter
-} from "./instruction-action-locale-adapter";
+export { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 export type {
   InstructionActionLocaleAdapter,
   InstructionActionRealizationInput

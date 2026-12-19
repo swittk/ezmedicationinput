@@ -16,7 +16,7 @@ import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedEventBindingClosed, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
-import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
+import { registeredInstructionActionLocaleAdapters } from "../instruction-locale-providers";
 import { localizedValue } from "../localization";
 import { realizeSelectedInstructionAction, realizeSelectedOpaqueDirective } from "../instruction-graph";
 import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";

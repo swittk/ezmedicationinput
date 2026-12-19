@@ -3,7 +3,7 @@ import { SNOMED_SYSTEM } from "./snomed";
 import { conditionAspectBody, type MedicationConditionAspects } from "./condition-morphology";
 import { completeClockWindowWording, hasRetainedClockOptions, retainedClockOption } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
-import { changeProvider } from "./native-callbacks";
+import { registerInstructionActionLocaleAdapter, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, weeklyWeekdayFromSurface,
   eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
@@ -283,34 +283,12 @@ export function localizedTemporalInstruction(
   return text ? { text, placement: "inline", argument } : undefined;
 }
 
-const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
 const NATIVE_ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
-export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
-  changeProvider();
-  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
-  // Wording replacements retain omitted optional language capabilities.
-  ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
-}
-
 /** Retain built-in wording for comparison when a pack supplies overrides. */
 export function registerNativeInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   NATIVE_ADAPTERS.set(locale, { ...NATIVE_ADAPTERS.get(locale), ...adapter, locale });
   registerInstructionActionLocaleAdapter(adapter);
-}
-
-export function registeredInstructionActionLocaleAdapters(): IterableIterator<InstructionActionLocaleAdapter> {
-  return ADAPTERS.values();
-}
-
-export function getInstructionActionLocaleAdapter(locale: string): InstructionActionLocaleAdapter {
-  // Standard calls already carry a normalized language key. Avoid regex/tag
-  // normalization when the registered locale is an exact match; region and
-  // mixed-case fallback semantics remain unchanged for other callers.
-  const exact=ADAPTERS.get(locale);
-  if(exact)return exact;
-  const key=baseLanguageTag(locale)??locale.toLowerCase();
-  return ADAPTERS.get(key)??ADAPTERS.get("en")!;
 }
 
 /** Recognize a complete native label, without replaying a registered
