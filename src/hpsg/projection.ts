@@ -1,3 +1,5 @@
+import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
+import { getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
 import { selectedSpatialRelation } from "../body-site-spatial-wording";
 import { mealInstructionWording } from "../selected-meal-instruction-wording";
 import { selectedSiteCoordinationLabels, selectedSiteLabels } from "../selected-argument-wording";
@@ -725,6 +727,20 @@ function materializeInstructionWording(
   let selected: CanonicalAdditionalInstructionExpr[] | undefined;
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
+    if (typeof row.wordingIntent === "object" && row.wordingIntent.kind === "append-selected-clock") {
+      if (!selected) selected = rows.slice(0, index);
+      const { wordingIntent, ...rest } = row;
+      const i18n = { ...row.i18n };
+      for (const locale of Object.keys(i18n)) {
+        const clock = wordingIntent.event ? localizedTimeArgument(wordingIntent.event, locale) ?? wordingIntent.sourceClock
+          : wordingIntent.clock ?? wordingIntent.sourceClock;
+        i18n[locale] = joinLocalizedTokens(locale, [i18n[locale],
+          getInstructionActionLocaleAdapter(locale).directTime?.(clock) ?? clock]);
+      }
+      if (row.text !== undefined) i18n[wordingIntent.sourceLocale] = row.text;
+      selected.push({ ...rest, i18n });
+      continue;
+    }
     if (typeof row.wordingIntent === "object" && row.wordingIntent.kind === "selected-meal-qualification") {
       if (!selected) selected = rows.slice(0, index);
       const { wordingIntent, ...rest } = row;

@@ -478,6 +478,7 @@ export interface HpsgInstructionFeature extends CanonicalAdditionalInstructionEx
   wordingIntent?: "selected-action" | "selected-action-or-source" | "selected-advice-or-source"
     | "apply-selected-modality" | "source-with-selected-advice-initial" | "localized-source-with-selected-advice-initial" | "selected-action-with-locales" | "selected-action-without-advice"
     | { kind: "selected-meal-qualification"; events: readonly EventTiming[] }
+    | { kind: "append-selected-clock"; sourceLocale: string; sourceClock: string; event?: EventTiming; clock?: string }
     | { kind: "selected-advice-argument-label"; label: string }
     | { kind: "default-accompaniment-if-stock"; source: AdviceFrame;
         prior?: { mode: "selected-action-or-source" | "selected-advice-or-source"; frame: AdviceFrame } };

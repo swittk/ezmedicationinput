@@ -21,8 +21,6 @@ import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveRegisteredAdditionalInstruction } from "../../advice";
 import { isRecurringWeekdayForm } from "../../weekday-wording";
-import { getInstructionActionLocaleAdapter } from "../../instruction-locale-providers";
-import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { isRepeatOccurrence } from "../cadence-argument";
@@ -4356,22 +4354,13 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   }
   const endClock = clock ?? trailingClock;
   const text = endClock ? sourceText : definition.display;
-  const i18n: Record<string, string> = {};
-  Object.assign(i18n, definition.i18n);
-  if (endClock) {
-    // The terminology identifies the end event; its authored clock is a
-    // separate typed complement, retained without inventing a calendar date.
-    const sourceClock = context.state.input.slice(endClock.tokens[0].sourceStart, endClock.tokens[endClock.tokens.length - 1].sourceEnd);
-    for (const locale of Object.keys(i18n)) {
-      const localizedClock = endClock.event ? localizedTimeArgument(endClock.event, locale) ?? sourceClock
-        : endClock.value ?? sourceClock;
-      i18n[locale] = joinLocalizedTokens(locale, [i18n[locale],
-        getInstructionActionLocaleAdapter(locale).directTime?.(localizedClock) ?? localizedClock]);
-    }
-    // The authored locale keeps its complete end nominal and clock; the
-    // registered labels supply equivalent wording for other locales.
-    i18n[inferMedicationLocale(sourceText, context.options?.locale)] = sourceText;
-  }
+  const i18n = { ...definition.i18n };
+  const wordingIntent = endClock ? {
+    kind: "append-selected-clock" as const,
+    sourceLocale: inferMedicationLocale(sourceText, context.options?.locale),
+    sourceClock: context.state.input.slice(endClock.tokens[0].sourceStart, endClock.tokens[endClock.tokens.length - 1].sourceEnd),
+    event: endClock.event, clock: endClock.value
+  } : undefined;
   // The same selected Result can be carried by the Action and by this
   // lexical end instruction. Record only that actual argument subset;
   // downstream occurrence matching decides whether its Action was selected.
@@ -4395,6 +4384,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
       valence: { instructions: [{
         text,
         i18n,
+        ...(wordingIntent ? { wordingIntent } : {}),
         ...(frames ? { frames, attachment: "administration" as const } : {}),
         evidence: [{
           rule: 'hpsg.lex.instruction.openEndedCourseCondition',
