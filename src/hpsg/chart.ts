@@ -1553,6 +1553,16 @@ function ownsActivitySite(sign: HpsgSynsem, other: HpsgSynsem): boolean {
   return false;
 }
 
+/** An authored dose with no other carrier, beside a fragment that carries
+ * no medication field at all (an independent instruction tail). */
+function displacesBareTail(dosed: HpsgSign, tail: HpsgSign): boolean {
+  const dose = dosed.synsem.head.dose;
+  if (!dose?.unit || dose.value === undefined && !dose.range || dose.actionBinding) return false;
+  const { head, valence } = tail.synsem;
+  return !head.dose && !head.schedule && !head.route && !head.method && !valence.site && !valence.prn &&
+    !valence.temporal && !tail.synsem.cont.utterance;
+}
+
 function measuredRecurrence(sign: HpsgSign): boolean {
   const { head, valence } = sign.synsem;
   return !!head.dose && !!head.schedule && !!valence.temporal?.independentCadence;
@@ -1572,6 +1582,14 @@ function isBetterSign(
   const candidateScopes = candidate.synsem.nonlocal?.scopeRequirements?.length ?? 0;
   const bestScopes = best.synsem.nonlocal?.scopeRequirements?.length ?? 0;
   if (candidateScopes !== bestScopes) return candidateScopes < bestScopes;
+  // Of two disjoint fragments, one with an authored dose and cadence is the
+  // medication; a tail that only consumes more tokens cannot displace it.
+  if (candidate.span.end <= best.span.start || best.span.end <= candidate.span.start) {
+    if (consumedCount(candidate) < limit && consumedCount(best) < limit) {
+      if (displacesBareTail(candidate, best)) return true;
+      if (displacesBareTail(best, candidate)) return false;
+    }
+  }
   const candidateCount = consumedCount(candidate), bestCount = consumedCount(best);
   if (candidateCount !== bestCount) return candidateCount > bestCount;
   const candidateSpan = tokenSpanLength(candidate);
