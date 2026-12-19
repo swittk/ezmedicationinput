@@ -3104,8 +3104,13 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     !hold.adviceOnly && hold.frame.predicate.semanticClass === "withhold-administration" &&
     !Object.keys(hold.target).length;
   const typedCalendar = selectsHoldCalendar(sign);
+  const compoundCalendar = typedCalendar && !!dose && !!hold.target.timeOfDay?.length;
   const time = action.args[bare ? 0 : typedCalendar ? action.args.length - 1 : 1];
-  const targeted = bare || (!dose || !!sign.span.start) && typedCalendar;
+  const pendingCalendar = compoundCalendar
+    ? action.args.find(argument => argument.role === AdviceArgumentRole.Time &&
+        argument.span?.end === action.span.end && argument.relation === AdviceRelation.On)
+    : time;
+  const targeted = bare || (!dose || !!sign.span.start || compoundCalendar) && typedCalendar;
   // A local Clock on an explicitly measured restriction is still an
   // unfilled port of that same directive beside a prior administration.
   // The leading-token shortcut cannot establish its scope.
@@ -3118,13 +3123,14 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       (bare || typedCalendar || sign.type === "head-complement-phrase" && action.args.length === 2 &&
         action.args[0].role === AdviceArgumentRole.Object &&
         action.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) &&
-      time.role === AdviceArgumentRole.Time && time.relation === AdviceRelation.On &&
-      time.span && time.span.start >= sign.tokens[sign.tokens.length - 1].sourceEnd && time.span.end === action.span.end &&
+      pendingCalendar?.role === AdviceArgumentRole.Time && pendingCalendar.relation === AdviceRelation.On &&
+      pendingCalendar.span && pendingCalendar.span.start >= sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      pendingCalendar.span.end === action.span.end &&
       selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&
       selectedActionOrigin(directives[0].frame) === selectedActionOrigin(action)) {
     const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-      cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, time.span.end, "target");
-    if (targeted) return calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? time.span.start : undefined);
+      cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingCalendar.span.end, "target");
+    if (targeted) return calendarState(open, "targeted", undefined, !!hold.target.site && !dose ? pendingCalendar.span.start : undefined);
     const key = open.key + (clockTarget ? "|withholding-clock" : "|calendar-hold");
     return { ...open, calendarHold: "open", pendingWithholdClock: clockTarget ? true : undefined,
       key, countFreeKey: key };

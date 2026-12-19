@@ -9799,20 +9799,31 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   const measured = measuredAmount && Object.keys(target).length === 1;
   const end = conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd;
   const [object, local, following] = action.args;
-  // Both Time arguments are supplied by the same closed calendar daughter,
-  // not by two independent directives or by selecting a clock at runtime.
+  // Both Time arguments are supplied by the same closed calendar daughter.
+  // The selector has its own measured argument; a translated negative or
+  // avoidance reading uses the same ports as an implicit withholding head.
   if (measuredAmount && target.timeOfDay?.length === 1 && Object.keys(target).length === 2 &&
-      sign.type === "head-complement-phrase" && action.args.length === 3 &&
-      object.role === AdviceArgumentRole.Object && object.span?.end === end &&
-      !hold.adviceOnly && !hold.requiresNegation && !action.modality && !action.polarity &&
-      action.force === AdviceForce.Sequence && selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&
-      local?.span && following?.span && end <= local.span.start && local.span.end <= following.span.start &&
-      following.span.end === action.span.end) {
-    const clock = isClockTimeArgument(local) ? local : isClockTimeArgument(following) ? following : undefined;
-    const day = clock === local ? following : local;
-    if (clock && clock.normalized === target.timeOfDay[0] && clock.relation === AdviceRelation.On &&
-        isWeekdayTimeArgument(day) && day.relation === AdviceRelation.On && !day.quantity && !day.coding)
-      return true;
+      (sign.type === "head-complement-phrase" || sign.type === "instruction-sign") &&
+      action.args.length === 3 && !hold.adviceOnly && !action.modality &&
+      (!hold.requiresNegation || action.polarity === AdvicePolarity.Negate) &&
+      (action.force === AdviceForce.Sequence && !action.polarity || action.force === AdviceForce.Warning &&
+        (!action.polarity || action.polarity === AdvicePolarity.Negate)) &&
+      selectedActionOrigin(hold.frame) === selectedActionOrigin(action)) {
+    let measuredObject: AdviceArgument | undefined;
+    let clock: AdviceArgument | undefined;
+    let day: AdviceArgument | undefined;
+    for (const argument of action.args) {
+      if (!argument.span) break;
+      if (!measuredObject && argument.span.end === end && (!action.polarity && argument.role === AdviceArgumentRole.Object ||
+          argument.role === AdviceArgumentRole.Amount && argument.quantity?.value === amount.value &&
+          argument.quantity?.unit === amount.unit)) measuredObject = argument;
+      else if (!clock && end <= argument.span.start && isClockTimeArgument(argument) &&
+          argument.relation === AdviceRelation.On && argument.normalized === target.timeOfDay[0]) clock = argument;
+      else if (!day && end <= argument.span.start && isWeekdayTimeArgument(argument) &&
+          argument.relation === AdviceRelation.On && !argument.quantity && !argument.coding) day = argument;
+    }
+    if (measuredObject && clock && day && Math.max(clock.span!.end, day.span!.end) === action.span.end &&
+        (clock.span!.end <= day.span!.start || day.span!.end <= clock.span!.start)) return true;
   }
   // A named or unit-only reference is not a measured Amount. Its
   // already covered anatomical argument may still leave exactly one

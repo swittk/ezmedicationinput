@@ -8,13 +8,15 @@ const query = { from, orderedAt: from, timeZone: "UTC", limit: 24,
 const standing = "Take 5 mL at 8 am and 9 pm. ";
 
 it.each([
-  ["Hold 5 mL at 9 pm on Friday if dizzy.", "21:00", 70],
-  ["Hold 5 mL on Friday at 9 pm if fever.", "21:00", 70],
-  ["Withhold 5 mL at 8 am on Friday if dizzy.", "08:00", 70],
-  ["Skip 5 mL at 8 am on Friday if dizzy.", "08:00", 70],
-  ["Hold 5 mL at 8 am on Friday if dizzy then take 2 mL at 10 pm.", "08:00", 84]
-] as const)("applies %s to its matching authored dose only", (suffix, clock, total) => {
-  const p = parseSig(standing + suffix);
+  [standing + "Hold 5 mL at 9 pm on Friday if dizzy.", "21:00", 70],
+  [standing + "Hold 5 mL on Friday at 9 pm if fever.", "21:00", 70],
+  [standing + "Withhold 5 mL at 8 am on Friday if dizzy.", "08:00", 70],
+  [standing + "Skip 5 mL at 8 am on Friday if dizzy.", "08:00", 70],
+  [standing + "Hold 5 mL at 8 am on Friday if dizzy then take 2 mL at 10 pm.", "08:00", 84],
+  ["กิน 5 มล เวลา 08:00 และ 21:00 น. งดยา 5 มล วันศุกร์ เวลา 21:00 ถ้าเวียนศีรษะ", "21:00", 70],
+  ["กิน 5 มล เวลา 08:00 และ 21:00 น. งด 5 มล เวลา 21:00 น. วันศุกร์ ถ้าเวียนศีรษะ", "21:00", 70]
+] as const)("applies %s to its matching authored dose only", (source, clock, total) => {
+  const p = parseSig(source);
   expect(p.meta.leftoverText?.trim() ?? "").toBe("");
   const held = "2027-01-01T" + clock + ":00+00:00";
   for (const dosage of [p.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course))),
