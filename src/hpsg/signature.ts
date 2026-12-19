@@ -1028,6 +1028,11 @@ export type HpsgMotherAcceptance = ((
   readonly observeLive?: (current: () => unknown, target?: object, key?: unknown) => void;
   /** The same mother competition over an actual certified native source. */
   readonly native?: (payload: NativeUnificationSource) => boolean;
+  /** Register the lifetime of this exact result with its original consumer.
+   * A semantic source is not a reusable witness until Work publishes it. */
+  readonly retainResultWitness?: (source: HpsgSign | NativeUnificationSource) => {
+    current(observe?: HpsgMotherAcceptance["observeLive"]): boolean;
+  };
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
   /** Compare a licensed constituent against a previously admitted realization. */

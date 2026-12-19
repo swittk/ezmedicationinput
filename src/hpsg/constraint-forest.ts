@@ -3217,6 +3217,26 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     for (const changed of offer.postingChanged ?? []) changed();
     (next.offers ??= []).push(offer);
   }
+  interface ResultWitness {
+    current(observe?: HpsgMotherAcceptance["observeLive"]): boolean;
+    value?: Operand;
+  }
+  // Track only native results that an original consumer asks to reuse as
+  // a witness. In particular, do not keep a side inventory of all Work.
+  let resultWitnesses: WeakMap<object, ResultWitness> | undefined;
+  function retainResultWitness(source: HpsgSign | NativeUnificationSource): ResultWitness {
+    const map = resultWitnesses ??= new WeakMap();
+    let witness = map.get(source);
+    if (!witness) map.set(source, witness = {
+      current(observe) {
+        const value = this.value;
+        if (!value?.live) return false;
+        observe?.(() => value.live, value, "live");
+        return true;
+      }
+    });
+    return witness;
+  }
   function retireOperand(original: Operand): void {
     const pending = [original];
     while (pending.length) {
@@ -3245,6 +3265,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   }
   function publishValue(value: LiveValue): void {
     (value.node.live ??= []).push(value);
+    const witness = resultWitnesses?.get(value.payload ?? value.sign!);
+    if (witness) witness.value = value;
     const owner = value.node.producer!, incidence = value.node.incidence;
     owner.receive(value);
     if (incidence instanceof Map) {
@@ -6056,6 +6078,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       };
       Object.assign(accept, {
         sharedDaughterDemand: true as const,
+        retainResultWitness,
         native(payload: NativeUnificationSource): boolean {
           const operation = pendingAccept.producer.plan.constraint?.nativePayload;
           if (!operation) throw new TypeError("Native mother has no original producing operation");

@@ -670,6 +670,7 @@ type ProcedureOperand = HpsgSign | NativeUnificationSource | BoundProcedureEvent
 interface ProcedurePrefix {
   next?: Map<ProcedureOperand, ProcedurePrefix>;
   witness?: ProcedureOperand;
+  lifetime?: ReturnType<NonNullable<HpsgMotherAcceptance["retainResultWitness"]>>;
 }
 
 interface SelectedRun {
@@ -1188,6 +1189,7 @@ function recordParts(table: SelectedProcedureRuns, sign: ProcedureOperand, a: Se
   const prefix = selectedPrefix(table, a.prefix, tail, true)!;
   const witness = nativeSourceIdentity(sign), previousWitness = prefix.witness;
   prefix.witness = witness;
+  prefix.lifetime = table.accept?.retainResultWitness?.(witness);
   table.writeLiveProperty?.(prefix, "witness", previousWitness, witness);
   const previous = table.selected.get(witness);
   const selected = { prefix, parts: new JoinedVector(a.parts, tail) };
@@ -1217,9 +1219,13 @@ export function admittedSelectedProcedure(table: SelectedProcedureRuns,
   const prefix = selectedPrefix(table, a.prefix, b ? b.parts : [right], false);
   if (!prefix) return false;
   observe?.(() => prefix.witness, prefix, "witness");
-  const sign = prefix.witness;
+  const sign = prefix.witness, lifetime = prefix.lifetime;
   if (!sign || sign.score !== left.score + right.score + 1 ||
       sourceEvidenceLength(sign) !== sourceEvidenceLength(left) + sourceEvidenceLength(right) + 1) return false;
+  // Equivalent native Work can leave its source record behind after
+  // a chart grant releases. A dead or not-yet-published record cannot
+  // suppress this exact join. A live one can be used only until retirement.
+  if (lifetime && !lifetime.current(observe)) return false;
   // An endpoint recorded through its complement can have the same
   // argument sequence as the marked head. Keep both typed mothers.
   if (table.terminalSites && (left.type === "connector-sign" || right.type === "connector-sign") &&
