@@ -6329,26 +6329,34 @@ function doseSource(sign: HpsgSign | HpsgSynsem): TextRange | undefined {
   const s = "synsem" in sign ? sign.synsem : sign;
   return s.head.dose?.actionBinding?.argument.span ?? s.valence.temporal?.doseRanges?.[0];
 }
-/** A measured weekday can identify one timed administration within
- * a single coordination. Independent commands and uncertain measurements
- * do not prove a unique recipient. */
-function uniqueTimedCalendarAmount(value: HpsgUtterance, amount: NonNullable<SelectedCalendarTarget["dose"]>): boolean {
+/** Resolve the selected measured nominal on the original signed members.
+ * A preposed restriction has only its local coordination; a postposed one
+ * can refer back across implicit independent statements, not a new regimen.
+ * Incomparable or duplicate Amounts do not identify an owner. */
+function uniqueTimedCalendarRecipient(value: HpsgUtterance, amount: NonNullable<SelectedCalendarTarget["dose"]>,
+  postposed: boolean): number | undefined {
   const first = value.members[0];
   if (value.members.length < 2 || value.links.length !== value.members.length - 1 ||
-      !selectedCalendarAmount(first)) return false;
-  for (const link of value.links) if (link.kind !== "coordination" || link.phaseBoundary) return false;
-  let found = false;
-  for (const item of value.members) {
-    const { head, valence, cont } = item.synsem, dose = head.dose;
-    if (item.phase !== first.phase || item.choice || item.allowance || item.daughters?.length ||
-        !dose || dose.attachmentClass === "procedure" || dose.comparator || valence.site || valence.prn ||
-        cont.guard || cont.condition || cont.clinicalAdjunct || !independentlyTimedAmount(memberSigns.get(item)!))
-      return false;
-    const same = sameScalarTargetDose(amount, dose);
-    if (same === undefined || same && found) return false;
-    if (same) found = true;
+      !selectedCalendarAmount(first)) return;
+  for (const link of value.links) {
+    if (postposed && link.kind === "independent" && link.implicit && !link.condition) continue;
+    if (link.kind !== "coordination" || link.phaseBoundary || link.condition) return;
   }
-  return found;
+  let owner: number | undefined;
+  for (let i = 0; i < value.members.length; i++) {
+    const item = value.members[i], { head, valence, cont } = item.synsem, dose = head.dose;
+    if ((!postposed && item.phase !== first.phase) || item.choice || item.allowance || item.daughters?.length ||
+        !dose || dose.attachmentClass === "procedure" || dose.comparator || valence.site || valence.prn ||
+        cont.guard || cont.condition || !independentlyTimedAmount(memberSigns.get(item)!)) return;
+    // Existing unconditional exclusions do not change the recipient's
+    // stated dose or timing. A clinical guard or course boundary still does.
+    if (postposed ? !selectedCalendarAmount(item) || head.schedule?.duration !== undefined ||
+        cont.clinicalAdjunct?.condition || valence.instructionCondition : cont.clinicalAdjunct) return;
+    const same = sameScalarTargetDose(amount, dose);
+    if (same === undefined || same && owner !== undefined) return;
+    if (same) owner = i;
+  }
+  return owner;
 }
 
 /** The same measured recipient can consume its registered unit period.
@@ -18542,7 +18550,7 @@ function extendCore(
   const eventTargets = eventCalendarTargets(adjunct), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
   let targets = conditionalTargets ?? eventTargets;
-  let linkedAmount = false;
+  let linkedAmount = false, measuredCalendarRecipient: number | undefined;
   // A bare Amount selects one actual Dose owner with all of its Times.
   // Keep ambiguous references as advice, never as an occurrence count
   // or a decrement to each unrelated administration.
@@ -18550,8 +18558,13 @@ function extendCore(
       selectedMedicationCalendarTarget(eventTargets[0], adjunct.synsem)) {
     const item = value.members[0];
     if (value.members.length !== 1) {
-      linkedAmount = headSide === "right" && uniqueTimedCalendarAmount(value, eventTargets[0].dose);
-      if (!linkedAmount) targets = [];
+      const owner = uniqueTimedCalendarRecipient(value, eventTargets[0].dose, headSide === "left");
+      if (owner !== undefined) {
+        if (headSide === "right") linkedAmount = true;
+        else if (!value.pending && eventCalendarTargetMatches(eventTargets[0], value.members[owner], false, adjunct.synsem))
+          measuredCalendarRecipient = owner;
+      }
+      if (!linkedAmount && measuredCalendarRecipient === undefined) targets = [];
     } else if (item.choice || item.allowance || item.daughters?.length || !selectedCalendarAmount(item)) targets = [];
   }
   // A complete selected conditional Site distinguishes recipients through the
@@ -18779,7 +18792,7 @@ function extendCore(
     target.sourceActionRanges?.length === 1 &&
     target.sourceActionRanges[0].start === selectedCondition.boundWithholdingActions[0].span.start &&
     target.sourceActionRanges[0].end === selectedCondition.boundWithholdingActions[0].span.end;
-  const entirePhrase = !localAdvice && (earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || markedCalendar && anatomical ||
+  const entirePhrase = !localAdvice && (measuredCalendarRecipient !== undefined || earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || markedCalendar && anatomical ||
     adjunct.type === "utterance-adjunct-phrase" && !indicated && !boundedPosition || !!namedRecipientScope ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate));
   // A preposed calendar modifier belongs to its actual adjacent Amount.
@@ -18815,8 +18828,8 @@ function extendCore(
       else { domainEnd = link.from; break; }
     }
   }
-  let measuredOwner = distribute && (entirePhrase || sharedProhibition(adjunct))
-    ? measuredManipulationRecipient(adjunct, value.members, domainStart, domainEnd) : undefined;
+  let measuredOwner = measuredCalendarRecipient ?? (distribute && (entirePhrase || sharedProhibition(adjunct))
+    ? measuredManipulationRecipient(adjunct, value.members, domainStart, domainEnd) : undefined);
   // A measured prohibition may name two quantities, only one of which
   // belongs to a standing order. Bind its open interval only on a unique
   // recipient, retaining disjoint directives as local warning text.
@@ -18868,7 +18881,7 @@ function extendCore(
           resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[i])) === AdviceRelation.On) return undefined;
     }
   }
-  let deferredPosition = false;
+  let deferredPosition = measuredCalendarRecipient !== undefined;
   let allocationOwner: number | undefined;
   if (choice && !choice.nested && selectedDay && selectedDay.excludedWeekdays?.length &&
       !selectedDay.dose && !selectedDay.site &&
@@ -25937,15 +25950,17 @@ function currentConjunctionMarker(sign: HpsgSign): UtteranceConjunctionCurrent |
   return value?.stage === "conjunction-marker" && !value.pending.implicit ? value : null;
 }
 
-function nativeMeasuredCoordination(context: HpsgClauseContext, sign: HpsgSign,
+function nativeMeasuredGroup(context: HpsgClauseContext, sign: HpsgSign,
   value: HpsgUtterance): TerminalDirectiveObservation | undefined {
-  if (sign.type !== "utterance-phrase" || value.kind !== "coordination" || value.pending ||
+  const independent = value.kind === "independent";
+  if (sign.type !== "utterance-phrase" || (!independent && value.kind !== "coordination") || value.pending ||
       value.mealPattern || value.adjuncts?.length || value.members.length < 2 ||
       value.links.length + 1 !== value.members.length) return;
-  let bound = 0, lastEnd = 0;
+  let bound = 0, lastEnd = 0, phase = 0;
   for (let i = 0; i < value.members.length; i++) {
     const member = value.members[i], source = memberSigns.get(member);
-    if (!source || member.synsem !== source.synsem || member.phase !== 0 ||
+    if (i && independent && value.links[i - 1].phaseBoundary) phase++;
+    if (!source || member.synsem !== source.synsem || member.phase !== phase ||
         member.choice || member.allowance || !scalarAmountSource(source)) return;
     const receiving = scalarAdministrationRead(context, source, false,
       source.synsem.head.dose?.actionBinding ? true : undefined);
@@ -25961,17 +25976,18 @@ function nativeMeasuredCoordination(context: HpsgClauseContext, sign: HpsgSign,
     if (targets) for (const target of targets) if (!target.requiresNegation) return;
     if (i) {
       const link = value.links[i - 1];
-      if (link.from !== i - 1 || link.to !== i || link.kind !== "coordination" || link.condition ||
-          link.replacedPosition || link.phaseBoundary || lastEnd > link.sourceRange.start ||
-          link.sourceRange.end > source.tokens[0].sourceStart) return;
+      if (link.from !== i - 1 || link.to !== i || link.condition || link.replacedPosition ||
+          (independent ? link.kind !== "independent" || !link.implicit : link.kind !== "coordination" || link.phaseBoundary) ||
+          lastEnd > link.sourceRange.start || link.sourceRange.end > source.tokens[0].sourceStart) return;
     }
     lastEnd = source.tokens[source.tokens.length - 1].sourceEnd;
     bound += 2 * source.tokens.length + 4;
   }
-  // Already-formed native coordination can be a single parent operand.
-  // Its constituents remain on the source edge, not another candidate list.
+  // Both closed groups are one native operand. Only same-phase coordination
+  // licenses conjunctive receivers; keep the independent operand distinct.
   const receipt = terminalDirectiveBound(bound);
-  return { ...receipt, measuredGroup: true, key: receipt.key + ":measured-group" };
+  return independent ? { ...receipt, key: receipt.key + ":independent-measured" }
+    : { ...receipt, measuredGroup: true, key: receipt.key + ":measured-group" };
 }
 
 function currentScalarMembers(sign: HpsgSign, value: HpsgUtterance): "plain" | "scoped" | undefined {
@@ -29629,7 +29645,7 @@ export function utteranceCurrentQuery(
         }
       }
       if (value) {
-        const measured = nativeMeasuredCoordination(context, sign, value);
+        const measured = nativeMeasuredGroup(context, sign, value);
         if (measured) return measured;
       }
       if (scalarFields(sign) === ScalarField.Amount && administration(sign))

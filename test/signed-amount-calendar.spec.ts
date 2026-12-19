@@ -39,3 +39,38 @@ it.each([
     expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 3, unit: "tab" });
   }
 });
+
+it.each([
+  ["Take 1 mL at 06:00. Take 2 mL at 08:00. Hold 2 mL on Wednesday. Hold 1 mL on Tuesday.", "en"],
+  ["Take 1 mL at 06:00. Take 2 mL at 08:00. Hold 0.001 L on Tuesday. Hold 0.002 L on Wednesday.", "en"],
+  ["กิน 1 เม็ด เวลา 06:00. กิน 2 เม็ด เวลา 08:00. งด 2 เม็ด วันพุธ. งด 1 เม็ด วันอังคาร.", "th"]
+] as const)("binds each retrospective hold to its authored measured recipient: %s", (source, locale) => {
+  const p = parseSig(source, { locale });
+  expect(p.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", limit: 16, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => [r.amounts?.[0].quantity.value, r.excludedWeekdays])).toEqual([[1, ["tue"]], [2, ["wed"]]]);
+    const due = nextDueDosesDetailed(dosage, query).map(d => d.time.slice(5, 16)).filter(t => t < "01-11");
+    expect(due).toHaveLength(12);
+    expect(due).not.toContain("01-05T06:00");
+    expect(due).not.toContain("01-06T08:00");
+    expect(due).toContain("01-05T08:00");
+    expect(due).toContain("01-06T06:00");
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(18);
+  }
+});
+
+it("keeps a duplicate measured recipient unresolved instead of excluding both scheduled doses", () => {
+  const p = parseSig("Take 1 mL at 06:00. Take 1 mL at 08:00. Hold 1 mL on Wednesday.");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows.every(r => !r.excludedWeekdays?.length)).toBe(true);
+    expect(rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []).map(a => a.predicate.lemma)).toContain("hold");
+  }
+});
