@@ -2052,7 +2052,21 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
   return true;
 }
 
-/** A non-dosing follow-up retains its selected recipient and directive. */
+/** A complete selected participant belongs to its own Action, not to the
+ * medication's Amount. An open nominal or reference is not this proof. */
+function ownsGroundedMaterial(action: AdviceFrame): boolean {
+  if (!action.args.length) return false;
+  for (const arg of action.args) {
+    if (!arg.span || arg.span.start < action.span.start || action.span.end < arg.span.end ||
+        arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material ||
+        !(arg.conceptId || arg.coding || arg.codings?.length) ||
+        arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
+  }
+  return true;
+}
+
+/** A non-dosing follow-up or complete local instruction stays on its own
+ * Action when attached as advice to an existing medication. */
 function closedRecipientAdvice(sign: HpsgSign, offset = 0): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
@@ -2061,7 +2075,9 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0): boolean {
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
   const action = actions[0];
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    isFollowUpAction(action) && action.span.start === sign.tokens[offset]?.sourceStart &&
+    (isFollowUpAction(action) || ownsGroundedMaterial(action) && valence.instructions?.some(row =>
+      row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action)) &&
+    action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
 }
