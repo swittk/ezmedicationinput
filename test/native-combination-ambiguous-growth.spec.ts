@@ -319,3 +319,32 @@ it("does not combine calendar-dependent daughters across closed sentence interva
     prior = run.totalAttempted;
   }
 });
+
+it("retains distinct explicit Calendar sets before joining independent sentences", () => {
+  let prior = 0;
+  for (const count of [2, 4, 8]) {
+    const sentences: string[] = [];
+    for (let i = 0; i < count; i++)
+      sentences.push("Take " + (i % 3 + 1) + (i % 3 ? " tablets" : " tablet") +
+        " at 08:00 on Monday Wednesday Friday and half a tablet on other days.");
+    const run = observeStrategyWork(() => parseSig(sentences.join(" ")));
+    const { result } = run;
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const raw of [result.meta.canonical.course!, result.fhirNext, toFhirR5Dosages(result.fhirNext)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(raw))).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2 * count);
+      for (let i = 0; i < count; i++) {
+        const first = rows[2 * i], next = rows[2 * i + 1];
+        expect(first.amounts?.[0]?.quantity?.value).toBe(i % 3 + 1);
+        expect(next.amounts?.[0]?.quantity?.value).toBe(0.5);
+        expect(first.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(next.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(first.schedule?.recurrence?.dayOfWeek).toEqual(["mon", "wed", "fri"]);
+        expect(next.schedule?.recurrence?.dayOfWeek).toEqual(["tue", "thu", "sat", "sun"]);
+      }
+    }
+    expect(run.attempted.independentIntervalFold).toBe(count - 1);
+    if (prior) expect(run.totalAttempted).toBeLessThanOrEqual(prior * 2.1);
+    prior = run.totalAttempted;
+  }
+});

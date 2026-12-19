@@ -141,6 +141,8 @@ interface LocalChartDomains {
   /** Every subspan of this interval retains ordinary local competition. */
   unrestricted?(start: number, end: number): boolean;
   compareRoots?(candidate: HpsgSign, incumbent: HpsgSign): number;
+  /** Prove that tied local readings differ only in a selected native receipt. */
+  refinesLocalRoot?(candidate: HpsgSign, incumbent: HpsgSign): boolean;
   admitsDaughters?: {
     (left: HpsgSign, right: HpsgSign,
       inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]): boolean;
@@ -5548,7 +5550,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           best = sign;
           tiedLocal = false;
         } else if (best && !isBetterSign(best, sign, ownedSource, featureCount, operandWidth) &&
-            !equalSynsemMeaning(best.synsem, sign.synsem)) tiedLocal = true;
+            !equalSynsemMeaning(best.synsem, sign.synsem)) {
+          if (sections?.refinesLocalRoot?.(sign, best)) best = sign;
+          else if (!sections?.refinesLocalRoot?.(best, sign)) tiedLocal = true;
+        }
       }
       // A genuine equal-rank local alternative still belongs to the
       // original native relation, never an arbitrary ordinal here.

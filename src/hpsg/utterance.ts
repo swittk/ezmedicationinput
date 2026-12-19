@@ -3316,6 +3316,52 @@ export function refinesLocalSchedule(authored: HpsgUtteranceAdjunct, preferred: 
     cont: { ...other.synsem.cont, utterance: { ...competing, members } } });
 }
 
+/** Resolve a local rank tie only when the fuller receipt proves the
+ * same original Time on the same selected administration. Do not equate
+ * distinct dates, dosing, scope, source wording, or recipient meanings. */
+export function refinesLocalTemporalOwner(full: HpsgSign, partial: HpsgSign): boolean {
+  const selected = full.synsem.cont.utterance, other = partial.synsem.cont.utterance;
+  if (!selected || !other || selected.members.length !== other.members.length) return false;
+  let refined = false;
+  const members = other.members.slice();
+  for (let i = 0; i < members.length; i++) {
+    const a = selected.members[i].synsem, b = members[i].synsem;
+    if (equalSynsemMeaning(a, b)) continue;
+    const rich = a.valence.temporal?.constraints, lean = b.valence.temporal?.constraints;
+    const action = a.head.dose?.actionBinding;
+    const owner = action?.administration ?? action?.frame;
+    if (!rich || !lean || rich.length !== lean.length || !owner) return false;
+    for (let j = 0; j < rich.length; j++) {
+      const complete = rich[j], open = lean[j];
+      if (equalStructuredValues(complete, open)) continue;
+      if (complete.owner !== owner || complete.selectedScope !== "administration" ||
+          open.owner || open.selectedScope || complete.sourceRange.start !== open.sourceRange.start ||
+          complete.sourceRange.end <= open.sourceRange.end ||
+          !equalStructuredValues(complete.value, open.value) ||
+          !equalStructuredValues(complete.argument, open.argument) ||
+          complete.occurrenceScope !== open.occurrenceScope) return false;
+      const { start, end } = complete.sourceRange;
+      let governed = false;
+      for (const arg of owner.args) {
+        if (arg.role === AdviceArgumentRole.Time && arg.span && start <= arg.span.start &&
+            arg.span.start < open.sourceRange.end && arg.span.end === end) {
+          governed = true;
+          break;
+        }
+      }
+      if (!governed || !complete.value.sourceRanges?.length) return false;
+      for (const range of complete.value.sourceRanges)
+        if (range.start < open.sourceRange.start || range.end > open.sourceRange.end) return false;
+      refined = true;
+    }
+    members[i] = { ...members[i], synsem: { ...b, valence: {
+      ...b.valence, temporal: { ...b.valence.temporal, constraints: rich }
+    } } };
+  }
+  return refined && equalSynsemMeaning(full.synsem, { ...partial.synsem,
+    cont: { ...partial.synsem.cont, utterance: { ...other, members } } });
+}
+
 /** Complete an already selected utterance at an independently proved
  * local source boundary, using the same native dependency reductions as
  * the ordinary complete mother. */

@@ -142,7 +142,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule,
+  completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   certifyAuthoredText, postposedAuthoredText,
@@ -13178,6 +13178,22 @@ function groundedSentenceRegion(
         for (const daughter of syntax.selection.daughters)
           if (daughter.nominal.kind === "opaque") { ownedEvent = false; break; }
       }
+      if (hasLocalReference && i === witnessed && isCalendarGovernor(syntax)) {
+        let selected: HpsgSign | undefined, incompatible = false;
+        // The original signed Calendar governor plus its actual Day may
+        // witness this local interval. Do not select among distinct Days.
+        for (const { sign: day } of starts[sign.span.end] ?? []) {
+          if (!day || day.span.end > end || !day.synsem.head.schedule?.dayOfWeek?.length) continue;
+          const governed = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, day);
+          if (!governed?.synsem.head.schedule?.dayOfWeek?.length || governed.synsem.nonlocal?.scopeRequirements?.length) continue;
+          if (selected && !equalStructuredValues(selected.synsem, governed.synsem)) { incompatible = true; break; }
+          selected = governed;
+        }
+        if (selected && !incompatible) {
+          localDay = true;
+          witnessed = Math.max(witnessed, selected.span.end);
+        }
+      }
       if (syntax?.kind === "measure") {
         let joined: HpsgSign | undefined;
         for (const { sign: tail } of starts[sign.span.end] ?? []) {
@@ -13490,6 +13506,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     acceptsLocalSelectedRequests: true as const,
     memberEnds: ends,
     localOperandSpans: scopes,
+    refinesLocalRoot: refinesLocalTemporalOwner,
     unrestricted(start: number, end: number) { return end <= ends[start]; },
     admits(start: number, end: number) { return !local || end <= ends[start]; },
     admitsStaged(start: number, end: number) { return !local || end <= ends[start]; },
