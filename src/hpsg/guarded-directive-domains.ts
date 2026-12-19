@@ -5129,6 +5129,26 @@ function repeatPredicateReceiver(slots: number | undefined, fronted: boolean): s
     (!fronted || !!(slots & (RepeatFields.Elapsed | RepeatFields.Cadence)));
 }
 
+// The connector marks the independently selected peer. It does not grant
+// the right action an immediate predecessor or an executable dose.
+function markAncillaryPeer(a: ScalarUnificationConstraint, b: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
+  const schema = selectSchema(a.traits, b.traits);
+  if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "right") return;
+  const marked = withDirectiveCoordination(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+    b.route, b.schedule, false, false, b.clause, b.members, a.owned + b.owned, b.scopeOwner,
+    a.sourceWidth + b.sourceWidth, false), "marked-ancillary");
+  if (!a.repeatAlternative) return marked;
+  const key = marked.key + "|alternative";
+  return { ...marked, key, countFreeKey: key, repeatAlternative: true };
+}
+
+function elapsedRepeatPeer(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  const slots = value.repeatSlots;
+  return value.kind === "scalar-unification" && value.members === 1 && value.pendingEnd === undefined &&
+    !!slots && !!(slots & RepeatFields.Head) && !!(slots & RepeatFields.Elapsed) &&
+    !(slots & (RepeatFields.Attached | RepeatFields.Marked | RepeatFields.OpenAmount | RepeatFields.Peer));
+}
+
 function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, context: HpsgClauseContext, rightEnd: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const end = context.tokens[rightEnd - 1].sourceEnd, terminal = rightEnd === context.limit;
   const fronted = a.kind === "scope-predicate";
@@ -5143,6 +5163,14 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return guardedScalarDescriptor(repeatState(scalarConstraint(selected.motherType, receiver.traits | SIGN_TRAIT_BITS.adjunct,
       false, false, false, false, receiver.clause, 1, receiver.owned + predicate.owned, false, receiver.sourceWidth + predicate.sourceWidth, false),
       (receiver.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need));
+  }
+  if (b.kind === "scalar-unification" && elapsedRepeatPeer(b)) {
+    // A conjunction at an immediate antecedent uses its existing marked
+    // successor port; a separate elapsed peer does not acquire that port.
+    const marker = a.kind === "scalar-unification" && a.repeatAlternative && !a.members ? a :
+      a.kind === "conjunction-marker" && a.scalar?.kind === "scalar-unification" &&
+      !(b.repeatSlots! & RepeatFields.Antecedent) ? a.scalar : undefined;
+    if (marker) return markAncillaryPeer(marker, b);
   }
   if (b.kind !== "scalar-unification" && b.kind !== "guarded-scalar") return;
   // A bare Repeat may take cadence before its indication. Keep that
@@ -5694,7 +5722,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           left: state.repeatSlots === RepeatFields.SelectAmount || state.repeatSlots === RepeatFields.Measured || state.repeatSlots & RepeatFields.Head && !(state.repeatSlots & RepeatFields.Marked)
             ? RepeatModifier | DirectiveConjunctLeft : 0,
           right: !(state.repeatSlots & RepeatFields.Head) ? 0 : state.repeatSlots & RepeatFields.Marked
-            ? RepeatAnchor : RepeatMarker | (dependentRepeat(state.repeatSlots) ? RepeatAnchor : 0) |
+            ? RepeatAnchor : RepeatMarker | (elapsedRepeatPeer(state) ? DirectiveMarkerFromRight : 0) |
+              (dependentRepeat(state.repeatSlots) ? RepeatAnchor : 0) |
               (state.kind === "scalar-unification" && repeatPredicateReceiver(state.repeatSlots, true) ? RepeatPredicateRole : 0)
         };
         if (state.scopedProcedureLink) return { left: state.outgoingScopedProcedureLink ? 0 : DirectiveMarkerFromRight,
@@ -5946,15 +5975,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         context.tokens[start].sourceStart, context.tokens[_split].sourceStart, context.tokens[end - 1].sourceEnd);
       if (scoped) return scoped;
       if (a.kind === "scalar-unification" && a.repeatAlternative && !a.members &&
-          b.kind === "scalar-unification" && (b.directiveCoordination === "ancillary" || b.selectedProcedureSite === "closed") && b.members === 1) {
-        const schema = selectSchema(a.traits, b.traits);
-        if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "right") return;
-        const marked = withDirectiveCoordination(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
-          b.route, b.schedule, false, false, b.clause, b.members, a.owned + b.owned, b.scopeOwner,
-          a.sourceWidth + b.sourceWidth, false), "marked-ancillary");
-        const key = marked.key + "|alternative";
-        return { ...marked, key, countFreeKey: key, repeatAlternative: true };
-      }
+          b.kind === "scalar-unification" && (b.directiveCoordination === "ancillary" || b.selectedProcedureSite === "closed") && b.members === 1)
+        return markAncillaryPeer(a, b);
       // A preparation source may retain a second, independently
       // certified signed port. The original transfer remains available.
       const signed = composeSignedAlternative(

@@ -25109,6 +25109,19 @@ function measuredRepeatObservation(active: HpsgActiveConstraint | undefined): Me
   return { stage: "measured-repeat", source, key: "measured-repeat:" + source.key };
 }
 
+/** A local explicit coordinator selects an elapsed Action, not a new
+ * medication member. Preserve the original peer for the exterior owner. */
+function markedRepeatPeerSource(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
+  const source = scalarProcedureSource(active);
+  if (source?.directiveCoordination === "marked-ancillary" &&
+      ((source.repeatAlternative && left.stage === "alternative-marker") ||
+       (!source.repeatAlternative && left.stage === "conjunction-marker" && !left.receiving?.marker.implicit)) &&
+      left.receiving?.marker.sourceRange &&
+      right.stage === "measured-repeat" && right.source.repeatSlots && right.source.repeatSlots & RepeatFields.Elapsed)
+    return source;
+}
+
 function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   split: number, end: number) {
@@ -30348,6 +30361,8 @@ export function utteranceCurrentQuery(
       const marked = markedPreparationReceiving(context, active, left, right, start, split);
       if (marked && left.stage === "scalar-source")
         return scalarSourceQuery(left.source, left.memberFields, marked);
+      const repeatPeer = markedRepeatPeerSource(active, left, right);
+      if (repeatPeer) return scalarSourceQuery(repeatPeer, 0);
       const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active);
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
@@ -30589,6 +30604,8 @@ export function utteranceCurrentQuery(
       }
       const marked = producer === independentActions && markedPreparationReceiving(context, active, left, right, start, split);
       if (marked && left.stage === "scalar-source") return { ...left, receiving: marked };
+      const repeatPeer = producer === independentActions && markedRepeatPeerSource(active, left, right);
+      if (repeatPeer) return { stage: "scalar-source", source: repeatPeer, memberRead: { fields: 0 } };
       const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) : undefined;
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
