@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig,
   toFhirR5Dosages } from "../src";
-import { parseInstructionActions } from "../src/instruction-graph";
+import { parseInstructionActions } from "../src/parser";
 
 const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
   timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day, limit: 1 };

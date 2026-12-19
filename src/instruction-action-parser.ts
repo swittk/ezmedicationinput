@@ -2,7 +2,6 @@ import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
 } from "./timing-period";
 import { equalStructuredValues } from "./stable-structure";
-import { parseClauseSign, projectInstructionActions } from "./parser";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
 import { governedActionComplement, isClockTimeArgument } from "./action-complements";
@@ -11484,25 +11483,3 @@ export function instructionActionLexicalCandidates(
   }
   return { frames, interleavedCadences, governedElapsedNominals, widerResults };
 }
-
-/** Compatibility output for internal callers: interpretation comes exclusively
- * from the selected native grammar, never from an ordered imperative parser. */
-export function parseInstructionActionProgram(
-  sourceText: string, baseOffset = 0, options?: ParseOptions
-): InstructionActionProgram {
-  const sign = parseClauseSign(sourceText, options);
-  if (!sign) return { frames: [] };
-  const frames = projectInstructionActions(sign, sourceText, baseOffset);
-  // A wholly opaque workflow is already an authored lexical daughter.
-  // No action or partial coverage can be inferred from the empty list.
-  const instruction = sign.synsem.valence.patientInstruction;
-  if (!frames.length && instruction?.text && sign.evidence.length === 1 &&
-      sign.evidence[0].lexicalCategory === "workflow" && sign.tokens.length) {
-    const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-    if (sourceText.slice(start, end) === instruction.text)
-      return { frames, opaqueSpans: [{ start: start + baseOffset, end: end + baseOffset, text: instruction.text }] };
-  }
-  return { frames };
-}
-
-export { parseInstructionActions } from "./parser";

@@ -3,7 +3,7 @@ import {
   AdviceArgumentRole, AdvicePolarity, AdviceRelation, importCanonicalCourse,
   formatSig, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
-import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseInstructionActionProgram } from "../src/parser";
 import { parseClauseSign } from "../src/parser";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 

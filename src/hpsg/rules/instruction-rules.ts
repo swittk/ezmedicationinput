@@ -25,7 +25,8 @@ import { selectedActionDose, selectedActionValenceAt, widerResultValence } from 
 import { medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
-import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice } from "../../instruction-graph";
+import { frameActionDefinition, isMedicationAdministrationAdvice } from "../../instruction-graph-ownership";
+import { actionMatchAt } from "../../instruction-action-parser";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { hasAdviceArgumentFacts, adviceTemplateRepresentedActions, selectedWarningWording, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";

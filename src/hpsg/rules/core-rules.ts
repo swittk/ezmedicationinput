@@ -45,7 +45,7 @@ import { inferUnitFromContext } from "../../context";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { actionMatchAt, isInstructionConditionActivity } from "../../instruction-action-parser";
 import { isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { frameActionDefinition } from "../../instruction-graph";
+import { frameActionDefinition } from "../../instruction-graph-ownership";
 import {
   EVERY_INTERVAL_TOKENS,
   FREQUENCY_NUMBER_WORDS,

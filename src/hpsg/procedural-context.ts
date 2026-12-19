@@ -4,10 +4,10 @@ import { ActionPositions, mostSpecificAction, type ActionValenceSelection, type 
 import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
-import { instructionActionLexicalCandidates, actionFrameHasExplicitDirective } from "../instruction-action-parser";
+import { instructionActionLexicalCandidates, actionFrameHasExplicitDirective, actionMatchAt, actionFrameHasEmbeddedModal } from "../instruction-action-parser";
 import {
-  isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
-} from "../instruction-graph";
+  isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, frameActionDefinition
+} from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { inferMedicationLocale } from "../locale-detection";

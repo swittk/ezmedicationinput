@@ -9,7 +9,7 @@ import {
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { parseClauseState } from "../src/parser";
 import { applyPrnReasonCoding, applyPrnReasonCodingAsync } from "../src/prn-reason-coding";
-import { parseInstructionActions } from "../src/instruction-action-parser";
+import { parseInstructionActions } from "../src/parser";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, sameBodySiteSpatialRelation } from "../src/body-site-spatial";
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";

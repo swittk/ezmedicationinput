@@ -1482,3 +1482,49 @@ export function injectionSiteConveysRoute(clause: CanonicalSigClause, compartmen
   if (relation && relation !== AdviceRelation.Into) return false;
   return !clause.method || resolveMedicationInstructionActionForMethod(clause.method)?.code === "inject";
 }
+
+/** Complete medication nominals already resolved by the registered concept owner. */
+const MEDICATION_NOMINAL_CONCEPTS = new Set([
+  "product", "medication-dose", "medication-tablet", "medication-capsule"
+]);
+
+/** An undosed administration frame can supply counsel about an existing dose.
+ * Its typed manner/accompaniment stays distinct from a new dose or clock. */
+export function isMedicationAdministrationAdvice(frame: AdviceFrame, options?: ParseOptions): boolean {
+  if (!definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, options))) return false;
+  let counsel = false;
+  for (const argument of frame.args) {
+    if (argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Duration ||
+        argument.role === AdviceArgumentRole.Site) return false;
+    if (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) {
+      if (argument.quantity || !argument.conceptId || !MEDICATION_NOMINAL_CONCEPTS.has(argument.conceptId)) return false;
+    } else if (argument.role === AdviceArgumentRole.Time) {
+      const timing = argumentEventTiming(argument), relation = argument.relation ?? frame.relation;
+      if (!timing || !relation || !MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")?.has(timing)) return false;
+      counsel = true;
+    } else if (argument.role === AdviceArgumentRole.Manner ||
+        relationHasSemanticClass(argument.relation ?? frame.relation, "accompaniment")) {
+      counsel = true;
+    }
+  }
+  return counsel;
+}
+
+/** A water-consumption counseling frame with a typed fluid substance is
+ * supplemental advice, not an independent administered medication. A numeric
+ * medicine drink (e.g. 5 mL solution BID) has a separate Amount/medication
+ * entity and remains an ordinary drug administration.
+ */
+const HYDRATION_SUBSTANCE_CONCEPTS = new Set([
+  "water", "clean_water", "plenty-of-water"
+]);
+export function isSupplementalHydrationInstruction(frame: AdviceFrame, allowMeasured = false): boolean {
+  if (frame.predicate.lemma !== "drink") return false;
+  const amount = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+  if (amount && (!allowMeasured || frame.args.some(arg => arg.role === AdviceArgumentRole.Time))) return false;
+  return frame.args.some(arg =>
+    (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Object) &&
+    arg.conceptId !== undefined && HYDRATION_SUBSTANCE_CONCEPTS.has(arg.conceptId) &&
+    (!amount || frame.args.every(candidate => candidate.role !== AdviceArgumentRole.Amount ||
+      !candidate.quantity || argumentContainsAmountOccurrence(arg, candidate))));
+}

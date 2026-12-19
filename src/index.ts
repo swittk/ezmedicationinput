@@ -231,10 +231,8 @@ export {
   FHIR_QUANTITY_COMPARATOR_SYSTEM,
   getEmaQuantityComparator
 } from "./fhir-quantity-operator";
-export {
-  parseInstructionActions,
-  realizeInstructionGraph
-} from "./instruction-graph";
+export { parseInstructionActions } from "./parser";
+export { realizeInstructionGraph } from "./instruction-graph";
 export { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 export type {
   InstructionActionLocaleAdapter,

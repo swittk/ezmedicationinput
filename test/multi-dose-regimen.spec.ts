@@ -64,7 +64,7 @@ import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import { simpleQuantityForR5 } from "../src/fhir-quantity-operator";
 import { resolveSigLocalization } from "../src/i18n";
 import { registerSigLocalization } from "../src/i18n";
-import { parseInstructionActions } from "../src/instruction-graph";
+import { parseInstructionActions } from "../src/parser";
 import { realizeInstructionAction } from "../src/instruction-graph";
 import { realizeInstructionGraph } from "../src/instruction-graph";
 import { realizeRichPrimaryWithCanonicalDose } from "../src/instruction-graph";

@@ -76,3 +76,9 @@ it("keeps shared measurement and weekday wording independent of grammar and exec
   checkRuntimeBoundary("weekday-wording.ts", directories, modules);
   checkRuntimeBoundary("action-complements.ts", directories, modules);
 });
+
+it("keeps the native chart independent of selected projection and public parsers", () => {
+  checkRuntimeBoundary("hpsg/clause-parser.ts", ["execution"], [
+    "parser.ts", "hpsg/projection.ts", "opaque-directive-wording.ts", "fhir.ts", "instruction-graph-fhir.ts"
+  ]);
+});

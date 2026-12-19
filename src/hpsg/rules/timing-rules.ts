@@ -24,7 +24,7 @@ import { isRecurringWeekdayForm } from "../../weekday-wording";
 import { getInstructionActionLocaleAdapter } from "../../instruction-locale-providers";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
-import { frameActionDefinition } from "../../instruction-graph";
+import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { isRepeatOccurrence } from "../cadence-argument";
 import { clockTimeArgument, repeatPurposeAt } from "../../instruction-action-parser";
 import { isAdviceConditionCue } from "../../advice-locale-adapter";

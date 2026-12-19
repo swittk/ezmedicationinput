@@ -33,7 +33,7 @@ import {
   argumentFromConceptDefinition, medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept, medicationInstructionConceptCodings, registeredConceptSurfaceState
 } from "../instruction-concept-terminology";
-import { frameActionDefinition } from "../instruction-graph";
+import { frameActionDefinition } from "../instruction-graph-ownership";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";

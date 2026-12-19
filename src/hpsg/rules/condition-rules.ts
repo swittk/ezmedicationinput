@@ -15,7 +15,8 @@ import { inferMedicationLocale } from "../../locale-detection";
 import { incompleteClockRangeAt, medicationAmountAt } from "../quantity-lexicon";
 import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt, parseClockAt } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
-import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
+import { frameActionDefinition } from "../../instruction-graph-ownership";
+import { parseQuantityArgument } from "../../instruction-action-parser";
 import { lookupBodySiteDefinition, resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {

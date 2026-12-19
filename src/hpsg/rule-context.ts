@@ -76,7 +76,7 @@ import {
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
 import { type HpsgDaughterRelation, type HpsgDoseFeature, type HpsgPatientInstructionFeature, type HpsgInstructionCoordination, type HpsgInstructionRelationMarker, HpsgLexicalRule, HpsgSign } from "./signature";
-import { HpsgProjectionDeps } from "./projection";
+import type { HpsgProjectionDeps } from "./projection";
 import { HpsgUnificationContext } from "./unification";
 
 /** Lexical identities subscribed by a workflow. A nomination is not

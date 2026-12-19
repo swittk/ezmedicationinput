@@ -7,7 +7,7 @@ import {
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
 import { setDosageCondition } from "../src/dosage-course";
-import { parseInstructionActions } from "../src/instruction-action-parser";
+import { parseInstructionActions } from "../src/parser";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL, cycleDayConstraintExtension as q628888Cycle } from "../src/fhir";
 import type { CanonicalCourse, CanonicalInstructionGraph, EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
 

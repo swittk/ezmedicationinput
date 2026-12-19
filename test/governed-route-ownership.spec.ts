@@ -3,7 +3,7 @@ import {
   AdviceArgumentRole, AdvicePolarity, calculateTotalUnits, FhirPeriodUnit,
   formatSig, importCanonicalCourse, nextDueDoses, parseSig, RouteCode
 } from "../src";
-import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseInstructionActionProgram } from "../src/parser";
 import { parseClauseSign } from "../src/parser";
 import type { ParseOptions } from "../src/types";
 

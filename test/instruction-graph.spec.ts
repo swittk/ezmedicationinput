@@ -1,6 +1,6 @@
 import { parseClauseSign } from "../src/parser";
 import { evaluateMedicationCondition, nextDueDosesDetailed, hasUntranslatedText as rootConditionWordingAudit } from "../src/index";
-import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseInstructionActionProgram } from "../src/parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
 import { isNegatedEventListSeparator } from "./helpers/event-chart";

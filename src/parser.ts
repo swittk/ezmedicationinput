@@ -1,3 +1,4 @@
+import type { InstructionActionProgram } from "./instruction-action-parser";
 import { withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
@@ -408,6 +409,25 @@ export function parseClauseSign(input: string, options?: ParseOptions) {
 export function parseInstructionActions(input: string, baseOffset = 0, options?: ParseOptions): AdviceFrame[] {
   const sign = parseClauseSign(input, options);
   return sign ? projectInstructionActions(sign, input, baseOffset) : [];
+}
+
+/** Project the selected native action program with its authored opaque spans. */
+export function parseInstructionActionProgram(
+  sourceText: string, baseOffset = 0, options?: ParseOptions
+): InstructionActionProgram {
+  const sign = parseClauseSign(sourceText, options);
+  if (!sign) return { frames: [] };
+  const frames = projectInstructionActions(sign, sourceText, baseOffset);
+  // A wholly opaque workflow is already an authored lexical daughter.
+  // No action or partial coverage can be inferred from the empty list.
+  const instruction = sign.synsem.valence.patientInstruction;
+  if (!frames.length && instruction?.text && sign.evidence.length === 1 &&
+      sign.evidence[0].lexicalCategory === "workflow" && sign.tokens.length) {
+    const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    if (sourceText.slice(start, end) === instruction.text)
+      return { frames, opaqueSpans: [{ start: start + baseOffset, end: end + baseOffset, text: instruction.text }] };
+  }
+  return { frames };
 }
 
 /** Both the frame and program views project the same selected daughter. */

@@ -54,8 +54,8 @@ import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } 
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument } from "../instruction-graph-ownership";
-import { isSupplementalHydrationInstruction } from "../instruction-graph";
+import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
+  isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { bilateralBodySiteTargets, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE, normalizeBodySiteKey } from "../maps";
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";

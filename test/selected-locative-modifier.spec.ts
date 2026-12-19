@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatSig, parseSig } from "../src";
-import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseInstructionActionProgram } from "../src/parser";
 
 describe("registered terminal locative modifiers", () => {
   it.each([
