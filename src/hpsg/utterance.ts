@@ -2344,8 +2344,34 @@ function displacedPosition(context: HpsgClauseContext, left: HpsgSign, right: Hp
       daughters.every(d => d.nominal.event && !d.quantity);
 }
 /** A marked adjunct and an open conjunction are distinct daughters. */
+/** An already closed conditional warning can retain its own selected scope after a real
+ * independent delimiter. Giving it the ordinary pending-link reading must not move its
+ * condition onto the preceding regimen or authorize an open medication recipient. */
+function independentClosedWarningBody(left: HpsgSign, right: HpsgSign): boolean {
+  const link = utteranceLink(left), body = right.synsem.cont.utterance;
+  if (link?.kind !== "independent" || !link.implicit || link.condition || !body ||
+      body.pending && connectiveSigns.get(body.pending) !== left || body.links.length || body.members.length !== 1)
+    return false;
+  const member = body.members[0], { head, valence, cont } = member.synsem;
+  const actions = valence.instructionActions, guards = valence.instructionConditionAntecedents;
+  if (!cont.scopeClosed || head.dose || head.schedule || valence.prn || !actions?.length ||
+      guards?.length !== 1 || guards[0].alternative || guards[0].frames.length !== actions.length ||
+      guards[0].sourceStart !== member.sourceRange.start ||
+      link.sourceRange.end > member.sourceRange.start) return false;
+  const predicate = selectedConditionPredicateSign(guards[0]);
+  if (!predicate) return false;
+  for (const adjunct of body.adjuncts ?? [])
+    if (adjunct.from !== 0 || adjunct.to !== 0 || adjunct.synsem !== predicate.synsem)
+      return false;
+  const selected = selectedActionOccurrences(actions);
+  for (let i = 0; i < actions.length; i++)
+    if (actions[i].polarity !== AdvicePolarity.Negate || selected.current(guards[0].frames[i]) !== actions[i])
+      return false;
+  return true;
+}
+
 function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
-  if (!selectedClauseAdjunct(left, right, context)) return false;
+  if (!selectedClauseAdjunct(left, right, context) || independentClosedWarningBody(left, right)) return false;
   // A complete local Day+Time is also a potential coordinated position.
   // Its earlier measured recipient decides whether it coalesces. Keep
   // the ordinary adjunct reading live, but do not discard the clause.
@@ -16277,6 +16303,25 @@ function join(
     successor.synsem.valence.instructionActions?.length === 1 &&
     successor.synsem.valence.instructionActions[0].predicate.semanticClass === "observe" &&
     successor.synsem.valence.instructionActions[0].args.some(isCadenceArgument);
+  // The closed guard already licenses its warning Action. Transfer that
+  // selected adjunct to the actual preceding course instead of trying to
+  // inherit its Dose as an elliptical Event or create a later dose phase.
+  if (connector && medication && predecessor === a.members[a.members.length - 1] &&
+      !predecessor.choice && !successor.choice && independentClosedWarningBody(connector, right)) {
+    const previous = memberSigns.get(predecessor), warning = memberSigns.get(successor);
+    if (previous && warning) {
+      const marked = markedClauseAdjunct(connector, warning, undefined, context);
+      const base = memberWithSynsem(previous, predecessor.synsem);
+      const attached = marked && composeSharedAdjunct(base, marked, context);
+      if (attached && closed(attached) && attached.synsem.head.dose === medication &&
+          attached.synsem.head.schedule === predecessor.synsem.head.schedule &&
+          attached.synsem.cont.clinicalAdjunct?.condition === predecessor.synsem.cont.clinicalAdjunct?.condition) {
+        const members = a.members.slice();
+        members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
+        return { ...a, members };
+      }
+    }
+  }
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
     !timedLocalProcedure && !independentLimit &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
