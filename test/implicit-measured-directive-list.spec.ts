@@ -91,3 +91,26 @@ it.each([
       .toEqual(lemmas.map((lemma,i)=>[lemma,"negate",values[i]]));
   }
 });
+
+it.each([
+  ["Do not crush 1 tablet, chew 2 tablets, or dissolve 3 tablets.", ["crush","chew","dissolve"], []],
+  ["Do not take 1 tablet, dissolve 2 tablets, and take 3 tablets.", ["take","dissolve","take"], []],
+  ["ห้ามรับประทาน 1 เม็ด, ละลาย 2 เม็ด หรือรับประทาน 3 เม็ด", ["take","dissolve","take"], []],
+  ["Take 4 tablets daily. Do not take 1 tablet, dissolve 2 tablets, or take 3 tablets.", ["take","dissolve","take"], [4]],
+  ["Do not take 1 tablet, dissolve 2 tablets, or take 3 tablets. Take 5 tablets daily.", ["take","dissolve","take"], [5]],
+  ["Take 4 tablets daily. Do not take 1 tablet, dissolve 2 tablets, or take 3 tablets. Take 5 tablets daily.",
+    ["take","dissolve","take"], [4,5]],
+] as const)("keeps the selected preparation Amount inside the prohibition: %s", (text, lemmas, positive) => {
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const f of [p.meta.canonical.course!,p.fhir,toFhirR5Dosages(p.fhir,p.course),p.fhirNext]) {
+    const w=JSON.parse(JSON.stringify(f)), rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+    expect(rows.flatMap(row=>row.amounts?.map(a=>a.quantity?.value)??[])).toEqual(positive);
+    if (!positive.length) expect(nextDueDoses(w,when)).toHaveLength(0);
+    const actions=rows.flatMap(row=>row.syntax?.instructionGraph?.actions??[]);
+    expect(actions.map(a=>[a.predicate.lemma,a.polarity,a.args.find(x=>x.role==="amount")?.quantity?.value]))
+      .toEqual(lemmas.map((lemma,i)=>[lemma,"negate",i+1]));
+    const object = actions.find(a=>a.predicate.lemma==="dissolve")?.args.find(a=>a.role==="object");
+    expect(object?.text).toContain(lemmas[2] === "dissolve" ? "3" : "2");
+  }
+});

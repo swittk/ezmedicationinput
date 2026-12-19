@@ -3444,18 +3444,24 @@ function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgC
   return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnd };
 }
 
-/** An unmeasured Action can receive the same signed coordination as a
- * measured Action. It retains all its own selected Arguments. */
-function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+/** A complete Action may retain its literal arguments or local
+ * preparation Amount under the same original signed coordination. */
+function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const frame = sign.synsem.valence.instructionActions?.[0];
   const admission = frame && signedPeerAdmission(sign, frame, context);
   if (!admission) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
+  const localBinding = head.dose?.actionBinding;
+  const localPreparation = admission.certified && localBinding?.preparation && !localBinding.administration &&
+    selectedActionOrigin(localBinding.frame) === selectedActionOrigin(frame) &&
+    localBinding.argument.role === AdviceArgumentRole.Amount && !!localBinding.argument.quantity &&
+    frame.args.indexOf(localBinding.argument) >= 0;
   const frames = valence.instructionActions, heads = valence.instructionDirectives;
   if (frames?.length !== 1 || heads?.length !== 1 || heads[0].explicit || heads[0].dependent ||
       heads[0].complementRelation || heads[0].frame !== frames[0] || !acceptsInheritedNegation(frames[0]) ||
-      !onlyProcedureFields(head, ["method", "route"]) ||
-      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
+      !onlyProcedureFields(head, localPreparation ? ["method", "route", "dose"] : ["method", "route"]) ||
+      !onlyProcedureFields(valence, localPreparation ? ["instructionActions", "instructionDirectives", "instructions",
+        "instructionAmounts", "temporal"] : ["instructionActions", "instructionDirectives", "instructions"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !selectedDirectiveClosure(sign).closed) return;
   const owned = scalarSourceOwned(sign), selectedFrame = frames[0];
@@ -4176,15 +4182,15 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     // original Action without reclassifying it as an executable dose.
     const binding = sign.synsem.head.dose?.actionBinding;
     const measuredPeer = !scalar.localMeasuredAdviceTarget && raw && list?.peers.has(selectedActionOrigin(raw)) &&
-      acceptsInheritedNegation(raw) && binding && !binding.preparation &&
+      acceptsInheritedNegation(raw) && binding && (!binding.preparation || !binding.administration) &&
       selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(raw) &&
       binding.argument.role === AdviceArgumentRole.Amount && !!binding.argument.quantity &&
       raw.args.indexOf(binding.argument) >= 0 && selectedDirectiveClosure(sign).closed;
     const peer = !scalar.signedAlternative && !scalar.expectsOwnAmount && scalar.pendingEnd === undefined &&
-      scalar.members === 1 ? measuredPeer ? "peer" : unmeasuredProhibitionPeer(sign, context)?.signedAlternative : undefined;
+      scalar.members === 1 ? measuredPeer ? "peer" : selectedProhibitionPeer(sign, context)?.signedAlternative : undefined;
     return peer ? signedAlternativeScope(scalar, peer) : scalar;
   }
-  return explicitProhibitionSource(sign, context) ?? unmeasuredProhibitionPeer(sign, context) ??
+  return explicitProhibitionSource(sign, context) ?? selectedProhibitionPeer(sign, context) ??
     ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
     selectedLocalActivityOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign);
 }
@@ -5360,7 +5366,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: RepeatMarker | scalar | DirectiveMarkerFromRight, right: 4 | scalar | DirectiveMarkerFromLeft };
       if (state.kind === "prepared-transfer") return {
         left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? 8 : 0) | scalar,
-        right: (state.stage === "recipient" ? 8 : 0) | scalar
+        right: (state.stage === "recipient" ? 8 : 0) | scalar |
+          (state.scalar?.kind === "scalar-unification" && signedAlternativePeer(state.scalar) ? SignedAlternativePeerRole : 0)
       };
       if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left | (state.calendarBoundary ? HoldBoundary : 0) |
         (state.sequence ? LocalMeasureDelimiter | RepeatMarker : 0), right: sparse.right };
@@ -5551,7 +5558,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const key = marked.key + "|alternative";
         return { ...marked, key, countFreeKey: key, repeatAlternative: true };
       }
-      const signed = composeSignedAlternative(a, b);
+      // A preparation source may retain a second, independently
+      // certified signed port. The original transfer remains available.
+      const signed = composeSignedAlternative(
+        a.kind === "prepared-transfer" && a.scalar ? a.scalar : a,
+        b.kind === "prepared-transfer" && b.scalar ? b.scalar : b);
       if (signed) return signed;
       // An open signed operand cannot discharge an alternative boundary
       // by pairing with that marker alone. Its original signed governor

@@ -9145,8 +9145,8 @@ function closeCoordinatedProcedureFeatures(synsem: HpsgSynsem, context: HpsgUnif
   return method === head.method && route === head.route ? synsem : { ...synsem, head: { ...head, method, route } };
 }
 
-function closeEarlierSignedMeasure(first: HpsgSynsem, second: HpsgSynsem): HpsgSynsem {
-  const before = localSignedMeasure(first), after = before && localSignedMeasure(second);
+function closeEarlierSignedMeasure(first: HpsgSynsem, second: HpsgSynsem, selectedList = false): HpsgSynsem {
+  const before = localSignedMeasure(first, selectedList), after = before && localSignedMeasure(second, selectedList);
   if (!before || !after || selectedActionOrigin(before) === selectedActionOrigin(after)) return first;
   const { method, route } = first.head;
   const ownMethod = method?.headClass === "procedure" && !method.sourceRanges?.length && !!method.sourceRange &&
@@ -9173,15 +9173,18 @@ function actionCoordinationSynsem(
           second.head.dose, second.head.method, second.valence.instructionWithholding)?.every(
             clock => clock.owner === owner && clock.selectedScope === "procedure")) return;
   }
-  const complement = dischargeCoordinationMarker(second);
   const outgoing = first.cont.coordinationMarker;
   const incoming = second.cont.coordinationMarker;
   const list = selectedSignedActionContinuations(context);
   const measuredPeer = incoming && list?.measuredPeers.get(incoming);
   const binding = second.head.dose?.actionBinding;
+  const selectedLink = !!(outgoing && list?.markers.has(outgoing) || incoming && list?.markers.has(incoming));
+  const completed = selectedLink && binding?.preparation && localSignedMeasure(second, true)
+    ? { ...second, head: { ...second.head, dose: undefined } } : second;
+  const complement = dischargeCoordinationMarker(completed);
   const previous = (outgoing && !outgoing.implicit && (outgoing.coordination === "disjunction" || list?.markers.has(outgoing)) ||
       measuredPeer && binding && selectedActionOrigin(binding.frame) === measuredPeer)
-    ? closeEarlierSignedMeasure(first, second) : first;
+    ? closeEarlierSignedMeasure(first, second, selectedLink) : first;
   const combined = unifySynsem(dischargeCoordinationMarker(previous), complement, context,
     pending ? second.valence.instructionActions : undefined);
   if (!combined) return undefined;
@@ -9773,7 +9776,7 @@ function implicitBoundaryBlocksDaughter(marker: HpsgConditionInput, daughter: Hp
   const peer = marker.span.end === daughter.span.start && link && selectedSignedActionContinuations(context)?.measuredPeers.get(link);
   const binding = synsem.head.dose?.actionBinding;
   const qualified = peer && binding && selectedActionOrigin(binding.administration ?? binding.frame) === peer &&
-    peer.args.indexOf(binding.argument) >= 0 && !binding.preparation;
+    peer.args.indexOf(binding.argument) >= 0 && (!binding.preparation || !binding.administration);
   if (edge & independentTiming(synsem) & (qualified ? ~BoundaryRole.Administration : -1)) return true;
   return !!(edge & BoundaryRole.Commands && edge & commandRole(daughter, daughter.span.end === marker.span.start));
 }

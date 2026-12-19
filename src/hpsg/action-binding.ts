@@ -1370,9 +1370,10 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
 
 /** A previous signed conjunct's completed Amount survives in its Action
  * valence. It is not a Dose constraint on a different measured conjunct. */
-export function localSignedMeasure(s: HpsgSynsem): AdviceFrame | undefined {
+export function localSignedMeasure(s: HpsgSynsem, selectedList = false): AdviceFrame | undefined {
   const dose = s.head.dose, binding = dose?.actionBinding;
-  if (dose?.attachmentClass !== "procedure" || !binding || binding.preparation) return;
+  if (dose?.attachmentClass !== "procedure" || !binding ||
+      binding.preparation && (!selectedList || binding.administration)) return;
   const actions = s.valence.instructionActions;
   const amounts = s.valence.instructionAmounts;
   if (!actions?.length || !amounts?.length) return;

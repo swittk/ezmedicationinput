@@ -1970,6 +1970,29 @@ function initialIndication(sign: HpsgSign): boolean {
   return sign.span.start === 0 && !sign.synsem.valence.prn?.conditional && completeIndication(sign);
 }
 
+/** An authored material Object may name the same occurrence as its
+ * selected numeric Amount. That alias does not open a second recipient. */
+function localWarningMeasures(frames: readonly AdviceFrame[]): boolean {
+  for (const frame of frames) {
+    let quantities: Map<number, Set<number>> | undefined;
+    for (const argument of frame.args) {
+      if (argument.role === AdviceArgumentRole.Amount && argument.quantity) continue;
+      if (argument.role !== AdviceArgumentRole.Object || !argument.span) return false;
+      if (!quantities) {
+        quantities = new Map();
+        for (const amount of frame.args) {
+          if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity || !amount.span) continue;
+          let ends = quantities.get(amount.span.start);
+          if (!ends) quantities.set(amount.span.start, ends = new Set());
+          ends.add(amount.span.end);
+        }
+      }
+      if (!quantities.get(argument.span.start)?.has(argument.span.end)) return false;
+    }
+  }
+  return true;
+}
+
 /** The Amount of a closed prohibition is the complement of the
  * manipulation itself. It cannot fill an open administration Dose. */
 function measuredProhibition(sign: HpsgSign): boolean {
@@ -1981,7 +2004,7 @@ function measuredProhibition(sign: HpsgSign): boolean {
   // Each conjunct may have its own original Amount. None belongs to
   // the adjacent prescription, even when its method and unit agree.
   if (last.polaritySource === "shared" && localSignedMeasure(sign.synsem) === last &&
-      frames.every(frame => frame.args.every(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity)) &&
+      localWarningMeasures(frames) &&
       sharedProhibition(sign)) return true;
   return last === dose.actionBinding.frame && last.args.length === 1 && last.args[0] === dose.actionBinding.argument &&
     last.args[0].role === AdviceArgumentRole.Amount && !!last.args[0].quantity &&

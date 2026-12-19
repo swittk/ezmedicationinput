@@ -17896,12 +17896,13 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
   function amountAliases(owner: AdviceFrame): boolean {
     for (const sign of selectedAmounts) {
       const body = sign.synsem.head.dose!, binding = body.actionBinding;
-      if (!binding || binding.preparation || selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner) ||
-          !binding.argument.quantity || !binding.argument.span ||
-          binding.argument.span.start !== sign.tokens[0].sourceStart ||
-          binding.argument.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      const span = binding?.argument.span;
+      const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
+      if (!binding || selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner) ||
+          !binding.argument.quantity || !span || span.end !== last ||
+          (binding.preparation ? binding.administration || first !== span.start && first !== owner.span.start : first !== span.start) ||
           !owner.args.some(a => a === binding.argument || a.role === AdviceArgumentRole.Amount &&
-            a.span?.start === binding.argument.span!.start && a.span?.end === binding.argument.span!.end &&
+            a.span?.start === span.start && a.span?.end === span.end &&
             equalStructuredValues(a.quantity, binding.argument.quantity))) return false;
     }
     selectedAmounts.length = 0;
@@ -17970,7 +17971,10 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       const { valence: v, head: h, cont: c, nonlocal } = sign.synsem;
       const isLocalDurationAlias = origin !== 0 && selectedDurationAlias(sign);
       if (isLocalDurationAlias) selectedDurations.push(sign);
-      if (h.dose && signedList && sign.type === "dose-sign" && h.dose.actionBinding) {
+      const localBinding = h.dose?.actionBinding;
+      if (h.dose && signedList && localBinding &&
+          (sign.type === "dose-sign" || localBinding.preparation && !localBinding.administration &&
+            v.instructionActions?.length === 1 && v.instructionActions[0] === localBinding.frame)) {
         continuationOnly = true;
         selectedAmounts.push(sign);
       } else if (h.dose) return undefined;
