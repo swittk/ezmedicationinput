@@ -4038,29 +4038,6 @@ function datedMemberReplacementEnds(
  * An implicit counted successor inherits its predecessor's actual final
  * point, but its first eligible administration is strictly after that point.
  */
-/** A non-dose instruction in a measured phase has no dosing window.
- * Its complete local duration can prove it does not hold that phase
- * open; an unbounded or later procedure never invents a transition. */
-function boundedInstructionCompletion(administration: CanonicalAdministration, start: Date, zone: string): Date | undefined {
-  if (administration.phaseStart || administration.phaseEnd || administration.phaseOrigin ||
-      administration.phasePredecessors?.length || administration.delayMinutes ||
-      !isUnscheduledProcedure(administration)) return;
-  let latest: Date | undefined;
-  for (const action of administration.syntax!.instructionGraph!.actions) {
-    let end: Date | undefined;
-    for (const arg of action.args) {
-      if (arg.role !== "duration") continue;
-      const duration = arg.quantity;
-      if (end || arg.relation !== "for" || !duration?.value || duration.range || duration.comparator) return;
-      end = durationStepper(duration, zone, start)?.(start) ?? undefined;
-      if (!end) return;
-    }
-    if (!end) return;
-    if (!latest || latest < end) latest = end;
-  }
-  return latest;
-}
-
 function treatmentStepWindow(
   course: CanonicalCourse,
   index: number,
@@ -4144,7 +4121,6 @@ function treatmentStepWindow(
   let allFinite = stage.administrations.length > 0;
   let completionPending = false;
   let latest: { end: Date; point?: Date } | undefined;
-  let instructionCompletion: Date | undefined;
   const successorFloor =
     predecessorPoint && !stage.start ? new Date(predecessorPoint.getTime() + 1) : undefined;
   let dependencies: PhaseDependencies | undefined;
@@ -4209,11 +4185,8 @@ function treatmentStepWindow(
       clinicalOpening = window.recurrenceOrigin;
     completionPending ||= Boolean(window.completionPending);
     const completionEnd = window.completionEnd;
-    if (!completionEnd) {
-      const instruction = boundedInstructionCompletion(administration, start, timeZone);
-      if (!instruction) allFinite = false;
-      else if (!instructionCompletion || instructionCompletion < instruction) instructionCompletion = instruction;
-    } else if (!latest || completionEnd > latest.end)
+    if (!completionEnd) allFinite = false;
+    else if (!latest || completionEnd > latest.end)
       latest = { end: completionEnd, point: window.completionPoint };
     else if (completionEnd.getTime() === latest.end.getTime() && !window.completionPoint)
       latest.point = undefined;
@@ -4239,7 +4212,6 @@ function treatmentStepWindow(
         throw new MedicationQuantityCalculationError("previous-phase-required",
           "The same-track predecessor is missing; retain that phase before executing its dependent dosage.");
   }
-  if (instructionCompletion && (!latest || instructionCompletion > latest.end)) allFinite = false;
   let completionPoint: Date | undefined;
   let emptyAtKnownOrigin = false;
   // Use the counted member's actual completion, including its opening
