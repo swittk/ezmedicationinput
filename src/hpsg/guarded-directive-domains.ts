@@ -23,7 +23,7 @@ import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRel
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument } from "./action-binding";
 
 
-import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedSignedActionContinuations } from "./action-directives";
+import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
 import { administrationMeasure, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -3289,7 +3289,8 @@ function acceptsInheritedNegation(frame: AdviceFrame): boolean {
 function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const prior = context?.tokens[sign.span.start - 1];
   const frame = sign.synsem.valence.instructionActions?.[0];
-  const certified = !!frame && selectedSignedActionContinuations(context?.deps)?.peers.has(selectedActionOrigin(frame));
+  const list = selectedSignedActionContinuations(context?.deps);
+  const certified = !!frame && list?.peers.has(selectedActionOrigin(frame));
   if (!context || !certified && (!prior || coordinationConnectorKind(normalizeTokenLower(prior)) !== "disjunction")) return;
   const previous = context.tokens[sign.span.start - 2];
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
@@ -3304,8 +3305,11 @@ function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext):
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !selectedDirectiveClosure(sign).closed) return;
   const owned = scalarSourceOwned(sign), selectedFrame = frames[0];
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const tail = list?.opaqueEnd;
   if (owned === undefined || selectedFrame.span.start !== sign.tokens[0].sourceStart ||
-      selectedFrame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+      selectedFrame.span.end !== end && (!certified || !tail ||
+        !equalStructuredValues(selectedOpaqueActionEnd(valence, heads[0], end), tail))) return;
   return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), directlyGoverned ? "action" : "peer");
 }

@@ -1487,9 +1487,23 @@ function coordinatedWarningSlot(left: HpsgConditionInput, right: HpsgConditionIn
 /** A native complete signed list proves which implicit head-to-head
  * relation is open. The ordinary Action composition still owns its scope. */
 type SignedActionMarker = NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
+/** A native Action can own the end of a coordinated list without coding
+ * its last wording as another Action. Only a selected, fully closed
+ * directive whose actual opaque row is still present has this port. */
+export function selectedOpaqueActionEnd(valence: HpsgSynsem["valence"], directive: HpsgInstructionDirective,
+  end: number) {
+  const tail = directive.unresolvedCoordinationTail, row = tail?.instruction;
+  if (tail?.closed && row && !row.frames?.length && !row.coding &&
+      tail.sourceRange.start >= directive.frame.span.end && tail.sourceRange.end === end &&
+      tail.argument.span?.end === end && tail.argument.span.start >= tail.sourceRange.start &&
+      valence.instructions?.includes(row)) return tail;
+}
+type OpaqueActionEnd = NonNullable<ReturnType<typeof selectedOpaqueActionEnd>>;
+
 interface SignedActionContinuations {
   readonly first: AdviceFrame;
   readonly peers: ReadonlySet<AdviceFrame>;
+  readonly opaqueEnd?: OpaqueActionEnd;
   readonly markers: ReadonlySet<SignedActionMarker>;
   readonly edges: WeakMap<AdviceFrame, HpsgInstructionCoordination>;
 }
@@ -1499,7 +1513,7 @@ export function selectedSignedActionContinuations(context?: HpsgUnificationConte
 }
 
 export function publishSignedActionContinuations(context: HpsgUnificationContext,
-  members: readonly AdviceFrame[], markers: readonly SignedActionMarker[]): void {
+  members: readonly AdviceFrame[], markers: readonly SignedActionMarker[], opaqueEnd?: OpaqueActionEnd): void {
   const exact = new WeakMap<AdviceFrame, HpsgInstructionCoordination>();
   for (let i = 0; i < markers.length; i++) {
     const mark = markers[i];
@@ -1508,7 +1522,7 @@ export function publishSignedActionContinuations(context: HpsgUnificationContext
         mark.coordination, mark.sourceRange, true));
   }
   signedActionContinuations.set(context, { first: members[0], peers: new Set(members.slice(1)),
-    markers: new Set(markers), edges: exact });
+    markers: new Set(markers), edges: exact, opaqueEnd });
 }
 
 /** Only actual head/connective daughters establish a shared directive. Intrinsic

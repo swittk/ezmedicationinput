@@ -1,4 +1,4 @@
-import { publishSignedActionContinuations } from "./action-directives";
+import { publishSignedActionContinuations, selectedOpaqueActionEnd } from "./action-directives";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
@@ -14317,6 +14317,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!cut || !edges || edges.length !== cut.cuts[context.limit] || actions?.length !== edges.length + 1 ||
         root.synsem.head.dose || root.synsem.head.schedule || v.instructionReferences?.length)
       return false;
+    const tail = cut.membership.opaqueEnd;
+    if (tail && !v.instructionDirectives?.some(directive =>
+        selectedActionOrigin(directive.frame) === cut.membership.members[actions.length - 1] &&
+        equalStructuredValues(selectedOpaqueActionEnd(v, directive, tail.sourceRange.end), tail))) return false;
     return ownsSignedMembers(actions, edges, cut.membership);
     };
   },
@@ -14339,8 +14343,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (coordination) closedCoordinations.set(context, coordination);
     else if (region) closedProcedureRegions.set(context, region);
     const proof = coordination?.membership ?? region;
-    if (proof?.polarity && proof.separators.some(marker => marker.implicit))
-      publishSignedActionContinuations(context.deps, proof.members, proof.separators);
+    if (proof?.polarity && (proof.opaqueEnd || proof.separators.some(marker => marker.implicit)))
+      publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
       // The lexical rule emits one article for this token, whether or
@@ -17767,6 +17771,7 @@ interface ClosedActionMembership {
   members: AdviceFrame[];
   polarity: typeof AdvicePolarity.Negate | undefined;
   entry: number;
+  opaqueEnd?: ReturnType<typeof selectedOpaqueActionEnd>;
   scope?: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>;
   shadowed?: ReadonlyMap<HpsgSign, number>;
   /** A negative head can select the coordinated complement as a
@@ -17831,27 +17836,37 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     return true;
   }
   let uniform: "conjunction" | "disjunction" | undefined;
-  function certifiedMember(start: number, end: number, first: boolean) {
+  let opaqueEnd: ClosedActionMembership["opaqueEnd"];
+  function certifiedMember(start: number, end: number, first: boolean, final = false) {
     let owner: AdviceFrame | undefined;
     let firstPolarity: ClosedActionMembership["polarity"];
+    let selectedEnd: ClosedActionMembership["opaqueEnd"];
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end > end) continue;
       const frames = sign.synsem.valence.instructionActions, heads = sign.synsem.valence.instructionDirectives;
       if (frames?.length !== 1 || heads?.length !== 1) continue;
       const frame = frames[0], head = heads[0];
+      const endOfMember = tokens[end - 1].sourceEnd;
+      const tail = signedList && final && sign.span.end === end &&
+        sign.consumedTokenIndices.length === end - start ?
+        selectedOpaqueActionEnd(sign.synsem.valence, head, endOfMember) : undefined;
+      if (tail && uniform && uniform !== tail.coordination) continue;
       if (head.dependent || head.complementRelation || head.frame !== frame || frame.modality ||
-          frame.span.start !== tokens[start].sourceStart || frame.span.end !== tokens[end - 1].sourceEnd ||
+          frame.span.start !== tokens[start].sourceStart || (!tail && endOfMember !== frame.span.end) ||
           !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) &&
             !(signedList && !frame.args.length && head.head.end === frame.span.end &&
               (first && frame.polarity === AdvicePolarity.Negate || !first && polarity)) ||
           (first && head.explicit ? frame.polarity !== AdvicePolarity.Negate :
             head.explicit || frame.polarity)) continue;
       const next = selectedActionOrigin(frame);
-      if (owner && (owner !== next || firstPolarity !== frame.polarity)) return undefined;
+      if (owner && (owner !== next || firstPolarity !== frame.polarity ||
+          !equalStructuredValues(selectedEnd, tail))) return undefined;
+      selectedEnd = tail;
       owner = next;
       firstPolarity = frame.polarity === AdvicePolarity.Negate ? frame.polarity : undefined;
     }
     if (first && owner) polarity = firstPolarity;
+    if (final && owner) opaqueEnd = selectedEnd;
     return owner;
   }
   for (let i = scopeEnd; i < limit; i++) {
@@ -17884,18 +17899,21 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       memberStart = separator.span.end;
     }
   }
-  if (members.length < 2 || members.length !== graph.cuts[limit] || signedList && (!uniform || !polarity)) return;
-  const final = certifiedMember(memberStart, limit, false);
-  if (final && localDurationAliases(final, limit)) return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope };
+  if (members.length < (signedList ? 1 : 2) || members.length !== graph.cuts[limit] || signedList && !polarity) return;
+  const minimum = () => (!signedList || uniform || opaqueEnd) && (members.length >= 2 || opaqueEnd !== undefined);
+  const final = certifiedMember(memberStart, limit, false, true);
+  if (final && minimum() && localDurationAliases(final, limit))
+    return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope, opaqueEnd };
   // A complete final Action may precede exactly one native terminal Then
   // with no explicit semantic recurrence; it is not an interior separator.
   const close = limit - 1;
-  const last = close > memberStart ? certifiedMember(memberStart, close, false) : undefined;
-  return last && localDurationAliases(last, close) && starts[close]?.some(({ sign }) => {
+  opaqueEnd = undefined;
+  const last = close > memberStart ? certifiedMember(memberStart, close, false, true) : undefined;
+  return last && minimum() && localDurationAliases(last, close) && starts[close]?.some(({ sign }) => {
       const links = sign?.synsem.cont.instructionRelationMarkers;
       return sign?.type === "connector-sign" && sign.span.end === limit &&
         links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit;
-    }) ? { members: members.concat(last), separators, polarity, entry: scopeEnd, scope } : undefined;
+    }) ? { members: members.concat(last), separators, polarity, entry: scopeEnd, scope, opaqueEnd } : undefined;
 }
 
 function workflowTextStart(context: HpsgClauseContext, sign: HpsgSign) {
@@ -17965,11 +17983,10 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
 
 const closedProcedureRegions = new WeakMap<HpsgClauseContext, ClosedActionMembership>();
 
-/** The membership proof requires at least two overt separators and
- * three separate Action onsets. Until those exist there is no lexical
- * path query, even for a fully registered grammar. */
+/** A list has at least three grammatical operands. An already owned
+ * opaque terminator fills one operand without becoming an Action. */
 function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  let links = 0, actions = 0;
+  let links = 0, actions = 0, opaqueActionEnd = false;
   let opaque: Map<HpsgSign, number> | undefined;
   const signedList = starts[0]?.some(({sign}) => sign?.synsem.valence.instructionDirectives?.some(
     head => head.explicit && !head.dependent && head.frame.polarity === AdvicePolarity.Negate)) ?? false;
@@ -17981,7 +17998,10 @@ function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBou
       const { cont, valence } = sign.synsem;
       if (sign.type === "connector-sign" && cont.coordinationMarker?.sourceRange &&
           !cont.coordinationMarker.implicit) marker = true;
-      if (valence.instructionActions?.length === 1 && valence.instructionDirectives?.length === 1) head = true;
+      if (valence.instructionActions?.length === 1 && valence.instructionDirectives?.length === 1) {
+        head = true;
+        if (signedList && valence.instructionDirectives[0].unresolvedCoordinationTail?.closed) opaqueActionEnd = true;
+      }
       if (sign.type !== "instruction-sign") continue;
       const start = workflowTextStart(context, sign);
       if (start !== undefined) (opaque ??= new Map()).set(sign, start);
@@ -17989,7 +18009,7 @@ function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBou
     if (marker) links++;
     if (head) actions++;
   }
-  if (links < (signedList ? 1 : 2) || actions < 3) return;
+  if (links < (signedList ? 1 : 2) && !opaqueActionEnd || actions < (opaqueActionEnd ? 2 : 3)) return;
 
   function resolve(shadowed?: ReadonlyMap<HpsgSign, number>) {
     const graph = lexicalCoordinationCuts(starts, context.limit, shadowed, 0, signedList);
