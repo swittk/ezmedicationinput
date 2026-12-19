@@ -1119,7 +1119,7 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
       text: target.displayText, coding: target.coding, i18n: target.siteI18n ?? target.definition?.i18n,
       source: "text", range: siteRange,
       lookupRequest: { ...site.lookupRequest,
-        ...(leading.length ? { originalText: lookupText, sourceText: context.state.input, range: siteRange } : {}),
+        ...(leading.length ? { originalText: lookupText, sourceText: lookupText, range: siteRange } : {}),
         text: lookupText, normalized: lookupText.toLowerCase(),
         canonical: target.resolutionCanonical ?? target.canonical }
     } } } });

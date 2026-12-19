@@ -5,7 +5,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
   ALTERNATE_INTERVAL_QUANTITIES, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
-  directivesStartingWith, CALENDAR_EXCLUSION_TOKENS, compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit, DAY_RANGE_CONNECTORS } from "./hpsg/lexical-classes";
+  ACTION_DIRECTIVE_SUBJECTS, directivesStartingWith, CALENDAR_EXCLUSION_TOKENS, compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit, DAY_RANGE_CONNECTORS } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
@@ -1378,9 +1378,10 @@ export function stockConditionalActionWording(locale: string): boolean {
 
 export function explicitlyNegatedInstruction(source: string): boolean {
   const tokens = suppliedLexicalTokens(source, inferMedicationLocale(source) ?? "en", true);
-  return !!tokens.length && directivesStartingWith(normalizeTokenLower(tokens[0])).some(prefix =>
-    prefix.polarity === AdvicePolarity.Negate && prefix.parts.length < tokens.length &&
-    prefix.parts.every((part, index) => normalizeTokenLower(tokens[index]) === part));
+  const start = tokens.length && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[0])) ? 1 : 0;
+  return start < tokens.length && directivesStartingWith(normalizeTokenLower(tokens[start])).some(prefix =>
+    prefix.polarity === AdvicePolarity.Negate && start + prefix.parts.length < tokens.length &&
+    prefix.parts.every((part, index) => normalizeTokenLower(tokens[start + index]) === part));
 }
 
 /** A collective maximum is independent of the site's number of targets. */

@@ -1689,7 +1689,7 @@ export function serializeCanonicalContext(
     dosage.extension = [instructionGraphExtension];
   }
   const technique = instructionGraphAdministrationTechnique(clause);
-  if (clause.route?.code || clause.route?.text) {
+  if (clause.route?.code || clause.route?.text || clause.route?.codingDisplay) {
     const routeCode = clause.route?.code;
     const coding = routeCode ? ROUTE_SNOMED[routeCode] : undefined;
     const text = clause.route?.text ?? (routeCode ? ROUTE_TEXT[routeCode] : undefined);
@@ -1707,6 +1707,8 @@ export function serializeCanonicalContext(
       };
     } else if (text) {
       dosage.route = { text };
+    } else if (clause.route?.codingDisplay) {
+      dosage.route = { text: clause.route.codingDisplay };
     }
   }
 

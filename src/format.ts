@@ -71,8 +71,11 @@ export function methodDisplayWording(
         resolveMedicationInstructionAction(display)) return { text: selected };
     const registered = resolveMedicationInstructionActionByMethod(coding);
     const lower = display.toLowerCase();
-    const qualified = !registered || [registered.display, ...registered.aliases ?? []].some(verb =>
-      lower.startsWith(verb.toLowerCase() + " ") && !lower.startsWith(verb.toLowerCase() + " - "));
+    const qualified = !registered || (
+      ![registered.display, ...registered.aliases ?? []].some(verb =>
+        lower.startsWith(verb.toLowerCase() + " - ")) &&
+      includesMethodHead(display, registered.display, registered)
+    );
     return qualified ? { text: display, keptSource: true } : { text: selected };
   }
   const source = firstTranslationContent(coding._display);
@@ -1153,12 +1156,9 @@ function formatElapsedOffsetClause(
   // has no execution date or zone with which to substitute a wall clock.
   const baseNote = offset === 0 ? administrationTimingNote : administrationTimingNote
     ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
-  const provisionalCue = !clause.schedule && clause.provisionalSchedule ? native.timing.provisional : undefined;
-  const note = provisionalCue && !(baseNote?.includes(provisionalCue))
-    ? (baseNote ? baseNote + "; " + provisionalCue : provisionalCue) : baseNote;
   return formatNativeCanonicalClause({ ...clause,
     [clause.schedule ? "schedule" : "provisionalSchedule"]: schedule }, style, localization, options,
-    authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);
+    authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, baseNote);
 }
 
 function formatCycleConstraint(
@@ -1246,12 +1246,16 @@ export function formatNativeCanonicalClause(
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
     ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
+  const provisionalCue = !clause.schedule && clause.provisionalSchedule ? native.timing.provisional : undefined;
+  const timingNote = provisionalCue && !(administrationTimingNote?.includes(provisionalCue))
+    ? (administrationTimingNote ? administrationTimingNote + "; " + provisionalCue : provisionalCue)
+    : administrationTimingNote;
   const rendered = style === "short"
     ? native.short(clause, words, resolvedMethod,
-      options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale, administrationTimingNote)
+      options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale, timingNote)
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections,
       // An action adapter can be registered without a matching clause pack.
-      localization?.locale ?? options?.locale, administrationTimingNote);
+      localization?.locale ?? options?.locale, timingNote);
   const authoredTiming = !schedule?.timingTextIsLiteral &&
     authoredCountTimingText(schedule?.timingText ?? schedule?.timingCode, schedule);
   return authoredTiming

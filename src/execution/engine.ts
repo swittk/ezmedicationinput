@@ -10943,7 +10943,7 @@ function remainingLifetimeSupply(
 function isQuantityFreeProcedure(member: CanonicalAdministration): boolean {
   if (member.amounts?.length || member.carrierVolume) return false;
   const coding = selectMedicationInstructionMethodCoding(member.method?.coding);
-  const action = coding ? resolveMedicationInstructionActionByMethod(coding)
+  const action = coding?.code ? resolveMedicationInstructionActionByMethod(coding)
     : resolveMedicationInstructionActionForMethod({ text: member.method?.text });
   return action?.procedural === true && action.definesDose !== true;
 }

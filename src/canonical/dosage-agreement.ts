@@ -38,7 +38,7 @@ import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
-import { measurementComparisonSuffix, realizeMedicationMeasurement, retainedMedicationMeasurementWording , conditionWordingCoversTime } from "../instruction-action-locale-adapter";
+import { measurementComparisonSuffix, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
 import { resolveCourseLanguage } from "../i18n";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartLabel, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
@@ -924,9 +924,10 @@ function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?:
   if (a !== undefined && b !== undefined) {
     if (a !== b) return false;
     if (left.text && right.text && left.text !== right.text && state?.policy.unknownContent !== "ignore") {
-      const leftCovered = conditionWordingCoversTime(left.text, left, "en");
-      const rightCovered = conditionWordingCoversTime(right.text, right, "en");
-      if (!leftCovered || !rightCovered) return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");
+      const bareClock = (text: string) => comparisonClock(text.trim()) === a;
+      if (!bareClock(left.text) || !bareClock(right.text)) {
+        return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");
+      }
     }
     return true;
   }
