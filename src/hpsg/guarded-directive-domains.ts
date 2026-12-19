@@ -1,3 +1,4 @@
+import { literalPortKey } from "./port-key";
 import { selectedActionOrigin } from "../action-origin";
 import { isWeekdayTimeArgument } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
@@ -2929,9 +2930,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (site?.locativeGovernor && !action && !head.method && !head.dose && !site.coordination &&
       site.coding?.code && !site.locationOnly && site.range?.end === lastSource &&
       (site.nominalRange ?? site.range).start >= firstSource) {
-    const localSiteGovernor = { relation: site.locativeGovernor, system: site.coding.system, code: site.coding.code };
-    const key = result.key + "|site-governor:" + [localSiteGovernor.relation, localSiteGovernor.system, localSiteGovernor.code].join("|");
-    result = { ...result, key, countFreeKey: key, localSiteGovernor };
+    result = withSiteGovernor(result, site.locativeGovernor, site.coding.system, site.coding.code);
   }
   const timing = head.schedule;
   if (!guarded && administrationMeasure(sign.synsem) && !cont.coordinationMarker)
@@ -3173,14 +3172,14 @@ function withSiteConjunction(value: ScalarUnificationConstraint): ScalarUnificat
 function clockArgumentIdentity(args: readonly AdviceArgument[], start: number,
   values?: readonly string[]): string | undefined {
   if (args.length <= start || values && values.length !== args.length - start) return;
-  const identity: Array<string | number> = [];
+  let identity = "";
   for (let i = start; i < args.length; i++) {
     const arg = args[i];
     if (arg.role !== AdviceArgumentRole.Time || arg.relation !== AdviceRelation.On ||
         !arg.span || !arg.normalized || values && arg.normalized !== values[i - start]) return;
-    identity.push(arg.span.start, arg.span.end, arg.normalized);
+    identity += arg.span.start + "/" + arg.span.end + "/" + literalPortKey(arg.normalized);
   }
-  return JSON.stringify(identity);
+  return identity;
 }
 
 function withLocalClockIdentity(value: ScalarUnificationConstraint, id: string): ScalarUnificationConstraint {
@@ -3195,7 +3194,8 @@ function withLocalClockIdentity(value: ScalarUnificationConstraint, id: string):
 function spatialSiteSelection(relation: string | undefined, relationCoding: FhirCoding | undefined,
   target: string | undefined, targetCoding: FhirCoding | undefined): string | undefined {
   if (!relation || !target) return;
-  return JSON.stringify(["spatial", relationCoding?.system, relationCoding?.code, relation, targetCoding?.system, targetCoding?.code, target]);
+  return "spatial:" + literalPortKey(relationCoding?.system) + literalPortKey(relationCoding?.code) +
+    literalPortKey(relation) + literalPortKey(targetCoding?.system) + literalPortKey(targetCoding?.code) + literalPortKey(target);
 }
 
 function selectedSpatialTarget(value: BodySiteSpatialRelation | undefined): string | undefined {
@@ -3210,6 +3210,13 @@ function selectedArgumentSpatialTarget(value: AdviceArgument): string | undefine
     ? spatialSiteSelection(qualifier.text, qualifier.coding, head.text, head.coding) : undefined;
 }
 
+function withSiteGovernor(value: ScalarUnificationConstraint, relation: AdviceRelation,
+  system: string | undefined, code: string): ScalarUnificationConstraint {
+  const key = value.key + "|site-governor:" + literalPortKey(relation) + literalPortKey(system) + literalPortKey(code);
+  return { ...value, key, countFreeKey: key,
+    localSiteGovernor: { relation, system, code } };
+}
+
 function withLexicalSiteTarget(value: ScalarUnificationConstraint, target: string): ScalarUnificationConstraint {
   const suffix = "|lexical-site:" + target;
   return { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, lexicalSiteTarget: target };
@@ -3217,7 +3224,7 @@ function withLexicalSiteTarget(value: ScalarUnificationConstraint, target: strin
 
 /** A registered anatomical lexeme and its exact source span remain identifiable without external coding. */
 function uncodedSiteTarget(lexeme: string, span: TextRange): string {
-  return JSON.stringify(["nominal", lexeme, span.start, span.end]);
+  return "nominal:" + literalPortKey(lexeme) + span.start + "/" + span.end;
 }
 
 /** The independent Action's original Site valence carries its own selected
@@ -3288,9 +3295,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     if (!governor) return procedureAdjunctExtent(value, pendingAdjunct);
     if (!targetCoding?.code || !context || sign.span.end >= context.limit ||
         resolveActionRelationSurface(normalizeTokenLower(context.tokens[sign.span.end])) !== governor) return;
-    const localSiteGovernor = { relation: governor, system: targetCoding.system, code: targetCoding.code };
-    const key = value.key + "|site-governor:" + [governor, localSiteGovernor.system, localSiteGovernor.code].join("|");
-    return procedureAdjunctExtent({ ...value, key, countFreeKey: key, localSiteGovernor }, pendingAdjunct);
+    return procedureAdjunctExtent(withSiteGovernor(value, governor, targetCoding.system, targetCoding.code), pendingAdjunct);
   }
   if (sign.type !== "clause-sign" || site.attachmentClass !== "procedure" ||
       site.locativeGovernor !== action.args[0].relation || site.coordination || site.preparationHeads?.length || site.destination || restricted !== Boolean(site.restrictions?.length) ||

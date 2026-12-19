@@ -1,3 +1,4 @@
+import { literalPortKey } from "./port-key";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
@@ -20744,14 +20745,9 @@ interface WeekdayPosition {
   day?: string | true; time?: string | true;
   firstDay: number; lastDay: number; firstTime: number; lastTime: number;
 }
-/** The receiver distinguishes omitted, single and multiple positions.
- * Length-prefix literal values so provider strings cannot alias a delimiter. */
-function positionValueKey(value: string | true | undefined): string {
-  return value === undefined ? "-" : value === true ? "+" : value.length + ":" + value;
-}
 function weekdayPositionKey(position: WeekdayPosition | undefined): string {
   if (!position) return "";
-  return positionValueKey(position.day) + positionValueKey(position.time) + ":" +
+  return literalPortKey(position.day) + literalPortKey(position.time) + ":" +
     [position.firstDay, position.lastDay, position.firstTime, position.lastTime].join(":");
 }
 function schedulePosition(s: HpsgSynsem): WeekdayPosition | undefined {
