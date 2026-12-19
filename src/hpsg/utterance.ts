@@ -13462,13 +13462,13 @@ function dischargedSchedulePort(
 
 function extendSelectedScope(
   members: HpsgUtteranceMember[], links: HpsgUtteranceLink[], scope: HpsgUtteranceAdjunct,
-  from: number, to: number, context: HpsgClauseContext
+  from: number, to: number, context: HpsgClauseContext, recipientFrom = from
 ): HpsgUtteranceAdjunct | undefined {
   if (scope.boundaryPending) return movedScope(scope, from, to);
   const adjunct = utteranceAdjunctSigns.get(scope)!, anatomical = anatomicalCalendarTargets(adjunct);
   const expanding = from < scope.from || to > scope.to;
   const targetFrame = scope.synsem.valence.instructionActions;
-  if (expanding && !scope.alternativeGroup && targetFrame?.length === 1) {
+  if ((expanding || recipientFrom < from) && !scope.alternativeGroup && targetFrame?.length === 1) {
     // A late join must respect the same selected nominal as direct attachment.
     // Re-check the scope's actual occurrence, even when an earlier bracket
     // retained the unmatched warning on several members as plain advice.
@@ -13477,7 +13477,7 @@ function extendSelectedScope(
     if (target?.dose && !target.members && ending && ending.end <= scope.sourceRange.start &&
         !pendingConditionalTarget(adjunct.synsem) && selectedMedicationCalendarTarget(target, adjunct.synsem) &&
         eventCalendarTargets(adjunct)?.length === 1) {
-      const owner = uniqueTimedCalendarRecipient({ members, links }, target.dose, true, from, to);
+      const owner = uniqueTimedCalendarRecipient({ members, links }, target.dose, true, recipientFrom, to);
       if (owner !== undefined && eventCalendarTargetMatches(target, members[owner], false, adjunct.synsem)) {
         let retained = false;
         for (let i = scope.from; i <= scope.to; i++) {
@@ -17082,7 +17082,11 @@ function join(
           if (edge.kind === "independent" && !(pairedSite && edge.implicit) && edge.to > start) start = edge.to;
         }
       }
-      const selected = extendSelectedScope(members, links, scope, start, scope.to, context);
+      // Independent statements do not extend an adjunct's scope. A preceding
+      // measured administration can still disprove a tentative assignment of
+      // that same signed occurrence on the right, without grafting it across.
+      const recipientFrom = independent && connective.implicit ? 0 : start;
+      const selected = extendSelectedScope(members, links, scope, start, scope.to, context, recipientFrom);
       if (!selected) return undefined;
       adjuncts.push(selected);
     }

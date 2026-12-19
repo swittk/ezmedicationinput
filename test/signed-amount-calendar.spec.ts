@@ -77,10 +77,10 @@ it("keeps a duplicate measured recipient unresolved instead of excluding both sc
   }
 });
 
-it("keeps four separately selected calendar restrictions on four distinct original recipients", () => {
+it.each([" น.", "."])("keeps four separately selected calendar restrictions on distinct recipients with %s", ending => {
   const source = "กิน 1 มล เวลา 06:00 น. กิน 2 มล เวลา 07:00 น. กิน 3 มล เวลา 08:00 น. กิน 4 มล เวลา 09:00 น. " +
     "งด 4 มล วันเสาร์. งด 3 มล วันศุกร์. งด 2 มล วันพุธ. งด 1 มล วันอังคาร.";
-  const p = parseSig(source, { locale: "th" });
+  const p = parseSig(source.replaceAll(" น.", ending), { locale: "th" });
   expect(p.meta.leftoverText).toBeFalsy();
   const from = "2027-01-04T00:00:00Z";
   const query = { from, orderedAt: from, timeZone: "UTC", limit: 32, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
