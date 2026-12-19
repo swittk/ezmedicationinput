@@ -23995,17 +23995,24 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     initialIndicationRange: left.initialIndicationRange ?? right.initialIndicationRange }, start, end);
 }
 
+/** One closed measured clause may retain multiple original lexical Actions. */
+function measuredAdministrationObservation(
+  source: ScalarUnificationConstraint | GuardedScalarConstraint, key: string
+): UtteranceConstraint {
+  return { key: key + source.key, members: 1, rankMode: 12,
+    actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+    hasExternalRange: false,
+    nativeConstraints: { administration: true, juxtaposition: false, terminalBody: true,
+      adjunct: false, terminal: false, acceptsMarker: 8, frontedPendingRight: 0 },
+    nativeRoles: { left: UtteranceRole.Pending | UtteranceRole.Terminal | UtteranceRole.Following,
+      right: 8 | UtteranceRole.Warning } };
+}
+
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(source, start);
   if (source.nestedAdministration?.bound)
-    return { key: "foreign-nested-administration:" + source.key, members: 1, rankMode: 12,
-      actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
-      hasExternalRange: false,
-      nativeConstraints: { administration: true, juxtaposition: false, terminalBody: true,
-        adjunct: false, terminal: false, acceptsMarker: 8, frontedPendingRight: 0 },
-      nativeRoles: { left: UtteranceRole.Pending | UtteranceRole.Terminal | UtteranceRole.Following,
-        right: 8 | UtteranceRole.Warning } };
+    return measuredAdministrationObservation(source, "foreign-nested-administration:");
   if (source.calendarHold === "dated" || source.calendarHold === "conditioned") {
     const open = source.calendarHold === "dated";
     const slots = UtteranceRole.BeforeIndependent |
@@ -30595,7 +30602,25 @@ export function utterancePhraseRule(
       if (markedApplicationDaughters(context, left, right))
         return registeredNativeDaughter(rule, context, left, right, acceptMother);
     },
-    project(_context, producer, active, start, _end, inputs?: HpsgDaughterProjectionInputs) {
+    project(context, producer, active, start, end, inputs?: HpsgDaughterProjectionInputs) {
+      const scalar = active as ScalarUnificationConstraint | GuardedScalarConstraint;
+      if (producer === independentActions && (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
+          scalar.preparationBinding && scalar.members === 2 && scalar.scopeOwner && !scalar.directiveScope &&
+          (scalar.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.site)) ===
+            (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.site)) {
+        if (scalar.pendingStart !== undefined || scalar.pendingEnd !== undefined) return undefined;
+        // The actual prepared amount and receiving Method jointly license one
+        // administration. Their two Action owners are not two dose members.
+        return measuredAdministrationObservation(scalar, "foreign-prepared-recipient:");
+      }
+      const transfer = active as PreparedTransferConstraint;
+      // The prepared Amount and the lexical Method can already be joined
+      // while the Method's own valence remains open. Its local arguments are
+      // daughters of that original operation, not exterior Utterance members.
+      if (producer === independentActions && transfer.kind === "prepared-transfer" &&
+          transfer.stage === "administration" && transfer.continuable &&
+          transfer.pendingEnd !== undefined && transfer.pendingEnd > context.tokens[end - 1].sourceEnd)
+        return undefined;
       if (producer === rule.restricted) {
         // Only an explicit premise for this original support can prove that
         // the ordinary interface carries no current-query obligation.
