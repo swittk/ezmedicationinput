@@ -1,3 +1,4 @@
+import { equalStructuredValues } from "./stable-structure";
 import { parseClauseSign, projectInstructionActions } from "./parser";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
@@ -11028,8 +11029,24 @@ export function instructionActionLexicalCandidates(
     // The extra lexical reading has a concrete receiving Course requirement.
     // A bare pair can already use the original native Amount and Time roles.
     if (!measuredTimeBeforeEllipsis && sharedCourseSelected && sharedClockMember &&
-        parts[sharedClockMember.stop - 1].sourceEnd < built.frame.span.end)
-      measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.stop, true);
+        parts[sharedClockMember.stop - 1].sourceEnd < built.frame.span.end) {
+      const local = closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.stop, true);
+      if (local) {
+        // The same original Amount can keep every local Time under its
+        // existing lexical owner, even if that owner's extent also contains
+        // the shared trailing Course. Do not manufacture a second Amount
+        // receipt unless the wider source actually lost a local argument.
+        const roleStart = (arg: AdviceArgument) => arg.role + ":" + arg.span?.start;
+        const remaining = new Map<string, AdviceArgument>();
+        for (const arg of local.frame.args) if (arg.span) remaining.set(roleStart(arg), arg);
+        for (const arg of built.frame.args) {
+          if (!arg.span) continue;
+          const key = roleStart(arg), selected = remaining.get(key);
+          if (selected && equalStructuredValues(selected, arg)) remaining.delete(key);
+        }
+        if (remaining.size || local.frame.args.some(arg => !arg.span)) measuredTimeBeforeEllipsis = local;
+      }
+    }
     if (measuredTimeBeforeEllipsis && measuredTimeBeforeEllipsis.frame.span.end < built.frame.span.end)
       candidates.push(measuredTimeBeforeEllipsis);
     if (measuredRepeat && measuredRepeat.frame.span.end < built.frame.span.end)
