@@ -36,7 +36,7 @@ import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage } from "./procedure-sequence-domains";
+import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
@@ -13805,8 +13805,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
       if (grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1)
         context.clinicalCache.governedMarkerRelation = governedMarkerRelation(context, starts);
-      return serialProcedureCoverage(context, starts,
-        (start, end) => groundedSentenceRegion(context, starts, start, end, true, true, false, true)) ??
+      const closedTail = (start: number, end: number) =>
+        groundedSentenceRegion(context, starts, start, end, true, true, false, true);
+      return anchoredSiteCoverage(context, starts, UNIFY_ADJACENT, closedTail) ??
+        serialProcedureCoverage(context, starts, closedTail) ??
         scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??
         groundedOrderedCoverage(context, starts) ?? groundedSentenceCoverage(context, starts) ??

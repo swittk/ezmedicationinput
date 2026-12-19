@@ -4748,6 +4748,30 @@ function sequenceRoles(value: ProcedureSequenceInputConstraint | undefined): { l
   return { left: SequenceMarker | l, right: SequenceMarker | r };
 }
 
+export function anchoredSiteAssociation(production: object, end: number): import("./constraint-forest").ForestSourceAssociation {
+  return {
+    production,
+    roles(active, original) {
+      const value = sequenceInput(active as IndependentActionInput);
+      if (value?.kind !== "procedure-sequence" || value.markerSide === "trailing" ||
+          value.spanEnd !== end || inertThenSiteArity(value) === undefined) return original;
+      return { left: original.left, right: original.right | UnprovedRightSequence };
+    },
+    retain(a, b) {
+      const left = sequenceInput(a as IndependentActionInput), right = sequenceInput(b as IndependentActionInput);
+      if (left?.kind !== "procedure-sequence" || right?.kind !== "procedure-sequence" ||
+          left.spanStart >= end || right.spanEnd > end) return;
+      const l = inertThenSiteArity(left), r = inertThenSiteArity(right);
+      if (l === undefined || r === undefined) return;
+      // An odd-position owner has an even number of selected Sites on
+      // each side. Fold up to that owner, fold its even suffix, then join
+      // those two actual daughters. Even totals need no second owner.
+      if (left.spanStart === 0) return right.members === 1 || right.spanEnd === end && !!(l % 2) && !!r && !(r % 2);
+      if (right.spanEnd === end) return left.members === 1;
+    }
+  };
+}
+
 function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,
   clause: IndependentActionConstraint["clause"], owned: number, amountFree: boolean, preparation: boolean, treatment: boolean,
   technique: IndependentActionTechnique, commandRole: BoundaryRole, eventsInherited: boolean, durationProcedure: boolean): IndependentActionConstraint {

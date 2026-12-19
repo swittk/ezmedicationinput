@@ -74,6 +74,15 @@ export interface ConstraintWorkObservation {
   close(): void;
 }
 
+/** A sealed cover can choose an equivalent association of the original
+ * production. True requests its ordinary (uncontracted) deduction, false
+ * removes a redundant association. Neither can license a daughter pair. */
+export interface ForestSourceAssociation {
+  readonly production: object;
+  retain(left: HpsgActiveConstraint, right: HpsgActiveConstraint): boolean | undefined;
+  roles(active: HpsgActiveConstraint, original: { left: number; right: number }): { left: number; right: number };
+}
+
 /** The issuing chart's current domain and outside predicates. A refusal
  * belongs to this live request, never to the pure deduction table. */
 export type ForestSpanAdmission = ((start: number, end: number,
@@ -81,6 +90,7 @@ export type ForestSpanAdmission = ((start: number, end: number,
   /** A sealed lexical cover can prove a permanent absence, independently
    * of any live source publication. A false result never enters deferral. */
   readonly sealed?: {
+    readonly association?: ForestSourceAssociation;
     admits(start: number, end: number): boolean;
     end(start: number): number;
     splits?(start: number, end: number): readonly number[] | undefined;
@@ -4017,6 +4027,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (!binding || binding.production !== production)
       throw new TypeError("Unbound forest constraint plan for " + rule.id);
     const transition = binding;
+    const planAssociation = admits?.sealed?.association;
+    const association = planAssociation?.production === production ? planAssociation : undefined;
+    const rolesFor = production.daughterRoles && ((active: HpsgActiveConstraint) => {
+      const original = production.daughterRoles!(active);
+      return association ? association.roles(active, original) : original;
+    });
     let delivery = new DaughterRelationIndex<Operand>(plan);
     if (stable && deductions && retained?.plan !== plan)
       deductions.set(rule, retained = { plan, actual: new WeakMap() });
@@ -4322,7 +4338,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         " at " + node.start + ":" + node.end);
     }
     function declaredRoles(node: ConstraintNode, active: HpsgActiveConstraint): { left: number; right: number } {
-      const value = production.daughterRoles?.(active);
+      const value = rolesFor?.(active);
       if (!value) return missingRoles(node);
       return { left: value.left, right: value.right };
     }
@@ -4355,7 +4371,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (prefix && suffix && rootWitness && scope?.certifyEffects?.(rootWitness, observe) && envelope &&
           nativeRanks && Number.isSafeInteger(nativeRanks.scoreIncrement) && nativeRanks.scoreIncrement >= 0 &&
           Number.isSafeInteger(nativeRanks.evidenceIncrement) && nativeRanks.evidenceIncrement >= 0 &&
-          production.nativeConstraintEdges?.(context) && production.daughterRoles &&
+          production.nativeConstraintEdges?.(context) && rolesFor &&
           rootWitness.span.start === 0 && rootWitness.span.end === limit &&
           rootWitness.consumedTokenIndices.length === limit) {
         const best = new Float64Array(limit + 1).fill(-Infinity);
@@ -4365,7 +4381,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         for (let start = 0; start < limit; start++) {
           if (best[start] === -Infinity) continue;
           for (const node of byStart[start] ?? []) {
-            const role = production.daughterRoles(node.active);
+            const role = rolesFor(node.active);
             if (!role.left && !role.right) continue;
             const end = node.end;
             for (const leaf of nativeSigns(node)!) {
@@ -4402,7 +4418,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           const start = scope.bodyEnd, end = scope.complete;
           let choice: HpsgSign | undefined;
           choiceScan: for (const node of byStart[start] ?? []) {
-            if (node.end !== end || !production.daughterRoles(node.active).right) continue;
+            if (node.end !== end || !rolesFor(node.active).right) continue;
             for (const sign of nativeSigns(node)!) {
               if (sign.consumedTokenIndices.length !== end - start ||
                   best[start] + sign.score + nativeRanks.scoreIncrement !== best[end] ||
@@ -4523,7 +4539,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       return node.selection = common;
     }
-    const roles = production.nativeConstraintEdges?.(context) ? production.daughterRoles : undefined;
+    const roles = production.nativeConstraintEdges?.(context) ? rolesFor : undefined;
     for (const leaf of leaves) leaf.roles = leaf.start === 0 && leaf.end === limit
       ? { left: 0, right: 0 } : operandRoles(leaf);
     // In a reopened connected domain all arms of a cell must be known
@@ -4543,7 +4559,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (!at) projectedTerms.set(span, at = new Map());
       let term = at.get(active.key);
       if (!term) {
-        term = (!node.producer || node.producer === producer) && node.term?.active.key === active.key
+        // A source cover's association decisions never enter join tables
+        // shared with another cover or with an unrestricted parse.
+        term = !association && (!node.producer || node.producer === producer) && node.term?.active.key === active.key
           ? node.term : { active };
         at.set(active.key, term);
       }
@@ -5027,7 +5045,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       let active = term?.active;
       if (!active) {
         stats.filteringPairs++;
-        active = transition.compose(a, b, left.start, left.end, right.end, true);
+        const retain = association?.retain(a, b);
+        active = retain === false ? undefined :
+          transition.compose(a, b, left.start, left.end, right.end, retain === true ? undefined : true);
         if (row) row.set(rightTerm!, active ? term = { active } : false);
         if (!active) return;
       }
@@ -5361,7 +5381,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           if (nativeLocations.has(sign)) continue;
           const active = transition.classify(sign, identity, nativeRankSource ? inputFeatures : features, sharedSources);
           if (!active) { nativeLocations.set(sign, null); continue; }
-          const mask = production.daughterRoles?.(active);
+          const mask = rolesFor?.(active);
           if (!mask) throw new TypeError("Missing native-source-delta daughter roles for " + rule.id);
           const { start, end } = sign.span;
           if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= end || end > limit)
@@ -7912,6 +7932,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       nextDeferred?: DeferredLeaves, nextRelations?: ForestDaughterRelations<TContext>,
       nextEnvelope?: ForestRankEnvelope<TContext>, nextCurrentPair?: ConstraintPairAdmission<TContext>): boolean {
       if (nextContext !== context || nextGrammar !== grammar || nextLimit !== limit ||
+          nextAdmits?.sealed?.association !== admits?.sealed?.association ||
           nextCompare !== compare || nextOrders !== orders || !completeInterfaces ||
           nextRules.size !== graphRules.length || graphRules.some(rule => !nextRules.has(rule)) ||
           carrierPending.length) return false;

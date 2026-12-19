@@ -28,7 +28,7 @@ import { argumentEventTiming, frameActionDefinition } from "../instruction-graph
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import { selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
-import { closedLiteralActionObject, closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
+import { anchoredSiteAssociation, closedLiteralActionObject, closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
 import {
   composeProcedureSequenceTechnique, procedureSequenceLeafTechnique,
   type IndependentActionTechnique, type ProcedureSequenceTechnique
@@ -403,6 +403,76 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
     prefix.fill(1, tailStart + 1);
   }
   return sealOrderedPrefix(limit, localEnd, splits, prefix);
+}
+
+/** Certificate for a sequence of original closed Actions with a registered
+ * optional reentrant Site. Every local source remains on its original edge;
+ * the only exterior dependency a section may carry is its aggregate Site.
+ * Additional competing heads, open references and treatment targets keep the
+ * unrestricted native chart. */
+export function anchoredSiteCoverage(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, closedTail: (start: number, end: number) => boolean) {
+  if (!adjacent.restricted || (starts[0]?.length ?? 0) !== 2) return;
+  const steps: { start: number; end: number; after: number }[] = [];
+  const native = adjacent.restricted;
+  let at = 0;
+  while (at < context.limit) {
+    let whole: HpsgSign | undefined, governor: HpsgSign | undefined;
+    let governorState: HpsgActiveConstraint | undefined;
+    for (const { sign } of starts[at] ?? []) {
+      if (!sign) return;
+      const s = sign.synsem;
+      if (sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+          s.nonlocal && !emptyNonlocal(s) || !onlyProcedureSourceFields(s.head, []) ||
+          !onlyProcedureSourceFields(s.cont, ["clauseKind"]) ||
+          !onlyProcedureSourceFields(s.valence, ["instructionActions", "instructionDirectives"])) break;
+      const state = native.classify(context, sign, 0);
+      if (state && "kind" in state && state.kind === "procedure-sequence" && inertThenSiteArity(state as ProcedureSequenceConstraint) === 0) {
+        if (whole) return;
+        whole = sign;
+      } else if (state && "selectedProcedureSite" in state && state.selectedProcedureSite === "pending") {
+        if (governor) return;
+        governor = sign;
+        governorState = state;
+      } else break;
+    }
+    if (!whole || !governor) break;
+    if ((starts[at]?.length ?? 0) !== 2 || governor.span.end >= whole.span.end) return;
+    const frame = whole.synsem.valence.instructionActions?.[0], other = governor.synsem.valence.instructionActions?.[0];
+    if (!frame || !other || selectedActionOrigin(frame) !== selectedActionOrigin(other) ||
+        frame.args.length !== 1 || frame.args[0].role !== AdviceArgumentRole.Site ||
+        frame.span.start !== context.tokens[at].sourceStart || frame.span.end !== context.tokens[whole.span.end - 1].sourceEnd) return;
+    const complement = starts[governor.span.end], nominal = complement?.length === 1 && complement[0].sign;
+    const sem = nominal && nominal.synsem, site = sem && sem.valence.site;
+    if (!nominal || !sem || !site || nominal.span.end !== whole.span.end || !ownsProcedureSite(frame.args[0], site) ||
+        site.administrationOwner || site.treatmentLocus || site.destination || site.restrictions?.length || site.coordination ||
+        sem.nonlocal && !emptyNonlocal(sem) || nominal.warnings?.length || nominal.selectedScheduleDaughters?.length ||
+        !onlyProcedureSourceFields(sem.valence, ["site"]) || !onlyProcedureSourceFields(sem.head, []) ||
+        !onlyProcedureSourceFields(sem.cont, ["clauseKind"])) return;
+    const b = native.classify(context, nominal, 0);
+    const selected = governorState && b && native.compose(context, governorState, b, at, governor.span.end, nominal.span.end, true);
+    const section = selected && "procedureSequence" in selected ? selected.procedureSequence as ProcedureSequenceConstraint | undefined : undefined;
+    if (!section || inertThenSiteArity(section) !== 1) return;
+    for (let index = at + 1; index < whole.span.end; index++)
+      if (index !== governor.span.end && starts[index]?.length) return;
+    const link = programLink(starts[whole.span.end]), marker = link && procedureSequenceMarkerConstraint(link);
+    if (!link || !marker || marker.implicit || marker.relation !== AdviceRelation.Then) return;
+    for (let index = whole.span.end + 1; index < link.span.end; index++) if (starts[index]?.length) return;
+    steps.push({ start: at, end: whole.span.end, after: link.span.end });
+    at = link.span.end;
+  }
+  if (steps.length < 2 || at >= context.limit || !closedTail(at, context.limit)) return;
+  const localEnd = new Int32Array(context.limit), terminal = steps[steps.length - 1].end;
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    localEnd.fill(step.end, step.start, step.end);
+    localEnd[step.start] = step.after;
+    localEnd.fill(steps[i + 1]?.end ?? context.limit, step.end, step.after);
+  }
+  localEnd.fill(context.limit, at);
+  const admits = (s: number, e: number) => s === 0 || e <= localEnd[s] || e === terminal;
+  return Object.assign(admits, { sealed: { admits, end: () => context.limit,
+    association: anchoredSiteAssociation(native, terminal) } });
 }
 
 function onlyProcedureSourceFields(value: object, allowed: readonly string[]): boolean {
