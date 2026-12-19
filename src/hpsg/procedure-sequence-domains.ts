@@ -2845,9 +2845,9 @@ export interface ProcedureSequenceConstraint extends HpsgActiveConstraint {
   readonly method: ProcedureMethodInterface;
   readonly ownerClosedSite?: true;
   readonly siteMembers?: true;
-  /** Exact count of closed, independent Site ports on a uniform ordered
-   * headless body. Undefined keeps an interacting technique or link open. */
-  readonly siteArity?: number;
+  /** Exact observable Site classes: 0, 1, 2, odd-many or even-many.
+   * Undefined keeps interacting techniques or links open. */
+  readonly siteArity?: SiteArity;
   readonly beginsWithSite?: true;
   readonly endsWithSite?: true;
   readonly technique: ProcedureSequenceTechnique;
@@ -2907,6 +2907,17 @@ function sparseBoundaryKey(value: ProcedureSequenceBoundary): string {
   return [value.actionStart, value.actionEnd, value.originStart, value.originEnd,
     value.headStart, value.headEnd, value.activityForm, Number(value.nonfinite),
     Number(value.cleansing), value.technique.key].join(":");
+}
+
+// The receiving production distinguishes zero, one, an exact pair,
+// and parity beyond the pair. These classes are closed under addition:
+// no later join can make a many-Site operand an exact pair again.
+// The identity of a surviving Site remains on its original source.
+type SiteArity = 0 | 1 | 2 | 3 | 4;
+
+function joinedSiteArity(left: SiteArity, right: SiteArity): SiteArity {
+  const sum = left + right;
+  return sum <= 2 ? sum as SiteArity : sum % 2 ? 3 : 4;
 }
 
 type ProcedureSequenceFields = Omit<ProcedureSequenceConstraint, "kind" | "key" | "countFreeKey">;
@@ -3102,7 +3113,7 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
   const neutral = !separateSites && left.neutral && right.neutral && neutralTechnique &&
     associativeProcedureMethod(left.method, right.method);
   const siteArity = left.siteArity !== undefined && right.siteArity !== undefined &&
-    marker.relation === AdviceRelation.Then && neutralTechnique ? left.siteArity + right.siteArity : undefined;
+    marker.relation === AdviceRelation.Then && neutralTechnique ? joinedSiteArity(left.siteArity, right.siteArity) : undefined;
   if (packed && right.members !== 1) {
     if (siteArity && siteArity > 1) {
       // Each pair of closed Sites has different actual owners. Their
@@ -3133,8 +3144,8 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
   return sparseProcedureConstraint({
     type: selection.motherType, traits: sparseProcedureTraits(method, rows, false, !!ownerClosedSite),
     ownerClosedSite, siteMembers, siteArity,
-    beginsWithSite: siteArity === undefined ? undefined : left.beginsWithSite,
-    endsWithSite: siteArity === undefined ? undefined : right.endsWithSite,
+    beginsWithSite: siteArity !== undefined && siteArity <= 2 ? left.beginsWithSite : undefined,
+    endsWithSite: siteArity !== undefined && siteArity <= 2 ? right.endsWithSite : undefined,
     members, directives: left.directives + right.directives, rows, events: left.events + right.events,
     relations: left.relations + right.relations + 1,
     features: members + rows + Number(method.kind === "method-fields") + 1,
