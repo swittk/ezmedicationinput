@@ -25607,6 +25607,22 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
 }
 
+/** Marking an original directive peer does not turn its local Method into an
+ * administration. The pending coordinator and Action stay on the native edge. */
+function markedDirectivePeerSource(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint): ScalarUnificationConstraint | undefined {
+  const source = active as ScalarUnificationConstraint | undefined;
+  if (source?.kind !== "scalar-unification" || source.type !== "head-marker-phrase" ||
+      !(source.traits & SIGN_TRAIT_BITS.marked) || source.members !== 1 || source.scopeOwner || source.signedNegative ||
+      source.preparationBinding || source.schedule || source.prn || source.traits & SIGN_TRAIT_BITS.dose ||
+      left.stage !== "scalar-source" || left.receiving ||
+      (left.source.signedAlternative !== "peer" && left.source.signedAlternative !== "action") ||
+      (right.stage !== "conjunction-marker" && right.stage !== "alternative-marker") ||
+      !right.receiving?.marker.sourceRange || right.receiving.marker.implicit) return;
+  return source;
+}
+
 /** A predicate that contributes only the selected postposed Need may
  * keep a measured head's established recipient, including a selected Site.
  * It cannot decorate an open recipient, signed directive, or true guard. */
@@ -30326,7 +30342,7 @@ export function utteranceCurrentQuery(
           key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
       if (amountUnitCannotOwnSite(context, active, left, right, start, split)) return undefined;
       if (cannotCollapseLocalNeedChoice(left, right)) return undefined;
-      const scalar = scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right);
+      const scalar = scalarProcedureSource(active) ?? markedDirectivePeerSource(active, left, right) ?? guardedStandaloneNeedSource(active, left, right);
       if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
         return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
 
@@ -30570,7 +30586,7 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && amountUnitCannotOwnSite(context, active, left, right, start, split)) return undefined;
       if (producer === independentActions && cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = producer === independentActions
-        ? scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right) : undefined;
+        ? scalarProcedureSource(active) ?? markedDirectivePeerSource(active, left, right) ?? guardedStandaloneNeedSource(active, left, right) : undefined;
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 

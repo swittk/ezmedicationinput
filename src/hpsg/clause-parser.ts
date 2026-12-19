@@ -18103,6 +18103,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     let owner: AdviceFrame | undefined;
     let firstPolarity: ClosedActionMembership["polarity"];
     let selectedEnd: ClosedActionMembership["opaqueEnd"];
+    let opaqueOwner: AdviceFrame | undefined;
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end > end) continue;
       const frames = sign.synsem.valence.instructionActions, heads = sign.synsem.valence.instructionDirectives;
@@ -18121,11 +18122,34 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
           (first && head.explicit ? frame.polarity !== AdvicePolarity.Negate :
             head.explicit || frame.polarity)) continue;
       const next = selectedActionOrigin(frame);
-      if (owner && (owner !== next || firstPolarity !== frame.polarity ||
-          !equalStructuredValues(selectedEnd, tail))) return undefined;
-      selectedEnd = tail;
-      owner = next;
-      firstPolarity = frame.polarity === AdvicePolarity.Negate ? frame.polarity : undefined;
+      if (tail) {
+        if (opaqueOwner && (opaqueOwner !== next || !equalStructuredValues(selectedEnd, tail))) return;
+        opaqueOwner = next;
+        selectedEnd = tail;
+      } else {
+        if (owner && (owner !== next || firstPolarity !== frame.polarity)) return;
+        owner = next;
+        firstPolarity = frame.polarity === AdvicePolarity.Negate ? frame.polarity : undefined;
+      }
+    }
+    if (opaqueOwner && selectedEnd) {
+      if (owner) {
+        // The same head can govern one whole Object or a typed complement
+        // plus an opaque coordinate. Add the latter's actual continuation
+        // without cutting any competing lexical edges from the chart.
+        const whole = owner.args.length === 1 ? owner.args[0] : undefined;
+        if (!whole?.span || whole.role !== AdviceArgumentRole.Object || whole.coding || whole.codings?.length || whole.conceptId ||
+            owner.span.start !== opaqueOwner.span.start || owner.span.end !== selectedEnd.sourceRange.end ||
+            !equalStructuredValues(owner.predicate, opaqueOwner.predicate) ||
+            whole.span.start >= selectedEnd.sourceRange.start || whole.span.end !== selectedEnd.sourceRange.end) return;
+        let sharedStart = false;
+        for (const arg of opaqueOwner.args) {
+          if (arg.span?.start === whole.span.start && arg.span.end === opaqueOwner.span.end) { sharedStart = true; break; }
+        }
+        if (!sharedStart) return;
+        continuationOnly = true;
+      }
+      owner = opaqueOwner;
     }
     if (first && owner) polarity = firstPolarity;
     if (final && owner) opaqueEnd = selectedEnd;

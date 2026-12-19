@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, toFhirR5Dosages, formatSig, hasUntranslatedText, importCanonicalCourse, parseSig } from "../src/index";
+import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, toFhirR5Dosages, nextDueDoses, formatSig, hasUntranslatedText, importCanonicalCourse, parseSig } from "../src/index";
 import { parseClauseSign } from "../src/parser";
 
 describe("overt and inherited prohibitions on an unresolved coordinate", () => {
@@ -94,4 +94,21 @@ describe("opaque coordination with registered wording", () => {
       registerInstructionActionLocaleAdapter(stock);
     }
   });
+});
+
+it.each(["or", "and"])("keeps a known warning and its separate opaque %s operand on the original dose", op => {
+  const text = "Take 1 tablet at 08:00. Do not drive, drink alcohol, " + op + " operate machinery.";
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1]);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["drive", "negate"], ["drink", "negate"]]);
+    expect(graph.actions[1].args).toContainEqual(expect.objectContaining({ role: "substance", conceptId: "alcohol" }));
+    expect(graph.opaqueSpans?.map(s => s.text)).toEqual([op + " operate machinery"]);
+    expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+  }
 });
