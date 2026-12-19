@@ -1709,7 +1709,10 @@ export function scalarActivityTime(synsem: HpsgSynsem): HpsgEventSelection | und
  * Time. The frame is a rendering witness of that very Event, not a second
  * selected Action. Its text never becomes a scheduled trigger here. */
 export function scalarAuthoredEventTime(synsem: HpsgSynsem): HpsgEventSelection | undefined {
-  const event = scalarAdviceEvent(synsem.cont.eventSelections);
+  return localAuthoredTime(scalarAdviceEvent(synsem.cont.eventSelections));
+}
+
+function localAuthoredTime(event: HpsgEventSelection | undefined): HpsgEventSelection | undefined {
   if (!event) return;
   const instruction = event.instruction;
   if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
@@ -1892,20 +1895,23 @@ function attachedMaterialEvent(synsem: HpsgSynsem, owner: AdviceFrame | undefine
 function scalarSelectedAdviceSet(synsem: HpsgSynsem, owner: AdviceFrame | undefined):
   ReadonlyMap<HpsgEventSelection, NonNullable<HpsgEventSelection["instruction"]>> | undefined {
   const events = synsem.cont.eventSelections;
-  if (!owner || !events || events.length < 2) return;
+  if (!events || events.length < 2) return;
   let result: Map<HpsgEventSelection, NonNullable<HpsgEventSelection["instruction"]>> | undefined;
-  const owned = new Set(owner.args);
+  const owned = owner && new Set(owner.args);
   for (const event of events) {
     if (event.representation === "schedule") continue;
     const instruction = event.instruction, arg = event.arguments?.[0], frames = instruction?.frames;
     if (event.kind !== "complement" || event.representation !== "instruction" || event.owner !== owner ||
         event.condition || event.timing || event.initialActivity || event.daughters.length !== 1 ||
         event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
-        event.daughters[0].unresolved || event.arguments?.length !== 1 || !arg || !arg.conceptId ||
-        !arg.span || arg.quantity || !owned.has(arg) || !isPositiveMealState(arg) ||
+        event.daughters[0].unresolved || event.arguments?.length !== 1 || !arg ||
+        !arg.span || arg.quantity || owned && !owned.has(arg) ||
+        !(arg.conceptId && isPositiveMealState(arg) || localAuthoredTime(event)) ||
         arg.span.start < event.source.start || arg.span.end !== event.source.end ||
         instruction?.attachment !== "administration" || frames?.length !== 1 ||
-        frames[0].args.length !== 1 || frames[0].args[0] !== arg) return;
+        frames[0].args.length !== 1 || frames[0].args[0] !== arg ||
+        !owner && (frames[0].polarity || frames[0].modality || frames[0].span.start !== event.source.start ||
+          frames[0].span.end !== event.source.end)) return;
     (result ??= new Map()).set(event, instruction);
   }
   return result && result.size > 1 ? result : undefined;
@@ -2683,7 +2689,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (!span || span.end <= end || argument === pendingLocalArgument) continue;
         // A qualified meal state is advice on this measured administration.
         // Its adjunct daughter covers it without occupying a target slot.
-        if (argument.relation !== AdviceRelation.On && isPositiveMealState(argument) && head.dose?.actionBinding &&
+        if (!pending && argument.relation !== AdviceRelation.On && isPositiveMealState(argument) && head.dose?.actionBinding &&
             hold.target.dose && span.start >= end) continue;
         if (span.start < end || span.end > action.span.end || pending &&
             // The measured target may still owe its Site before its Time.

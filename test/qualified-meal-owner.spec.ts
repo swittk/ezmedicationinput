@@ -43,3 +43,16 @@ it("keeps the daily schedule when an authored meal and a registered meal conditi
   }
   expect(JSON.stringify(parsed)).toBe(original);
 });
+
+it("does not drop a dose between two distinct uncoded Event qualifiers", () => {
+  const p = parseSig("Take 2 tablets before a heavy meal and after the staff meal daily");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(rows[0].schedule?.recurrence?.anchors).toBeUndefined();
+    expect(rows[0].additionalInstructions?.map(row => row.text)).toEqual(["before a heavy meal", "after the staff meal"]);
+  }
+});
