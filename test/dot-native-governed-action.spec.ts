@@ -69,3 +69,30 @@ it.each([
     for (const action of actions.slice(1)) expect(action.polarity).toBe(AdvicePolarity.Negate);
   }
 });
+
+it("attaches the complete governed Manner to its nearest compatible measured administration", () => {
+  const parsed = parseSig("Take 1 tablet at 08:00; take 2 tablets at 14:00; swallow whole without chewing");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const form of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members.map(a => a.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    expect(members.map(a => a.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["14:00:00"]]);
+    expect(members[0].syntax?.instructionGraph?.actions?.some(a => a.predicate.lemma === "chew") ?? false).toBe(false);
+    const instructions = members[1].syntax?.instructionGraph?.actions ?? [];
+    expect(instructions.find(a => a.predicate.lemma === "swallow")?.args).toEqual([
+      expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "whole" })
+    ]);
+    expect(instructions.find(a => a.predicate.lemma === "chew")?.polarity).toBe(AdvicePolarity.Negate);
+  }
+});
+
+it("does not make an oral administration instruction modify an ophthalmic dose", () => {
+  const parsed = parseSig("Apply 1 drop in the left eye; swallow whole without chewing");
+  for (const form of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+    const eye = members.find(m => m.amounts?.[0].quantity?.unit === "drop");
+    expect(eye?.amounts?.[0].quantity?.value).toBe(1);
+    expect(eye?.syntax?.instructionGraph?.actions?.some(a => a.predicate.lemma === "swallow") ?? false).toBe(false);
+  }
+});

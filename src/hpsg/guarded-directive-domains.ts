@@ -4056,7 +4056,9 @@ function composeScalarConstraintFields(
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
       undefined, undefined, left.directiveScope, left.signedNegative);
     const key = value.key + "|selected-activity:" + right.governedActivity.actions;
-    return { ...value, governedActivity: { stage: "selected", actions: right.governedActivity.actions }, key, countFreeKey: key };
+    const result: ScalarUnificationConstraint = { ...value, governedActivity: { stage: "selected", actions: right.governedActivity.actions }, key, countFreeKey: key };
+    return left.localArgument?.mode === "attached" && left.localArgument.role === AdviceArgumentRole.Manner
+      ? withLocalArgumentPort(result, left.localArgument) : result;
   }
   if (left.governedActivity?.stage === "operand") return;
   if (left.localProcedureAnchor && !left.localProcedureActivity ||

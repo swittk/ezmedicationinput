@@ -2100,7 +2100,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
-  if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" && closedScopedAdvice(right))
+  if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" &&
+      (closedScopedAdvice(right) || localMannerAdvice(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
   if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
@@ -2254,7 +2255,7 @@ function markedAdjunctDaughterRelation(): HpsgDaughterJoin {
     right(sign) {
       // The punctuated alternative and a Method with Manner can be open.
       // Every other reading requires the complete selected operand.
-      if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign)) return 0;
+      if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign) && !localMannerAdvice(sign)) return 0;
       let slots = 0;
       if (selectedAdjunctOperand(sign, AdjunctSlot.Independent, true)) slots |= AdjunctSlot.Independent;
       if (selectedAdjunctOperand(sign, AdjunctSlot.Implicit, true))
@@ -2384,7 +2385,7 @@ export function markedAdjunctRule(
         }
       }
       if (absent && !prepareInstructionCandidates(context).actions.some(({ frame }) =>
-        frame.polarity === AdvicePolarity.Negate)) return;
+        frame.polarity === AdvicePolarity.Negate || frame.args.some(arg => arg.role === AdviceArgumentRole.Manner))) return;
     }
     const query = utteranceCurrentQuery(independentActions, utteranceProduction, context);
     return { ...query, project(producer, active, input, start, end) {
@@ -2396,6 +2397,12 @@ export function markedAdjunctRule(
         source.directiveScope === "target" && !source.pendingEnd;
       const governedSigned = source.governedActivity?.stage === "selected" && source.signedNegative &&
         source.directiveScope === "target" && source.pendingEnd === undefined;
+      const manner = source.kind === "scalar-unification" && source.localArgument;
+      if (producer === independentActions && source.key === active.key && !source.signedNegative && !source.directiveScope &&
+          manner && manner.mode === "attached" && manner.role === AdviceArgumentRole.Manner && source.members === 1 &&
+          manner.owner.start === context.tokens[start].sourceStart && source.pendingEnd === undefined &&
+          (source.governedActivity?.stage === "selected" || manner.argument.end === context.tokens[end - 1].sourceEnd))
+        return active; // The ordinary marker still selects this exact native daughter.
       if (!guarded && !sharedSigned && !governedSigned) return undefined;
       return query.project(producer, active, body, start, end);
     } };
@@ -8426,6 +8433,14 @@ function composeAdjunct(
 
   let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible, inherited) : adjunct.synsem;
+  if (headSide === "left" && !inherited && adjunct.type === "utterance-adjunct-phrase" && localMannerAdvice(adjunct)) {
+    const method = head.synsem.head.method, dose = head.synsem.head.dose;
+    const recipientRoute = head.synsem.head.route?.code ?? method?.defaultRoute;
+    const localRoute = targetDaughter.head.route?.code ?? targetDaughter.head.method?.defaultRoute;
+    if (!dose?.actionBinding || dose.actionBinding.preparation || !method || method.headClass !== "administration" ||
+        !recipientRoute || recipientRoute !== localRoute) return;
+    targetDaughter = { ...targetDaughter, head: { ...targetDaughter.head, route: undefined, method: undefined } };
+  }
   // The preceding guard has already selected a measured clock. Carry
   // the following weekday's selected recipient through the same merge
   // that composes the two targets in the opposite order.
@@ -11385,6 +11400,42 @@ function localMethodManner(b: HpsgSynsem, scheduled = false) {
       site && (site.actionOwner !== frame || !frame.args.some(arg => arg.role === AdviceArgumentRole.Site &&
         arg.span && arg.span.start <= site.range!.start && arg.span.end === site.range!.end))) return undefined;
   return manner;
+}
+
+/** A registered manner row may select other governed instruction Actions.
+ * All its occurrences must be owned by this authored row. This is an
+ * administration instruction, not a second dose or new administration Method. */
+function localMannerAdvice(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, rows = valence.instructions;
+  const methods = valence.instructionManners, actions = valence.instructionActions, method = head.method;
+  if (!method?.procedureHead || method.headClass !== "administration" || head.dose || head.schedule || valence.site || valence.prn ||
+      cont.condition || cont.guard || cont.utterance || !actions?.length || methods?.length !== 1 ||
+      !rows?.length) return false;
+  const marked = sign.construction?.kind === "head-marker" && sign.type === "utterance-adjunct-phrase";
+  const owner = actions[0], manner = methods[0], end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality || !selectedActionOwnsMethod(owner, method) ||
+      owner.span.start !== sign.tokens[marked ? 1 : 0]?.sourceStart || owner.args.length !== 1 ||
+      owner.args[0] !== manner.argument || selectedActionOrigin(owner) !== selectedActionOrigin(manner.frame) ||
+      manner.argument.role !== AdviceArgumentRole.Manner || manner.argument.span?.end !== owner.span.end ||
+      !selectedDirectiveClosure(sign).closed) return false;
+  let index = 0;
+  for (const instruction of rows) {
+    if (instruction.attachment !== "administration" || !instruction.frames?.length) return false;
+    for (const row of instruction.frames) {
+      const frame = actions[index];
+      if (!frame || selectedActionOrigin(frame) !== selectedActionOrigin(row) ||
+          frame.span.end !== row.span.end || frame.span.end > end) return false;
+      if (index++ === 0) {
+        // The original lexical instruction may start on the Manner itself.
+        if (row !== frame && !(instruction === manner.instruction && row.args.length === 1 &&
+            row.args[0] === manner.argument && row.span.start === manner.argument.span?.start &&
+            row.force === frame.force && !row.modality && (!row.polarity || row.polarity === AdvicePolarity.Affirm))) return false;
+      } else if (row !== frame && !preservesAdviceFrameFacts(frame, row) ||
+          frame.span.start !== row.span.start || frame.polarity !== AdvicePolarity.Negate ||
+          frame.force !== AdviceForce.Warning || frame.span.start < owner.span.end) return false;
+    }
+  }
+  return index === actions.length && actions[index - 1].span.end === end;
 }
 
 function mannerFragment(sign: HpsgSign): boolean {
@@ -18852,7 +18903,7 @@ function extendCore(
   // The coordination production joins both occurrences, with their Times.
   if (adjunct.synsem.cont.coordinationMarker &&
       distinctMeasuredAdministrations(adjunct.synsem, edgeMember.synsem)) return undefined;
-  const style = adjunct.type === "utterance-adjunct-phrase" && mannerFragment(adjunct);
+  const style = adjunct.type === "utterance-adjunct-phrase" && mannerFragment(adjunct) && !localMannerAdvice(adjunct);
   if (style) {
     const member = edgeMember, dose = member.synsem.head.dose;
     if (headSide !== "left" || value.pending || member.choice || member.allowance || !dose || dose.defaulted ||
@@ -18934,7 +18985,7 @@ function extendCore(
           : adjunct.synsem.valence.temporal?.independentCadence && !adjacent.valence.prn && !adjunct.synsem.valence.prn))) return;
   // A closed advice scope has an authored Action and predicate of its
   // own. It does not distribute that Action across preceding dose phases.
-  const localAdvice = headSide === "left" && (locallyOwnedScopedAdvice(adjunct) ||
+  const localAdvice = headSide === "left" && (localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
     closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0));
   const distribute = !localAdvice && (earlier !== undefined || preparation || markedCalendar && anatomical || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
@@ -25336,6 +25387,10 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   if (!cont.scopeClosed && sharedProhibition(sign))
     return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
   if (markedClosedAdviceScope(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4);
+  if (localMannerAdvice(sign)) {
+    const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
+    return { ...bound, independentAdvice: true, key: bound.key + ":local-manner:" + (head.route?.code ?? head.method?.defaultRoute ?? "") };
+  }
   if (head.method) return;
   if (closedRecipientAdvice(sign, 1)) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
