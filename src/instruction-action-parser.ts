@@ -9529,6 +9529,15 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
+      // The native Calendar owns a terminal exclusion. The wider lexical
+      // frame must not hide the completed local Course from that receiver.
+      if (!measuredTimeBeforeEllipsis && primaryAmount?.unit && localCourseCut?.end === index &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          CALENDAR_EXCLUSION_TOKENS.has(key(parts[index]))) {
+        const weekday = weekdayNominalPrefixAt({ tokens: parts, options, limit: end }, index + 1);
+        if (weekday?.end === end && !weekday.alternative && !weekday.pendingMember)
+          measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(index, localCourseCut.start);
+      }
       // A coordinated weekday exclusion is a calendar daughter of the
       // preceding Time. Its lead must not become part of a provisional
       // Object or Time argument of the administration itself.

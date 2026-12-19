@@ -1454,6 +1454,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localMeasuredAdviceTarget?: true;
   readonly calendarExclusion?: true;
   readonly courseQualifier?: true;
+  readonly boundedRecurrence?: true;
   readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
   readonly localProcedureAnchor?: true;
@@ -2143,6 +2144,11 @@ function withAdministrationMeasure(source: ScalarUnificationConstraint, status: 
   return { ...source, key, countFreeKey: key, administrationMeasure: status };
 }
 
+function boundedRecurrenceSource(source: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = source.key + "|bounded-recurrence";
+  return { ...source, key, countFreeKey: key, boundedRecurrence: true };
+}
+
 function positionedCalendarSource(source: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = source.key + "|positioned-time";
   return { ...source, key, countFreeKey: key, positionedTime: true };
@@ -2757,6 +2763,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
       timing.calendarEvents?.length || timing.eventAlternatives?.length)) result = positionedCalendarSource(result);
   if (calendarExclusion) return calendarExclusionSource(result);
+  if (timing?.duration !== undefined && valence.temporal?.durations?.length === 1 &&
+      valence.temporal.durations[0].kind === "duration" && !timing.timingReference &&
+      result.members === 1 && result.scopeOwner && result.pendingEnd === undefined && !result.signedNegative &&
+      head.dose?.actionBinding && !head.dose.actionBinding.preparation)
+    result = boundedRecurrenceSource(result);
   if (!head.method && !head.dose && !site && !valence.prn && !action &&
       head.schedule?.duration !== undefined && valence.temporal?.durations?.length === 1 &&
       valence.temporal.durations[0].kind === "duration" &&
@@ -3713,7 +3724,7 @@ function composeScalarConstraintFields(
   // A recurrence-wide Calendar and a Calendar on one selected Time have
   // different receiving slots. A positioned operand uses its existing
   // local-Time relation, never the recurrence qualifier equation.
-  if (exclusion && (left.positionedTime || !left.schedule ||
+  if (exclusion && (left.positionedTime && !left.boundedRecurrence || !left.schedule ||
       left.calendarExclusion || operation !== "unify" || selected.construction.headSide === "right")) return;
   // A later Time adjunct refines an already restricted head. An
   // unsaturated Calendar adjunct has no head for that Time to select.
@@ -3782,6 +3793,12 @@ function composeScalarConstraintFields(
     !earlier && !supply ? later : undefined;
   if (!members && open?.compoundEventEnd) return withBoundedEventMeasure(result, open);
   if (exclusion || carryExclusion) return calendarExclusionSource(result);
+  // A completed measured Course offers the recurrence-level Calendar port.
+  // An unbound position or an open local Time still uses its original slot.
+  if (members === 1 && scopeOwner && pendingEnd === undefined && pendingStart === undefined && !owner?.signedNegative &&
+      (traits & SIGN_TRAIT_BITS.dose) && (left.boundedRecurrence ||
+        left.schedule && right.courseQualifier && selected.construction.headSide === "left"))
+    result = boundedRecurrenceSource(result);
   if (activityDay || selectedDay || left.activityDay === "selected") return activityDaySource(result, "selected");
   // A composed Schedule retains each independent temporal feature. Its
   // derived clause type must not hide the count and cadence from a consumer.
