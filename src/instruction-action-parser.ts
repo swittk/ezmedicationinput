@@ -9234,6 +9234,8 @@ export function instructionActionLexicalCandidates(
     let courseDurationEnd = argumentStart;
     let localCourseCut: { start: number; end: number } | undefined;
     let reachedMeasuredMemberBoundary = false;
+    let sharedClockMember: { stop: number; timeStop: number; amountEnd: number } | undefined;
+    let sharedCourseSelected = false;
     let cadenceBoundary: number | undefined;
     let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
     if (!wholeNominal) for (let index = objectEnd; index < end; index++) {
@@ -9706,23 +9708,21 @@ export function instructionActionLexicalCandidates(
           const duration = course?.synsem.valence.temporal?.durations?.[0];
           const courseEnd = duration?.kind === "duration" && duration.introducer
             ? partIndexAfterAbsoluteSourceEnd(parts, duration.sourceRange.end, 0, index) : undefined;
-          if (courseEnd !== undefined) localCourseCut = { start: index, end: courseEnd };
+          if (courseEnd !== undefined) {
+            localCourseCut = { start: index, end: courseEnd };
+            if (sharedClockMember && index > sharedClockMember.amountEnd) sharedCourseSelected = true;
+          }
         } else if (coordinationConnectorKind(key(parts[index])) === "conjunction") {
           const next = medicationAmountAt({ tokens: parts, options, limit: end }, index + 1);
           if (next?.unit === primaryAmount.unit && next.end < end && !heads[index + 1]) {
             // A later peer cannot prove this earlier member's own boundary.
             // Retain the wider native alternatives without rescanning the prefix.
-            reachedMeasuredMemberBoundary = true;
-            const local = buildActionFrame(parts, start, index, argumentStart, sourceText,
-              0, 0, options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
-            const amountEnd = parts[primaryAmount.end - 1].sourceEnd;
-            const localTimeEnd = localCourseCut?.end === index ? localCourseCut.start : index;
-            const timeEnd = parts[localTimeEnd - 1].sourceEnd;
-            if (local?.frame.span.end === parts[index - 1].sourceEnd &&
-                local.frame.args.some(a => a.role === AdviceArgumentRole.Amount &&
-                  a.quantity?.unit === primaryAmount.unit && a.span?.end === amountEnd) &&
-                local.frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === timeEnd))
-              measuredTimeBeforeEllipsis = local;
+            if (localCourseCut?.end === index) {
+              reachedMeasuredMemberBoundary = true;
+              measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(index, localCourseCut.start);
+            } else if (!sharedClockMember) {
+              sharedClockMember = { stop: index, timeStop: index, amountEnd: next.end };
+            }
           }
         }
       }
@@ -10988,6 +10988,22 @@ export function instructionActionLexicalCandidates(
         candidates.push(alternative);
       }
     }
+    function closedMeasuredTimePrefix(boundary: number, timeBoundary: number) {
+      if (!primaryAmount?.unit) return;
+      const local = buildActionFrame(parts, start, boundary, argumentStart, sourceText,
+        0, 0, options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+      const amountEnd = parts[primaryAmount.end - 1].sourceEnd;
+      const timeEnd = parts[timeBoundary - 1].sourceEnd;
+      if (local?.frame.span.end === parts[boundary - 1].sourceEnd &&
+          local.frame.args.some(a => a.role === AdviceArgumentRole.Amount &&
+            a.quantity?.unit === primaryAmount.unit && a.span?.end === amountEnd) &&
+          local.frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === timeEnd)) return local;
+    }
+    // The extra lexical reading has a concrete receiving Course requirement.
+    // A bare pair can already use the original native Amount and Time roles.
+    if (!measuredTimeBeforeEllipsis && sharedCourseSelected && sharedClockMember &&
+        parts[sharedClockMember.stop - 1].sourceEnd < built.frame.span.end)
+      measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.timeStop);
     if (measuredTimeBeforeEllipsis && measuredTimeBeforeEllipsis.frame.span.end < built.frame.span.end)
       candidates.push(measuredTimeBeforeEllipsis);
     if (measuredRepeat && measuredRepeat.frame.span.end < built.frame.span.end)
