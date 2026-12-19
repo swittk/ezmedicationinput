@@ -143,9 +143,14 @@ it("never rejects a valid original guarded two-Site combination", () => {
       sign.synsem.cont.coordinationMarker?.coordination === (link === "and " ? "conjunction" : "disjunction"));
     if (link) right = required(UNIFY_ADJACENT.combine(context, required(marker), right));
     const incompatible = incompatibleProcedureSites(left, right);
-    expect(incompatible).toBe(!guard && link !== "then ");
+    expect(incompatible).toBe(!guard && (link === "" || link === "or "));
     const combined = UNIFY_ADJACENT.combine(context, left, right);
     if (incompatible) expect(combined).toBeUndefined();
+    if (!guard && link === "and ") {
+      const actions = required(combined).synsem.valence.instructionActions!;
+      expect(actions.map(action => action.args.find(arg => arg.role === "site")?.text)).toEqual(["hands", "skin"]);
+      expect(combined!.synsem.valence.site?.actionOwner).toBe(actions[1]);
+    }
     if (combined) {
       expect(incompatible).toBe(false);
       const byStart: { sign: HpsgSign }[][] = [];

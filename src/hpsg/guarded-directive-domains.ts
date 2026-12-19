@@ -1566,6 +1566,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly lexicalSiteTarget?: string;
   readonly selectedProcedureSite?: "pending" | "closed";
   readonly localSiteCoordination?: "closed" | "marked-conjunct" | "marked-successor";
+  /** Each member independently closed its local procedural Activity. The
+   * conjunction's marker does not reopen any of those internal arguments. */
+  readonly ownsProcedureActivities?: true;
   readonly localSiteGovernor?: { readonly relation: AdviceRelation; readonly system?: string; readonly code: string };
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
@@ -3905,6 +3908,13 @@ function withPositionedWithhold<T extends ScalarUnificationConstraint>(value: T,
   return { ...value, key, countFreeKey: key, positionedWithholdTarget: true };
 }
 
+function transportedProcedureActivity(value: ScalarUnificationConstraint, source: ScalarUnificationConstraint,
+  peer?: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  if (!source.ownsProcedureActivities || peer && !peer.ownsProcedureActivities) return value;
+  const key = value.key + "|owned-procedure-activities";
+  return { ...value, ownsProcedureActivities: true, key, countFreeKey: key };
+}
+
 function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
   const markerFirst = a.kind === "conjunction-marker", markerLast = b.kind === "conjunction-marker";
   const first = a.kind === "scalar-unification" ? a : undefined;
@@ -3913,7 +3923,8 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     const source = markerFirst ? second : first;
     if (!source || source.directiveCoordination && source.directiveCoordination !== "ancillary" &&
         source.directiveCoordination !== "coordinated" ||
-        !signedConjunct(source) && source.directiveCoordination !== "ancillary") return;
+        !signedConjunct(source) && source.directiveCoordination !== "ancillary" && !source.ownsProcedureActivities &&
+        !(source.directiveCoordination === "coordinated" && source.independentAdvice && !source.directiveScope)) return;
     const marker = markerFirst ? a : b;
     if (marker.kind !== "conjunction-marker") return;
     const connector = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker;
@@ -3924,10 +3935,10 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       source.schedule, false, false, source.clause, source.members, source.owned + marker.owned,
       source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
       source.directiveScope, source.signedNegative);
-    return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(
-      withPositionedWithhold(withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary"),
-        !!source.positionedWithholdTarget), !!source.followUp),
-      !!source.independentAdvice), !!source.declaredSafetyScope);
+    const marked = withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary");
+    const scoped = retainRegisteredFollowUp(withPositionedWithhold(marked, !!source.positionedWithholdTarget), !!source.followUp);
+    const advice = retainDeclaredSafetyScope(retainIndependentAdvice(scoped, !!source.independentAdvice), !!source.declaredSafetyScope);
+    return transportedProcedureActivity(advice, source);
   }
   if (!first || !second) return;
   const leftMarked = first.directiveCoordination === "marked-target" || first.directiveCoordination === "marked-ancillary";
@@ -3936,8 +3947,9 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   const marked = leftMarked ? first : second, plain = leftMarked ? second : first;
   const target = marked.directiveCoordination === "marked-target" ? marked : plain;
   const independent = marked.directiveCoordination === "marked-ancillary" &&
-    !!(marked.independentAdvice || plain.independentAdvice || marked.declaredSafetyScope || plain.declaredSafetyScope) &&
-    (plain.directiveCoordination === "ancillary" || plain.directiveCoordination === "coordinated" && !plain.directiveScope);
+    (marked.ownsProcedureActivities && plain.ownsProcedureActivities ||
+     !!(marked.independentAdvice || plain.independentAdvice || marked.declaredSafetyScope || plain.declaredSafetyScope)) &&
+    (plain.ownsProcedureActivities || plain.directiveCoordination === "ancillary" || plain.directiveCoordination === "coordinated" && !plain.directiveScope);
   if (!independent &&
       (marked.directiveCoordination === "marked-target" ? plain.directiveCoordination !== "ancillary" : !signedConjunct(plain))) return;
   const traits = (value: ScalarUnificationConstraint) => value.traits |
@@ -3948,13 +3960,16 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   // sibling is signed. Its presence does not make that sibling independent.
   const hasIndependentAdvice = independent || marked.directiveCoordination === "marked-ancillary" &&
     !!marked.independentAdvice && signedConjunct(plain);
-  return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(withPositionedWithhold(withDirectiveCoordination(scalarConstraint(schema,
-    (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
+  const result = scalarConstraint(schema, (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
     target.route, target.schedule, false, false, target.clause, first.members + second.members,
     first.owned + second.owned, !independent, first.sourceWidth + second.sourceWidth, false,
-    undefined, undefined, independent ? undefined : "target", target.signedNegative),
-  "coordinated"), !independent && !!target.positionedWithholdTarget), !!(first.followUp || second.followUp)), hasIndependentAdvice),
+    undefined, undefined, independent ? undefined : "target", target.signedNegative);
+  const coordinated = withDirectiveCoordination(result, "coordinated");
+  const positioned = withPositionedWithhold(coordinated, !independent && !!target.positionedWithholdTarget);
+  const followUp = retainRegisteredFollowUp(positioned, !!(first.followUp || second.followUp));
+  const advice = retainDeclaredSafetyScope(retainIndependentAdvice(followUp, hasIndependentAdvice),
     !!(first.declaredSafetyScope || second.declaredSafetyScope));
+  return transportedProcedureActivity(advice, first, second);
 }
 
 /** The selected ancillary Action (or signed group containing it) stays
@@ -4029,10 +4044,14 @@ function composeScalarConstraintFields(
         selected.construction.headSide !== "left") return;
     const result = scalarConstraint(selected, left.traits, false, false, false, false,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+    const ownsProcedureActivities = !!left.siteBoundary && !left.siteBoundary.nonfinite;
     const key = result.key + "|local-procedure-activity-bound" +
-      (left.localProcedureAnchor ? "|bound-material" : "");
-    return { ...result, key, countFreeKey: key, localProcedureActivity: "bound",
+      (left.localProcedureAnchor ? "|bound-material" : "") + (ownsProcedureActivities ? "|owned-activities" : "");
+    const bound: ScalarUnificationConstraint = { ...result, key, countFreeKey: key, localProcedureActivity: "bound",
       localProcedureAnchor: left.localProcedureAnchor };
+    // The original finite directive has now received its own Site and Activity.
+    // It can be coordinated as an Action without reinterpreting its Activity as another step.
+    return ownsProcedureActivities ? { ...bound, ownsProcedureActivities: true } : bound;
   }
   if (right.localProcedureActivity === "open" && left.members === 1 && left.scopeOwner &&
       !left.directiveScope && !left.preparationBinding && !left.signedNegative &&
@@ -4915,10 +4934,12 @@ function composeLocalSiteCoordination(a: IndependentActionInput, b: IndependentA
       true, a.sourceWidth + b.sourceWidth, false));
   }
   const conjunction = b.kind === "conjunction-marker";
-  const successor = a.localSiteCoordination === "closed" && sequence?.kind === "procedure-sequence-marker" &&
+  const localActivity = a.ownsProcedureActivities &&
+    (!a.directiveCoordination || a.directiveCoordination === "coordinated" || a.directiveCoordination === "ancillary");
+  const successor = (a.localSiteCoordination === "closed" || localActivity) && sequence?.kind === "procedure-sequence-marker" &&
     sequence.relation === AdviceRelation.Then && !sequence.implicit;
   if (!conjunction && !successor ||
-      a.localSiteCoordination !== "closed" && !(a.selectedProcedureSite === "closed" && a.siteBoundary?.cleansing &&
+      a.localSiteCoordination !== "closed" && !successor && !(a.selectedProcedureSite === "closed" && a.siteBoundary?.cleansing &&
       a.pendingProcedureAdjunctEnd === undefined && !a.schedule && !a.prn)) return;
   const schema = selectSchema(a.traits, SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker, undefined, undefined, false);
   if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "left") return;
@@ -5834,8 +5855,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // Bare guarded and measured operands never enter that join.
         const pendingTime = state.directiveScope === "target" && (state.pendingEnd !== undefined || state.measuredProhibition);
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
-        const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
-          state.directiveCoordination === "ancillary");
+        const plain = !marked && (state.kind === "scalar-unification" && (signedConjunct(state) || state.ownsProcedureActivities) ||
+          state.directiveCoordination === "ancillary" || state.directiveCoordination === "coordinated" &&
+          state.independentAdvice && !state.directiveScope);
         // A closed signed Action may also receive an original scope or
         // coordinator. An additional Clock port does not consume either.
         if (state.displacedClock === "signed-recipient") return {
@@ -5846,7 +5868,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.displacedClock === "delimited") return { left: scalar | SignedTimeScopeRole, right: 0 };
         const activityGovernor = governedActivityReceiver(state);
         const onsite = state.localSiteCoordination === "marked-successor" ? MeasuredSuccessor :
-          state.localSiteCoordination || state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
+          state.localSiteCoordination || state.kind === "scalar-unification" && state.ownsProcedureActivities && !marked ||
+          state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
           state.pendingProcedureAdjunctEnd === undefined && !state.schedule && !state.prn ? LocalSiteCoordinationRole : 0;
         // An unheaded typed Schedule can be the original head of a local
         // marker construction. The consequent still selects the marked adjunct.

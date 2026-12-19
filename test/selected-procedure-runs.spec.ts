@@ -571,3 +571,38 @@ it("retains the initial Manner and measured transfer through a final timed PRN p
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each([
+  ["Clean the wound before application and wash hands before application then apply 1 g to the left knee.", "left knee", ["the wound", "hands"]],
+  ["Wash hands before application and clean the wound before application then apply 1 g.", "wound", ["hands", "the wound"]],
+  ["Clean the wound before application and wash hands before application then apply 1 g.", undefined, ["the wound", "hands"]]
+] as const)("retains both procedure Sites and the later independently measured recipient in %s", (source, site, sites) => {
+  const parsed = parseSig(source);
+  const restored = fromFhir(JSON.parse(JSON.stringify(parsed.fhirNext)));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+  for (const clause of [parsed.meta.canonical.clauses[0], restored.meta.canonical.clauses[0]]) {
+    expect(clause.dose).toMatchObject({ value: 1 });
+    expect(clause.site?.text).toBe(site);
+  }
+  for (const graph of [parsed.meta.canonical.clauses[0].instructionGraph!,
+    parseInstructionGraphExtension(parsed.fhir[0].extension)!, restored.meta.canonical.clauses[0].instructionGraph!])
+    expect(graph.actions.map(action => action.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text)).toEqual(sites);
+});
+
+it("respects newly registered anatomical and Activity terms across independent selected owners", () => {
+  const parsed = parseSig("Wash target A before underflow and wash target B after applying the cream.", {
+    siteCodeMap: { "target A": { coding: { system: "urn:clinic", code: "site-a" } },
+      "target B": { coding: { system: "urn:clinic", code: "site-b" } } },
+    instructionConceptMap: { underflow: { role: AdviceArgumentRole.Activity, code: "named", display: "underflow" } }
+  });
+  const restored = fromFhir(JSON.parse(JSON.stringify(parsed.fhirNext)));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const graph of [parsed.meta.canonical.clauses[0].instructionGraph!,
+    parseInstructionGraphExtension(parsed.fhir[0].extension)!, restored.meta.canonical.clauses[0].instructionGraph!]) {
+    expect(graph.actions.map(frame => frame.args.find(arg => arg.role === AdviceArgumentRole.Site)?.coding?.code))
+      .toEqual(["site-a", "site-b"]);
+    expect(graph.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({ conceptId: "named", relation: "before" });
+    expect(graph.actions[1].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({ text: "applying the cream", relation: "after" });
+  }
+});

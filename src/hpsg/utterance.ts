@@ -20,8 +20,8 @@ import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { hardConditionDelimiter } from "./condition-source";
 import type { HpsgInstructionRelationMarker } from "./signature";
-import type { ProcedureAtomConstraint } from "./procedure-method-domains";
-import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
+import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./procedure-method-domains";
+import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
 import { RepeatFields, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
@@ -25227,6 +25227,23 @@ function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveCo
     return { stage: "closed-directive-pair" as const, hasAmountSource: true as const, key: "closed-directive-pair:amount" };
 }
 
+interface ProcedureMaterialObservation extends HpsgActiveConstraint {
+  readonly stage: "procedure-material-observation";
+  readonly source: ProcedureMethodConstraint | ProcedureAtomConstraint | ProcedureSequenceMarkerConstraint | ProcedureSequenceConstraint;
+}
+
+function procedureMaterialObservation(active: HpsgActiveConstraint | undefined): ProcedureMaterialObservation | undefined {
+  const source = active as ProcedureMaterialObservation["source"] | undefined;
+  if (!source || !(source.kind === "procedure-method" && source.nonfinite ||
+      source.kind === "procedure-atom" && source.nonfinite ||
+      source.kind === "procedure-sequence-marker" &&
+        (source.relation === AdviceRelation.Before || source.relation === AdviceRelation.After) ||
+      source.kind === "procedure-sequence" && source.first.nonfinite && source.markerSide === "leading" &&
+        (source.marker?.relation === AdviceRelation.Before || source.marker?.relation === AdviceRelation.After) &&
+        source.rows !== 0 && source.rows === source.events && source.method.kind !== "absent-method")) return;
+  return { stage: "procedure-material-observation", source, key: "utterance-material-observation:" + source.key };
+}
+
 interface ProcedureProgramObservation extends HpsgActiveConstraint {
   readonly stage: "procedure-program-observation";
   readonly source: ProcedureSequenceConstraint;
@@ -25562,7 +25579,7 @@ function selectedCalendarScopeObservation(active: HpsgActiveConstraint | undefin
     return { stage: "selected-calendar-scope", key: source.key, closedMembers: source.pending ? undefined : source.members };
 }
 
-export type UtteranceCurrent = RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -25678,7 +25695,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -29004,8 +29021,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       right.key + (outer ? ":" + outer.sourceRange.start + ":" + outer.sourceRange.end : "") };
   }
   if (state.members === 1 && left.stage === "scalar-source" &&
-      left.source.selectedProcedureSite === "closed" && right.stage === "scalar-source" &&
-      right.source.localProcedureActivity === "open") {
+      left.source.selectedProcedureSite === "closed" && (right.stage === "scalar-source" && right.source.localProcedureActivity === "open" ||
+        right.stage === "procedure-material-observation" && right.source.kind === "procedure-sequence" && right.source.markerSide === "leading")) {
     const bound = terminalDirectiveBound(left.source.features + right.source.features);
     const outer = state.pending;
     return { ...bound, localProcedureActivity: true, outerPending: outer,
@@ -30192,17 +30209,19 @@ export function utteranceCurrentQuery(
         if (current?.stage === "scalar-source" && current.source.materialAttachment && current.receiving) return current;
         return fronted;
       }
-      return regimenAdjustmentObservation(sign) ?? postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
+      const lexical = regimenAdjustmentObservation(sign) ?? postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
         currentScalarSource(sign, context) ?? orderedMeasureObservation(sign) ?? authoredEvent ?? detachedAmountObservation(sign) ??
-        observedTerminalDirective(sign, context) ?? currentBoundAmountOwner(context, sign) ??
-        (sign.synsem.valence.instructionActions?.length
-          ? procedureProgramObservation(independentActions.classify(context, sign, 0)) ?? null : null);
+        observedTerminalDirective(sign, context) ?? currentBoundAmountOwner(context, sign);
+      if (lexical) return lexical;
+      if (!valence.instructionActions?.length && !cont.instructionRelationMarkers?.length) return null;
+      const input = independentActions.classify(context, sign, 0);
+      return procedureProgramObservation(input) ?? procedureMaterialObservation(input) ?? null;
     },
     classify(current): UtteranceCurrentConstraint {
       if (current.stage === "regimen-adjustment" || current.stage === "ordered-measure-owner" || current.stage === "selected-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
-          current.stage === "procedure-program-observation" || current.stage === "measured-repeat") return current;
+          current.stage === "procedure-program-observation" || current.stage === "procedure-material-observation" || current.stage === "measured-repeat") return current;
       if (current.stage === "measured-time-continuation" || current.stage === "positioned-measured-tail" || current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
       if (current.stage === "implicit-delimiter")
         return { ...current, key: "utterance-current-delimiter:" + current.end };
@@ -30466,7 +30485,7 @@ export function utteranceCurrentQuery(
         return scalarSourceQuery(left.source, left.memberFields, marked);
       const repeatPeer = markedRepeatPeerSource(active, left, right);
       if (repeatPeer) return scalarSourceQuery(repeatPeer, 0);
-      const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active);
+      const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active);
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
       if (predicate.kind === "scope-predicate" && predicate.leadingDelimiter &&
@@ -30712,7 +30731,7 @@ export function utteranceCurrentQuery(
       if (marked && left.stage === "scalar-source") return { ...left, receiving: marked };
       const repeatPeer = producer === independentActions && markedRepeatPeerSource(active, left, right);
       if (repeatPeer) return { stage: "scalar-source", source: repeatPeer, memberRead: { fields: 0 } };
-      const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) : undefined;
+      const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active) : undefined;
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
       if (producer === independentActions && predicate.kind === "scope-predicate" && predicate.leadingDelimiter &&
@@ -30886,7 +30905,7 @@ export function utteranceCurrentQuery(
         // operand has no role at this incidence; that is a proved exclusion.
         return received === null && !query.receiving ? undefined : received;
       }
-      if (producer === independentActions && (query.stage === "procedure-program-observation" || query.stage === "measured-repeat") && query.source.key === active.key)
+      if (producer === independentActions && (query.stage === "procedure-program-observation" || query.stage === "procedure-material-observation" || query.stage === "measured-repeat") && query.source.key === active.key)
         return projectIndependentActions(context, active, start);
       if (producer === utteranceProduction && query.stage === "pending-time" && isConstructedUtterance(active))
         // A pending day can already carry the selected withholding Action.

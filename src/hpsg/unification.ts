@@ -5794,6 +5794,39 @@ function closedSequenceSites(a: HpsgSynsem, b: HpsgSynsem,
   return owned(left!, x) && owned(right!, y);
 }
 
+/** A Site grounded in its own affirmative Action is local to that conjunct.
+ * An overt later Action with its own Site cannot continue the earlier
+ * treatment locus (continuingTreatmentAction requires an unlocated step).
+ * A subsequent application may still select the latter original Site. */
+function independentlyGroundedProcedureSites(a: HpsgSynsem | IndependentActionSource,
+  b: HpsgSynsem | IndependentActionSource): boolean {
+  const first = "producing" in a ? a.site : a.valence.site;
+  const second = "producing" in b ? b.site : b.valence.site;
+  if (!first?.actionOwner || !second?.actionOwner) return false;
+  const mark = ("producing" in a ? a.incoming : a.cont.coordinationMarker) ??
+    ("producing" in b ? b.incoming : b.cont.coordinationMarker);
+  const link = mark?.sourceRange;
+  if (!link || mark.implicit || mark.coordination !== "conjunction" ||
+      first.actionOwner.span.end > link.start || second.actionOwner.span.start < link.end ||
+      selectedActionOrigin(first.actionOwner) === selectedActionOrigin(second.actionOwner)) return false;
+  function grounded(source: HpsgSynsem | IndependentActionSource, site: HpsgSiteFeature, frame: AdviceFrame): boolean {
+    const range = site.nominalRange ?? site.range;
+    if (!range || source.head.method || source.head.dose ||
+        source.head.schedule && source.head.schedule.attachmentClass !== "procedure" ||
+        !("producing" in source) && (source.valence.prn || source.valence.instructionCondition ||
+          source.valence.instructionReferences?.length || source.cont.scopedAdministrations?.length || source.nonlocal?.scopeRequirements?.length) ||
+        frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+        site.attachmentClass !== "procedure" || site.administrationOwner || site.destination ||
+        site.coordination || site.distributive || site.lateralComplement || site.lateralComplementRequired ||
+        site.administrationTargetCount || site.restrictions?.length || site.spatialRelation || site.preparationHeads?.length ||
+        !sourceHasAction(source, frame)) return false;
+    for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
+      arg.span.end === range.end && sameCoding(arg.coding, site.coding)) return true;
+    return false;
+  }
+  return grounded(a, first, first.actionOwner) && grounded(b, second, second.actionOwner);
+}
+
 /** With two distinct actual owners, unifySelectedSite needs a Method
  * governed by one of them. Only exclude disjoint closed projections. */
 export function incompatibleProcedureSites(
@@ -5816,7 +5849,8 @@ export function incompatibleProcedureSites(
   // excludes closedSequenceSites. Every actual semantic source keeps the full
   // original sequence equation, including its Condition and Method fields.
   return !(!("producing" in leftMeaning) && !("producing" in rightMeaning) &&
-      closedSequenceSites(leftMeaning, rightMeaning, leftSite, rightSite)) &&
+      closedSequenceSites(leftMeaning, rightMeaning, leftSite, rightSite) ||
+      independentlyGroundedProcedureSites(leftMeaning, rightMeaning)) &&
     a.span.end <= b.span.start && selectedActionOrigin(a) !== selectedActionOrigin(b) &&
     !siteOwnsMethod(leftSite, rightMeaning.head.method) && !siteOwnsMethod(rightSite, leftMeaning.head.method);
 }
@@ -9222,7 +9256,9 @@ function actionCoordinationSynsem(
   const previous = (outgoing && !outgoing.implicit && (outgoing.coordination === "disjunction" || list?.markers.has(outgoing)) ||
       measuredPeer && binding && selectedActionOrigin(binding.frame) === measuredPeer)
     ? closeEarlierSignedMeasure(first, second, selectedLink) : first;
-  const combined = unifySynsem(dischargeCoordinationMarker(previous), complement, context,
+  const leftRecipient = independentlyGroundedProcedureSites(previous, completed)
+    ? { ...previous, valence: { ...previous.valence, site: undefined } } : previous;
+  const combined = unifySynsem(dischargeCoordinationMarker(leftRecipient), complement, context,
     pending ? second.valence.instructionActions : undefined);
   if (!combined) return undefined;
   if (!pending) return closeCoordinatedProcedureFeatures(combined, context);
