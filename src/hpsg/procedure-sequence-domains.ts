@@ -15,7 +15,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { ownsSealedIndication } from "./sealed-indication";
 import { selectedEventInterval } from "./directive-domains";
-import { implicitCoordinationDelimiter } from "./action-scope";
+import { implicitCoordinationDelimiter, unlocatedCleansingAction } from "./action-scope";
 import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink } from "./utterance";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
@@ -2947,7 +2947,7 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
     actionStart: frame.span.start, actionEnd: frame.span.end,
     originStart: origin.span.start, originEnd: origin.span.end,
     headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
-    nonfinite: false, cleansing: false, technique: action.technique
+    nonfinite: false, cleansing: unlocatedCleansingAction(frame), technique: action.technique
   };
   return sparseProcedureConstraint({
     type: sign.type, traits, members: 1, directives: 1, rows: 0, events: 0, relations: 0,

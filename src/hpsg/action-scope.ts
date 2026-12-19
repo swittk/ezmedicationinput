@@ -1628,13 +1628,17 @@ interface TreatmentSiteSelection {
 const procedureMethodOwners = new WeakMap<TextRange, WeakMap<object, AdviceFrame | false>>();
 const continuingTreatmentRows = new WeakMap<AdviceFrame, WeakMap<object, number | false>>();
 
-function continuingTreatmentAction(action: AdviceFrame, origin: AdviceFrame): 0 | 1 | false {
-  if (selectedActionOrigin(action) === origin) return 0;
+export function unlocatedCleansingAction(action: AdviceFrame): boolean {
   if (action.predicate.semanticClass !== "cleanse" || action.polarity === AdvicePolarity.Negate) return false;
   for (const argument of action.args)
     if (argument.role === AdviceArgumentRole.Site ||
         argument.role === AdviceArgumentRole.Amount && argument.quantity) return false;
-  return 1;
+  return true;
+}
+
+function continuingTreatmentAction(action: AdviceFrame, origin: AdviceFrame): 0 | 1 | false {
+  if (selectedActionOrigin(action) === origin) return 0;
+  return unlocatedCleansingAction(action) ? 1 : false;
 }
 
 

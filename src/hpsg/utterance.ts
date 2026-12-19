@@ -24334,6 +24334,13 @@ function measuredAdministrationObservation(
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(source, start);
+  if (source.precedingProcedure && source.type === "head-marker-phrase")
+    return { key: "foreign-marked-procedure-administration:" + source.key, members: 1, rankMode: 12,
+      actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+      nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
   if (source.precedingProcedure || source.nestedAdministration?.bound)
     return measuredAdministrationObservation(source, "foreign-procedure-administration:");
   if (source.calendarHold === "dated" || source.calendarHold === "conditioned") {
@@ -24368,6 +24375,21 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
+  }
+  if (source.localSiteCoordination) {
+    // The conjunction's selected Actions are one closed procedure operand;
+    // an open native conjunction or sequence marker is not a terminal or
+    // another medication recipient.
+    const closed = source.localSiteCoordination === "closed";
+    const prior = closed ? UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence : 0;
+    const accepts = closed ? 1 | 4 | UtteranceRole.ImplicitIndependent : 0;
+    return { key: "foreign-owned-procedure:" + source.key, members: 1, rankMode: 12,
+      actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: closed,
+        adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: prior, closedLocalProcedure: closed || undefined },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | prior | (closed ? UtteranceRole.Terminal : 0),
+        right: UtteranceRole.AfterPhrase | accepts } };
   }
   const anchoredActivity = source.localProcedureActivity === "bound" && source.localProcedureAnchor;
   if (anchoredActivity || source.selectedProcedureSite === "closed" && source.pendingProcedureAdjunctEnd === undefined) {
@@ -25403,7 +25425,7 @@ function amountUnitCannotOwnSite(context: HpsgClauseContext, active: HpsgActiveC
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
-      (!!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+      (source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
           (source.calendarHold === "attached" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "scalar-unification" && source.members === 1 &&
@@ -29375,8 +29397,9 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
   const prior = source?.kind === "scalar-unification" ? source.nestedAdministration : undefined;
   const operand = right.stage === "scalar-source" ? right.source.nestedAdministration : undefined;
   if (source?.kind === "scalar-unification" && source.precedingProcedure &&
-      left.stage === "scalar-source" && left.source.precedingProcedure &&
-      right.stage === "scalar-source" && !right.source.members) return source;
+      left.stage === "scalar-source" && right.stage === "scalar-source" &&
+      (left.source.precedingProcedure && !right.source.members ||
+        left.source.localSiteCoordination === "marked-successor" && !!(right.source.traits & SIGN_TRAIT_BITS.dose))) return source;
   if (source?.kind === "scalar-unification" && source.precedingProcedure &&
       left.stage === "procedure-program-observation" && left.source.markerSide === "trailing" &&
       right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose &&
@@ -30002,6 +30025,9 @@ export function utteranceCurrentQuery(
       if (amountUnitCannotOwnSite(context, active, left, right, start, split)) return undefined;
       if (cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = scalarProcedureSource(active) ?? guardedStandaloneNeedSource(active, left, right);
+      if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
+        return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
+
       const instruction = closedInstructionReceiving(context, scalar, left, right, start, end);
       if (instruction && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), instruction);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);

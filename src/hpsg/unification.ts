@@ -13575,8 +13575,8 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
 ): NativeScalarUnificationSource<TProducing> | undefined {
   const operation = producing.kind !== "scope-predicate" && producing.siteOperation ||
     (producing.kind !== "scope-predicate" &&
-      (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached" && !producing.calendarSequence ||
-        producing.repeatCoordination)
+      (producing.directiveCoordination === "coordinated" || producing.localSiteCoordination === "closed" ||
+        producing.calendarHold === "attached" && !producing.calendarSequence || producing.repeatCoordination)
       ? "coordinate-actions" : "unify");
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
     const selection = selectUnification(leftInput, rightInput, context, requiredHead);

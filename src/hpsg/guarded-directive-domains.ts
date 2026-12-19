@@ -1551,6 +1551,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly relativeTime?: true;
   readonly lexicalSiteTarget?: string;
   readonly selectedProcedureSite?: "pending" | "closed";
+  readonly localSiteCoordination?: "closed" | "marked-conjunct" | "marked-successor";
   readonly localSiteGovernor?: { readonly relation: AdviceRelation; readonly system?: string; readonly code: string };
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
@@ -4077,6 +4078,11 @@ function composeScalarConstraintFields(
     return { ...result, attachedInstructionAdjunct: true, key, countFreeKey: key };
   }
   if (required) return withLocalArgumentPort(result, { ...required, mode: "attached" });
+  // A native source can acquire another selected modifier without losing
+  // the measured recipient it already owns after a closed preparation.
+  if (selected.construction.headSide === "right" && right.precedingProcedure && !left.members &&
+      operation === "unify") result = retainProceduralAdministration(result);
+
   if (selected.construction.kind === "head-marker" && traits & SIGN_TRAIT_BITS.site &&
       !!left.siteConjunction !== !!right.siteConjunction) result = withSiteConjunction(result);
   if (demand && !supply) return withBoundedEventMeasure(result, demand);
@@ -4589,7 +4595,7 @@ function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNull
 const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
 const SignedAlternativeMarkerRole = 1 << 25, SignedAlternativePeerRole = 1 << 26;
-const LocalProcedureActivityRole = 1 << 23;
+const LocalProcedureActivityRole = 1 << 23, LocalSiteCoordinationRole = 1 << 24;
 const SignedTimeScopeRole = 8192;
 const GovernedActivityRole = 1 << 30;
 const MeasuredSuccessor = 8;
@@ -4655,6 +4661,52 @@ function independentMeasuredRecipient(value: IndependentActionInput): value is S
   return value.kind === "scalar-unification" && value.scopeOwner && value.members === 1 && !value.preparationBinding &&
     value.pendingStart === undefined && value.pendingEnd === undefined && !value.directiveScope &&
     !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["administration-head"]);
+}
+
+function localSiteCoordination(value: ScalarUnificationConstraint, phase: NonNullable<ScalarUnificationConstraint["localSiteCoordination"]>) {
+  const key = value.key + "|local-site-coordination:" + phase;
+  return { ...value, key, countFreeKey: key, localSiteCoordination: phase };
+}
+
+function unlocatedCleansingSequence(value: ProcedureSequenceInputConstraint | undefined): value is ProcedureSequenceConstraint {
+  return value?.kind === "procedure-sequence" && value.members === 1 && !value.markerSide &&
+    !value.siteMembers && value.first.cleansing && value.method.kind === "absent-method" && !value.events;
+}
+
+/** A registered conjunction retains the original Site owner. Only the
+ * ongoing unlocated cleansing constituent can use this particular receiving
+ * port; the existing native construction determines treatment inheritance. */
+function composeLocalSiteCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
+  if (a.kind !== "scalar-unification") return;
+  const sequence = sequenceInput(b);
+  if (a.localSiteCoordination === "marked-conjunct") {
+    if (!unlocatedCleansingSequence(sequence)) return;
+    const schema = selectSchema(a.traits | SIGN_TRAIT_BITS["marked-action"], sequence.traits, undefined, undefined, false);
+    if (schema?.construction.operation !== "coordinate-actions") return;
+    return localSiteCoordination(scalarConstraint(schema.motherType, (a.traits | sequence.traits) & ~SIGN_TRAIT_BITS.marked,
+      false, false, false, false, a.clause, a.members + sequence.members, a.owned + sequence.owned,
+      true, a.sourceWidth + sequence.spanEnd - sequence.spanStart, false), "closed");
+  }
+  if (a.localSiteCoordination === "marked-successor") {
+    if (!independentMeasuredRecipient(b)) return;
+    const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+    if (schema?.construction.operation !== "unify" || schema.construction.kind !== "procedure-sequence") return;
+    return retainProceduralAdministration(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement,
+      b.route, b.schedule, b.prn, b.cycle, b.clause, a.members + b.members, a.owned + b.owned,
+      true, a.sourceWidth + b.sourceWidth, false));
+  }
+  const conjunction = b.kind === "conjunction-marker";
+  const successor = a.localSiteCoordination === "closed" && sequence?.kind === "procedure-sequence-marker" &&
+    sequence.relation === AdviceRelation.Then && !sequence.implicit;
+  if (!conjunction && !successor ||
+      a.localSiteCoordination !== "closed" && !(a.selectedProcedureSite === "closed" && a.siteBoundary?.cleansing &&
+      a.pendingProcedureAdjunctEnd === undefined && !a.schedule && !a.prn)) return;
+  const schema = selectSchema(a.traits, SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker, undefined, undefined, false);
+  if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "left") return;
+  const covered = conjunction ? b.sourceWidth : sequence!.spanEnd - sequence!.spanStart;
+  return localSiteCoordination(scalarConstraint(schema.motherType, a.traits | SIGN_TRAIT_BITS.marked,
+    false, false, false, false, a.clause, a.members, a.owned + b.owned,
+    true, a.sourceWidth + covered, false), conjunction ? "marked-conjunct" : "marked-successor");
 }
 
 function sequenceRoles(value: ProcedureSequenceInputConstraint | undefined): { left: number; right: number } {
@@ -5437,17 +5489,19 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const state = active as IndependentActionInput;
       const sparse = sequenceRoles(sequenceInput(state));
       if (state.kind === "procedure-sequence-marker" && state.relation === AdviceRelation.Then)
-        return { left: sparse.left | RepeatMarker | (state.implicit ? LocalMeasureDelimiter : 0), right: sparse.right };
+        return { left: sparse.left | RepeatMarker | (state.implicit ? LocalMeasureDelimiter : 0),
+          right: sparse.right | (!state.implicit ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" && procedureBeforeAdministration(state))
         return { left: sparse.left | MeasuredSuccessor, right: sparse.right };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
-        return { left: sparse.left | 32, right: sparse.right };
+        return { left: sparse.left | 32, right: sparse.right | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
       if (state.kind === "procedure-atom")
         return { left: sparse.left | (!state.nonfinite && state.sequence ? LocalProcedureActivityRole : 0), right: sparse.right };
-      if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right | 64 };
+      if (state.kind === "procedure-action") return { left: 16 | sparse.left,
+        right: sparse.right | 64 | (unlocatedCleansingSequence(state.sequence) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
       if (state.kind === "predicate-boundary") {
         const scalarRole = state.scalar && scalarScopeReceivingRoles(state.scalar).scalarUnification ? 32 : 0;
@@ -5496,7 +5550,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           state.directiveCoordination === "ancillary");
         if (state.displacedClock === "delimited") return { left: scalar, right: 0 };
         const activityGovernor = governedActivityReceiver(state);
-        return { left: (state.displacedClock === "argument" ? PredicateBoundaryRole : 0) |
+        const onsite = state.localSiteCoordination === "marked-successor" ? MeasuredSuccessor :
+          state.localSiteCoordination || state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
+          state.pendingProcedureAdjunctEnd === undefined && !state.schedule && !state.prn ? LocalSiteCoordinationRole : 0;
+        return { left: onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
@@ -5508,7 +5565,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.type === "schedule-sign" || state.type === "clause-sign" || state.type === "head-marker-phrase" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
       }
       if (state.kind === "conjunction-marker")
-        return { left: RepeatMarker | scalar | DirectiveMarkerFromRight, right: 4 | scalar | DirectiveMarkerFromLeft };
+        return { left: RepeatMarker | scalar | DirectiveMarkerFromRight, right: 4 | scalar | DirectiveMarkerFromLeft | LocalSiteCoordinationRole };
       if (state.kind === "prepared-transfer") return {
         left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? MeasuredSuccessor : 0) | scalar,
         right: (state.stage === "recipient" ? MeasuredSuccessor : 0) | scalar |
@@ -5612,6 +5669,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (procedure) return procedure;
       const method = composeProcedureMethodConstraint(a, b);
       if (method) return method;
+      const localSite = composeLocalSiteCoordination(a, b);
+      if (localSite) return localSite;
       const leftSequence = sequenceInput(a), rightSequence = sequenceInput(b);
       const marker = procedureBeforeAdministration(leftSequence);
       if (leftSequence?.kind === "procedure-sequence" && marker &&
