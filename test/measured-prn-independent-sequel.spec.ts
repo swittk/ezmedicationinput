@@ -55,3 +55,39 @@ it("keeps the preparation and the dose it supplies in one administration", () =>
     expect(nextDueDoses(view, query)).toEqual([]);
   }
 });
+
+it.each([
+  ["Instill 1 drop in each eye as needed for dryness, 2 puffs daily.", "drop", "puff"],
+  ["Take 1 tablet as needed for nausea, 2 puffs daily.", "tab", "puff"],
+  ["รับประทาน 1 เม็ด เมื่อมีอาการคลื่นไส้, 2 เม็ด วันละครั้ง", "tab", "tab"]
+])("keeps the optional dose separate from the following daily amount: %s", (source, first, next) => {
+  for (const wire of views(source)) {
+    const fresh = JSON.parse(JSON.stringify(wire));
+    const stages = importCanonicalCourse(fresh).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([2]);
+    const [optional, daily] = stages[0].administrations;
+    expect(optional.amounts?.[0].quantity).toMatchObject({ value: 1, unit: first });
+    expect(optional.asNeeded).toBe(true);
+    expect(optional.schedule?.recurrence).toBeUndefined();
+    expect(daily.amounts?.[0].quantity).toMatchObject({ value: 2, unit: next });
+    expect(daily.asNeeded).not.toBe(true);
+    if (next === "puff") expect(daily.route?.text).toBe("inhalation");
+    expect(nextDueDoses(fresh, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+  }
+});
+
+it("keeps a registered reason on its optional dose before an independently clocked amount", () => {
+  const source = "Take 1 tablet as needed for evening use, 2 puffs at 8 am.";
+  const p = parseSig(source, { prnReasonMap: { "evening use": {
+    text: "evening use", coding: { system: "urn:clinic", code: "RX9", display: "Registered indication" }
+  } } });
+  for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const fresh = JSON.parse(JSON.stringify(wire));
+    const [first, second] = importCanonicalCourse(fresh).stages[0].administrations;
+    expect(first.syntax?.prn?.reasons?.[0]?.coding?.code).toBe("RX9");
+    expect(first.schedule?.recurrence).toBeUndefined();
+    expect(second.route?.text).toBe("inhalation");
+    expect(second.asNeeded).not.toBe(true);
+    expect(nextDueDoses(fresh, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+  }
+});

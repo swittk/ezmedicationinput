@@ -7793,6 +7793,17 @@ function separateNeedRecipient(
   // needs the separate selected Site and differing unit.
   if (marked && (!implicitCoordinationDelimiter(delimiter) || right.actionBinding ||
       right.occurrenceMaximum || right.attachmentClass === "procedure")) return false;
+  // A complete local need can itself close the first measured recipient.
+  // The original delimiter, not the second dose's trailing Time, establishes
+  // the boundary. An explicit coordinator still licenses a shared reading.
+  if (need && from.end <= need.start && need.end === sourceRange(first).end &&
+      implicitCoordinationDelimiter(delimiter) && !right.actionBinding &&
+      !right.occurrenceMaximum && right.attachmentClass !== "procedure" &&
+      (first.synsem.valence.instructionConditionAntecedents
+        ? measuredGuardOwnsDose(first, from)
+        : qualifiedMeasuredDirective(first) && first.synsem.valence.prn?.instructionArguments?.some(arg =>
+          arg.role === AdviceArgumentRole.Manner && arg.authoredPhrase &&
+          arg.span?.start === need.start && arg.span.end === need.end))) return true;
   const instructions = first.synsem.valence.instructions;
   if (!instructions?.length) return false;
   if (!need) {
@@ -16054,11 +16065,11 @@ function join(
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
   }
-  const afterPurpose = connective.kind === "coordination" && connective.implicit && !connective.condition &&
+  const separateRecipient = connective.kind === "coordination" && connective.implicit && !connective.condition &&
     administered && occurrence && separateNeedRecipient(memberSigns.get(prior)!, memberSigns.get(next)!, context,
       connectiveSigns.get(connective));
   if (connective.kind === "coordination" && connective.implicit && !connective.condition &&
-      (afterPurpose || prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange) ||
+      (separateRecipient || prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange) ||
         independentlyScheduledActions(prior.synsem, next.synsem, connective.sourceRange))) {
     const delimiter = connectiveSigns.get(connective);
     if (!delimiter) connective = { ...connective, kind: "independent" };
@@ -16659,9 +16670,9 @@ function join(
       ? selectSequenceAmount(rightMembers[index], [predecessor], predecessor)
       : prnEllipsis && index === 0
       ? selectSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
-      // A different measured product beyond a closed purpose does not
+      // A different measured product beyond a closed recipient does not
       // inherit the earlier product's Method or Route.
-      : index === 0 && afterPurpose && administered?.unit !== occurrence?.unit
+      : index === 0 && separateRecipient && administered?.unit !== occurrence?.unit
       ? rightMembers[index]
       : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     // A leading elapsed complement awaiting a head must be discharged
