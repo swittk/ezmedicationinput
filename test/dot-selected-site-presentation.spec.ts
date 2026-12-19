@@ -42,3 +42,21 @@ it("keeps the qualified restriction on its selected coordinated site wording", (
     expect(calls).toBe(1);
   } finally { registerInstructionActionLocaleAdapter(adapter); }
 });
+
+it("inflects the selected Site on a compound Action without calling the provider during selection", () => {
+  const adapter = getInstructionActionLocaleAdapter("en");
+  const source = "You should close eyes for 1 minute";
+  let calls = 0;
+  registerInstructionActionLocaleAdapter({ ...adapter, matchedSiteObject() {
+    calls++;
+    return "the paired eyes";
+  } });
+  try {
+    expect(parseClauseSign(source)).toBeDefined();
+    expect(calls).toBe(0);
+    expect(parseInstructionActions(source).flatMap(frame => frame.args)).toContainEqual(expect.objectContaining({
+      role: "site", i18n: expect.objectContaining({ en: "the paired eyes" })
+    }));
+    expect(calls).toBe(1);
+  } finally { registerInstructionActionLocaleAdapter(adapter); }
+});

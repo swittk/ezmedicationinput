@@ -290,7 +290,7 @@ function finalizeClause(
       clocks: state.temporalValence?.clocks
     }
   );
-  const siteWording = selectedSiteArgumentPresenter();
+  const siteWording = siteWordingForState(state);
   const graph = clause.instructionGraph;
   if (graph) graph.actions = siteWording.frames(graph.actions);
   for (const instruction of clause.additionalInstructions ?? []) {
@@ -385,21 +385,32 @@ function parseTypedClauseSign(
     project
   });
   if (project && selected && !selected.synsem.cont.utterance)
-    projectHpsgSignToState(selected, state, state.tokens, deps, clauseProjectionPresentation(options));
+    projectHpsgSignToState(selected, state, state.tokens, deps, clauseProjectionPresentation(options, state));
   return selected;
 }
 
-export function clauseProjectionPresentation(options?: ParseOptions) {
+const siteWordingByState = new WeakMap<ParserState, ReturnType<typeof selectedSiteArgumentPresenter>>();
+function siteWordingForState(state: ParserState) {
+  let presenter = siteWordingByState.get(state);
+  if (!presenter) {
+    presenter = selectedSiteArgumentPresenter();
+    siteWordingByState.set(state, presenter);
+  }
+  return presenter;
+}
+
+export function clauseProjectionPresentation(options?: ParseOptions, state?: ParserState) {
+  const siteWording = state ? siteWordingForState(state) : selectedSiteArgumentPresenter();
   return {
     renderOpaqueInstructionScope,
     renderSelectedInstruction: (frame: AdviceFrame, locale = "en", useAdviceWording = true) =>
-      realizeSelectedInstructionAction(frame, locale, undefined, useAdviceWording),
-    renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([frame], "en",
+      realizeSelectedInstructionAction(siteWording.frame(frame), locale, undefined, useAdviceWording),
+    renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([siteWording.frame(frame)], "en",
       argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel }),
     localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
-    renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(frame, "en"),
+    renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(siteWording.frame(frame), "en"),
     renderSelectedModality: (text: string, frame: AdviceFrame) =>
-      getInstructionActionLocaleAdapter("en").applyPositiveModality(text, frame),
+      getInstructionActionLocaleAdapter("en").applyPositiveModality(text, siteWording.frame(frame)),
     renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
       resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
   };
@@ -471,7 +482,7 @@ export function projectSelectedClauseSign(
 ): ParserState {
   const state = new ParserState(input, tokens);
   state.selectedHpsgSign = sign;
-  projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options), clauseProjectionPresentation(options));
+  projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options), clauseProjectionPresentation(options, state));
   if (repeatedAdministration && !state.selectedAdministrationHead)
     state.selectedAdministrationHead = repeatedAdministration;
   // Evidence uses the original token coordinates; only authored local tokens

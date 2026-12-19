@@ -10,6 +10,7 @@ export type SiteArgumentPresentation = {
   sourceLocale: string;
   restriction: BodySiteRestriction;
 } | { kind: "english-object"; parts: BodySiteObjectWording }
+  | { kind: "incorporated-site"; baseI18n: Readonly<Record<string, string>> }
   | { kind: "coordinated-nominal"; daughters: readonly { argument: AdviceArgument; connector: string }[] };
 export type SitePresentationArgument = AdviceArgument & {
   [siteArgumentPresentation]?: SiteArgumentPresentation;

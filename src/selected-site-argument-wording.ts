@@ -1,10 +1,11 @@
+import { withMedicationSourceI18n } from "./locale-detection";
 import type { HpsgSiteCoordinationWording } from "./hpsg/signature";
 import { ACTION_COORDINATION_CONNECTOR_I18N } from "./hpsg/lexical-classes";
 import { composeNominalLabels } from "./hpsg/nominal-coordination";
 import type { AdviceArgument, AdviceFrame } from "./types";
 import { preserveSelectedActionOrigin } from "./action-origin";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
-import { registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
+import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
 import { composeLocalizedRecords, localizedValue } from "./localization";
 import { joinLocalizedTokens } from "./locale-realization";
 import { siteArgumentPresentation, type SitePresentationArgument } from "./hpsg/site-argument-presentation";
@@ -25,6 +26,15 @@ export function selectedSiteArgumentPresenter() {
         daughters.push({ argument: argument(daughter.argument), connector: daughter.connector });
       const i18n = composeNominalLabels(daughters);
       result = { ...rest, normalized: i18n?.en ?? value.text.toLowerCase(), i18n };
+    } else if (site.kind === "incorporated-site") {
+      const labels = { ...site.baseI18n };
+      for (const locale of Object.keys(labels)) {
+        const adapter = getInstructionActionLocaleAdapter(locale);
+        const label = labels[locale];
+        if (adapter.locale === locale && label && adapter.matchedSiteObject)
+          labels[locale] = adapter.matchedSiteObject(value.text, label);
+      }
+      result = { ...rest, i18n: withMedicationSourceI18n(value.text, labels) };
     } else if (site.kind === "english-object") {
       let english = "";
       for (const part of site.parts) {
@@ -63,7 +73,7 @@ export function selectedSiteArgumentPresenter() {
     }
     return rendered ?? values;
   }
-  return { argument, frames };
+  return { argument, frame, frames };
 }
 
 

@@ -605,22 +605,17 @@ function argumentFromResolvedSite(
     labels.en = resolved.englishObjectText;
   const simple = resolved.features.kind === "nominal" && !resolved.features.qualifier &&
     !resolved.spatialRelation && !resolved.nominalModifiers?.length && !resolved.restrictions?.length;
-  // A compound Action has already selected its registered Site. Inflect
-  // only that simple stock nominal, leaving supplied Site labels intact.
-  if (simple && incorporatedSite === resolved.canonical && definition &&
-      definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical]) {
-    for (const locale of Object.keys(labels)) {
-      const adapter = getInstructionActionLocaleAdapter(locale);
-      const label = labels[locale];
-      if (adapter.locale === locale && label && adapter.matchedSiteObject)
-        labels[locale] = adapter.matchedSiteObject(text, label);
-    }
-  }
+  // The selected compound carries its stock nominal; only its output
+  // provider inflects that nominal. Supplied Site labels remain intact.
+  const incorporatedStock = simple && incorporatedSite === resolved.canonical && definition &&
+    definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical];
   const localized = withMedicationSourceI18n(text, labels);
   const result: SitePresentationArgument = siteArgument(text, resolved.canonical, definition, resolved.coding, localized, simple);
   if (resolved.englishObjectWording && localized?.en === resolved.englishObjectText &&
       !resolved.siteI18n?.en && !definition?.i18n?.en) {
     result[siteArgumentPresentation] = { kind: "english-object", parts: resolved.englishObjectWording };
+  } else if (incorporatedStock) {
+    result[siteArgumentPresentation] = { kind: "incorporated-site", baseI18n: labels };
   }
   return result;
 }
