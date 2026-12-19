@@ -2493,6 +2493,29 @@ function continuedClockRole(left: ScalarUnificationConstraint, right: ScalarUnif
   }
 }
 
+/** A registered Method selecting only an original Manner does not owe
+ * a Dose. Its exact daughter closes that occurrence, not a neighboring
+ * administration's Manner or a second clinical argument. */
+function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext): LocalArgumentPort | undefined {
+  const {head, valence} = sign.synsem, method = head.method;
+  const actions = valence.instructionActions;
+  if (head.dose || head.schedule || !method?.procedureHead || method.headClass !== "administration" ||
+      !method.sourceRange || actions?.length !== 1) return;
+  const frame = actions[0], arg = frame.args[0], span = arg?.span;
+  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality || frame.args.length !== 1 ||
+      arg.role !== AdviceArgumentRole.Manner || !span || span.end !== frame.span.end ||
+      frame.span.start !== method.sourceRange.start || method.sourceRange.end > span.start ||
+      !selectedActionOwnsMethod(frame, method)) return;
+  if (context?.tokens[sign.span.end]?.sourceStart === span.start &&
+      method.sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
+    return { mode: "required", role: arg.role, owner: frame.span, argument: span };
+  const rows = valence.instructionManners;
+  if (rows?.length === 1 && rows[0].argument === arg &&
+      selectedActionOrigin(rows[0].frame) === selectedActionOrigin(frame) &&
+      span.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
+    return { mode: "attached", role: arg.role, owner: frame.span, argument: span };
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -2526,11 +2549,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     routeRange.end <= methodRange.end);
   const phase = civilPhaseIntervalDaughter(sign.synsem);
   const hasFrontedPhase = phase?.sourceRange.start === sign.tokens[0].sourceStart;
-  // A manner on an unmeasured administration (an application) is advice on
-  // that Action. A measured dose keeps the existing manner ownership.
-  // A following authored clause still needs the manner-bearing recipient to
-  // join it. Until that join exists, keep such input on the unchanged path.
-  const unmeasuredManner = !head.dose && !head.schedule && !!valence.instructionManners?.length &&
+  const mannerPort = !guarded ? unmeasuredMethodMannerPort(sign, context) : undefined;
+  const unmeasuredManner = mannerPort?.mode === "attached" || !head.dose && !head.schedule && !!valence.instructionManners?.length &&
     !hasFollowingAuthoredClause(context, sign.span.end) &&
     valence.instructionManners.every(manner => manner.frame.predicate.semanticClass === "administration" &&
       manner.frame.args.every(argument => argument.role === AdviceArgumentRole.Manner ||
@@ -2575,7 +2595,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     actions[0].args.indexOf(binding.argument) >= 0 && binding.argument.role === AdviceArgumentRole.Amount &&
     binding.argument.span && binding.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
     valence.instructionAmounts?.length === 1 && !valence.instructionCoordinations?.length;
-  const expectsOwnAmount = !localObject && !prepared && method?.procedureHead && !binding;
+  const expectsOwnAmount = !localObject && !prepared && method?.procedureHead && !binding && !mannerPort;
   if (method && !localObject && (method.headClass !== "administration" ||
       expectsOwnAmount && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
   let action: AdviceFrame | undefined;
@@ -2944,6 +2964,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (requiresEventTail) return withEventTail(result, "required");
   if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
       fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
+  if (mannerPort) return withLocalArgumentPort(result, mannerPort);
   if (pendingLocalArgument?.span && action)
     return withLocalArgumentPort(result, { mode: "required", role: pendingLocalArgument.role,
       owner: action.span, argument: pendingLocalArgument.span });
@@ -3961,7 +3982,8 @@ function governedActivityReceiver(value: ScalarConstraintFields): boolean {
   return value.members === 1 && value.scopeOwner && value.pendingStart === undefined &&
     value.pendingEnd === undefined && !value.governedActivity && !value.preparationBinding &&
     (value.directiveScope === "target" && value.signedNegative ||
-      !value.directiveScope && !value.signedNegative && !!(value.traits & SIGN_TRAIT_BITS.dose));
+      !value.directiveScope && !value.signedNegative && (!!(value.traits & SIGN_TRAIT_BITS.dose) ||
+        value.localArgument?.mode === "attached" && value.localArgument.role === AdviceArgumentRole.Manner));
 }
 
 /** The original ordered schema supplies the construction part of I.

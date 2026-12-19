@@ -50,3 +50,22 @@ it("keeps a finite command outside the earlier prohibition's Activity", () => {
     expect(wash?.polarity).not.toBe(AdvicePolarity.Negate);
   }
 });
+
+it.each([
+  ["Swallow whole without crushing", ["crush"]],
+  ["Swallow whole without crushing and not chewing", ["crush", "chew"]],
+  ["กลืนทั้งเม็ดโดยไม่บดและเคี้ยว", ["crush", "chew"]]
+] as const)("retains the undosed Method's own Manner and governed Actions: %s", (source, negative) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const form of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.length ?? 0).toBe(0);
+    const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["swallow", ...negative]);
+    expect(actions[0].args).toMatchObject([{ role: AdviceArgumentRole.Manner, conceptId: "whole" }]);
+    expect(actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+    for (const action of actions.slice(1)) expect(action.polarity).toBe(AdvicePolarity.Negate);
+  }
+});

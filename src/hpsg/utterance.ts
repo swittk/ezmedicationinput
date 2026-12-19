@@ -26007,6 +26007,7 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
         !closedLiteralActionObject(sign, context, true) &&
         (!method || method.headClass !== "administration" ||
           method.procedureHead && !sign.synsem.head.dose?.actionBinding &&
+            !(scalar.localArgument?.role === AdviceArgumentRole.Manner && scalar.localArgument.mode !== "operand") &&
             !lexicalMethodAmountOwner(sign, method, actions, context?.options) ||
           !selectedActionOwnsMethod(actions[0], method))) return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
