@@ -1,3 +1,4 @@
+import { mapIntervalUnit } from "../../timing-period";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { isRepeatTime } from "../cadence-argument";
 import { framesStartingAt, licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
@@ -42,7 +43,6 @@ import {
   FREQUENCY_SIMPLE_WORDS,
   FREQUENCY_TIMES_WORDS,
   mapFrequencyAdverb,
-  mapIntervalUnit
 } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,

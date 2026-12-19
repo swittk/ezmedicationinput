@@ -1,3 +1,4 @@
+import { mapIntervalUnit } from "../../timing-period";
 import { courseTotalAmountAt } from "./timing-rules";
 import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
 import { parseClockAt, clockOperandEndsAt, clockOperandStartBefore, clockRangeAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
@@ -47,7 +48,6 @@ import {
   EVERY_INTERVAL_TOKENS,
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_TIMES_WORDS,
-  mapIntervalUnit,
   weekdayComplementNominalEnd
 } from "../timing-lexicon";
 import {

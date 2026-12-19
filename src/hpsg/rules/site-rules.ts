@@ -1,3 +1,4 @@
+import { mapIntervalUnit } from "../../timing-period";
 import { adjacentMedicationAmountStart, quantityTokenAvailable } from "../quantity-lexicon";
 import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
 import { compactCadenceAt, semanticActivityWindowAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, startsQualifiedEventOffset } from "./timing-rules";
@@ -39,7 +40,6 @@ import {
   FREQUENCY_SIMPLE_WORDS,
   FREQUENCY_TIMES_WORDS,
   mapFrequencyAdverb,
-  mapIntervalUnit
 } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,

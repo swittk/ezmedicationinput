@@ -1,3 +1,4 @@
+import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { anchoredScheduleDurationEnd } from "./regimen/regimen";
@@ -109,7 +110,6 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
 import { measuredWeekdayPoint, separateClockRestrictions, preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: normal Timing fields retain recognized facts, but eligibility is unresolved. */

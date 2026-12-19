@@ -1,3 +1,6 @@
+import {
+  clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
+} from "./timing-period";
 import { equalStructuredValues } from "./stable-structure";
 import { parseClauseSign, projectInstructionActions } from "./parser";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
@@ -73,8 +76,7 @@ import {
   INSTRUCTION_LEADING_SEPARATORS,
   coordinationConnectorKind,
   parseClockAt, clockOperandEndsAt, relativeNoonAt, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt,
-  isClockListSeparator, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES,
-  CLOCK_LEAD_TOKENS,
+  isClockListSeparator, CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
   ACTION_DIRECTIVE_PREFIXES,
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
@@ -92,7 +94,7 @@ import {
   DOSE_TOTAL_NOMINAL_PREFIXES,
   DOSE_UNIT_CONNECTORS,
   isInstructionQuantityNominalConnector,
-  DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_EVENT_MEMBERS, DOSE_INTERVAL_DETERMINERS,
+  DOSE_TARGET_SLOT_HEADS, DOSE_INTERVAL_DETERMINERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   POSTNUMERAL_DOSE_MODIFIERS, SUPPLEMENTAL_DOSE_MODIFIERS,
   compactDurationParts,
@@ -128,7 +130,6 @@ import {
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS,
   followingCourseDurationHeaderAt,
-  mapIntervalUnit
 } from "./hpsg/timing-lexicon";
 import {
   argumentFromConceptDefinition,

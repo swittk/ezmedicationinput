@@ -1,3 +1,4 @@
+import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification } from "../native-unification-context";
 import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
@@ -55,7 +56,7 @@ import {
   AdviceRelation,
   CanonicalAdditionalInstructionExpr
 } from "../../types";
-import { interiorFollowingCourseHeader, mapIntervalUnit } from "../timing-lexicon";
+import { interiorFollowingCourseHeader } from "../timing-lexicon";
 import {
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
   DIRECTIVES_BY_FIRST,

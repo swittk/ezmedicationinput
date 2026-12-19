@@ -1,3 +1,7 @@
+import {
+  timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodRange, normalizePeriodValue,
+  DOSE_TARGET_EVENT_MEMBERS, compactIntervalParts
+} from "../../timing-period";
 import { predicateOwnsElapsedWindow } from "../constructions";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { hardConditionDelimiter } from "../condition-source";
@@ -8,7 +12,6 @@ import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
 import { prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
 import { fitsNumberedWeek } from "../schedule-recurrence";
-import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
@@ -59,10 +62,7 @@ import {
   buildDurationScheduleFeature,
   buildPeriodScheduleFeature,
   mapFrequencyAdverb,
-  mapIntervalUnit,
   normalizeMixedPeriodRange,
-  normalizePeriodRange,
-  normalizePeriodValue,
   parseNumericRange
 } from "../timing-lexicon";
 import {
@@ -81,7 +81,6 @@ import {
   DAY_RANGE_CONNECTORS,
   DAYPART_INTERVAL_TOKENS,
   CALENDAR_MONTH_DAY_FRAMES,
-  DOSE_TARGET_EVENT_MEMBERS,
   DOSE_FRACTION_ARTICLES,
   doseRangeNumberAt,
   DURATION_LEAD_TOKENS,
@@ -96,8 +95,7 @@ import {
   NEXT_DAY_SCHEDULE_RULE,
   NEXT_DAY_ONSET_RULE,
   compactDurationParts,
-  compactFrequencyParts, compactIntervalParts,
-  EVENT_ARTICLE_TOKENS,
+  compactFrequencyParts, EVENT_ARTICLE_TOKENS,
   INSTRUCTION_NOMINAL_ARTICLES,
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,

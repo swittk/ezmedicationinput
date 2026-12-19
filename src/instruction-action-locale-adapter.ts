@@ -1,11 +1,12 @@
+import { mapPeriodUnitLabel, mapIntervalUnit } from "./timing-period";
 import { SNOMED_SYSTEM } from "./snomed";
 import { conditionAspectBody, type MedicationConditionAspects } from "./condition-morphology";
 import { completeClockWindowWording, hasRetainedClockOptions, retainedClockOption } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
 import { changeProvider } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, mapPeriodUnitLabel, weeklyWeekdayFromSurface,
-  eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, weeklyWeekdayFromSurface,
+  eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";

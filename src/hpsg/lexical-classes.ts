@@ -1,3 +1,4 @@
+import { INTERVAL_UNIT_TOKENS_DATA, FIXED_TIMING_PERIOD_SECONDS, mapIntervalUnit } from "../timing-period";
 import { DeclaredWordSuffix } from "../declared-surface-postings";
 import { normalizeUnit } from "../unit-lexicon";
 import { SHORT_DECIMAL } from "../unicode-patterns";
@@ -29,9 +30,7 @@ import source, {
   dosePerTargetNominalPrefixes as fixedLexicalDosePerTargetNominalPrefixes,
   maximumPeriodPrepositions as fixedLexicalMaximumPeriodPrepositions,
   doseTargetQuantifiers as fixedLexicalDoseTargetQuantifiers,
-  doseTargetDaypartClockRanges as fixedLexicalDoseTargetDaypartClockRanges,
   doseTargetMeridiemClockRanges as fixedLexicalDoseTargetMeridiemClockRanges,
-  doseTargetEventMembers as fixedLexicalDoseTargetEventMembers,
   actionCoordinationConnectorAliases as fixedLexicalActionCoordinationConnectorAliases
 } from "./lexical-classes.json";
 import { objectEntries } from "../utils/object";
@@ -499,25 +498,10 @@ export const DOSE_TARGET_QUANTIFIERS = new Map<string, "all" | "both">(
   Object.keys(source.doseTargetQuantifiers).map(key => [key,
     (fixedLexicalDoseTargetQuantifiers as Record<string, "all" | "both">)[key]])
 );
-/** Broad named dayparts can select a unique already stated clock, never invent one. */
-export const DOSE_TARGET_DAYPART_CLOCK_RANGES = new Map<EventTiming, { startHour: number; endHour: number }>(
-  Object.keys(source.doseTargetDaypartClockRanges).map(key => [key as EventTiming,
-    (fixedLexicalDoseTargetDaypartClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
-);
-/** Select an existing clock within a named daypart, including one crossing midnight. */
-export function clockHourInRange(hour: number, range: { startHour: number; endHour: number }): boolean {
-  return range.startHour <= range.endHour
-    ? hour >= range.startHour && hour < range.endHour
-    : hour >= range.startHour || hour < range.endHour;
-}
 /** Meridiem nominals select existing clock slots without asserting a meal time. */
 export const DOSE_TARGET_MERIDIEM_CLOCK_RANGES = new Map<string, { startHour: number; endHour: number }>(
   Object.keys(source.doseTargetMeridiemClockRanges).map(key => [key,
     (fixedLexicalDoseTargetMeridiemClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
-);
-export const DOSE_TARGET_EVENT_MEMBERS = new Map<EventTiming, readonly EventTiming[]>(
-  Object.keys(source.doseTargetEventMembers).map(key => [key as EventTiming,
-    (fixedLexicalDoseTargetEventMembers as Record<string, EventTiming[]>)[key]])
 );
 export const CALENDAR_EXCLUSION_TOKENS = setOf(source.calendarExclusionTokens);
 export const CALENDAR_EXCLUSION_DAY_HEADS = setOf(source.calendarExclusionDayHeads);
@@ -531,43 +515,6 @@ export const SINGLE_OCCURRENCE_PHRASES = (source.singleOccurrencePhrases ?? [])
   .map((parts) => [...parts])
   .sort((left, right) => right.length - left.length);
 export const FREQUENCY_ADVERB_UNITS_DATA = periodUnitRecord(source.frequencyAdverbUnits);
-export const INTERVAL_UNIT_TOKENS_DATA = periodUnitRecord(source.intervalUnitTokens);
-
-export function mapPeriodUnitLabel(label: string): FhirPeriodUnit | undefined {
-  return FhirPeriodUnit[label as keyof typeof FhirPeriodUnit];
-}
-
-const INTERVAL_UNITS = new Map<string, FhirPeriodUnit>(
-  Array.from(INTERVAL_UNIT_TOKENS_DATA.entries())
-    .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
-    .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
-);
-
-export function mapIntervalUnit(token: string):
-  | FhirPeriodUnit.Minute
-  | FhirPeriodUnit.Hour
-  | FhirPeriodUnit.Day
-  | FhirPeriodUnit.Week
-  | FhirPeriodUnit.Month
-  | FhirPeriodUnit.Year
-  | undefined {
-  const unit = INTERVAL_UNITS.get(token);
-  return unit === FhirPeriodUnit.Minute ||
-    unit === FhirPeriodUnit.Hour ||
-    unit === FhirPeriodUnit.Day ||
-    unit === FhirPeriodUnit.Week ||
-    unit === FhirPeriodUnit.Month ||
-    unit === FhirPeriodUnit.Year
-    ? unit
-    : undefined;
-}
-
-/** Exact elapsed scales used to compare a numeric cadence, without assigning
- * calendar-month lengths or choosing clinic clocks. */
-export const FIXED_TIMING_PERIOD_SECONDS: Readonly<Record<string, number>> = {
-  s: 1, min: 60, h: 3600, d: 86400, wk: 604800,
-};
-
 export const WORKFLOW_START_WORDS = new Set([
   ...source.workflowStartWords,
   ...getAdviceRelationCanonicalSetByGrammarFeature("workflowStart")
@@ -763,7 +710,7 @@ export const DURATION_ARGUMENT_LEAD_TOKENS = getAdviceRelationCanonicalSetByGram
 
 // Pre-compiled regex patterns to avoid allocation on each call
 const COMPACT_FREQUENCY_RE = /^([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?x\/([^\s/]+)$/iu;
-const COMPACT_INTERVAL_RE = /^q([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?([a-z]+)$/iu;
+
 const COMPACT_DURATION_RE = /^([a-z]+)([0-9]+(?:\.[0-9]+)?)([a-z]+)$/u;
 
 /** Compact count-per-period notation, distinct from a compound dose unit.
@@ -776,21 +723,6 @@ export function compactFrequencyParts(surface: string): {
   return match && unitSurface && INTERVAL_UNIT_TOKENS_DATA.has(unitSurface) ? {
     frequency: Number(match[1]),
     ...(match[2] === undefined ? {} : { frequencyMax: Number(match[2]) }), unitSurface
-  } : undefined;
-}
-
-/** Complete compact interval token shared by grammar and timing preview.
- * Consumers retain the existing unit admission and cadence normalization. */
-export function compactIntervalParts(surface: string): {
-  period: number;
-  periodMax?: number;
-  unitSurface: string;
-} | undefined {
-  const match = COMPACT_INTERVAL_RE.exec(surface);
-  return match ? {
-    period: Number(match[1]),
-    ...(match[2] === undefined ? {} : { periodMax: Number(match[2]) }),
-    unitSurface: match[3].toLowerCase()
   } : undefined;
 }
 

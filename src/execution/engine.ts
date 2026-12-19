@@ -1,3 +1,4 @@
+import { FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS } from "../timing-period";
 import { equalStructuredValues } from "../stable-structure";
 import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod } from "../instruction-action-terminology";
 import { singleClockTargetDomain, namedDailyEventCount, measuredClockPoint, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
@@ -98,7 +99,6 @@ import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
-  FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
   dailyClockCountConflict, dailyEventCountConflict, dailyEventCountLimit, matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,

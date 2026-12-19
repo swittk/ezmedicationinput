@@ -1,3 +1,4 @@
+import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./timing-period";
 import { isCadenceArgument } from "./timing-coding";
 import { isClockTimeArgument } from "./hpsg/action-complements";
 import { completeClockWindowWording, hasRetainedClockOptions } from "./clock-option";
@@ -81,7 +82,6 @@ import {
 } from "./relation-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
-  DOSE_TARGET_DAYPART_CLOCK_RANGES,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DISCOURSE_CONNECTORS,
   coordinationConnectorKind,

@@ -1,9 +1,9 @@
+import { DOSE_TARGET_EVENT_MEMBERS } from "../timing-period";
 import type { NativeUnificationSource } from "./unification";
 import { conditionInputToken } from "./condition-input";
 import { bareConditionOperand, type HpsgConstructionInput } from "./constructions";
 import { conditionTargetIsAdministration, conditionTargetToken, permitsIndicationCadence, unguardedIndication } from "./action-scope";
 import { EventTiming } from "../types";
-import { DOSE_TARGET_EVENT_MEMBERS } from "./lexical-classes";
 import type { HpsgDaughterRelation } from "./signature";
 import type { HpsgClauseContext } from "./rule-context";
 import { isNativeUnificationContext } from "./native-unification-context";

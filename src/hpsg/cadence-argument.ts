@@ -1,5 +1,5 @@
+import { timingCodeForDailyFrequency } from "../timing-period";
 import { relationHasSemanticClass } from "../relation-terminology";
-import { timingCodeForDailyFrequency } from "./timing-lexicon";
 import { isElapsedRepeatReference, modalRepeat, repeatObject } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { objectValues } from "../utils/object";

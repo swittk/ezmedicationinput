@@ -1,6 +1,6 @@
+import { timingCodeForDailyFrequency } from "../timing-period";
 import { containingRanges } from "./source-ranges";
 import { guardEvidenceBounds } from "./guard-support";
-import { timingCodeForDailyFrequency } from "./timing-lexicon";
 import { dailyClockCountConflict, dailyEventCountConflict, conflictingDailyCadence } from "../timing-summary";
 import { normalizeTokenLower } from "./lexical-classes";
 import { getAdviceRelationRealizations, resolveActionRelationSurface } from "../relation-terminology";

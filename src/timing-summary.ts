@@ -1,3 +1,8 @@
+import {
+  FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA,
+  DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, clockHourInRange,
+  timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodValue, normalizePeriodRange
+} from "./timing-period";
 import type { CanonicalRecurrence } from "./canonical/course";
 import type { CanonicalClinicalAdjuncts, CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
@@ -6,11 +11,8 @@ import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYS
   hasStandardTimingSystem, isStandardTimingCoding, type TimingCodingIdentity } from "./timing-coding";
 export { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYSTEM,
   hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
-import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA,
-  DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, clockHourInRange } from "./hpsg/lexical-classes";
 import { equalStructuredValues } from "./stable-structure";
 import { normalizeClock, parseClockParts } from "./execution/calendar";
-import { timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
 /** The Event names on a broad daypart are its declared Clock-domain family.
  * An additional Event qualifier or another range is a different target. */
@@ -306,7 +308,6 @@ export const TIMING_CODE_HOURLY_PERIODS: Readonly<Record<string, number>> = {
   Q1H: 1, Q2H: 2, Q3H: 3, Q4H: 4, Q6H: 6, Q8H: 8
 };
 
-export { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
 
 /** Exact grouping on treatment days within a whole civil-day interval.
  * Preview and execution retain their own behavior outside this shared scope. */

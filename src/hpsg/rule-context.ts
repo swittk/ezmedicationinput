@@ -1,3 +1,4 @@
+import { mapIntervalUnit } from "../timing-period";
 import type { HpsgChartContext } from "./chart";
 import type { NativeUnificationSource } from "./unification";
 import type { HpsgMotherAcceptance } from "./signature";
@@ -23,7 +24,7 @@ import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type FhirCod
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, eventTimingNominalFacts, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
-import { FREQUENCY_NUMBER_WORDS, FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "./timing-lexicon";
+import { FREQUENCY_NUMBER_WORDS, FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS, mapFrequencyAdverb } from "./timing-lexicon";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
