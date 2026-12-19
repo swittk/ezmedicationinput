@@ -3717,7 +3717,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   return condition.aspect === "worsens"
     ? adapter.renderConditionWorsening?.(text) ||
       (retainSourceWording && condition.text.trim() ? condition.text.trim() : undefined) ||
-      (!adapter.renderConditionWorsening && text ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined)
+      (!adapter.renderConditionWorsening && !condition.text.trim() && text ? getInstructionActionLocaleAdapter("en").renderConditionWorsening?.(text) : undefined)
     : text;
 }
 

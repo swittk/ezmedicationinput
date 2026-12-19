@@ -7512,7 +7512,7 @@ function prnMemberForExecution(
         period !== 1 || repeat.periodUnit !== DurationUnit.Day) return member;
     const selected = maximumSupply ? undefined : prepareBestEffortTiming(member).schedule?.recurrence;
     if (selected && (selected.periodUnit !== DurationUnit.Day || (selected.period ?? 1) !== 1)) return member;
-    max = repeat.clocks?.length || repeat.anchors?.length ? upper : positiveInteger(selected?.frequency) ?? upper;
+    max = repeat.clocks?.length ? upper : positiveInteger(selected?.frequency) ?? upper;
   } else {
     max = repeat.frequency !== undefined && period === 1 && repeat.periodUnit === DurationUnit.Day
       ? positiveInteger(repeat.frequency) : compatibleDailyCount(timing, repeat);

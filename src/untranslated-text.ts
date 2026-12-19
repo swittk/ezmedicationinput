@@ -227,7 +227,8 @@ function untranslatedUnit(unit: string | undefined, locale: string,
 function missingUnitQualification(element: FhirR6PrimitiveElement | undefined, locale: string): boolean {
   const supplied = element?.extension?.length ? missingCompanionWording(element, locale)?.trim() : undefined;
   return !!supplied && !getQuantityDurationUnit({ unit: supplied }) && !normalizeUnit(supplied) &&
-    !registeredDoseUnitLabel(supplied, selectedDoseUnitLabels("en"));
+    !registeredDoseUnitLabel(supplied, selectedDoseUnitLabels("en")) &&
+    untranslatedVerbatimUnitLabel(supplied, locale);
 }
 
 function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
