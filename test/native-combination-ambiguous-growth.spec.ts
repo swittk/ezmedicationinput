@@ -267,3 +267,25 @@ it.each([["fronted", " and "], ["fronted", " or "], ["following", " and "], ["fo
       }
     }
   });
+
+it("reuses the existing Amount owner across alternating Clock and Event phase positions", () => {
+  for (const length of [2, 4, 8, 16]) {
+    const source = Array.from({ length }, (_, i) =>
+      "Take 2 tablets at 7 am and at noon and 1 tablet at 8 pm for " + (i + 1) + " days").join("; then ") + ".";
+    const run = observeStrategyWork(() => parseSig(source, { locale: "en" }));
+    expect(run.result.meta.leftoverText).toBeFalsy();
+    expect(run.totalAttempted).toBeLessThanOrEqual(2 * length);
+    for (const value of [run.result.meta.canonical.course!, run.result.fhir, run.result.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(value)));
+      expect(course.stages).toHaveLength(length);
+      for (let i = 0; i < length; i++) {
+        const rows = course.stages[i].administrations;
+        expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([2, 1]);
+        expect(rows.map(row => row.schedule?.recurrence?.courseLength?.value)).toEqual([i + 1, i + 1]);
+        expect(rows[0].schedule?.recurrence?.clocks).toEqual(["07:00:00"]);
+        expect(rows[0].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+        expect(rows[1].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+      }
+    }
+  }
+});
