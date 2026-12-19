@@ -637,9 +637,12 @@ function equalInstructionExpr(a: HpsgInstructionFeature | undefined, b: HpsgInst
   if (a === b) return true;
   if (!a || !b) return false;
   if (a.text !== b.text || a.attachment !== b.attachment) return false;
-  if (a.wordingIntent !== b.wordingIntent) {
-    if (typeof a.wordingIntent !== "object" || typeof b.wordingIntent !== "object" ||
-        a.wordingIntent.kind !== b.wordingIntent.kind || a.wordingIntent.label !== b.wordingIntent.label) return false;
+  const leftWording = a.wordingIntent, rightWording = b.wordingIntent;
+  if (leftWording !== rightWording) {
+    if (typeof leftWording !== "object" || typeof rightWording !== "object") return false;
+    if (leftWording.kind === "selected-advice-argument-label") {
+      if (rightWording.kind !== leftWording.kind || leftWording.label !== rightWording.label) return false;
+    } else if (rightWording.kind !== leftWording.kind || !equalAdviceFrame(leftWording.source, rightWording.source)) return false;
   }
   if (a.unresolvedMaximum !== b.unresolvedMaximum) {
     if (!a.unresolvedMaximum || !b.unresolvedMaximum ||
@@ -1933,9 +1936,11 @@ export class NativeRelationAdmissionHash {
     }
     if (inst.wordingIntent !== undefined) {
       const intent = inst.wordingIntent;
-      const value = typeof intent === "string" ? hashStr(intent)
-        : Math.imul(hashKey(intent.kind) ^ hashStr(intent.label), 0x01000193) >>> 0;
-      hash = (hash + Math.imul(hashKey("wordingIntent") ^ value, 0x01000193)) >>> 0; count++;
+      const wording = typeof intent === "string" ? hashStr(intent)
+        : Math.imul(hashStr(intent.kind) ^ (intent.kind === "selected-advice-argument-label"
+          ? hashStr(intent.label) : this.hashAdviceFrame(intent.source)), 0x01000193);
+      hash = (hash + Math.imul(hashKey("wordingIntent") ^ wording, 0x01000193)) >>> 0;
+      count++;
     }
     if (inst.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(inst.text), 0x01000193)) >>> 0; count++; }
     if (inst.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(inst.i18n), 0x01000193)) >>> 0; count++; }

@@ -8,8 +8,8 @@ import { NativePortIndex, type NativeObservedPort } from "./native-relation-admi
 import { equalStructuredValues } from "../stable-structure";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { introducedAmountRange, selectedUnitPeriod } from "./quantity-lexicon";
-import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
-import { hasRegisteredInstructionActionWording, getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
+import { realizeSelectedInstructionAction } from "../instruction-graph";
+import { hasRegisteredInstructionActionWording } from "../instruction-locale-providers";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
 import { getMedicationInstructionConcept, isReciprocalManner, repeatObject, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
@@ -5014,7 +5014,7 @@ function completeEventValue(
   // Once its actual Action selects it, the same local view supplies its fallback
   // wording, including administration heads such as Apply. Authored, coded and
   // localized rows retain authority.
-  const selectedInstruction = { ...instruction, frames: [local] };
+  const selectedInstruction: HpsgInstructionFeature = { ...instruction, frames: [local] };
   // A lexical row can also retain its administration's Amount. Once that
   // very argument remains on the selected head outside the local Event,
   // realize the same local frame as for a provisional accompaniment.
@@ -5036,17 +5036,17 @@ function completeEventValue(
     const supplied = (sharedAmount || event.arguments.some(argument => argument.role === AdviceArgumentRole.Object)) &&
       (hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) ||
        hasRegisteredAdviceWording("en"));
-    const text = !supplied ? realizeSelectedInstructionAction(local, "en")
-      : instruction.text && instruction.text === defaultAccompanimentWording(original, "en")
-        ? defaultAccompanimentWording(local, "en") : undefined;
-    if (text) selectedInstruction.text = text;
+    if (!supplied) selectedInstruction.wordingIntent = "selected-action-or-source";
+    else if (instruction.text) selectedInstruction.wordingIntent = {
+      kind: "default-accompaniment-if-stock", source: original
+    };
   } else if (provisional && instruction.text && frame.predicate.lemma === original.predicate.lemma &&
       frame.force === AdviceForce.Instruction && frame.modality && !original.modality &&
       frame.polarity !== AdvicePolarity.Negate && !event.arguments.some(argument => argument.authoredPhrase) &&
       !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en")) {
     // The nominal already supplied the body. Its selected head also owns
     // the modal. Keep provider wording and authored phrases intact.
-    selectedInstruction.text = getInstructionActionLocaleAdapter("en").applyPositiveModality(instruction.text, local);
+    selectedInstruction.wordingIntent = "apply-selected-modality";
   }
   return { ...event, instruction: selectedInstruction, owner: frame };
 }

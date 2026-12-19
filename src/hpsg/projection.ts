@@ -70,6 +70,8 @@ export interface HpsgProjectionPresentation {
   renderSelectedInstruction: (frame: AdviceFrame, locale?: string) => string;
   renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => string | undefined;
   localizeSelectedSource: (text: string) => Record<string, string> | undefined;
+  renderDefaultAccompaniment: (frame: AdviceFrame) => string | undefined;
+  renderSelectedModality: (text: string, frame: AdviceFrame) => string;
   renderUnresolvedCycle: (reason: string) => string;
 }
 
@@ -699,7 +701,18 @@ function materializeInstructionWording(
     const { wordingIntent, ...rest } = row;
     const frame = row.frames[0];
     if (typeof wordingIntent === "object") {
-      selected.push({ ...rest, text: presentation.renderSelectedAdvice(frame, wordingIntent.label) ?? row.text });
+      let text = row.text;
+      if (wordingIntent.kind === "selected-advice-argument-label") {
+        text = presentation.renderSelectedAdvice(frame, wordingIntent.label) ?? text;
+      } else if (text && text === presentation.renderDefaultAccompaniment(wordingIntent.source)) {
+        // Only stock wording follows the selected accompaniment.
+        text = presentation.renderDefaultAccompaniment(frame) || text;
+      }
+      selected.push({ ...rest, text });
+      continue;
+    }
+    if (wordingIntent === "apply-selected-modality") {
+      selected.push({ ...rest, text: row.text ? presentation.renderSelectedModality(row.text, frame) : row.text });
       continue;
     }
     if (wordingIntent === "selected-action-with-locales") {

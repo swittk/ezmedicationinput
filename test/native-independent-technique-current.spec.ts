@@ -2,7 +2,7 @@ import { selectedActionOrigin } from "../src/action-origin";
 import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
 import "../src/index";
 import { describe, expect, it, vi } from "vitest";
-import { tokenize } from "../src/parser";
+import { projectSelectedClauseSign, tokenize } from "../src/parser";
 import { ParserState } from "../src/parser-state";
 import { lexInput } from "../src/lexer/lex";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
@@ -507,7 +507,10 @@ describe("actual Method and local material source", () => {
       expect(local.span).toEqual(inputEvent.source);
       expect(local.sourceText).toBe(inputEvent.sourceText);
       expect(row.attachment).toBe("administration");
-      expect(row.text).toBe("Rinse with water");
+      expect(row.wordingIntent).toBe("selected-action-or-source");
+      const lowered = projectSelectedClauseSign(fixture.context.state.input, fixture.context.state.tokens,
+        ordinary, fixture.context.options);
+      expect(lowered.additionalInstructions).toContainEqual(expect.objectContaining({ text: "Rinse with water" }));
       // Compare with ordinary original finalization, including the graph and
       // source proof. The source never stands in for a fabricated mother Sign.
       expect(source.semantic).toEqual(ordinary.synsem);

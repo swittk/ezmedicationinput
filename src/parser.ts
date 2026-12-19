@@ -1,4 +1,5 @@
 import { withMedicationSourceI18n } from "./locale-detection";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
 import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
@@ -21,7 +22,7 @@ import {
   normalizeBodySiteKey
 } from "./maps";
 import { ParserState, Token } from "./parser-state";
-import { buildInstructionGraph, realizeSelectedInstructionAction } from "./instruction-graph";
+import { buildInstructionGraph, defaultAccompanimentWording, realizeSelectedInstructionAction } from "./instruction-graph";
 import { resolveMedicationAdministrationMethod } from "./hpsg/method-lexicon";
 export {
   applyPrnReasonCoding,
@@ -387,6 +388,9 @@ export function clauseProjectionPresentation(options?: ParseOptions) {
     renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([frame], "en",
       argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel }),
     localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
+    renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(frame, "en"),
+    renderSelectedModality: (text: string, frame: AdviceFrame) =>
+      getInstructionActionLocaleAdapter("en").applyPositiveModality(text, frame),
     renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
       resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
   };
