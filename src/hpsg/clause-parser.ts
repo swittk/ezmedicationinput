@@ -17898,7 +17898,15 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       const body = sign.synsem.head.dose!, binding = body.actionBinding;
       const span = binding?.argument.span;
       const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
-      if (!binding || selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner) ||
+      // A literal Object owned by an independent signed Action can look
+      // like a Dose in the lexical graph. This does not assign that Dose:
+      // both original readings survive outside the signed continuation.
+      if (!binding) {
+        if (!owner.args.some(a => a.role === AdviceArgumentRole.Object &&
+            a.span?.start === first && a.span.end === last)) return false;
+        continue;
+      }
+      if (selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner) ||
           !binding.argument.quantity || !span || span.end !== last ||
           (binding.preparation ? binding.administration || first !== span.start && first !== owner.span.start : first !== span.start) ||
           !owner.args.some(a => a === binding.argument || a.role === AdviceArgumentRole.Amount &&
@@ -17972,9 +17980,12 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       const isLocalDurationAlias = origin !== 0 && selectedDurationAlias(sign);
       if (isLocalDurationAlias) selectedDurations.push(sign);
       const localBinding = h.dose?.actionBinding;
-      if (h.dose && signedList && localBinding &&
+      const literalDoseAlias = sign.type === "dose-sign" && !localBinding && !!h.dose?.unit && !h.dose.defaulted &&
+        !h.dose.unresolvedAmount && v.temporal?.doseRanges?.length === 1 &&
+        !!onlyPresentFields(v, ["temporal"]) && !!onlyPresentFields(c, ["clauseKind"]);
+      if (h.dose && signedList && (literalDoseAlias || localBinding &&
           (sign.type === "dose-sign" || localBinding.preparation && !localBinding.administration &&
-            v.instructionActions?.length === 1 && v.instructionActions[0] === localBinding.frame)) {
+            v.instructionActions?.length === 1 && v.instructionActions[0] === localBinding.frame))) {
         continuationOnly = true;
         selectedAmounts.push(sign);
       } else if (h.dose) return undefined;

@@ -114,3 +114,29 @@ it.each([
     expect(object?.text).toContain(lemmas[2] === "dissolve" ? "3" : "2");
   }
 });
+
+it.each([
+  ["Do not take 1 tablet, open 2 capsules, or take 3 tablets.", ["take","open","take"], [1,"2 capsules",3], []],
+  ["Do not take 1 tablet, open 2 capsules, and take 3 tablets.", ["take","open","take"], [1,"2 capsules",3], []],
+  ["Do not take 1 tablet, press 2 tablets, or give 3 mL.", ["take","press","give"], [1,"2 tablets",3], []],
+  ["Do not press 1 tablet, open 2 capsules, and take 3 tablets.", ["press","open","take"], ["1 tablet","2 capsules",3], []],
+  ["Do not take 1 tablet, open 2 capsules, or take 3 tablets. Take 5 tablets daily.",
+    ["take","open","take"], [1,"2 capsules",3], [5]],
+  ["Take 4 tablets daily. Do not take 1 tablet, open 2 capsules, or take 3 tablets. Take 5 tablets daily.",
+    ["take","open","take"], [1,"2 capsules",3], [4,5]],
+] as const)("retains the original literal Object and every complete prohibition: %s", (text, lemmas, expected, positive) => {
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const f of [p.meta.canonical.course!, p.fhir, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const w = JSON.parse(JSON.stringify(f));
+    const rows = importCanonicalCourse(w).stages.flatMap(stage => stage.administrations);
+    expect(rows.flatMap(row => row.amounts?.map(a => a.quantity?.value) ?? [])).toEqual(positive);
+    if (!positive.length) expect(nextDueDoses(w, when)).toHaveLength(0);
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    expect(actions.map(action => [
+      action.predicate.lemma, action.polarity,
+      action.args.find(a => a.role === "amount")?.quantity?.value ??
+        action.args.find(a => a.role === "object")?.text,
+    ])).toEqual(lemmas.map((lemma, i) => [lemma, "negate", expected[i]]));
+  }
+});

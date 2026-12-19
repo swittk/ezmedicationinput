@@ -1987,7 +1987,8 @@ function localWarningMeasures(frames: readonly AdviceFrame[]): boolean {
           ends.add(amount.span.end);
         }
       }
-      if (!quantities.get(argument.span.start)?.has(argument.span.end)) return false;
+      if (!quantities.get(argument.span.start)?.has(argument.span.end) &&
+          (quantities.size || selectedActionOrigin(frame).args.indexOf(argument) < 0)) return false;
     }
   }
   return true;
