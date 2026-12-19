@@ -2513,9 +2513,14 @@ export function selectedUnresolvedEventTiming(
         if (measure && (measure.minutes === undefined || daughter.unresolved && measure.bound === "maximum")) return event;
       }
     }
+    // A closed qualitative argument (e.g. a registered meal state) conveys
+    // the direction itself; it need not supply a clock for a separate cadence.
+    // Only an unresolved temporal obligation can suspend that cadence.
     if (event.daughters.some(daughter => !daughter.nominalRelation &&
         (daughter.nominal.event || daughter.nominal.modifiedMealState ||
-          daughter.nominal.argument?.role === AdviceArgumentRole.MealState) &&
+          daughter.nominal.argument?.role === AdviceArgumentRole.MealState &&
+          (time.role === AdviceArgumentRole.Time || daughter.quantity || daughter.recurring ||
+            daughter.cadence || daughter.unresolved || daughter.immediateSource)) &&
         (daughter.relation === "before" || daughter.relation === "after" || daughter.relation === "with" ||
           daughter.recurring || daughter.quantity && daughter.relation !== "without"))) return event;
   }
