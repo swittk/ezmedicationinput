@@ -2474,11 +2474,12 @@ export function markedAdjunctRule(
           manner.owner.start === context.tokens[start].sourceStart && source.pendingEnd === undefined &&
           (source.governedActivity?.stage === "selected" || manner.argument.end === context.tokens[end - 1].sourceEnd))
         return active; // The ordinary marker still selects this exact native daughter.
-      // The marker selects the same closed signed target whether its own
-      // argument is measured, coordinated, or a governed activity. Leaving
-      // the measured family out makes an adjacent prescription erase its cadence.
+      // The ordinary marker already has the original signed head. A new
+      // scalar projection is necessary when composition adds an owned
+      // complement; publishing the bare head again changes native rank inputs.
+      const composedProhibition = ((source.measuredProhibition ?? 0) & ~ProhibitionSlot.Head) !== 0;
       const signedTarget = source.signedNegative && source.directiveScope === "target" &&
-        source.pendingEnd === undefined && (source.measuredProhibition ||
+        source.pendingEnd === undefined && (composedProhibition ||
           source.signedAlternative === "closed-action" || source.governedActivity?.stage === "selected");
       if (!guarded && !signedTarget && source.procedureCadence !== "bound") return undefined;
       return query.project(producer, active, body, start, end);

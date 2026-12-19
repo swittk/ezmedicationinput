@@ -1206,6 +1206,8 @@ it.each([
 
 it.each([
   ["Do not take 1 tablet every week on Mondays at 8 am", ["every week", "Mondays", "8 am"]],
+  ["Do not take 1 tablet daily Mondays at 8 am", ["daily", "Mondays", "8 am"]],
+  ["ห้ามรับประทาน 1 เม็ด วันละครั้ง ทุกวันจันทร์ เวลา 08:00", ["วันละครั้ง", "ทุกวันจันทร์", "08:00"]],
   ["Do not drink 10 mL once daily at 9 pm", ["once daily", "9 pm"]],
   ["ห้ามรับประทาน 1 เม็ด วันละครั้ง เวลา 08:00", ["วันละครั้ง", "08:00"]]
 ] as const)("keeps cadence and separately governed positions on the original prohibition: %s", (source, selected) => {
