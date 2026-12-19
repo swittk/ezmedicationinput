@@ -3135,15 +3135,19 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
         role.quantity || role.timing && !schedule ||
         role.relation !== AdviceRelation.Before && role.relation !== AdviceRelation.After) return;
     if (noun.temporalActivity && noun.argument?.role === AdviceArgumentRole.Activity) continue;
-    // A completed nonfinite Action is also a typed Activity. Its original
-    // Container or Object remains nested; none of it can donate a dose.
+    // The Event production can select an entire unmeasured Action as its
+    // Activity nominal, not only a lexical nonfinite or registered noun.
     const inner = noun.actionSynsem, directive = inner?.valence.instructionDirectives?.[0];
-    if (!inner || !directive || directive.activityForm !== "nonfinite" ||
-        inner.valence.instructionDirectives?.length !== 1 ||
-        inner.valence.instructionActions?.length !== 1 ||
-        selectedActionOrigin(directive.frame) !== selectedActionOrigin(inner.valence.instructionActions[0]) ||
+    const action = inner?.valence.instructionActions?.[0], argument = event.arguments?.[i];
+    if (!inner || !directive || !action || inner.valence.instructionDirectives?.length !== 1 ||
+        inner.valence.instructionActions?.length !== 1 || selectedActionOrigin(directive.frame) !== selectedActionOrigin(action) ||
         inner.head.dose || inner.head.schedule || inner.cont.condition || inner.cont.guard ||
-        inner.valence.instructionCondition || event.arguments?.[i]?.role !== AdviceArgumentRole.Activity) return;
+        inner.valence.instructionCondition || argument?.role !== AdviceArgumentRole.Activity) return;
+    if (directive.activityForm !== "nonfinite" &&
+        (argument.relation !== role.relation || argument.span?.start !== action.span.start ||
+         argument.span.end !== action.span.end || noun.action || noun.administrationRange ||
+         action.modality || action.polarity || inner.valence.instructionReferences?.length ||
+         inner.nonlocal?.scopeRequirements?.length || hasOpenInstructionDirective(inner))) return;
   }
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;

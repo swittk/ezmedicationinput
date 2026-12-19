@@ -606,3 +606,28 @@ it("respects newly registered anatomical and Activity terms across independent s
     expect(graph.actions[1].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({ text: "applying the cream", relation: "after" });
   }
 });
+
+it.each([
+  ["Clean the wound before gargle with salt water then take 1 tablet daily", "clean", "the wound", "before", "gargle with salt water"],
+  ["Wash hands before open the bottle then take 1 tablet daily", "wash", "hands", "before", "open the bottle"],
+  ["ล้างแผลก่อนบ้วนปากด้วยน้ำสะอาดแล้วกินยา 1 เม็ดวันละครั้ง", "wash", "แผล", "before", "บ้วนปากด้วยน้ำสะอาด"]
+])("keeps the whole selected Action under its temporal governor: %s", (text, lemma, site, relation, activity) => {
+  const parsed = parseSig(text);
+  const wires = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires) {
+    const administrations = importCanonicalCourse(wire).stages[0].administrations;
+    expect(administrations).toHaveLength(1);
+    const row = administrations[0];
+    expect(row.amounts?.[0].quantity?.value).toBe(1);
+    expect(row.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(row.site).toBeUndefined();
+    const actions = row.syntax?.instructionGraph?.actions;
+    expect(actions).toHaveLength(1);
+    expect(actions![0].predicate.lemma).toBe(lemma);
+    expect(actions![0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "site", text: site }),
+      expect.objectContaining({ role: "activity", text: activity, relation })
+    ]));
+  }
+});
