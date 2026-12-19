@@ -94,3 +94,37 @@ it.each([" น.", "."])("keeps four separately selected calendar restrictions on
     expect(nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-11")).toHaveLength(24);
   }
 });
+
+it("retains an ambiguous measured hold as advice without losing the other executable hold", () => {
+  const source = "กิน 1 มล เวลา 06:00. กิน 1 มล เวลา 07:00. กิน 2 มล เวลา 08:00. " +
+    "งด 2 มล วันพุธ. งด 1 มล วันอังคาร.";
+  const parsed = parseSig(source, { locale: "th" }), from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", limit: 24, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows.map(row => row.excludedWeekdays ?? [])).toEqual([[], [], ["wed"]]);
+    expect(rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
+      .some(action => action.sourceText?.includes("วันอังคาร"))).toBe(true);
+    const due = nextDueDosesDetailed(dosage, query).map(d => d.time.slice(5, 16)).filter(t => t < "01-11");
+    expect(due).toHaveLength(20);
+    expect(due).toContain("01-05T06:00");
+    expect(due).toContain("01-05T07:00");
+    expect(due).not.toContain("01-06T08:00");
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(26);
+  }
+});
+
+it.each([
+  ["กิน 1 มล เวลา 06:00. งด 1 มล วันอังคาร. กิน 1 มล เวลา 08:00. งด 1 มล วันพุธ.", [["tue"], ["wed"]]],
+  ["กิน 1 มล เวลา 06:00. กิน 1 มล เวลา 08:00. งด 1 มล เวลา 08:00 วันอังคาร.", [[], ["tue"]]]
+] as const)("keeps explicitly distinguished equal-dose recipients in %s", (source, expected) => {
+  const p = parseSig(source, { locale: "th" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const rows = importCanonicalCourse(structuredClone(view)).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => r.excludedWeekdays ?? [])).toEqual(expected);
+    expect(rows.map(r => r.schedule?.recurrence?.clocks?.map(clock => clock.slice(0, 5)))).toEqual([["06:00"], ["08:00"]]);
+  }
+});

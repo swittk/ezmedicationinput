@@ -6329,23 +6329,32 @@ function doseSource(sign: HpsgSign | HpsgSynsem): TextRange | undefined {
   const s = "synsem" in sign ? sign.synsem : sign;
   return s.head.dose?.actionBinding?.argument.span ?? s.valence.temporal?.doseRanges?.[0];
 }
+function executesSelectedCalendar(member: HpsgUtteranceMember, frame: AdviceFrame, target: SelectedCalendarTarget): boolean {
+  const clinical = member.synsem.cont.clinicalAdjunct, selected = clinical?.conditionTarget;
+  const actions = member.synsem.valence.instructionActions;
+  if (!selected || selected.members || !actions || !selectedActionOccurrences(actions).current(frame) ||
+      !selected.sourceActionRanges?.some(r => r.start === frame.span.start && r.end === frame.span.end)) return false;
+  for (const day of clinical.excludedWeekdays ?? []) if (target.excludedWeekdays && target.excludedWeekdays.indexOf(day) >= 0) return true;
+  for (const date of clinical.excludedDates ?? []) if (target.excludedDates && target.excludedDates.indexOf(date) >= 0) return true;
+  return false;
+}
 /** Resolve the selected measured nominal on the original signed members.
  * A preposed restriction has only its local coordination; a postposed one
  * can refer back across implicit independent statements, not a new regimen.
  * Incomparable or duplicate Amounts do not identify an owner. */
-function uniqueTimedCalendarRecipient(
-  value: Pick<HpsgUtterance, "members" | "links">, amount: NonNullable<SelectedCalendarTarget["dose"]>,
+function timedCalendarRecipient(
+  value: Pick<HpsgUtterance, "members" | "links">, target: SelectedCalendarTarget, adjunct: HpsgSynsem,
   postposed: boolean, from = 0, to = value.members.length - 1
-): number | undefined {
+): number | "ambiguous" | undefined {
   const first = value.members[from];
-  if (from >= to || value.links.length !== value.members.length - 1 || !selectedCalendarAmount(first)) return;
+  if (!target.dose || from >= to || value.links.length !== value.members.length - 1 || !selectedCalendarAmount(first)) return;
   for (let i = from; i < to; i++) {
     const link = value.links[i];
     if (link.from !== i || link.to !== i + 1) return;
     if (postposed && link.kind === "independent" && link.implicit && !link.condition) continue;
     if (link.kind !== "coordination" || link.phaseBoundary || link.condition) return;
   }
-  let owner: number | undefined;
+  let owner: number | undefined, previous: number | undefined;
   for (let i = from; i <= to; i++) {
     const item = value.members[i], { head, valence, cont } = item.synsem, dose = head.dose;
     if ((!postposed && item.phase !== first.phase) || item.choice || item.allowance || item.daughters?.length ||
@@ -6368,11 +6377,32 @@ function uniqueTimedCalendarRecipient(
         for (const span of timing) if (span.start < ranges[0].end || span.end > item.sourceRange.end) return;
       }
     } else if (cont.clinicalAdjunct) return;
-    const same = sameScalarTargetDose(amount, dose);
-    if (same === undefined || same && owner !== undefined) return;
-    if (same) owner = i;
+    const same = sameScalarTargetDose(target.dose, dose);
+    if (same === undefined) return;
+    if (same && eventCalendarTargetMatches(target, item, false, adjunct)) {
+      previous = owner;
+      owner = i;
+    }
   }
-  return owner;
+  if (owner === undefined || previous === undefined) return owner;
+  // Separate signed episodes are not competing readings of one retrospective
+  // hold. Only a previously *bound*, original warning between the last two
+  // matching nominals proves such a boundary; punctuation alone does not.
+  const left = doseSource(value.members[previous].synsem), right = doseSource(value.members[owner].synsem);
+  if (!left || !right) return;
+  for (let i = from; i < owner; i++) {
+    const item = value.members[i], { head, valence, cont } = item.synsem;
+    const prior = cont.clinicalAdjunct?.conditionTarget, positive = doseSource(item.synsem);
+    if (!positive || !prior || !valence.instructionWithholding) continue;
+    for (const witness of valence.instructionWithholding) {
+      const { frame } = witness;
+      if (witness.adviceOnly || witness.calendarAdviceOnly || witness.requiresNegation || !witness.target.dose ||
+          positive.end > frame.span.start || left.end > frame.span.start || frame.span.end > right.start ||
+          !sameScalarTargetDose(witness.target.dose, head.dose!)) continue;
+      if (executesSelectedCalendar(item, frame, prior)) return;
+    }
+  }
+  return "ambiguous";
 }
 
 /** The same measured recipient can consume its registered unit period.
@@ -13477,8 +13507,17 @@ function extendSelectedScope(
     if (target?.dose && !target.members && ending && ending.end <= scope.sourceRange.start &&
         !pendingConditionalTarget(adjunct.synsem) && selectedMedicationCalendarTarget(target, adjunct.synsem) &&
         eventCalendarTargets(adjunct)?.length === 1) {
-      const owner = uniqueTimedCalendarRecipient({ members, links }, target.dose, true, recipientFrom, to);
-      if (owner !== undefined && eventCalendarTargetMatches(target, members[owner], false, adjunct.synsem)) {
+      const owner = timedCalendarRecipient({ members, links }, target, adjunct.synsem, true, recipientFrom, to);
+      if (owner === "ambiguous") {
+        // A previous bracket cannot commit this warning to one of two equal
+        // recipients. Keep the unresolved advice reading and all other holds.
+        const frame = targetFrame[0];
+        for (let i = scope.from; i <= scope.to; i++) {
+          const member = members[i];
+          if (executesSelectedCalendar(member, frame, target) &&
+              eventCalendarTargetMatches(target, member, false, adjunct.synsem)) return;
+        }
+      } else if (owner !== undefined) {
         let retained = false;
         for (let i = scope.from; i <= scope.to; i++) {
           const actions = members[i].synsem.valence.instructionActions;
@@ -18602,11 +18641,10 @@ function extendCore(
       selectedMedicationCalendarTarget(eventTargets[0], adjunct.synsem)) {
     const item = value.members[0];
     if (value.members.length !== 1) {
-      const owner = uniqueTimedCalendarRecipient(value, eventTargets[0].dose, headSide === "left");
-      if (owner !== undefined) {
+      const owner = timedCalendarRecipient(value, eventTargets[0], adjunct.synsem, headSide === "left");
+      if (owner !== undefined && owner !== "ambiguous") {
         if (headSide === "right") linkedAmount = true;
-        else if (!value.pending && eventCalendarTargetMatches(eventTargets[0], value.members[owner], false, adjunct.synsem))
-          measuredCalendarRecipient = owner;
+        else if (!value.pending) measuredCalendarRecipient = owner;
       }
       if (!linkedAmount && measuredCalendarRecipient === undefined) targets = [];
     } else if (item.choice || item.allowance || item.daughters?.length || !selectedCalendarAmount(item)) targets = [];
