@@ -5822,7 +5822,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const onsite = state.localSiteCoordination === "marked-successor" ? MeasuredSuccessor :
           state.localSiteCoordination || state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
           state.pendingProcedureAdjunctEnd === undefined && !state.schedule && !state.prn ? LocalSiteCoordinationRole : 0;
-        return { left: (state.materialValence ? 128 : 0) | onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
+        // An unheaded typed Schedule can be the original head of a local
+        // marker construction. The consequent still selects the marked adjunct.
+        const temporalHead = state.kind === "scalar-unification" && state.schedule && !state.members &&
+          !state.directiveScope && state.type === "schedule-sign" &&
+          !(state.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked));
+        return { left: (temporalHead ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |

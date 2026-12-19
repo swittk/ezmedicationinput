@@ -23718,11 +23718,31 @@ function qualifiedClockReceiving(context: HpsgClauseContext, left: ScalarModifie
     courseStartOnly: left.courseStartOnly || right.courseStartOnly }, start, end);
 }
 
+/** The original fronted origin supplies the missing Course endpoint
+ * for this measured member, not a separate dose or independent phase. */
+function frontedCourseReceiving(context: HpsgClauseContext, onset: ScalarModifierReceivingRead,
+  dose: ScalarAdministrationReceivingRead, start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  const origin = onset.selectedCourseRange;
+  if (!onset.courseStartOnly || !origin || onset.coordinationMarker || onset.route || onset.procedureSchedule ||
+      onset.dimensions !== ScalarModifierDimension.Course || !dose.bound || !dose.directiveClosed ||
+      dose.requiredSite || dose.guarded || !dose.doseRange || origin.end > dose.doseRange.start ||
+      dose.boundCourse && !complementaryCoursePorts(origin, true, dose.boundCourse, !!dose.selectedCourseOrigin)) return;
+  return scalarAdministrationReceiving(context, { ...dose, dimensions: dose.dimensions | ScalarModifierDimension.Course,
+    boundCourse: unionTextRanges(origin, dose.boundCourse), selectedCourseOrigin: dose.boundCourse ? undefined : origin }, start, end);
+}
+
 function transferScalarReceiving(context: HpsgClauseContext | undefined,
   source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
-  start: number, split: number, end: number): ScalarReceivingRead | undefined {
+  start: number, split: number, end: number, rightLocalDelimiter = false): ScalarReceivingRead | undefined {
   if (!context || source.preparationBinding && source.members !== 1) return;
+  if (rightLocalDelimiter && source.type === "head-marker-phrase" && !source.members &&
+      left?.kind === "scalar-modifier" && !left.coordinationMarker && source.schedule)
+    return scalarModifierReceivingAt(context, left, start, end);
+  if (source.type === "head-adjunct-phrase" && left?.kind === "scalar-modifier" && right?.kind === "scalar-administration") {
+    const course = frontedCourseReceiving(context, left, right, start, end);
+    if (course) return course;
+  }
   if (source.displacedClock === "selected" && right?.kind === "scalar-administration" && right.bound && right.doseRange)
     // Native unification verified this displaced argument belongs to the selected
     // body, not its schedule. The original measured receiver can still take Then.
@@ -28042,18 +28062,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (!state.pending && state.members === 1 &&
       left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier" &&
       right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration") {
-    const onset = left.receiving, dose = right.receiving, origin = onset.selectedCourseRange;
-    if (onset.courseStartOnly && origin && !onset.coordinationMarker && !onset.route &&
-        !onset.procedureSchedule && onset.dimensions === ScalarModifierDimension.Course &&
-        dose.bound && dose.directiveClosed && !dose.requiredSite && !dose.guarded && dose.doseRange &&
-        origin.end <= dose.doseRange.start &&
-        (!dose.boundCourse || complementaryCoursePorts(origin, true, dose.boundCourse, !!dose.selectedCourseOrigin))) {
-      // The original fronted origin supplies the missing Course boundary
-      // for this measured member, not another regimen or administration.
-      const combined = scalarAdministrationReceiving(context, { ...dose,
-        dimensions: dose.dimensions | ScalarModifierDimension.Course,
-        boundCourse: unionTextRanges(origin, dose.boundCourse),
-        selectedCourseOrigin: dose.boundCourse ? undefined : origin }, start, end);
+    const combined = frontedCourseReceiving(context, left.receiving, right.receiving, start, end);
+    if (combined) {
       const receipt = terminalDirectiveBound(left.source.features + right.source.features + 4);
       return { ...receipt, selectedAdministration: combined,
         key: receipt.key + ":administration:" + combined.key };
@@ -30535,7 +30545,7 @@ export function utteranceCurrentQuery(
           (left.stage === "scalar-source" ? left.memberFields : 0) |
           (right.stage === "scalar-source" ? right.memberFields : 0)), transferScalarReceiving(context, scalar,
           (left.stage === "scalar-source" || left.stage === "scalar-members" || left.stage === "scope-predicate" || left.stage === "conjunction-marker" || left.stage === "alternative-marker") ? left.receiving : undefined,
-          (right.stage === "scalar-source" || right.stage === "scalar-members" || right.stage === "scope-predicate" || right.stage === "conjunction-marker" || right.stage === "alternative-marker") ? right.receiving : undefined, start, split, end));
+          (right.stage === "scalar-source" || right.stage === "scalar-members" || right.stage === "scope-predicate" || right.stage === "conjunction-marker" || right.stage === "alternative-marker") ? right.receiving : undefined, start, split, end, right.stage === "implicit-delimiter"));
       if (left.stage === "implicit-then-marker" && right.stage === "independent-source") {
         const source = leadingImplicitActionConstraint(right.source);
         if (!source) return null;
@@ -30788,7 +30798,7 @@ export function utteranceCurrentQuery(
           (right.stage === "scalar-source" ? right.memberRead.fields : 0)) },
           receiving: transferScalarReceiving(context, scalar,
             (left.stage === "scalar-source" || left.stage === "scalar-amount" || left.stage === "scope-predicate" || left.stage === "conjunction-marker" || left.stage === "alternative-marker") ? left.receiving : undefined,
-            (right.stage === "scalar-source" || right.stage === "scalar-amount" || right.stage === "scope-predicate" || right.stage === "conjunction-marker" || right.stage === "alternative-marker") ? right.receiving : undefined, start, split, end) };
+            (right.stage === "scalar-source" || right.stage === "scalar-amount" || right.stage === "scope-predicate" || right.stage === "conjunction-marker" || right.stage === "alternative-marker") ? right.receiving : undefined, start, split, end, right.stage === "implicit-delimiter") };
       if (producer === independentActions && left.stage === "implicit-then-marker" && right.stage === "independent-source") {
         const source = leadingImplicitActionConstraint(right.source);
         return source ? { stage: "marked-source", source, owner: right.owner, memberRead: right.memberRead,

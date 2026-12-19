@@ -86,3 +86,15 @@ it.each(["Take 1 tablet", "1 tablet"])("preserves the original comma-selected St
     expect(calculateTotalUnits({ ...query, dosage: wire })).toMatchObject({ totalUnits: 7, unit: "tab" });
   }
 });
+
+it.each(["Starting 2027-01-03,", "From 2027-01-03,"])("keeps a fronted onset and a separately measured duration across restart: %s", onset => {
+  const parsed = parseSig(onset + " take 1 tablet daily for 3 days then hold for 2 days then take 2 tablets daily for 2 days.");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const wire = fresh(form);
+    expect(nextDueDosesDetailed(wire, query).map(due => [
+      Number(due.time.slice(8, 10)), due.administration.amounts?.[0]?.quantity?.value
+    ])).toEqual([[3, 1], [4, 1], [5, 1], [8, 2], [9, 2]]);
+    expect(calculateTotalUnits({ ...query, dosage: wire })).toMatchObject({ totalUnits: 7, unit: "tab" });
+  }
+});
