@@ -277,8 +277,11 @@ export const DEFAULT_ROUTE_SYNONYMS: Record<string, RouteSynonym> = (() => {
  * collapsing whitespace. Custom site maps should normalize their keys with the
  * same logic to ensure consistent lookups.
  */
+// Thai writes "both sides" with the numeral as often as with the word.
+const THAI_NUMERIC_BOTH_SIDES = /\s*ทั้ง\s*(?:2|๒|สอง)\s*ข้าง/g;
+
 export function normalizeBodySiteKey(value: string): string {
-  return normalizeLoosePhraseKey(value);
+  return normalizeLoosePhraseKey(value).replace(THAI_NUMERIC_BOTH_SIDES, "ทั้งสองข้าง");
 }
 
 type BodySiteSnomedSourceEntry = {
@@ -629,6 +632,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "nares",
         "anterior nares",
         "รูจมูกทั้งสองข้าง",
+        "จมูกทั้งสองข้าง",
         "จมูกข้างละ",
         "รูจมูกข้างละ"
       ],
@@ -774,7 +778,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["both arms", "bilateral arms"],
+      names: ["both arms", "bilateral arms", "แขนทั้งสองข้าง", "แขนสองข้าง"],
       definition: { coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("53120007", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both upper limbs" },
         text: "both arms", i18n: { th: "แขนทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
     },
