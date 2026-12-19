@@ -4098,11 +4098,20 @@ function composeScalarConstraintFields(
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
-  if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle &&
-      (right.schedule && !right.prn && right.type === "schedule-sign" ||
-       right.prn && !right.schedule && right.type === "prn-sign"))
-    return prohibitedModifier(left, right, left, right.prn ? ProhibitionSlot.Need :
-      right.courseQualifier ? ProhibitionSlot.Course : ProhibitionSlot.Time);
+  if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle) {
+    if (right.prn && !right.schedule && right.type === "prn-sign")
+      return prohibitedModifier(left, right, left, ProhibitionSlot.Need);
+    if (right.schedule && !right.prn && (right.type === "schedule-sign" || right.governedCalendar &&
+        (right.type === "head-marker-phrase" || right.type === "clause-sign"))) {
+      // An independently selected cadence does not fill a weekday or a
+      // clock. A single governed weekday+clock daughter occupies both.
+      const slots = (right.governedCalendar ? ProhibitionSlot.Day : 0) |
+        (right.positionedTime ? ProhibitionSlot.Time : 0) |
+        (right.courseQualifier ? ProhibitionSlot.Course : 0) |
+        (right.traits & SIGN_TRAIT_BITS["local-cadence-indication"] ? ProhibitionSlot.Cadence : 0);
+      return prohibitedModifier(left, right, left, slots || ProhibitionSlot.Time);
+    }
+  }
   if (left.directiveScope === "target" && left.pendingEnd === sourceEnd &&
       !right.directiveScope && !right.members && !right.route && !right.prn && !right.cycle &&
       (right.schedule || right.relativeTime) && right.traits & SIGN_TRAIT_BITS["event-adjunct"]) {
