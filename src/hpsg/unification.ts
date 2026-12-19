@@ -9995,7 +9995,8 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   const limit = target.clockLimit;
   const selectedClock = point ?? (limit && !limit.quantity ? limit.time : undefined);
   const clockRelation = point ? AdviceRelation.On : limit?.relation === "before" ? AdviceRelation.Before : AdviceRelation.After;
-  if (measuredAmount && selectedClock !== undefined && Object.keys(target).length === 2 &&
+  const window = target.clockWindow && hold.clockWindowRange?.end === end ? hold.clockWindowRange : undefined;
+  if (measuredAmount && (selectedClock !== undefined || window) && Object.keys(target).length === 2 &&
       (sign.type === "head-complement-phrase" || sign.type === "instruction-sign") &&
       action.args.length === 3 && !hold.adviceOnly && !action.modality &&
       (!hold.requiresNegation || action.polarity === AdvicePolarity.Negate) &&
@@ -10007,7 +10008,14 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
     let day: AdviceArgument | undefined;
     for (const argument of action.args) {
       if (!argument.span) break;
-      if (!measuredObject && argument.span.end === end && (!action.polarity && argument.role === AdviceArgumentRole.Object ||
+      // A complete Window is already covered. Its measured Amount and
+      // Time belong to this instruction, leaving only the weekday open.
+      if (window && argument.span.end <= end) {
+        if (argument.role === AdviceArgumentRole.Amount && argument.quantity === amount &&
+            argument.span.end <= window.start) measuredObject = argument;
+        else if (argument.role === AdviceArgumentRole.Time && argument.span.start === window.start &&
+            argument.span.end === window.end) clock = argument;
+      } else if (!measuredObject && argument.span.end === end && (!action.polarity && argument.role === AdviceArgumentRole.Object ||
           argument.role === AdviceArgumentRole.Amount && argument.quantity?.value === amount.value &&
           argument.quantity?.unit === amount.unit)) measuredObject = argument;
       else if (!clock && end <= argument.span.start && isClockTimeArgument(argument) &&
@@ -10050,13 +10058,15 @@ function independentCommand(daughter: HpsgConditionInput, before: boolean): bool
   const actions = synsem.valence.instructionActions;
   if (actions) for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
-    if (action.predicate.semanticClass === "withhold-administration") {
-      // A measured hold still selecting its own following Clock is
-      // not an independent command. Its leading delimiter can attach
-      // before the Clock closes over the selected medication target.
+    const withholding = action.predicate.semanticClass === "withhold-administration";
+    if (!withholding && action.polarity !== AdvicePolarity.Negate) continue;
+    // A signed administration and an explicit hold can both select a
+    // following Calendar. The leading marker does not close that port.
+    if (!before && !synsem.head.schedule) {
       const end = conditionInputToken(daughter.tokens, daughter.tokens.length - 1)!.sourceEnd;
-      if (!before && !synsem.head.schedule && action.span.end > end) {
+      if (action.span.end > end) {
         if (selectsHoldCalendar(daughter)) continue;
+        if (!withholding) return true;
         const time = action.args.find(arg => isClockTimeArgument(arg) && arg.span &&
           end <= arg.span.start && arg.span.end === action.span.end);
         if (time && synsem.valence.instructionWithholding?.some(member =>
@@ -10065,9 +10075,8 @@ function independentCommand(daughter: HpsgConditionInput, before: boolean): bool
             member.target.timeOfDay[0] === time.normalized &&
             selectedActionOrigin(member.frame) === selectedActionOrigin(action))) continue;
       }
-      return true;
     }
-    if (action.polarity !== AdvicePolarity.Negate) continue;
+    if (withholding) return true;
     // A negated effect describes an outcome, not a prohibition whose
     // recipient could be supplied by the next clause. Its explicit head and
     // effect Object must already close together before the delimiter.
