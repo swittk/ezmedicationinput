@@ -1,10 +1,13 @@
+import { selectedActionOrigin } from "./action-origin";
+import { statedFrameRelationOwner } from "./typed-action-relation";
+import { buildBodySiteTopographicalModifierCoding } from "./body-site-lookup";
+import { bodySiteCodingTargetCount } from "./body-site-selection";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { LETTER_OR_NUMBER } from "./unicode-patterns";
-import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./hpsg/action-complements";
+import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./action-complements";
 import { equalStructuredValues } from "./stable-structure";
-import { recurringEventLabels } from "./locale-realization";
-import { selectedActionOrigin } from "./hpsg/action-binding";
+import { recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import { objectValues } from "./utils/object";
 import {
   correspondingAdviceArguments,
@@ -13,16 +16,13 @@ import {
   preservesAdviceCodings,
   preservesAdviceComponents
 } from "./advice";
-import { EVENT_TIMING_TOKENS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "./maps";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
-import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import {
-  getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording, qualifiedConditionTime,
-  instructionActionDefinitionForRealization
-} from "./instruction-action-locale-adapter";
+import { qualifiedConditionTime, instructionActionDefinitionForRealization } from "./instruction-action-locale-adapter";
+import { hasRegisteredInstructionActionWording, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { PRODUCT_METHOD_REALIZATIONS, coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, relatedEventTimingExpression, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { PRODUCT_METHOD_REALIZATIONS, coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import {
   getMedicationInstructionAction,
   normalizeActionSurface,
@@ -49,15 +49,16 @@ import {
   ParseOptions,
   TextRange
 } from "./types";
-import { type ActionDefinition, definitionCanRepresentPrimaryAdministration, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
-import { resolveBodySitePhrase } from "./body-site-grammar";
-import { bodySiteCodingTargetCount } from "./body-site-target";
-import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
+import { definitionCanRepresentPrimaryAdministration } from "./instruction-action-terminology";
+import { SNOMED_SYSTEM } from "./snomed";
+import type { MedicationInstructionActionDefinition } from "./types";
+import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText,
+  normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
   frame: AdviceFrame,
   options?: ParseOptions
-): ActionDefinition | undefined {
+): MedicationInstructionActionDefinition | undefined {
   const definition = getMedicationInstructionAction(frame.predicate.lemma, options);
   if (!options?.instructionActionMap) return definition;
   // A stored code or display can collide with a different lexical action.
@@ -121,9 +122,8 @@ export function sourceBackedTimeExtension(
 export function defaultActionArguments(frame: AdviceFrame) {
   let explicitAccompaniment: AdviceArgument | undefined, unmarkedMaterials = 0;
   let additionalAccompaniments: AdviceArgument[] | undefined;
-  let frameRelationOwner: AdviceArgument | undefined;
+  const frameRelationOwner = statedFrameRelationOwner(frame);
   for (const arg of frame.args) {
-    if (arg.relation && arg.relation === frame.relation) frameRelationOwner ??= arg;
     if ((arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
         !arg.relation) unmarkedMaterials++;
     if ((arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
@@ -538,16 +538,33 @@ function argumentCoveredByCanonicalText(
 }
 
 export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefined {
-  if (arg.role !== AdviceArgumentRole.Time || !arg.normalized) return undefined;
-  if (KNOWN_EVENT_TIMINGS.has(arg.normalized)) return arg.normalized as EventTiming;
-  const normalized = normalizeActionSurface(arg.normalized);
-  const direct = EVENT_TIMING_TOKENS[normalized];
-  if (direct) return direct;
-  // A selected Time nominal may keep its registered article in normalized
-  // wording. Require the same complete expression proof used for one event.
-  const words = normalized.split(/\s+/u).filter(word => word && !EVENT_ARTICLE_TOKENS.has(word));
-  const expression = resolveEventTimingExpression(words);
-  return expression?.length === words.length ? expression.timing : undefined;
+  if (arg.role !== AdviceArgumentRole.Time) return undefined;
+  if (arg.normalized && KNOWN_EVENT_TIMINGS.has(arg.normalized)) return arg.normalized as EventTiming;
+  // The selected concept, or its registered coding, owns the code. Wording is never re-read.
+  if (arg.conceptId) return getMedicationInstructionConcept(arg.conceptId)?.eventTiming;
+  const { system, code } = arg.coding ?? {};
+  return system && code ? getMedicationInstructionConcept(code, system)?.eventTiming : undefined;
+}
+
+/** A legacy structured event explicitly owned by the current primary can
+ * have a stock display label instead of a code. Match that entire label
+ * only for replacing its obsolete presentation; do not assign timing. */
+function oldOwnedEventDisplay(arg: AdviceArgument): EventTiming | undefined {
+  if (arg.role !== AdviceArgumentRole.Time || !arg.normalized || arg.conceptId || arg.coding ||
+      arg.codings?.length || arg.authoredPhrase || arg.quantity || arg.relationAlternatives?.length ||
+      arg.sourceExtensions?.length || arg.sourceId) return undefined;
+  const label = normalizeConceptSurface(arg.normalized);
+  if (normalizeConceptSurface(arg.text) !== label) return undefined;
+  const event = EVENT_TIMING_TOKENS[label];
+  if (event === undefined) return undefined;
+  const sourceLocale = inferMedicationLocale(arg.text) ?? "en";
+  const source = registeredTimeArgument(event, sourceLocale);
+  if (!source || normalizeConceptSurface(source) !== label) return undefined;
+  for (const locale of Object.keys(arg.i18n ?? {})) {
+    const stock = registeredTimeArgument(event, locale);
+    if (!stock || normalizeConceptSurface(arg.i18n![locale]) !== normalizeConceptSurface(stock)) return undefined;
+  }
+  return event;
 }
 
 function eventSpecifiesRelation(timing: EventTiming, relation: AdviceRelation | undefined): boolean {
@@ -605,10 +622,49 @@ function mannerCoveredBySelectedInstruction(
     })));
 }
 
+/** A selected spatial Site may already contain its complete current target,
+ * operator and wording. Keep that daughter on the verb, not after the regimen.
+ * Any independent nominal, target count, restriction or edited wording remains
+ * the canonical Site renderer's responsibility. */
+function graphOwnsSpatialSite(clause: CanonicalSigClause): AdviceArgument | undefined {
+  const site = clause.site, spatial = site?.spatialRelation;
+  const graph = clause.instructionGraph, owner = graph?.primaryOwnership?.administrationActionIndex;
+  // A selected dose is the primary patient; its spatial Site is an
+  // administration adjunct, not the verb's sole direct object.
+  if (!spatial || owner === undefined || clause.dose || graph?.primaryOwnership?.dose ||
+      spatial.targetConcept || site.restrictions?.length ||
+      site.administrationTargetCount !== undefined || site.coding &&
+        !equalStructuredValues(site.coding, buildBodySiteTopographicalModifierCoding(spatial, site.text ?? ""))) return;
+  const action = graph!.actions[owner];
+  let target: AdviceArgument | undefined;
+  for (const arg of action?.args ?? []) {
+    if (arg.role !== AdviceArgumentRole.Site) {
+      if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
+          arg.role === AdviceArgumentRole.Amount) return;
+      continue;
+    }
+    if (target || arg.relation || arg.components?.length !== 2 || arg.coding) return;
+    const [head, operator] = arg.components;
+    if (head.role !== "head" || operator.role !== "qualifier" ||
+        head.text !== spatial.targetText || operator.text !== spatial.relationText ||
+        !equalStructuredValues(head.coding, spatial.targetCoding) ||
+        !equalStructuredValues(operator.coding, spatial.relationCoding)) return;
+    for (const locale in site.i18n) if (arg.i18n?.[locale] !== site.i18n[locale]) return;
+    if (site.text !== arg.text && site.text !== arg.normalized) {
+      let complete = false;
+      for (const locale in arg.i18n) if (site.text === arg.i18n[locale]) { complete = true; break; }
+      if (!complete) return;
+    }
+    target = arg;
+  }
+  return target;
+}
+
 /** Counted or qualified sites use the canonical site's complete dose scope. */
 export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): boolean {
   const site = clause.site;
-  if (site?.spatialRelation || site?.restrictions?.length) return true;
+  if (site?.spatialRelation) return !graphOwnsSpatialSite(clause);
+  if (site?.restrictions?.length) return true;
   if (site?.administrationTargetCount === undefined || site.administrationTargetCount <= 1) return false;
   // An undosed procedure can address an intrinsically bilateral direct
   // object. Its own Coding already expresses the complete target count.
@@ -743,9 +799,11 @@ export function frameWithCanonicalPrimaryContext(
     clause.sourceHasStructuredEvents !== false && (hasOffset || Boolean(schedule?.when?.length));
   const site = clause.site;
   const ownsSite = Boolean(site) || clause.sourceHasStructuredSite === true;
+  const spatialDaughter = site?.spatialRelation ? graphOwnsSpatialSite(clause) : undefined;
   // Both callers have already selected the source primary. A simultaneous
   // method edit cannot revoke its current schedule/site ownership.
   if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite) return frame;
+  const canonicalSiteTail = site?.spatialRelation ? !spatialDaughter : canonicalSiteOwnsPrimaryPhrase(clause);
   const args: AdviceArgument[] = [];
   let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameRelation = false;
   let frameRelationOwner: AdviceArgument | undefined, removedFrameRelationOwner = false;
@@ -780,7 +838,8 @@ export function frameWithCanonicalPrimaryContext(
         arg.span && schedule?.evidence?.some(item => item.scheduleFields?.some(field =>
           field === "when" || field === "offset" || field === "offsetMin" || field === "offsetMax") &&
           item.spans.some(span => span.start <= arg.span!.start && arg.span!.end <= span.end)));
-      const event = ownsEvent ? argumentEventTiming(arg) : undefined;
+      const event = ownsEvent ? argumentEventTiming(arg) ??
+        (clause.sourceHasStructuredEvents === true ? oldOwnedEventDisplay(arg) : undefined) : undefined;
       const relatedEvent = event ? relatedArgumentEventTiming(frame, arg, event) : undefined;
       const currentEvent = relatedEvent !== undefined && (schedule?.when?.indexOf(relatedEvent) ?? -1) >= 0;
       // A quantified Event and its daily period are realized together by
@@ -814,11 +873,15 @@ export function frameWithCanonicalPrimaryContext(
       }
       if (frameRelationNamesTemporalArgument(frame, arg)) retainedFrameTime = true;
     }
+    if (arg === spatialDaughter) {
+      args.push(arg);
+      continue;
+    }
     // The graph's plain Site argument cannot express live spatial relations
     // or restrictions. The canonical site phrase owns this primary display;
     // other actions and the saved graph keep their authored sites.
     if (arg.role === AdviceArgumentRole.Site &&
-        (canonicalSiteOwnsPrimaryPhrase(clause) || !site && clause.sourceHasStructuredSite === true)) {
+        (canonicalSiteTail || !site && clause.sourceHasStructuredSite === true)) {
       changed = true;
       continue;
     }
@@ -826,7 +889,7 @@ export function frameWithCanonicalPrimaryContext(
     // Its lexical text/code stay owned by the saved graph; only live locale
     // translations are overlaid for this display.
     const currentDestination = arg.role === AdviceArgumentRole.Destination && site?.text &&
-      !canonicalSiteOwnsPrimaryPhrase(clause) &&
+      !canonicalSiteTail &&
       normalizeActionSurface(arg.normalized ?? arg.text) === normalizeActionSurface(site.text);
     if ((arg.role === AdviceArgumentRole.Site || currentDestination) && site) {
       const text = site.text ?? site.coding?.display ?? site.coding?.code ?? "";
@@ -836,7 +899,7 @@ export function frameWithCanonicalPrimaryContext(
         changed = true;
         args.push({ ...arg, text, normalized: text, conceptId: undefined,
           coding: site.coding, codings: site.coding ? [site.coding] : undefined,
-          i18n: currentTranslations ?? codingFromSite(text)?.i18n });
+          i18n: currentTranslations });
         continue;
       }
       // A translation edit does not change the argument's lexical identity.
@@ -872,7 +935,7 @@ function normalizedClockValue(time: string): string {
   return time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "");
 }
 
-export { isClockTimeArgument } from "./hpsg/action-complements";
+export { isClockTimeArgument } from "./action-complements";
 
 export function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): string | undefined {
   if (!isClockTimeArgument(arg)) return undefined;
@@ -918,18 +981,17 @@ export function timeArgumentCoversSingleScheduledEvent(
   if (hasOffset) return false;
   if (timeArgumentCoveredBySchedule(frame, arg, clause)) return true;
   if (arg.normalized && KNOWN_EVENT_TIMINGS.has(arg.normalized)) return false;
-  const words = normalizeActionSurface(arg.normalized ?? arg.text)
-    .split(/\s+/u).filter((word) => word.length > 0 && !EVENT_ARTICLE_TOKENS.has(word));
-  const expression = resolveEventTimingExpression(words, 0);
-  if (expression && expression.length === words.length &&
-      timeArgumentCoveredBySchedule(frame, arg, clause, expression.timing)) return true;
-  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
-  if (arg.quantity || arg.relationAlternatives?.length || relation !== AdviceRelation.Before &&
-      relation !== AdviceRelation.After && relation !== AdviceRelation.With) return false;
-  // Reuse the same lexical relation selection that admitted the encoded
-  // Event. For example, a sleep-relative daughter already renders HS.
-  const selected = relatedEventTimingExpression(words, relation);
-  return selected?.length === words.length && selected.timing === point;
+  const timing = argumentEventTiming(arg);
+  if (timing !== undefined) return timeArgumentCoveredBySchedule(frame, arg, clause, timing);
+  // Imported labels without a selected concept can duplicate the rendered
+  // event. Compare the entire declared label for display only. Do not infer
+  // a clinical Time from raw wording or suppress an independent qualifier.
+  if (arg.span || arg.conceptId || arg.coding || arg.codings?.length || arg.authoredPhrase ||
+      arg.quantity || arg.i18n || arg.relationAlternatives?.length || !arg.normalized ||
+      normalizeConceptSurface(arg.text) !== normalizeConceptSurface(arg.normalized)) return false;
+  const label = resolveMedicationInstructionConcept(arg.normalized);
+  return label?.role === AdviceArgumentRole.Time && label.eventTiming !== undefined &&
+    timeArgumentCoveredBySchedule(frame, arg, clause, label.eventTiming);
 }
 
 /** A primary administration and its indication can select the same
@@ -1268,8 +1330,10 @@ export function instructionGraphRichPrimaryAction(
     )
   );
   if (!hasCanonicalAdministration) return undefined;
-  const displayed = frameWithCanonicalPrimaryContext(action, clause, nativeActivityOffsetWording);
-  if (primaryActionCoveredByCanonicalClause(displayed, clause, action, action)) return undefined;
+  // Without a canonical Method neither the explicit repeat nor the ordinary
+  // method coverage equation can cover this verb. No display copy is needed.
+  if (clause.method && primaryActionCoveredByCanonicalClause(
+      frameWithCanonicalPrimaryContext(action, clause, nativeActivityOffsetWording), clause, action, action)) return undefined;
   const rich = action.relation || action.args.some(arg => [
     AdviceArgumentRole.Duration, AdviceArgumentRole.Time, AdviceArgumentRole.Activity,
     AdviceArgumentRole.Material, AdviceArgumentRole.Result, AdviceArgumentRole.Destination,
@@ -1281,7 +1345,9 @@ export function instructionGraphRichPrimaryAction(
   const suppliesMissingHead = !clause.method && clause.dose && action.args.some((arg, argumentIndex) =>
     arg.role === AdviceArgumentRole.Amount && (quantityCoveredByDose(arg, clause.dose) ||
       ownership.dose?.actionIndex === index && ownership.dose?.argumentIndex === argumentIndex));
-  return rich || suppliesMissingHead ? action : undefined;
+  const suppliesSiteHead = !clause.method && !clause.dose && !clause.route && !!clause.site &&
+    action.args.some(arg => arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause));
+  return rich || suppliesMissingHead || suppliesSiteHead ? action : undefined;
 }
 
 /** A detached row can retain its own complete primary wording even when its
@@ -1457,10 +1523,58 @@ export function injectionSiteConveysRoute(clause: CanonicalSigClause, compartmen
   const site = clause.site;
   const text = site?.text ?? site?.coding?.display;
   if (!text || site?.spatialRelation) return false;
-  const resolved = resolveBodySitePhrase(text);
-  if (resolved?.spatialRelation || resolved?.features.kind !== "nominal" ||
-      resolved.coding?.code !== compartmentCode) return false;
+  // The producer already coded the site; text-only input gets a terminology
+  // lookup. Site grammar stays with the producer.
+  const code = site?.coding?.code ??
+    DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding?.code;
+  if (code !== compartmentCode) return false;
   const relation = instructionGraphPrimarySiteRelation(clause);
   if (relation && relation !== AdviceRelation.Into) return false;
   return !clause.method || resolveMedicationInstructionActionForMethod(clause.method)?.code === "inject";
+}
+
+/** Complete medication nominals already resolved by the registered concept owner. */
+const MEDICATION_NOMINAL_CONCEPTS = new Set([
+  "product", "medication-dose", "medication-tablet", "medication-capsule"
+]);
+
+/** An undosed administration frame can supply counsel about an existing dose.
+ * Its typed manner/accompaniment stays distinct from a new dose or clock. */
+export function isMedicationAdministrationAdvice(frame: AdviceFrame, options?: ParseOptions): boolean {
+  if (!definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, options))) return false;
+  let counsel = false;
+  for (const argument of frame.args) {
+    if (argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Duration ||
+        argument.role === AdviceArgumentRole.Site) return false;
+    if (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) {
+      if (argument.quantity || !argument.conceptId || !MEDICATION_NOMINAL_CONCEPTS.has(argument.conceptId)) return false;
+    } else if (argument.role === AdviceArgumentRole.Time) {
+      const timing = argumentEventTiming(argument), relation = argument.relation ?? frame.relation;
+      if (!timing || !relation || !MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")?.has(timing)) return false;
+      counsel = true;
+    } else if (argument.role === AdviceArgumentRole.Manner ||
+        relationHasSemanticClass(argument.relation ?? frame.relation, "accompaniment")) {
+      counsel = true;
+    }
+  }
+  return counsel;
+}
+
+/** A water-consumption counseling frame with a typed fluid substance is
+ * supplemental advice, not an independent administered medication. A numeric
+ * medicine drink (e.g. 5 mL solution BID) has a separate Amount/medication
+ * entity and remains an ordinary drug administration.
+ */
+const HYDRATION_SUBSTANCE_CONCEPTS = new Set([
+  "water", "clean_water", "plenty-of-water"
+]);
+export function isSupplementalHydrationInstruction(frame: AdviceFrame, allowMeasured = false): boolean {
+  if (frame.predicate.lemma !== "drink") return false;
+  const amount = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+  if (amount && (!allowMeasured || frame.args.some(arg => arg.role === AdviceArgumentRole.Time))) return false;
+  return frame.args.some(arg =>
+    (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Object) &&
+    arg.conceptId !== undefined && HYDRATION_SUBSTANCE_CONCEPTS.has(arg.conceptId) &&
+    (!amount || frame.args.every(candidate => candidate.role !== AdviceArgumentRole.Amount ||
+      !candidate.quantity || argumentContainsAmountOccurrence(arg, candidate))));
 }

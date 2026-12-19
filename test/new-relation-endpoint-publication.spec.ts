@@ -1,6 +1,6 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
-import { preserveSelectedActionOrigin } from "../src/hpsg/action-binding";
 import { composeInstructionRelations, prepareInstructionRelationView } from "../src/hpsg/instruction-relations";
 import { lexicalSign, type HpsgSynsem, type HpsgInstructionRelationMarker } from "../src/hpsg/signature";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../src/types";

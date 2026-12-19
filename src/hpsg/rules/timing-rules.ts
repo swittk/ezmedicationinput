@@ -1,14 +1,16 @@
+import { preserveSelectedActionOrigin } from "../../action-origin";
+import {
+  timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodRange, normalizePeriodValue,
+  DOSE_TARGET_EVENT_MEMBERS, compactIntervalParts
+} from "../../timing-period";
 import { predicateOwnsElapsedWindow } from "../constructions";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { hardConditionDelimiter } from "../condition-source";
-import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { weeklyWeekdayFromSurface } from "../lexical-classes";
-import { preserveSelectedActionOrigin } from "../action-binding";
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
 import { prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
 import { fitsNumberedWeek } from "../schedule-recurrence";
-import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
@@ -18,10 +20,9 @@ import { incompleteClockRangeAt, clinicalMassTerm, directDoseUnitAfter, medicati
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveRegisteredAdditionalInstruction } from "../../advice";
-import { getInstructionActionLocaleAdapter, isRecurringWeekdayForm } from "../../instruction-action-locale-adapter";
-import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
+import { isRecurringWeekdayForm } from "../../weekday-wording";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
-import { frameActionDefinition } from "../../instruction-graph";
+import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { isRepeatOccurrence } from "../cadence-argument";
 import { clockTimeArgument, repeatPurposeAt } from "../../instruction-action-parser";
 import { isAdviceConditionCue } from "../../advice-locale-adapter";
@@ -59,10 +60,7 @@ import {
   buildDurationScheduleFeature,
   buildPeriodScheduleFeature,
   mapFrequencyAdverb,
-  mapIntervalUnit,
   normalizeMixedPeriodRange,
-  normalizePeriodRange,
-  normalizePeriodValue,
   parseNumericRange
 } from "../timing-lexicon";
 import {
@@ -81,7 +79,6 @@ import {
   DAY_RANGE_CONNECTORS,
   DAYPART_INTERVAL_TOKENS,
   CALENDAR_MONTH_DAY_FRAMES,
-  DOSE_TARGET_EVENT_MEMBERS,
   DOSE_FRACTION_ARTICLES,
   doseRangeNumberAt,
   DURATION_LEAD_TOKENS,
@@ -96,8 +93,7 @@ import {
   NEXT_DAY_SCHEDULE_RULE,
   NEXT_DAY_ONSET_RULE,
   compactDurationParts,
-  compactFrequencyParts, compactIntervalParts,
-  EVENT_ARTICLE_TOKENS,
+  compactFrequencyParts, EVENT_ARTICLE_TOKENS,
   INSTRUCTION_NOMINAL_ARTICLES,
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
@@ -2121,6 +2117,48 @@ export function weekdayNominalAt(context: QuantityLexicalContext, start: number)
   const selected = weekdayNominalPrefixAt(context, start);
   if (!selected || selected.pendingMember) return undefined;
   return { end: selected.end, dayOfWeek: selected.dayOfWeek, alternative: selected.alternative };
+}
+
+function weekdayAdjunctPrefix(context: QuantityLexicalContext, start: number) {
+  const first = context.tokens[start];
+  if (!first) return;
+  const lead = resolveActionRelationSurface(normalizeTokenLower(first));
+  return weekdayNominalPrefixAt(context, lead === AdviceRelation.On ? start + 1 : start);
+}
+
+function boundedWeekdayRead(context: QuantityLexicalContext, end: number): QuantityLexicalContext {
+  return { tokens: context.tokens, options: context.options, state: context.state, limit: end };
+}
+
+/** A complete Day adjunct can include its registered governor. */
+export function closedWeekdayAdjunct(context: QuantityLexicalContext, start: number, end: number): boolean {
+  if (start >= end) return false;
+  const selected = weekdayAdjunctPrefix(boundedWeekdayRead(context, end), start);
+  return !!selected && !selected.alternative && !selected.pendingMember && selected.end === end;
+}
+
+/** Check an existing measured Time's remaining Calendar/Time valence
+ * without constructing or choosing any new schedule alternatives. */
+export function closedWeekdayPositionTail(context: QuantityLexicalContext, start: number, end: number): boolean {
+  const reading = boundedWeekdayRead(context, end), tokens = reading.tokens;
+  while (start < end) {
+    const day = weekdayAdjunctPrefix(reading, start);
+    if (!day || day.alternative || day.end <= start) return false;
+    if (!day.pendingMember) return day.end === end;
+    const next = day.end + 1;
+    if (next >= end || coordinationConnectorKind(normalizeTokenLower(tokens[day.end])) !== "conjunction") return false;
+    const word = normalizeTokenLower(tokens[next]);
+    const clockStart = next + Number(CLOCK_LEAD_TOKENS.has(word));
+    const clock = parseClockAt(tokens, clockStart, end, context.state?.consumed);
+    if (clock) { start = clockStart + clock.tokens.length; continue; }
+    const relation = mealRelationFromToken(word);
+    const eventStart = next + Number(Boolean(relation || EVENT_PREPOSITIONS.has(word)));
+    const event = eventExpressionPartsAt(reading, eventStart);
+    const named = relation ? relatedEventTimingExpression(event.parts, relation) : resolveEventTimingExpression(event.parts);
+    if (!named?.length) return false;
+    start = eventStart + named.length;
+  }
+  return false;
 }
 
 export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -4318,20 +4356,12 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   const text = endClock ? sourceText : definition.display;
   const i18n: Record<string, string> = {};
   Object.assign(i18n, definition.i18n);
-  if (endClock) {
-    // The terminology identifies the end event; its authored clock is a
-    // separate typed complement, retained without inventing a calendar date.
-    const sourceClock = context.state.input.slice(endClock.tokens[0].sourceStart, endClock.tokens[endClock.tokens.length - 1].sourceEnd);
-    for (const locale of Object.keys(i18n)) {
-      const localizedClock = endClock.event ? localizedTimeArgument(endClock.event, locale) ?? sourceClock
-        : endClock.value ?? sourceClock;
-      i18n[locale] = joinLocalizedTokens(locale, [i18n[locale],
-        getInstructionActionLocaleAdapter(locale).directTime?.(localizedClock) ?? localizedClock]);
-    }
-    // The authored locale keeps its complete end nominal and clock; the
-    // registered labels supply equivalent wording for other locales.
-    i18n[inferMedicationLocale(sourceText, context.options?.locale)] = sourceText;
-  }
+  const wordingIntent = endClock ? {
+    kind: "append-selected-clock" as const,
+    sourceLocale: inferMedicationLocale(sourceText, context.options?.locale),
+    sourceClock: context.state.input.slice(endClock.tokens[0].sourceStart, endClock.tokens[endClock.tokens.length - 1].sourceEnd),
+    event: endClock.event, clock: endClock.value
+  } : undefined;
   // The same selected Result can be carried by the Action and by this
   // lexical end instruction. Record only that actual argument subset;
   // downstream occurrence matching decides whether its Action was selected.
@@ -4355,6 +4385,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
       valence: { instructions: [{
         text,
         i18n,
+        ...(wordingIntent ? { wordingIntent } : {}),
         ...(frames ? { frames, attachment: "administration" as const } : {}),
         evidence: [{
           rule: 'hpsg.lex.instruction.openEndedCourseCondition',
@@ -4791,6 +4822,14 @@ type CycleClauseContext = Pick<HpsgClauseContext, "state" | "options">;
 // Planning and lexical wrappers share one ParserState and its parse options.
 // Preserve the first recognized candidate at each authored source position.
 const CYCLES_BY_STATE = new WeakMap<CycleClauseContext["state"], ReadonlyMap<number, CycleSchedule>>();
+const CYCLE_WARNINGS_BY_STATE = new WeakMap<CycleClauseContext["state"], Map<string, { kind: "unresolved-cycle"; reason: string }>>();
+function cycleWarningForState(state: CycleClauseContext["state"], reason: string) {
+  let entries = CYCLE_WARNINGS_BY_STATE.get(state);
+  if (!entries) { entries = new Map(); CYCLE_WARNINGS_BY_STATE.set(state, entries); }
+  let warning = entries.get(reason);
+  if (!warning) { warning = { kind: "unresolved-cycle", reason }; entries.set(reason, warning); }
+  return warning;
+}
 export function cycleSchedulesForContext(context: CycleClauseContext): ReadonlyMap<number, CycleSchedule> {
   let starts = CYCLES_BY_STATE.get(context.state);
   if (!starts) {
@@ -4840,9 +4879,7 @@ export function cycleScheduleRule() {
           cont: { clauseKind: 'administration' }
         },
         scheduleFields: ['cycleDayConstraint'],
-        warnings: [formatCycleScheduleWarning(cycle.error,
-          resolveCourseLanguage(context.options?.locale, context.options?.i18n,
-            resolveSigLocalization(context.options?.locale, context.options?.i18n)))],
+        warnings: [cycleWarningForState(context.state, cycle.error)],
         score: 30 + tokens.length
       })];
     }

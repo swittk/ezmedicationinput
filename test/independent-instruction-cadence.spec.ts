@@ -23,7 +23,7 @@ it.each(["monitor for bleeding", "watch for rash"])("keeps %s as advice on every
   }
 });
 
-it("closes the measured phase without making its shorter advisory window a dose", () => {
+it("keeps an explicitly sequenced advisory phase out of the dose schedule", () => {
   const p = parseSig("Take 1 tablet daily for 4 days, then monitor for bleeding every 6 hours for 3 days, " +
     "then take 2 tablets daily for 2 days");
   expect(p.meta.leftoverText).toBeFalsy();
@@ -32,14 +32,15 @@ it("closes the measured phase without making its shorter advisory window a dose"
     const course = importCanonicalCourse(dosage);
     expect(course.stages.map(s => s.administrations.filter(m => m.amounts?.length)
       .map(m => [m.amounts![0].quantity?.value, m.schedule?.recurrence?.courseLength?.value])))
-      .toEqual([[[1, 4]], [[2, 2]]]);
+      .toEqual([[[1, 4]], [], [[2, 2]]]);
+    expect(course.stages[1].administrations[0].anchoredLength?.quantity?.value).toBe(3);
     expect(formatSig(course, "long", { locale: "en", realizationMode: "normalized" }))
       .toMatch(/observe for bleeding for 3 days every 6 hours/i);
     expect(nextDueDoses(dosage, query)).toEqual([
       "2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00", "2027-01-03T09:00:00+00:00",
-      "2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00", "2027-01-06T09:00:00+00:00"
+      "2027-01-04T09:00:00+00:00", "2027-01-08T09:00:00+00:00", "2027-01-09T09:00:00+00:00"
     ]);
-    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 12 }).totalUnits).toBe(8);
   }
 });
 
@@ -64,11 +65,11 @@ it("carries a provider's selected no-dose Action onto detached wires", () => {
   for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
     const dosage = JSON.parse(JSON.stringify(input));
     const decoded = importCanonicalCourse(dosage);
-    const advisory = decoded.stages[0].administrations[1];
+    const advisory = decoded.stages[1].administrations[0];
     expect(advisory.syntax?.instructionGraph?.actions[0].predicate.lemma).toBe("hospital-surveil");
     expect(advisory.syntax?.instructionGraph?.primaryOwnership?.instructionOnly).toBe(true);
-    expect(nextDueDoses(dosage, query)).toHaveLength(6);
-    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+    expect(nextDueDoses(dosage, query).slice(-2)).toEqual(["2027-01-08T09:00:00+00:00", "2027-01-09T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 12 }).totalUnits).toBe(8);
   }
 });
 

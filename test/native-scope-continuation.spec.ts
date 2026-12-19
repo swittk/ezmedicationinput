@@ -1,10 +1,11 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import "../src/index";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { FhirPeriodUnit } from "../src/types";
 import { eventContext } from "./helpers/event-chart";
 import {
-  selectedActionAttachment, selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod
+  selectedActionAttachment, selectedActionOccurrences, selectedActionOwnsMethod
 } from "../src/hpsg/action-binding";
 import { evidenceAt, evidenceLength } from "../src/hpsg/evidence-history";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";

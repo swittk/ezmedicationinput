@@ -1,7 +1,8 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../src/types";
-import { preserveSelectedActionOrigin, selectedActionOccurrences } from "../src/hpsg/action-binding";
+import { selectedActionOccurrences } from "../src/hpsg/action-binding";
 import { independentlyGuardedConjunct, selectedInstructionCondition } from "../src/hpsg/action-scope";
 import { coversConditionTarget } from "../src/hpsg/condition-source";
 import { lexicalSign, type HpsgConditionFeature } from "../src/hpsg/signature";

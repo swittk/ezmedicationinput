@@ -1,3 +1,5 @@
+import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
+export { doseUnitUsesTargetScope } from "./body-site-selection";
 import { productMethodRealizations, productStrength } from "./hpsg/lexical-classes.json";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
@@ -11,7 +13,6 @@ import { ENGLISH_COURSE } from "./locales/course/en";
 import { THAI_COURSE } from "./locales/course/th";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 
-import { ParserState } from "./parser-state";
 import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClauseRendering, resolveCourseLanguage, type SigLocalization, type SigLongContext, type SigShortContext } from "./i18n";
 
 import { hasAdviceArgumentFacts, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
@@ -25,7 +26,7 @@ import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCo
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { dailyClockCountConflict, dailyEventCountConflict, namedDailyEventCount, singleDailyEventClock, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { dailyClockCountConflict, dailyEventCountConflict, namedDailyEventCount, singleDailyEventClock, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -425,7 +426,6 @@ export function standaloneOccurrenceCount(
   return count;
 }
 
-export { doseUnitUsesTargetScope } from "./body-site-target";
 
 /** Whether the recurrence supports describing selected days as occurring each month. */
 export function dayOfMonthUsesSingleMonth(schedule: CanonicalScheduleExpr | undefined): boolean {
@@ -946,21 +946,6 @@ export function isEmptyStomachInstruction(instruction: CanonicalAdditionalInstru
   return !!definition && isStockAdditionalInstructionWording(instruction.text, definition);
 }
 
-function firstCanonicalClause(internal: ParserState): CanonicalSigClause {
-  const clauses = internal.clauses;
-  if (clauses.length > 0) {
-    return clauses[0];
-  }
-  return {
-    kind: "administration",
-    rawText: internal.input,
-    raw: { start: 0, end: internal.input.length, text: internal.input },
-    leftovers: [],
-    evidence: [],
-    confidence: 0
-  };
-}
-
 function resolvedSitePlacement(options: TimingSummaryOptions | undefined): "natural" | "trailing" {
   return options?.sitePlacement ?? (options?.realizationMode === "roundtrip" ? "trailing" : "natural");
 }
@@ -1314,15 +1299,6 @@ export function formatCanonicalClause(
   }
 
   return formatDefault(style);
-}
-
-export function formatInternal(
-  internal: ParserState,
-  style: "short" | "long",
-  localization?: SigLocalization,
-  options?: TimingSummaryOptions
-): string {
-  return formatCanonicalClause(firstCanonicalClause(internal), style, localization, options);
 }
 
 export function stripTrailingZero(value: number): string {

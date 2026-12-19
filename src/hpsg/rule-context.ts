@@ -1,3 +1,4 @@
+import { mapIntervalUnit } from "../timing-period";
 import type { HpsgChartContext } from "./chart";
 import type { NativeUnificationSource } from "./unification";
 import type { HpsgMotherAcceptance } from "./signature";
@@ -23,7 +24,7 @@ import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type FhirCod
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, eventTimingNominalFacts, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
-import { FREQUENCY_NUMBER_WORDS, FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "./timing-lexicon";
+import { FREQUENCY_NUMBER_WORDS, FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS, mapFrequencyAdverb } from "./timing-lexicon";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
@@ -75,7 +76,7 @@ import {
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
 import { type HpsgDaughterRelation, type HpsgDoseFeature, type HpsgPatientInstructionFeature, type HpsgInstructionCoordination, type HpsgInstructionRelationMarker, HpsgLexicalRule, HpsgSign } from "./signature";
-import { HpsgProjectionDeps } from "./projection";
+import type { HpsgProjectionDeps } from "./projection";
 import { HpsgUnificationContext } from "./unification";
 
 /** Lexical identities subscribed by a workflow. A nomination is not
@@ -158,6 +159,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Exact Event words and their closed timing edges in this lexical inventory. */
     eventDaughters?: {
       words: (HpsgSign[] | undefined)[];
+      nextCoordinator?: Int32Array;
       observations?: WeakMap<HpsgSign, ReadonlyMap<() => unknown, unknown>>;
       materials?: Map<AdviceArgument, { context: HpsgClauseContext; selection: HpsgEventSelection }>;
       complements?: Map<HpsgSign, { context: HpsgClauseContext; noun: HpsgSign; phrase: HpsgSign;
@@ -269,6 +271,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     displacedEventGaps?: Set<number>;
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
+    /** Empty marking cannot govern a complement selected by the typed homograph. */
+    governedMarkerRelation?: HpsgDaughterRelation;
     /** Live chart admission of the opening Action and all of its arguments. */
     measuredOpening?: ChartGuard<HpsgSign | NativeUnificationSource>;
     measuredInterval?: HpsgDaughterRelation;

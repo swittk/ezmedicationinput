@@ -1,6 +1,6 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { parseClauseSign } from "../src/parser";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 
 it.each([
   ["Take 1 tablet now then ", "repeat after 6 hours", "if needed", ", ", 3],

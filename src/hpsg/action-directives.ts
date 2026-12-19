@@ -1,3 +1,6 @@
+import {
+  selectedActionPredecessor, preserveSelectedActionOrigin, selectedActionOrigin
+} from "../action-origin";
 import { instructionRowsFromSources } from "./instruction-occurrences";
 import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, recordPhaseAppend, type SourceToken, type SourceVector } from "./source-history";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
@@ -5,46 +8,15 @@ import { equalStructuredValues } from "../stable-structure";
 import { selectsWithholdingTime } from "./withholding-source";
 import { internalPreparationCadence, isCadenceArgument } from "./cadence-argument";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
+import { composedAdviceCodingDefinition, selectAdviceInstructionPartitions, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings } from "../advice";
 import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
-import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
+import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedEventBindingClosed, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
-import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
-import { localizedValue } from "../localization";
-import { realizeSelectedInstructionAction, realizeSelectedOpaqueDirective } from "../instruction-graph";
-import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
-
-/** Only the completed native tail's scope owner supplies its force. Keep its
- * raw row/source and unknown operand intact; locale wording carries that same
- * scope through ordinary additional-instruction export, including fresh wires. */
-export function scopeOpaqueDirectiveInstruction(
-  instruction: CanonicalAdditionalInstructionExpr, owner: AdviceFrame, argument: AdviceArgument,
-  conditions?: readonly HpsgConditionFeature[], explicitProhibition?: boolean,
-  scope?: Pick<AdviceFrame, "span" | "sourceText">
-): CanonicalAdditionalInstructionExpr {
-  if (owner.polarity !== AdvicePolarity.Negate && !owner.modality && !conditions?.length) return instruction;
-  const selectedConditions = conditions?.map(condition => ({
-    kind: condition.relation, text: condition.text,
-    span: { start: condition.sourceStart, end: condition.sourceEnd },
-    ...(condition.predicate ? { condition: condition.predicate } : {}),
-    ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
-  }));
-  let i18n: Record<string, string> | undefined;
-  const wordingOwner = scope ? { ...owner, ...scope } : owner;
-  for (const adapter of registeredInstructionActionLocaleAdapters()) {
-    const body = localizedValue(argument.i18n, adapter.locale) ?? argument.text;
-    const text = realizeSelectedOpaqueDirective(wordingOwner, body, adapter.locale, selectedConditions, explicitProhibition);
-    if (instruction.i18n?.[adapter.locale] !== text) {
-      if (!i18n) i18n = { ...instruction.i18n };
-      i18n[adapter.locale] = text;
-    }
-  }
-  return i18n ? { ...instruction, i18n } : instruction;
-}
+import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionFeature, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
 
 /** Source positions of a single immutable directive list. Each column
  * names its real lexical origin. Nothing here selects a parent, assigns
@@ -1051,8 +1023,6 @@ function scopeDirectiveSynsem(
     }
   }
   const origRows = synsem.valence.instructions;
-  const origDirectives = synsem.valence.instructionDirectives;
-  let scopedDirectives: HpsgInstructionDirective[] | undefined;
   let scopedRows: HpsgSynsem["valence"]["instructions"];
   if (!selected) scopedRows = shareActions ? origRows : origRows?.slice();
   else if (origRows) {
@@ -1075,23 +1045,7 @@ function scopeDirectiveSynsem(
         }
       }
       if (!anyDiff || !rowFrames) {
-        let currentRow = row;
-        if (!rowFrames?.length && occurrences && origDirectives) {
-          for (let j = 0; j < origDirectives.length; j++) {
-            const directive = origDirectives[j], tail = directive.unresolvedCoordinationTail;
-            if (!tail?.closed || tail.instruction !== row) continue;
-            const owner = occurrences.current(directive.frame);
-            if (!owner || owner.polarity === directive.frame.polarity &&
-                owner.modality === directive.frame.modality) continue;
-            currentRow = scopeOpaqueDirectiveInstruction(row, owner, tail.argument, undefined, tail.explicitProhibition, tail.wordingScope);
-            if (currentRow !== row) {
-              if (!scopedDirectives) scopedDirectives = origDirectives.slice();
-              scopedDirectives[j] = { ...directive,
-                unresolvedCoordinationTail: { ...tail, instruction: currentRow } };
-            }
-          }
-        }
-        scopedRows[i] = currentRow;
+        scopedRows[i] = row;
         continue;
       }
       const frames = new Array<AdviceFrame>(rowFrames.length);
@@ -1120,9 +1074,11 @@ function scopeDirectiveSynsem(
           }
         }
       }
-      scopedRows[i] = dropCoding
-        ? Object.assign({}, row, { frames, coding: undefined, i18n: undefined, text: realizeAdviceFramesText(frames) ?? row.text })
-        : Object.assign({}, row, { frames });
+      if (dropCoding) {
+        const { wordingIntent, ...retained } = row;
+        scopedRows[i] = { ...retained, frames, coding: undefined, i18n: undefined,
+          ...(frames.length === 1 ? { wordingIntent: "selected-advice-or-source" as const } : {}) };
+      } else scopedRows[i] = { ...row, frames };
     }
   }
   const head = scopeDirectiveHead(synsem.head, selected, localDirectiveHead, negativeMethod);
@@ -1132,7 +1088,6 @@ function scopeDirectiveSynsem(
     instructionAmounts: scopedAmounts,
     instructions: scopedRows
   });
-  if (scopedDirectives) valence.instructionDirectives = scopedDirectives;
   let replacements: Map<CanonicalAdditionalInstructionExpr, CanonicalAdditionalInstructionExpr> | undefined;
   if (selected && origRows && scopedRows && origRows !== scopedRows) {
     let changed = false;
@@ -1506,6 +1461,7 @@ interface SignedActionContinuations {
   readonly opaqueEnd?: OpaqueActionEnd;
   readonly markers: ReadonlySet<SignedActionMarker>;
   readonly edges: WeakMap<AdviceFrame, HpsgInstructionCoordination>;
+  readonly measuredPeers: WeakMap<SignedActionMarker, AdviceFrame>;
 }
 const signedActionContinuations = new WeakMap<HpsgUnificationContext, SignedActionContinuations>();
 export function selectedSignedActionContinuations(context?: HpsgUnificationContext): SignedActionContinuations | undefined {
@@ -1515,14 +1471,17 @@ export function selectedSignedActionContinuations(context?: HpsgUnificationConte
 export function publishSignedActionContinuations(context: HpsgUnificationContext,
   members: readonly AdviceFrame[], markers: readonly SignedActionMarker[], opaqueEnd?: OpaqueActionEnd): void {
   const exact = new WeakMap<AdviceFrame, HpsgInstructionCoordination>();
+  const measuredPeers = new WeakMap<SignedActionMarker, AdviceFrame>();
   for (let i = 0; i < markers.length; i++) {
     const mark = markers[i];
+    if (mark.implicit && members[i+1]?.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity))
+      measuredPeers.set(mark, members[i+1]);
     if (mark.implicit && mark.sourceRange && (mark.coordination === "conjunction" || mark.coordination === "disjunction"))
       exact.set(members[i], selectedDirectiveCoordination(members[i], members[i + 1],
         mark.coordination, mark.sourceRange, true));
   }
   signedActionContinuations.set(context, { first: members[0], peers: new Set(members.slice(1)),
-    markers: new Set(markers), edges: exact, opaqueEnd });
+    markers: new Set(markers), edges: exact, measuredPeers, opaqueEnd });
 }
 
 /** Only actual head/connective daughters establish a shared directive. Intrinsic
@@ -1959,6 +1918,23 @@ function selectedRecipientNominal(
 /** A preparation can close through two local Event views. Neither alone is
  * the complete instruction. Offer their actual shared Action to the existing
  * scoped matcher, retaining the local Event daughters as source evidence. */
+function nativeAdvicePartitions(
+  selected: HpsgInstructionFeature, locale: string | undefined,
+  scoped: readonly AdviceFrame[], containersUseAction: boolean
+): HpsgInstructionFeature[] {
+  const rows: HpsgInstructionFeature[] = [];
+  for (const { instruction, wording } of selectAdviceInstructionPartitions(selected, locale, scoped)) {
+    if (wording === "retained") { rows.push(instruction); continue; }
+    // A replacement label must not inherit the previous row's presentation.
+    const { wordingIntent, ...rest } = instruction as HpsgInstructionFeature;
+    if (wording === "registered") { rows.push(rest); continue; }
+    rows.push({ ...rest, wordingIntent: containersUseAction &&
+      wording.frame.args.some(arg => arg.role === AdviceArgumentRole.Container && !arg.relation)
+      ? "selected-action" : "selected-advice-or-source" });
+  }
+  return rows;
+}
+
 function completedPreparationRows(
   selected: HpsgSynsem, actions: readonly AdviceFrame[], rows: CanonicalAdditionalInstructionExpr[], locale?: string
 ): CanonicalAdditionalInstructionExpr[] {
@@ -2009,7 +1985,7 @@ function completedPreparationRows(
     const complete = { ...event.instruction, text: owner.sourceText, frames };
     if (material.instruction?.evidence)
       complete.evidence = material.instruction.evidence.concat(complete.evidence ?? []);
-    const [coded] = partitionSelectedAdviceInstruction(complete, locale, scoped);
+    const [coded] = nativeAdvicePartitions(complete, locale, scoped, false);
     if (!coded?.coding?.code) continue;
     const first = material.instruction ?? event.instruction;
     const next: CanonicalAdditionalInstructionExpr[] = [];
@@ -2054,9 +2030,7 @@ function completeSelectedDirectiveRows(
     if (!current) { if (result) result.push(row); continue; }
     const scoped = selectedAdviceCodingFrames(frames, selected);
     if (!scoped) { if (result) result.push(row); continue; }
-    const next = partitionSelectedAdviceInstruction(row, locale, scoped, frame =>
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Container && !arg.relation)
-        ? realizeSelectedInstructionAction(frame) : realizeAdviceFramesText([frame]) ?? frame.sourceText);
+    const next = nativeAdvicePartitions(row, locale, scoped, true);
     if (!result && (next.length !== 1 || next[0] !== row)) result = rows.slice(0, index);
     if (result) for (const value of next) result.push(value);
   }
@@ -2212,6 +2186,35 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     const original = occurrence(owner);
     return original && eventsByOwner!.get(original);
   }
+  // Earlier peers are also original daughters when the signed series
+  // grows. Read their own clock and measured occurrence, not the
+  // newly combined mother's single head.
+  type Clock = NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"]>[number];
+  let signedClocks: Map<AdviceFrame, Clock[]> | undefined;
+  function measuredClocks(receiver: AdviceFrame): readonly Clock[] | undefined {
+    if (signedClocks) return signedClocks.get(receiver);
+    if (!left.synsem.valence.temporal?.clocks?.length && !right.synsem.valence.temporal?.clocks?.length) return;
+    signedClocks = new Map();
+    for (const daughter of [left.synsem, right.synsem]) {
+      const clocks = daughter.valence.temporal?.clocks;
+      if (!clocks?.length) continue;
+      const measured = new Set<AdviceFrame>();
+      function add(dose: HpsgSynsem["head"]["dose"]): void {
+        const binding = dose?.actionBinding;
+        const owner = binding && !binding.preparation && occurrence(binding.administration ?? binding.frame);
+        if (owner) measured.add(owner);
+      }
+      add(daughter.head.dose);
+      for (const amount of daughter.valence.instructionAmounts ?? []) add(amount.dose);
+      for (const clock of clocks) {
+        const owner = clock.owner && occurrence(clock.owner);
+        if (!owner || !measured.has(owner)) continue;
+        const row = signedClocks.get(owner);
+        if (row) row.push(clock); else signedClocks.set(owner, [clock]);
+      }
+    }
+    return signedClocks.get(receiver);
+  }
   let changed = false, changedArguments = false;
   const edges = coordinations.length > 1
     ? coordinations.slice().sort((a, b) => b.sourceRange.start - a.sourceRange.start)
@@ -2228,11 +2231,19 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     const measured = directive.activityForm === "nonfinite" &&
       to.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity) &&
       !from.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity);
+    // A clock already selected by this measured sister is not a common
+    // argument of the coordination. Shared negation changes its polarity,
+    // not the owner of a clock selected inside the positive daughter.
+    const localClocks = toSource && measuredClocks(toSource);
     const qualification: AdviceArgument[] = [];
     for (let j = 0; j < to.args.length; j++) {
       const argument = to.args[j];
       if (!ownsSpan(argument.span) || directive.head.end > argument.span!.start || !temporalArgument(argument, to)) continue;
       if (measured && isCadenceArgument(argument)) continue;
+      if (localClocks && argument.role === AdviceArgumentRole.Time &&
+          localClocks.some(clock => clock.owner && occurrence(clock.owner) === toSource &&
+            clock.arguments?.some(a => a === argument || a.role === argument.role && a.normalized === argument.normalized &&
+              !!a.span && a.span.start === argument.span!.start && a.span.end === argument.span!.end))) continue;
       // A recipient's own urgency stays local even when the
       // coordinated commands share a prohibition.
       if (directive.directObjectCategory === "recipient" &&

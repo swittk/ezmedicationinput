@@ -1,18 +1,23 @@
+import { hasRegisteredWeekdayForm, isRecurringWeekdayForm, localizedWeekdayArgument } from "./weekday-wording";
+import { realizeMedicationMeasurement } from "./measurement-wording";
+import { mapPeriodUnitLabel, mapIntervalUnit } from "./timing-period";
 import { SNOMED_SYSTEM } from "./snomed";
 import { conditionAspectBody, type MedicationConditionAspects } from "./condition-morphology";
 import { completeClockWindowWording, hasRetainedClockOptions, retainedClockOption } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
-import { changeProvider } from "./native-callbacks";
+import { getInstructionActionLocaleAdapter, getNativeInstructionActionLocaleAdapter,
+  nativeInstructionActionLocales, hasRegisteredInstructionActionWording,
+  hasRegisteredInstructionActionSourcePreference, registerNativeInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, mapPeriodUnitLabel, weeklyWeekdayFromSurface,
-  eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
-import { selectedActionSiteRelation } from "./hpsg/action-complements";
+import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, weeklyWeekdayFromSurface,
+  eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { quantityOnlyInstructionArgument, selectedActionSiteRelation } from "./action-complements";
+import { applyBodySiteNominalModifiersEnglish } from "./body-site-nominal";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
-  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
+  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
   INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, eventTimingExpressionAt, parseClockAt, relativeNoonAt, CLOCK_LEAD_TOKENS, normalizeTokenLower } from "./hpsg/lexical-classes";
-import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
@@ -33,8 +38,8 @@ import { inferMedicationLocale } from "./locale-detection";
 import { hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
 import { joinLocalizedTokens, localizedTimeArgument, registeredTimeArgument, registeredCadenceArgument, matchesCadenceArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
-import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
-import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
+import { ENGLISH_COURSE } from "./locales/course/en";
+import { THAI_COURSE } from "./locales/course/th";
 import {
   type BodySiteRestriction,
   AdviceArgument,
@@ -95,7 +100,7 @@ export interface BodySiteRestrictionRealizationInput {
   symptomTranslation?: string;
 }
 
-type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive" |
+export type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive" |
   "another" | "other" | "different" | "proximal";
 
 export interface InstructionActionLocaleAdapter {
@@ -166,46 +171,6 @@ export interface InstructionActionLocaleAdapter {
   bodySiteDisplay?(features: BodySiteFeatureStructure): string;
   bodySiteLaterality?(text: string, laterality: "left" | "right" | "both"): string;
   bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
-}
-
-/** A typed measurement supplies its live operator, value and unit. The
- * language provider owns only the registered observation name. */
-export function retainedMedicationMeasurementWording(
-  text: string, canonical: string, comparison: string, normalized?: string
-): string | undefined {
-  const authored = text.trim();
-  if (!authored) return undefined;
-  const wording = authored.toLowerCase();
-  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
-    ? undefined : authored;
-}
-
-/** Stock renderers separate an observation name from its live comparison.
- * A provider's own renderer retains control of its complete comparison. */
-export function usesNativeMeasurementComparison(adapter: InstructionActionLocaleAdapter): boolean {
-  const renderer = adapter.renderConditionMeasurement;
-  if (!renderer) return true;
-  for (const native of NATIVE_ADAPTERS.values()) if (native.renderConditionMeasurement === renderer) return true;
-  return false;
-}
-
-export function measurementComparisonSuffix(condition: Extract<MedicationCondition, { kind: "measurement" }>): string {
-  const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
-  return " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
-}
-
-export function realizeMedicationMeasurement(
-  condition: Extract<MedicationCondition, { kind: "measurement" }>,
-  words?: Pick<CourseLanguage, "measurementName">,
-  preserveAuthoredWording = false,
-  normalized?: string
-): string {
-  const value = measurementComparisonSuffix(condition);
-  const canonical = condition.name + value;
-  const comparison = (words?.measurementName(condition.name) ?? condition.name) + value;
-  const authored = preserveAuthoredWording &&
-    retainedMedicationMeasurementWording(condition.text, canonical, comparison, normalized);
-  return authored ? comparison + " (" + authored + ")" : comparison;
 }
 
 function temporalInstructionLabel(text: string): string {
@@ -282,42 +247,12 @@ export function localizedTemporalInstruction(
   return text ? { text, placement: "inline", argument } : undefined;
 }
 
-const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
-const NATIVE_ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
-export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
-  changeProvider();
-  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
-  // Wording replacements retain omitted optional language capabilities.
-  ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
-}
-
-/** Retain built-in wording for comparison when a pack supplies overrides. */
-export function registerNativeInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
-  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
-  NATIVE_ADAPTERS.set(locale, { ...NATIVE_ADAPTERS.get(locale), ...adapter, locale });
-  registerInstructionActionLocaleAdapter(adapter);
-}
-
-export function registeredInstructionActionLocaleAdapters(): IterableIterator<InstructionActionLocaleAdapter> {
-  return ADAPTERS.values();
-}
-
-export function getInstructionActionLocaleAdapter(locale: string): InstructionActionLocaleAdapter {
-  // Standard calls already carry a normalized language key. Avoid regex/tag
-  // normalization when the registered locale is an exact match; region and
-  // mixed-case fallback semantics remain unchanged for other callers.
-  const exact=ADAPTERS.get(locale);
-  if(exact)return exact;
-  const key=baseLanguageTag(locale)??locale.toLowerCase();
-  return ADAPTERS.get(key)??ADAPTERS.get("en")!;
-}
-
 /** Recognize a complete native label, without replaying a registered
  * renderer or probing language detectors to join two known words. */
 export function matchesNativeNegatedWording(
   input: InstructionActionRealizationInput, wording: string, kind?: AdviceRelation, body?: string
 ): boolean {
-  const native = NATIVE_ADAPTERS.get(baseLanguageTag(input.locale) ?? input.locale.toLowerCase());
+  const native = getNativeInstructionActionLocaleAdapter(baseLanguageTag(input.locale) ?? input.locale.toLowerCase());
   if (!native) return false;
   let guard: string | undefined;
   if (kind !== undefined) {
@@ -336,38 +271,9 @@ export function matchesNativeNegatedWording(
 export function articleSelectsInstructionObject(
   locale: string, text: string, predicate: string, label: string
 ): boolean {
-  const selected = NATIVE_ADAPTERS.get(locale)?.qualifiedObjectNominal?.(text, predicate);
+  const selected = getNativeInstructionActionLocaleAdapter(locale)?.qualifiedObjectNominal?.(text, predicate);
   return !!selected && !selected.productReference && selected.head === label &&
     (selected.determiner === "definite" || selected.determiner === "indefinite");
-}
-
-/** Only the built-in bilateral renderer owns the registered plural forms. */
-export function hasNativeEnglishLaterality(render: InstructionActionLocaleAdapter["bodySiteLaterality"]): boolean {
-  return !!render && render === NATIVE_ADAPTERS.get("en")?.bodySiteLaterality;
-}
-
-export function hasRegisteredConditionWording(locale: string): boolean {
-  const adapter = getInstructionActionLocaleAdapter(locale);
-  const stock = NATIVE_ADAPTERS.get(adapter.locale);
-  return !stock || adapter.joinConditionLead !== stock.joinConditionLead ||
-    adapter.parseConditionPersistence !== stock.parseConditionPersistence ||
-    adapter.renderConditionBody !== stock.renderConditionBody;
-}
-
-/** Only the effective action renderer can supply its own composite wording.
- * Recognition hooks and providers for other languages leave it unchanged. */
-export function hasRegisteredInstructionActionWording(locale: string, negated: boolean): boolean {
-  const actual = getInstructionActionLocaleAdapter(locale);
-  const stock = NATIVE_ADAPTERS.get(actual.locale) ?? NATIVE_ADAPTERS.get("en")!;
-  return actual.render !== stock.render || actual.selectLexicalRealization !== stock.selectLexicalRealization ||
-    (negated ? actual.renderNegated !== stock.renderNegated : actual.applyPositiveModality !== stock.applyPositiveModality);
-}
-
-/** A source preference can observe the complete authored Action before
- * the selected renderer runs. Compare the actual hook without calling it. */
-export function hasRegisteredInstructionActionSourcePreference(locale: string): boolean {
-  const adapter = getInstructionActionLocaleAdapter(locale);
-  return adapter.prefersAuthoredAction !== NATIVE_ADAPTERS.get(adapter.locale)?.prefersAuthoredAction;
 }
 
 /** A selected cadence and duration remain translatable
@@ -463,7 +369,7 @@ export function stockSiteObject(locale: string, arg: AdviceArgument, text: strin
   const site = DEFAULT_BODY_SITE_SNOMED[arg.conceptId];
   if (!site?.coding?.code || site.coding.code !== arg.coding.code ||
       localizedValue(site.i18n, locale) !== text) return undefined;
-  const native = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale);
+  const native = getNativeInstructionActionLocaleAdapter(baseLanguageTag(locale) ?? locale);
   if (!native) return undefined;
   return native.bodySiteObject?.({
     kind: "nominal", text, canonical: arg.conceptId, coding: arg.coding, article: "definite"
@@ -1056,7 +962,7 @@ function suppliedCadenceQualifier(
   if (alternateUnit) return { frequency: 1, period: 2, unit: alternateUnit };
   let cursor = start + (alternate ? 2 : 1);
   while (cursor < limit) {
-    if (!WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[cursor++]))) return undefined;
+    if (!hasRegisteredWeekdayForm(normalizeTokenLower(tokens[cursor++]))) return undefined;
     if (cursor === limit) return true;
     const separator = normalizeTokenLower(tokens[cursor]);
     const punctuation = tokens[cursor].kind === LexKind.Separator && LIST_SEPARATORS.has(separator);
@@ -1183,7 +1089,7 @@ function suppliedTimeDurationMatches(
 
 /** Only the established definite and addressee renderings share a reference. */
 function referenceHead(value: string, locale: string): string {
-  const nominal = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale)?.qualifiedObjectNominal?.(value, "");
+  const nominal = getNativeInstructionActionLocaleAdapter(baseLanguageTag(locale) ?? locale)?.qualifiedObjectNominal?.(value, "");
   return (nominal && !nominal.productReference &&
     (nominal.determiner === "definite" || nominal.determiner === "addressee") ? nominal.head : value).toLowerCase();
 }
@@ -1337,7 +1243,7 @@ function measuredReferenceBefore(
   if (selected.text !== prefix + reference) {
     // Require complete agreement with an existing nominal realization. An
     // ordinal change or unrelated event must never be treated as coverage.
-    const adapter = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale);
+    const adapter = getNativeInstructionActionLocaleAdapter(baseLanguageTag(locale) ?? locale);
     const noun = adapter?.qualifiedObjectNominal?.(reference, "");
     if (!noun || noun.productReference ||
         noun.determiner !== "addressee" && noun.determiner !== "definite") return undefined;
@@ -1480,7 +1386,7 @@ export function clockChoicesCoverWording(
   const text = label && compact(label);
   if (!text || !label) return true;
   const complete = (value: string) => {
-    for (const language of NATIVE_ADAPTERS.keys()) {
+    for (const language of nativeInstructionActionLocales()) {
       if (compact(clockChoiceWords(options, language)) === value) return true;
     }
     return false;
@@ -1730,13 +1636,6 @@ function renderEnglishRelationDuration(c: InstructionActionRealizationInput): st
     (course ? cadence + duration : duration + cadence);
 }
 
-export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined): boolean {
-  return Boolean(arg?.quantity && !arg.conceptId && !arg.coding && !arg.codings?.length &&
-    (arg.normalized !== undefined && arg.normalized === arg.quantity.unit ||
-      arg.normalized === undefined && !arg.i18n && arg.quantity.value !== undefined &&
-      arg.text.replace(/\s+/gu, "") === `${arg.quantity.value}${arg.quantity.unit ?? ""}`));
-}
-
 /** A typed measured nominal without its own noun label retains the opaque
  * argument separately; its source text cannot override the current quantity. */
 export function instructionArgumentNeedsAuthoredDirections(arg: AdviceArgument, locale: string): boolean {
@@ -1878,42 +1777,6 @@ function mixArgumentContent(c: InstructionActionRealizationInput & { presentatio
     coextensiveAmount, primaryAmount, substanceAmount };
 }
 
-const WEEKDAY_ARGUMENTS = new Map<string, { day: string; labels: Record<string, string> }>();
-const RECURRING_ENGLISH_WEEKDAYS = new Set<string>();
-export function isRecurringWeekdayForm(surface: string): boolean {
-  return RECURRING_ENGLISH_WEEKDAYS.has(surface);
-}
-for (const entry of lexicalClasses.calendarWeekdayLexemes) {
-  const weekday = { day: entry.day, labels: { en: ENGLISH_DAY_NAMES[entry.day], th: THAI_DAY_NAMES[entry.day] } };
-  for (const form of entry.en) WEEKDAY_ARGUMENTS.set(form, weekday);
-  for (const form of entry.recurringEn) RECURRING_ENGLISH_WEEKDAYS.add(form);
-  // Contextual short Thai aliases remain the calendar parser's responsibility.
-  for (const form of entry.th) {
-    WEEKDAY_ARGUMENTS.set(form, weekday);
-    WEEKDAY_ARGUMENTS.set(lexicalClasses.calendarWeekdayPrefix + form, weekday);
-  }
-}
-
-/** The calendar grammar has selected a complete, conjunctive weekday
- * nominal. Retain the authored order and the locale's own list grammar. */
-export function weekdayListLabels(days: readonly string[]): Record<string, string> {
-  const en: string[] = [], th: string[] = [];
-  for (const day of days) {
-    en.push(ENGLISH_COURSE.weekdayName(day));
-    th.push(THAI_COURSE.weekdayName(day));
-  }
-  return { en: ENGLISH_COURSE.joinList(en), th: THAI_COURSE.joinList(th) };
-}
-
-/** Realize an already selected weekday Time through the existing locale labels. */
-export function localizedWeekdayArgument(
-  value: string, locale: string | undefined, weekdayName?: (day: string) => string
-): string | undefined {
-  const weekday = WEEKDAY_ARGUMENTS.get(value.trim().toLowerCase());
-  if (!weekday) return undefined;
-  return weekdayName?.(weekday.day) ?? localizedValue(weekday.labels, locale) ?? localizedValue(weekday.labels, "en");
-}
-
 /** Existing stock concept and clock meanings supplement each stock adapter's wording. */
 function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | undefined, locale: string): boolean {
   const value = selected?.normalized ?? time;
@@ -1998,7 +1861,7 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
   }
   const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "en") : undefined;
-  if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
+  if (authoredWeekday && isRecurringWeekdayForm(selected!.text.trim().toLowerCase()))
     return joinLocalizedTokens("en", [localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), authoredWeekday + "s"]);
   const weekday = localizedWeekdayArgument(time, "en");
   if (weekday) return joinLocalizedTokens("en", [
@@ -2215,11 +2078,13 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "amount-duration": {
+      const direct = c.selectedObject?.role === AdviceArgumentRole.Material ? c.material
+        : c.selectedObject?.role === AdviceArgumentRole.Substance ? c.substance : undefined;
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
       const initial = c.selectedManner && c.frame.args[0] === c.selectedManner;
-      const base = `${c.label}${initial && c.manner ? ` ${c.manner}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
+      const base = `${c.label}${initial && c.manner ? ` ${c.manner}` : ""}${direct ? ` ${direct}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base} ${relation} ${relationTarget}` : base;
       const time = realizeTimeArgument(c);
       const qualified = c.manner && !initial ? `${body} ${c.manner}` : body;
@@ -2329,7 +2194,7 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
   }
   const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "th") : undefined;
-  if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
+  if (authoredWeekday && isRecurringWeekdayForm(selected!.text.trim().toLowerCase()))
     return `ทุก${authoredWeekday}`;
   const weekday = localizedWeekdayArgument(time, "th");
   if (weekday) return joinLocalizedTokens("th", [
@@ -2425,11 +2290,13 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${object ?? fallback}${c.amount ? `${lead} ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ?? ""}`;
     }
     case "amount-duration": {
+      const direct = c.selectedObject?.role === AdviceArgumentRole.Material ? c.material
+        : c.selectedObject?.role === AdviceArgumentRole.Substance ? c.substance : undefined;
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
       const initial = c.selectedManner && c.frame.args[0] === c.selectedManner;
-      const base = `${c.label}${initial ? thaiAsciiSeparated(c.manner) : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
+      const base = `${c.label}${initial ? thaiAsciiSeparated(c.manner) : ""}${thaiAsciiSeparated(direct)}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base}${relation}${relationTarget}` : base;
       const time = realizeTimeArgument(c);
       const qualified = c.manner && !initial ? `${body} ${c.manner}` : body;
@@ -2805,14 +2672,6 @@ export function selectThaiApplyLabel(
   return patch ? getMedicationInstructionAction("apply_patch")?.i18n?.th : undefined;
 }
 
-/** Reuse the registered nominal classes for both site and action realization. */
-export function applyBodySiteNominalModifiersEnglish(text: string, modifiers: readonly string[]): string {
-  const before: string[] = [], after: string[] = [];
-  for (const modifier of modifiers)
-    (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
-  return [...before, text, ...after].join(" ");
-}
-
 export function applyBodySiteNominalModifiersThai(
   translatedBase: string,
   modifierWords: readonly string[] | undefined
@@ -2858,7 +2717,7 @@ export function selectedSiteModifierText(
 ): string | undefined {
   const selected = adapter.bodySiteNominalModifiers?.(head, modifiers);
   if (selected?.trim()) return selected;
-  const native = NATIVE_ADAPTERS.get(adapter.locale);
+  const native = getNativeInstructionActionLocaleAdapter(adapter.locale);
   if (native?.bodySiteNominalModifiers !== adapter.bodySiteNominalModifiers)
     return native?.bodySiteNominalModifiers?.(head, modifiers);
 }

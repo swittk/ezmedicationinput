@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import {
   composeProcedureSequenceTechnique, composeProcedureSequenceTechniquePayload,
@@ -8,7 +9,7 @@ import type {
   HpsgAdministrationTechnique, HpsgInstructionDirective, HpsgInstructionFeature, HpsgInstructionRelation,
   HpsgInstructionRelationMarker, HpsgMethodFeature, HpsgSynsem
 } from "./signature";
-import { joinOrderedActionSources, materializeOrderedActionSource, selectedActionOrigin } from "./action-binding";
+import { joinOrderedActionSources, materializeOrderedActionSource } from "./action-binding";
 import { selectedInstructionBoundaryRelation } from "./instruction-relations";
 import {
   joinDisjointProcedureMethodSources, materializeProcedureMethodSource,

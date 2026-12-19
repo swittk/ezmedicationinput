@@ -1,7 +1,7 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
 import { parseClauseSign } from "../src/parser";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 
 const bilingual = "Take 1 tablet orally twice daily after breakfast and dinner. " +
   "กินหลังอาหารทันที ดื่มน้ำตามมากๆ ไม่ควรนอนราบทันทีหลังกินยา กินต่อเนื่องจนหมด";

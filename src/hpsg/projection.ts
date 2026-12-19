@@ -1,26 +1,36 @@
+import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
+import { getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
+import { selectedSpatialRelation } from "../body-site-spatial-wording";
+import { mealInstructionWording } from "../selected-meal-instruction-wording";
+import { selectedSiteCoordinationLabels, selectedSiteLabels } from "../selected-argument-wording";
+import { localeKeys } from "../localization";
+import type { renderOpaqueInstructionScope } from "../opaque-directive-wording";
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
+import { timingCodeForDailyFrequency } from "../timing-period";
 import { containingRanges } from "./source-ranges";
 import { guardEvidenceBounds } from "./guard-support";
-import { timingCodeForDailyFrequency } from "./timing-lexicon";
 import { dailyClockCountConflict, dailyEventCountConflict, conflictingDailyCadence } from "../timing-summary";
 import { normalizeTokenLower } from "./lexical-classes";
 import { getAdviceRelationRealizations, resolveActionRelationSurface } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
-import { joinLocalizedTokens } from "../locale-realization";
 import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
-import { selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
+import { scopeClockSchedule, unownedRelativeClock, selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
-import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOccurrences,
+import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
-import { scopeOpaqueDirectiveInstruction } from "./action-directives";
+import { closedLocalSiteQualifier } from "./operand-closure";
+import { exactPointSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
 import { instructionOccurrenceSpan } from "./unification";
 import { ParserState, Token } from "../parser-state";
 import {
   AdviceArgumentRole,
+  AdviceForce,
   type AdviceFrame,
+  AdvicePolarity,
   AdviceRelation,
   EventTiming,
   FhirDayOfWeek,
@@ -40,6 +50,7 @@ import {
 import {
   HpsgClinicalAdjunctFeature,
   HpsgClinicalQuantityFeature,
+  type HpsgInstructionFeature,
   HpsgScheduleFeature,
   HpsgSign
 } from "./signature";
@@ -60,6 +71,16 @@ export interface HpsgProjectionDeps {
   ) => void;
   refreshMethodSurface: (state: ParserState) => void;
   setRoute: (state: ParserState, code: RouteCode, text?: string) => void;
+}
+
+export interface HpsgProjectionPresentation {
+  renderOpaqueInstructionScope: typeof renderOpaqueInstructionScope;
+  renderSelectedInstruction: (frame: AdviceFrame, locale?: string, useAdviceWording?: boolean) => string;
+  renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => string | undefined;
+  localizeSelectedSource: (text: string) => Record<string, string> | undefined;
+  renderDefaultAccompaniment: (frame: AdviceFrame) => string | undefined;
+  renderSelectedModality: (text: string, frame: AdviceFrame) => string;
+  renderUnresolvedCycle: (reason: string) => string;
 }
 
 /**
@@ -337,6 +358,27 @@ function appendRange(target: TextRange[], value: TextRange): void {
   )) target.push({ ...value });
 }
 
+type ConditionTarget = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
+
+/** Independent dose selectors keep their own selected spatial wording. */
+function selectedConditionTarget(target: ConditionTarget): ConditionTarget {
+  let result = target;
+  if (target.site?.spatialRelation) {
+    const relation = selectedSpatialRelation(target.site.spatialRelation);
+    if (relation !== target.site.spatialRelation)
+      result = { ...target, site: { ...target.site, spatialRelation: relation } };
+  }
+  if (target.members) {
+    let members: ConditionTarget[] | undefined;
+    for (let i = 0; i < target.members.length; i++) {
+      const member = selectedConditionTarget(target.members[i]);
+      if (member !== target.members[i]) (members ??= target.members.slice())[i] = member;
+    }
+    if (members) result = { ...result, members };
+  }
+  return result;
+}
+
 function applyClinicalAdjunct(
   state: ParserState,
   adjunct: HpsgClinicalAdjunctFeature
@@ -349,7 +391,7 @@ function applyClinicalAdjunct(
     // Only a selected recipient with positions awaiting allocation may
     // carry a window to execution. Other intervals remain local advice.
     const { clockWindow, clockLimit, ...target } = adjunct.conditionTarget;
-    clinical.conditionTarget = (clockWindow || clockLimit) && !target.allocationUnresolved ? target : adjunct.conditionTarget;
+    clinical.conditionTarget = selectedConditionTarget((clockWindow || clockLimit) && !target.allocationUnresolved ? target : adjunct.conditionTarget);
     // A complete domain can rule out every recipient while retaining the
     // unresolved reference and its condition. That still needs a warning.
     // An active withholding antecedent may instead scope a separate fallback.
@@ -399,13 +441,22 @@ function applyClinicalAdjunct(
   return unresolvedRanges;
 }
 
+function selectedSiteRequest(
+  request: ParserState["siteLookupRequest"],
+  native?: ParserState["siteSpatialRelation"], selected?: ParserState["siteSpatialRelation"]
+): ParserState["siteLookupRequest"] {
+  if (!request?.spatialRelation) return request;
+  const relation = request.spatialRelation === native && selected
+    ? selected : selectedSpatialRelation(request.spatialRelation);
+  return relation === request.spatialRelation ? request : { ...request, spatialRelation: relation };
+}
+
 function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["site"]>, state: ParserState): void {
-  if (site.text !== undefined) {
-    state.siteText = site.text;
-  }
-  if (site.i18n !== undefined) {
-    state.siteI18n = site.i18n;
-  }
+  const wholeGroup = site.coordination?.selectedTargetIndex === undefined ? site.coordination : undefined;
+  const labels = wholeGroup?.wording ? selectedSiteCoordinationLabels(wholeGroup.wording) : selectedSiteLabels(site);
+  const text = wholeGroup?.wording ? labels?.en ?? site.text : site.text;
+  if (text !== undefined) state.siteText = text;
+  if (labels !== undefined) state.siteI18n = labels;
   if (site.source !== undefined) {
     state.siteSource = site.source;
   }
@@ -413,7 +464,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     state.siteCoding = site.coding;
   }
   if (site.spatialRelation !== undefined) {
-    state.siteSpatialRelation = site.spatialRelation;
+    state.siteSpatialRelation = selectedSpatialRelation(site.spatialRelation);
   }
   if (site.restrictions?.length) {
     state.primaryClause.site = {
@@ -422,7 +473,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     };
   }
   if (site.lookupRequest !== undefined) {
-    state.siteLookupRequest = site.lookupRequest;
+    state.siteLookupRequest = selectedSiteRequest(site.lookupRequest, site.spatialRelation, state.siteSpatialRelation);
   }
   if (site.administrationTargetCount !== undefined) {
     state.siteAdministrationTargetCount = site.administrationTargetCount;
@@ -450,7 +501,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
       range,
       targets: site.coordination.targets.map((target) => ({
         text: target.text,
-        i18n: target.i18n ? { ...target.i18n } : undefined,
+        i18n: selectedSiteLabels(target),
         source: target.source,
         coding: target.coding?.code ? {
           code: target.coding.code,
@@ -458,7 +509,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
           display: target.coding.display,
           i18n: target.coding.i18n ? { ...target.coding.i18n } : undefined
         } : undefined,
-        spatialRelation: target.spatialRelation ? { ...target.spatialRelation } : undefined,
+        spatialRelation: target.spatialRelation ? { ...selectedSpatialRelation(target.spatialRelation) } : undefined,
         ...(target.restrictions?.length
           ? { restrictions: cloneSiteRestrictions(target.restrictions) } : {}),
         administrationTargetCount: target.administrationTargetCount,
@@ -467,7 +518,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     };
     // A scoped recipient keeps its own label beside the complete source
     // conjunction. Overwriting it would expand that recipient a second time.
-    if (!site.i18n?.en && selectedAdministrationTargetIndex(state.primaryClause) === undefined) {
+    if (wholeGroup && !labels?.en) {
       state.siteText = sourceText;
     }
   }
@@ -576,10 +627,11 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
  * into an Action or a direct Object. Only the actual scope/Directive row
  * correspondence licenses its ordinary additional-instruction publication. */
 function projectScopedOpaqueInstruction(
-  instruction: CanonicalAdditionalInstructionExpr, synsem: HpsgSign["synsem"]
+  instruction: CanonicalAdditionalInstructionExpr, synsem: HpsgSign["synsem"],
+  presentation: HpsgProjectionPresentation
 ): CanonicalAdditionalInstructionExpr {
   const scopes = synsem.cont.scopedAdministrations, directives = synsem.valence.instructionDirectives;
-  if (instruction.frames?.length || !scopes?.length || !directives?.length) return instruction;
+  if (instruction.frames?.length || !directives?.length) return instruction;
   const occurrences = selectedActionOccurrences(synsem.valence.instructionActions ?? []);
   for (const directive of directives) {
     const tail = directive.unresolvedCoordinationTail;
@@ -587,12 +639,12 @@ function projectScopedOpaqueInstruction(
     const owner = occurrences.current(directive.frame);
     if (!owner) continue;
     const conditions = [];
-    for (const scope of scopes) {
+    for (const scope of scopes ?? []) {
       if (scope.instructions?.indexOf(instruction) === -1 || !scope.instructions) continue;
       if (scope.condition.frames.some(frame => occurrences.current(frame) === owner))
         conditions.push(scope.condition);
     }
-    if (conditions.length) return scopeOpaqueDirectiveInstruction(instruction, owner, tail.argument, conditions, tail.explicitProhibition, tail.wordingScope);
+    return presentation.renderOpaqueInstructionScope(instruction, owner, tail.argument, conditions, tail.explicitProhibition, tail.wordingScope);
   }
   return instruction;
 }
@@ -673,9 +725,150 @@ function newInstructions<T extends CanonicalAdditionalInstructionExpr>(
   return rows.filter((_, i) => !rejected.has(i));
 }
 
+function materializeInstructionWording(
+  rows: readonly HpsgInstructionFeature[], presentation: HpsgProjectionPresentation
+): readonly CanonicalAdditionalInstructionExpr[] {
+  let selected: CanonicalAdditionalInstructionExpr[] | undefined;
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index];
+    if (typeof row.wordingIntent === "object" && row.wordingIntent.kind === "append-selected-clock") {
+      if (!selected) selected = rows.slice(0, index);
+      const { wordingIntent, ...rest } = row;
+      const i18n = { ...row.i18n };
+      for (const locale of Object.keys(i18n)) {
+        const clock = wordingIntent.event ? localizedTimeArgument(wordingIntent.event, locale) ?? wordingIntent.sourceClock
+          : wordingIntent.clock ?? wordingIntent.sourceClock;
+        i18n[locale] = joinLocalizedTokens(locale, [i18n[locale],
+          getInstructionActionLocaleAdapter(locale).directTime?.(clock) ?? clock]);
+      }
+      if (row.text !== undefined) i18n[wordingIntent.sourceLocale] = row.text;
+      selected.push({ ...rest, i18n });
+      continue;
+    }
+    if (typeof row.wordingIntent === "object" && row.wordingIntent.kind === "selected-meal-qualification") {
+      if (!selected) selected = rows.slice(0, index);
+      const { wordingIntent, ...rest } = row;
+      selected.push({ ...rest, ...mealInstructionWording(wordingIntent.events, row.text ?? "") });
+      continue;
+    }
+    if (!row.wordingIntent || row.frames?.length !== 1) {
+      if (selected) selected.push(row);
+      continue;
+    }
+    if (!selected) selected = rows.slice(0, index);
+    const { wordingIntent, ...rest } = row;
+    const frame = row.frames[0];
+    if (typeof wordingIntent === "object") {
+      let text = row.text;
+      if (wordingIntent.kind === "selected-advice-argument-label") {
+        text = presentation.renderSelectedAdvice(frame, wordingIntent.label) ?? text;
+      } else if (wordingIntent.kind === "default-accompaniment-if-stock") {
+        const prior = wordingIntent.prior;
+        if (prior?.mode === "selected-action-or-source")
+          text = presentation.renderSelectedInstruction(prior.frame) || text;
+        else if (prior?.mode === "selected-advice-or-source")
+          text = presentation.renderSelectedAdvice(prior.frame) ?? text;
+        // Only stock wording follows the selected accompaniment.
+        if (text && text === presentation.renderDefaultAccompaniment(wordingIntent.source))
+          text = presentation.renderDefaultAccompaniment(frame) || text;
+      }
+      selected.push({ ...rest, text });
+      continue;
+    }
+    if (wordingIntent === "apply-selected-modality") {
+      selected.push({ ...rest, text: row.text ? presentation.renderSelectedModality(row.text, frame) : row.text });
+      continue;
+    }
+    if (wordingIntent === "selected-action-with-locales") {
+      const labels: Record<string, string> = {};
+      for (const locale of localeKeys(frame.predicate.i18n, ...frame.args.map(argument => argument.i18n)))
+        labels[locale] = presentation.renderSelectedInstruction(frame, locale);
+      selected.push({ ...rest, text: presentation.renderSelectedInstruction(frame),
+        ...(Object.keys(labels).length ? { i18n: labels } : {}) });
+      continue;
+    }
+    if (wordingIntent === "source-with-selected-advice-initial" ||
+        wordingIntent === "localized-source-with-selected-advice-initial") {
+      const initial = presentation.renderSelectedAdvice(frame)?.charAt(0);
+      const text = row.text && initial && initial.toLowerCase() === row.text.charAt(0).toLowerCase()
+        ? initial + row.text.slice(1) : row.text;
+      const labels = text !== undefined && wordingIntent === "localized-source-with-selected-advice-initial"
+        ? presentation.localizeSelectedSource(text) : undefined;
+      selected.push({ ...rest, text, ...(labels ? { i18n: { ...labels, ...rest.i18n } } : {}) });
+      continue;
+    }
+    const rendered = wordingIntent === "selected-advice-or-source"
+      ? presentation.renderSelectedAdvice(frame) ?? row.text
+      : presentation.renderSelectedInstruction(frame, undefined, wordingIntent !== "selected-action-without-advice");
+    selected.push({ ...rest, text: wordingIntent === "selected-action-or-source" ? rendered || row.text : rendered });
+  }
+  return selected ?? rows;
+}
+
+/** An actual bound material is not a second row when the selected
+ * provider gives it the owner's wording. Keep distinct provider text. */
+function resolveMaterialPublications(
+  rows: readonly CanonicalAdditionalInstructionExpr[], synsem: HpsgSign["synsem"],
+  presentation: HpsgProjectionPresentation
+): readonly CanonicalAdditionalInstructionExpr[] {
+  const events = synsem.cont.eventSelections;
+  if (!events?.some(event => event.materialPublication)) return rows;
+  const sourceKey = (frame: AdviceFrame, text: string) => frame.span.start + "/" + text.toLowerCase();
+  const localKey = (frame: AdviceFrame, text: string) => frame.span.end + "/" + sourceKey(frame, text);
+  const owners = new Map<AdviceFrame, Map<string, number>>();
+  const rendered = new Map<AdviceFrame, string>();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], frame = row.frames?.length === 1 ? row.frames[0] : undefined;
+    if (!frame || !row.text) continue;
+    rendered.set(frame, row.text);
+    if (row.attachment !== "independent") continue;
+    const origin = selectedActionOrigin(frame);
+    let keyed = owners.get(origin);
+    if (!keyed) owners.set(origin, keyed = new Map());
+    const key = sourceKey(frame, row.text);
+    if (!keyed.has(key)) keyed.set(key, i);
+  }
+  if (!owners.size) return rows;
+  const evidence = new Map<number, CanonicalEvidence[]>();
+  const exclude = new Map<AdviceFrame, Set<string>>();
+  for (const event of events) {
+    const proof = event.materialPublication;
+    if (!proof) continue;
+    const origin = selectedActionOrigin(proof.owner);
+    const index = owners.get(origin)?.get(sourceKey(proof.owner, proof.ownerText));
+    if (index === undefined || rows[index].frames![0].span.end < proof.owner.span.end) continue;
+    let local = rendered.get(proof.complement);
+    if (local === undefined) {
+      local = presentation.renderSelectedInstruction(proof.complement);
+      rendered.set(proof.complement, local);
+    }
+    if (local.toLowerCase() !== proof.ownerText.toLowerCase()) continue;
+    const retained = evidence.get(index);
+    if (retained) {
+      if (retained.indexOf(proof.evidence) < 0) retained.push(proof.evidence);
+    } else evidence.set(index, [proof.evidence]);
+    let localRows = exclude.get(origin);
+    if (!localRows) exclude.set(origin, localRows = new Set());
+    localRows.add(localKey(proof.complement, local));
+  }
+  if (!evidence.size) return rows;
+  const resolved: CanonicalAdditionalInstructionExpr[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], kept = evidence.get(i);
+    if (kept) {
+      resolved.push({ ...row, evidence: row.evidence?.length ? row.evidence : kept });
+      continue;
+    }
+    const frame = row.frames?.length === 1 ? row.frames[0] : undefined;
+    if (!frame || !row.text || !exclude.get(selectedActionOrigin(frame))?.has(localKey(frame, row.text)))
+      resolved.push(row);
+  }
+  return resolved;
+}
+
 function projectInstructionsToState(
   instructions: readonly CanonicalAdditionalInstructionExpr[],
-  state: ParserState, synsem: HpsgSign["synsem"]
+  state: ParserState, synsem: HpsgSign["synsem"], presentation: HpsgProjectionPresentation
 ): void {
   // Insertion before the first strictly later row keeps original ties.
   // A row with no source was appended at its then-current right boundary.
@@ -685,7 +878,7 @@ function projectInstructionsToState(
     return { row, index, start: boundary };
   });
   for (const instruction of instructions) {
-    const selected = projectScopedOpaqueInstruction(instruction, synsem);
+    const selected = projectScopedOpaqueInstruction(instruction, synsem, presentation);
     const projected: CanonicalAdditionalInstructionExpr = {
       text: instruction.text,
       i18n: selected.i18n ? { ...selected.i18n } : undefined,
@@ -798,11 +991,36 @@ export function projectEventAlternativeClause(
   return { ...clause, instructionGraph: { ...graph, actions } };
 }
 
+/** A targeted procedure can itself be the scheduled row. Its exact clock
+ * and anatomy must both belong to the selected Action, not a nearby dose. */
+function scheduledProcedureOwner(sign: HpsgSign, actions: readonly AdviceFrame[]): AdviceFrame | undefined {
+  const { head, valence } = sign.synsem, schedule = head.schedule, site = valence.site;
+  if (schedule?.attachmentClass !== "procedure" ||
+      site?.attachmentClass !== "procedure" || !site.actionOwner || head.dose ||
+      head.method && head.method.headClass !== "procedure" || actions.length !== 1) return;
+  const frame = actions[0], clocks = valence.temporal?.clocks;
+  if (!clocks?.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.force !== AdviceForce.Sequence && frame.force !== AdviceForce.Instruction ||
+      sign.synsem.cont.guard || sign.synsem.cont.condition || valence.instructionCondition ||
+      valence.temporal?.coordinationRanges?.some(range => range.coordination === "disjunction")) return;
+  if (!exactPointSchedule(schedule)) return;
+  const owner = selectedActionOrigin(frame), points = new Set<string>();
+  if (selectedActionOrigin(site.actionOwner) !== owner) return;
+  for (const clock of clocks) {
+    if (!clock.owner || selectedActionOrigin(clock.owner) !== owner || clock.selectedScope !== "procedure" ||
+        clock.relation && clock.relation !== AdviceRelation.On || !clock.values.length) return;
+    for (const value of clock.values) points.add(value);
+  }
+  for (const value of schedule.timeOfDay) if (!points.delete(value)) return;
+  if (!points.size) return frame;
+}
+
 export function projectHpsgSignToState(
   sign: HpsgSign,
   state: ParserState,
   tokens: Token[],
-  deps: HpsgProjectionDeps
+  deps: HpsgProjectionDeps,
+  presentation: HpsgProjectionPresentation
 ): void {
   if (sign.synsem.cont.regimenAdjustment) {
     state.primaryClause.regimenAdjustment = sign.synsem.cont.regimenAdjustment;
@@ -843,9 +1061,17 @@ export function projectHpsgSignToState(
     deps.setRoute(state, route.code, route.text);
   }
 
+  const selectedActions = selectedInstructionActions(sign.synsem);
   const site = sign.synsem.valence.site;
-  if (site && site.attachmentClass !== "procedure") {
-    if (site.destination) state.siteLookupRequest = site.lookupRequest;
+  // A procedure can carry its Site, indication and cadence entirely in its
+  // own Action. Only independent row fields require a projected primary head.
+  const localProcedure = (sign.synsem.head.schedule || sign.synsem.valence.prn) && site?.actionOwner &&
+    selectedActions.length === 1 && site.actionOwner === selectedActions[0] && closedLocalSiteQualifier(sign)
+    ? selectedActions[0] : undefined;
+  const procedureOwner = localProcedure ?? scheduledProcedureOwner(sign, selectedActions);
+  const rowSite = site?.attachmentClass !== "procedure" || !!procedureOwner;
+  if (site && rowSite) {
+    if (site.destination) state.siteLookupRequest = selectedSiteRequest(site.lookupRequest);
     else projectSiteToState(site, state);
   }
 
@@ -857,7 +1083,6 @@ export function projectHpsgSignToState(
   const dose = sign.synsem.head.dose;
   const unresolvedDivision = dose && dose.attachmentClass !== "procedure" && dose.divisionCount !== undefined &&
     dose.clinicalQuantity?.dividedDoseCount !== dose.divisionCount ? dose.divisionInstruction : undefined;
-  const selectedActions = selectedInstructionActions(sign.synsem);
   if (selectedActions.length) {
     const selected = state.selectedInstructionActions ??= [];
     if (!selected.length && selectedActions.length === 1) selected.push(selectedActions[0]);
@@ -884,12 +1109,12 @@ export function projectHpsgSignToState(
     technique?.kind === "swish-spit" || technique?.kind === "swish-swallow" ? technique.kind : undefined;
   state.selectedAdministrationHead = state.primaryClause.administrationTechnique ? technique?.head :
     method?.headClass !== "procedure" && method?.actionOwner
-      ? selectedActionOccurrences(selectedActions).current(method.actionOwner) : undefined;
+      ? selectedActionOccurrences(selectedActions).current(method.actionOwner) : procedureOwner;
   const selectedInstructions = sign.synsem.valence.instructions;
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
   if (instructions?.length) {
-    projectInstructionsToState(newInstructions(instructions, state.additionalInstructions), state, sign.synsem);
+    projectInstructionsToState(newInstructions(resolveMaterialPublications(materializeInstructionWording(instructions, presentation), sign.synsem, presentation), state.additionalInstructions), state, sign.synsem, presentation);
   }
 
   // The selected unheaded Amount has no action graph to carry a
@@ -907,7 +1132,7 @@ export function projectHpsgSignToState(
         spans: [{ start, end, text }] }] });
   }
   if (qualifiers.length)
-    projectInstructionsToState(newInstructions(qualifiers, state.additionalInstructions), state, sign.synsem);
+    projectInstructionsToState(newInstructions(qualifiers, state.additionalInstructions), state, sign.synsem, presentation);
   const patientInstruction = sign.synsem.valence.patientInstruction;
   if (patientInstruction?.text) {
     state.patientInstruction = state.patientInstruction
@@ -966,16 +1191,21 @@ export function projectHpsgSignToState(
   if (dose?.allocation && dose.attachmentClass !== "procedure" && state.primaryClause.dose)
     state.primaryClause.dose.allocation = dose.allocation;
 
-  const schedule = sign.synsem.head.schedule;
+  // A selected lexical sign need not have passed through binary composition.
+  // Project its temporal valence just as the composed mother would.
+  const points = sign.synsem.valence.temporal?.clocks, originalSchedule = sign.synsem.head.schedule;
+  const schedule = originalSchedule?.timeOfDay && points?.some(unownedRelativeClock)
+    ? scopeClockSchedule(originalSchedule, points) : originalSchedule;
+  const rowSchedule = schedule?.attachmentClass !== "procedure" || !!procedureOwner;
   // Unresolved explicit quantities retain their selected Time and its evidence
   // for review only. Do not publish a schedule to execution or supply.
   const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
       schedule?.unresolvedClock || schedule?.unresolvedCalendar || selectedUnresolvedEventTiming(sign, selectedActions)) &&
-    schedule && schedule.attachmentClass !== "procedure" ? new ParserState(state.input, tokens) : undefined;
+    schedule && rowSchedule ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);
     state.primaryClause.provisionalSchedule = provisional.primaryClause.schedule;
-  } else if (schedule && schedule.attachmentClass !== "procedure") {
+  } else if (schedule && rowSchedule) {
     applySchedule(state, schedule, deps);
     const temporal = sign.synsem.valence.temporal;
     if (temporal?.recurrenceRanges?.length === 1 && schedule.frequency !== undefined &&
@@ -1052,7 +1282,8 @@ export function projectHpsgSignToState(
   // intact, just like any other unresolvable clinical qualification.
   if (schedule?.unresolvedCalendar) unresolvedClinicalRanges.push(schedule.unresolvedCalendar);
   if (sign.warnings?.length) {
-    for (const warning of sign.warnings) {
+    for (const diagnostic of sign.warnings) {
+      const warning = typeof diagnostic === "string" ? diagnostic : presentation.renderUnresolvedCycle(diagnostic.reason);
       if (state.warnings.indexOf(warning) === -1) {
         state.warnings.push(warning);
       }
@@ -1075,11 +1306,8 @@ export function projectHpsgSignToState(
     }
   }
 
-  const writeSchedule = schedule?.attachmentClass === "procedure" ? undefined :
-    scheduleEvidenceWriter(provisional ?? state, tokens, schedule);
-  // A procedural Site remains inside its selected Action. Only an
-  // administration Site supplies a separate clause-level governor.
-  const locative = site?.attachmentClass === "procedure" ? undefined : site?.locativeGovernor;
+  const writeSchedule = rowSchedule ? scheduleEvidenceWriter(provisional ?? state, tokens, schedule) : undefined;
+  const locative = rowSite ? site?.locativeGovernor : undefined;
   const siteRange = site?.range;
   let selectedSiteLead: number | undefined;
   const connectorStarts = locative && siteRange ? new Set<number>() : undefined;
@@ -1148,7 +1376,7 @@ export function projectHpsgSignToState(
         });
       }
     }
-    if (rows.length) projectInstructionsToState(rows, state, sign.synsem);
+    if (rows.length) projectInstructionsToState(rows, state, sign.synsem, presentation);
   }
 }
 
@@ -1224,7 +1452,7 @@ function cloneAdministrationTarget(site: CanonicalSiteExpr): CanonicalSiteExpr {
       ...site.coding,
       i18n: site.coding.i18n ? { ...site.coding.i18n } : undefined
     } : undefined,
-    spatialRelation: site.spatialRelation ? { ...site.spatialRelation } : undefined,
+    spatialRelation: site.spatialRelation ? { ...selectedSpatialRelation(site.spatialRelation) } : undefined,
     ...(site.restrictions?.length ? {
       restrictions: cloneSiteRestrictions(site.restrictions)
     } : {}),

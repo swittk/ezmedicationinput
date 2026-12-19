@@ -12,7 +12,8 @@ import {
 } from "./types";
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { baseLanguageTag } from "./localization";
-import { getInstructionActionLocaleAdapter, selectedSiteModifierText, selectedSiteWording } from "./instruction-action-locale-adapter";
+import { selectedSiteModifierText, selectedSiteWording } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition as lookupSiteDefinition, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, getBodySiteAdministrationTargetCount } from "./body-site-target";
@@ -302,7 +303,7 @@ function applySiteDefinition(
     selectedSite.coding?.code === internal.siteCoding?.code &&
     (selectedSite.coding?.system ?? SNOMED_SYSTEM) === (internal.siteCoding?.system ?? SNOMED_SYSTEM) &&
     objectEntries(selectedI18n ?? {}).every(([locale, text]) =>
-      selectedSite.i18n?.[locale] === text || selectedSite.coding?.i18n?.[locale] === text);
+      internal.siteI18n?.[locale] === text || selectedSite.coding?.i18n?.[locale] === text);
   if (internal.siteCoding || selectedI18n ||
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
     // Local identifiers stay on the Site. A registered translation inherits
@@ -341,7 +342,7 @@ function applySiteDefinition(
         return [locale, wholeText];
       })) : suppliedI18n;
     internal.siteI18n = wholeI18n ?? (internal.siteCoding
-      ? retainsSelectedSite ? selectedSite?.i18n : undefined
+      ? retainsSelectedSite ? internal.siteI18n : undefined
       : selectedI18n);
   }
   if (definition.administrationTargetCount !== undefined) {

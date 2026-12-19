@@ -1,5 +1,5 @@
+import { selectedActionOrigin } from "../action-origin";
 import type { AdviceFrame } from "../types";
-import { selectedActionOrigin } from "./action-binding";
 import { isNativeUnificationContext } from "./native-unification-context";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";

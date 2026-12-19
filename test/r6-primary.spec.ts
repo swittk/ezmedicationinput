@@ -9946,6 +9946,34 @@ describe("qualified administration offset execution boundary", () => {
       expect(JSON.stringify(value)).toBe(before);
     }
   );
+  it("keeps a qualified delay authoritative without FHIR provenance", () => {
+    const { input } = qualified("~", "ema");
+    const native = importCanonicalCourse(input);
+    const member = native.stages[0].administrations[0];
+    expect(member.qualifiedDelay).toMatchObject({ value: 30, code: "min" });
+    delete member.provenance;
+    delete native.provenance;
+    const projected = projectCanonicalCourse(native);
+    for (const view of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      expect(() => nextDueDoses(view, query)).toThrow(/qualified administration offset/i);
+      expect(() => calculateTotalUnits({ dosage: view, ...query, durationValue: 3,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(/qualified administration offset/i);
+    }
+  });
+  it.each([undefined, 0, 5])("retires a qualified offset replaced by %s", delayMinutes => {
+    const { input } = qualified("~", "ema");
+    const native = importCanonicalCourse(input);
+    const member = native.stages[0].administrations[0];
+    delete member.qualifiedDelay;
+    member.delayMinutes = delayMinutes;
+    const projected = projectCanonicalCourse(native);
+    for (const view of [fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const reopened = importCanonicalCourse(view).stages[0].administrations[0];
+      expect(reopened.qualifiedDelay).toBeUndefined();
+      expect(reopened.delayMinutes).toBe(delayMinutes);
+      expect(nextDueDoses(view, query)).not.toHaveLength(0);
+    }
+  });
   it.each([0, 5, 30].flatMap(minutes => [false, true].map(equality => ({ minutes, equality })) ))(
     "executes exact $minutes minutes with equality metadata $equality", ({ minutes, equality }) => {
       const value = quantity(minutes);

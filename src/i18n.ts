@@ -29,7 +29,9 @@ import {
   remainingEventCadence, frequencyDisplay, companionMethodWording, currentMethodTranslation, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
-import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, selectedInstructionTranslation, retainedInstructionWording, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { realizeMedicationMeasurement } from "./measurement-wording";
+import { registerNativeInstructionActionLocaleAdapter, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";

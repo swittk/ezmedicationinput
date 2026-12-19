@@ -1,5 +1,5 @@
-import { AdviceArgumentRole, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type AdviceRelation, type TextRange } from "../types";
-import { relationHasSemanticClass } from "../relation-terminology";
+import { AdviceArgumentRole, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type AdviceRelation, type TextRange } from "./types";
+import { relationHasSemanticClass } from "./relation-terminology";
 
 /** The governor and its selected nominal are one typed complement.
  * Its relation belongs to this daughter, never to a sibling selected later. */
@@ -43,4 +43,11 @@ const FHIR_DAYS_OF_WEEK = new Set<string>([
 /** The normalized argument is a registered weekday, not another Time kind. */
 export function isWeekdayTimeArgument(arg: AdviceArgument): boolean {
   return arg.role === AdviceArgumentRole.Time && !!arg.normalized && FHIR_DAYS_OF_WEEK.has(arg.normalized);
+}
+
+export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined): boolean {
+  return Boolean(arg?.quantity && !arg.conceptId && !arg.coding && !arg.codings?.length &&
+    (arg.normalized !== undefined && arg.normalized === arg.quantity.unit ||
+      arg.normalized === undefined && !arg.i18n && arg.quantity.value !== undefined &&
+      arg.text.replace(/\s+/gu, "") === `${arg.quantity.value}${arg.quantity.unit ?? ""}`));
 }

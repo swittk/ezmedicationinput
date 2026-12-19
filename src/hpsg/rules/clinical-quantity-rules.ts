@@ -1,3 +1,4 @@
+import { mapIntervalUnit } from "../../timing-period";
 import { clinicalMassTerm as massTerm } from "../quantity-lexicon";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveActionRelationSurface } from "../../relation-terminology";
@@ -13,7 +14,7 @@ import {
   quantityTokenAvailable as available, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
   directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, infusionDurationAt, selectedMethodDurationAt, precedingMedicationInstructionAction
 } from "../rule-context";
-import { EVERY_INTERVAL_TOKENS, FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "../timing-lexicon";
+import { EVERY_INTERVAL_TOKENS, FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb } from "../timing-lexicon";
 import {
   doseComparatorNumberAt,
   doseRangeNumberAt,

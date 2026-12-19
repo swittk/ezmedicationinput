@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import "../src/index";
 import { expect, it, vi } from "vitest";
 import { clauseProjectionDependencies, tokenize } from "../src/parser";
@@ -5,7 +6,6 @@ import * as chart from "../src/hpsg/chart";
 import { parseHpsgClause, UNIFY_ADJACENT, UTTERANCE_RULE } from "../src/hpsg/clause-parser";
 import { doseLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
 import { countFrequencyRule, timeOfDayRule } from "../src/hpsg/rules/timing-rules";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { daughterAlternatives } from "../src/hpsg/daughter-relation";
 import type { HpsgSign } from "../src/hpsg/signature";
 import { eventContext } from "./helpers/event-chart";

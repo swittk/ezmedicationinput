@@ -1,4 +1,5 @@
-import { hasOpenActionDose, selectedActionOrigin } from "../src/hpsg/action-binding";
+import { selectedActionOrigin } from "../src/action-origin";
+import { hasOpenActionDose } from "../src/hpsg/action-binding";
 import { nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 import { expect, it } from "vitest";

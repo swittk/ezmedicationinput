@@ -1,19 +1,26 @@
-import { lateralizesBodySite } from "../body-site-target";
+import type { HpsgSiteCoordinationWording } from "./signature";
+import {
+  preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
+} from "../action-origin";
+import {
+  clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS
+} from "../timing-period";
+import { lateralizesBodySite, bodySiteSelectionIncludes } from "../body-site-selection";
 
 import { mergeMethodFields, methodWithSourceRanges, procedureMethodSource, type ProcedureMethodSource } from "./procedure-method-source";
 import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint, ProcedureMethodOccurrence } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import { procedureSequenceSource, joinDisjointProcedureSequenceSources, materializeProcedureSequenceSource,
   type ProcedureSequenceSource, type MaterializedProcedureSequence } from "./procedure-sequence-source";
-import { recordConditionInput, recordConditionSource } from "./condition-source";
+import { conditionEvidenceSource, recordConditionInput, recordConditionSource } from "./condition-source";
 import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
   routeHistoryMembership, TimingEvidenceIndex, type NativeEvidenceSource } from "./evidence-history";
 import { materialize, phaseArray, foldPhaseRow, canonicalSource, completeCoverage, nativeSourceMeaning, joinedTokens, joinedCoverage, SourceCursor,
-  JoinedVector, JoinedCoverage, motherSources, type PhaseList, type SourceVector } from "./source-history";
+  JoinedVector, JoinedCoverage, motherSources, sourceFirst, sourceLast, type PhaseList, type SourceVector } from "./source-history";
 import { conditionInputToken, conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
-import { weekdayListLabels } from "../instruction-action-locale-adapter";
+import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
 import { completeWithholdingSign, selectsWithholdingTime } from "./withholding-source";
@@ -25,7 +32,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, selectedWarningWording } from "../advice";
-import { isClockTimeArgument, isWeekdayTimeArgument } from "./action-complements";
+import { isClockTimeArgument, isWeekdayTimeArgument } from "../action-complements";
 import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
@@ -37,25 +44,25 @@ import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
-import { scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { selectedSignedActionContinuations, scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
-import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, sharedSignedClockRecipients, bindFrontedSignedClockPositions, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
-import { directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction } from "./action-binding";
+import { localSignedMeasure, directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
-import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
+import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
-import { formBodySiteRestriction, realizeBodySiteRestriction, resolveBodySiteLexeme } from "../body-site-grammar";
+import { formBodySiteRestriction, resolveBodySiteLexemeMeaning } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { cadenceArgumentLabels, joinLocalizedTokens, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
 import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../snomed";
-import { bodySiteSelectionIncludes, registeredBilateralBodySiteDefinition } from "../body-site-target";
+import { registeredBilateralBodySiteDefinition } from "../body-site-target";
 import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -328,6 +335,7 @@ function mergeSite(
     attachmentClass: mergedClass,
     text: mergeOptionalScalar(left.text, right.text),
     i18n: mergeI18nRecords(left.i18n, right.i18n),
+    nominalWording: left.nominalWording ?? right.nominalWording,
     source: mergeOptionalScalar(left.source, right.source),
     coding: mergeOptionalScalar(left.coding, right.coding),
     routeHint: mergeOptionalScalar(left.routeHint, right.routeHint),
@@ -415,41 +423,18 @@ function coordinatedSite(
       sourceText += target.text;
     }
   }
-  const connectorKey = marker === "disjunction" ? "or" : "and";
-  const connector = { en: connectorKey, ...ACTION_COORDINATION_CONNECTOR_I18N[connectorKey] };
-  const memberDisplay = (site: HpsgSiteFeature): Record<string, string> => {
-    const display: Record<string, string> = site.coordination
-      ? { ...site.i18n } : { en: site.text ?? "", ...site.i18n };
-    for (const locale of Object.keys(connector)) {
-      // An untranslated custom site keeps its own name inside the localized
-      // coordination instead of forcing the whole phrase back to its source.
-      if (!display[locale] && !site.coordination) display[locale] = site.text ?? "";
-      // A choice keeps one Site label. Each relative clause belongs
-      // inside its selected daughter, never to the group as a whole.
-      if (site.restrictions) for (const restriction of site.restrictions) {
-        const local = restriction.predicate.lemma && canPlanNativeUnification(context)
-          ? realizeBodySiteRestriction(restriction, locale) : undefined;
-        // A verbatim predicate is not evidence of a translated label.
-        if (!local) {
-          delete display[locale];
-          break;
-        }
-        display[locale] = joinLocalizedTokens(locale, [display[locale], local]);
-      }
-    }
-    return display;
+  const operand = (site: HpsgSiteFeature): HpsgSiteCoordinationWording => site.coordination?.wording ?? {
+    kind: "site", text: site.text, i18n: site.i18n, nominalWording: site.nominalWording, grouped: Boolean(site.coordination),
+    restrictions: site.restrictions, canRenderRestriction: canPlanNativeUnification(context)
   };
-  const i18n = composeLocalizedRecords(
-    [memberDisplay(left), connector, memberDisplay(right)],
-    (members, locale) => joinLocalizedTokens(locale, members)
-  );
+  const wording: HpsgSiteCoordinationWording = { kind: "coordination",
+    connector: marker === "disjunction" ? "or" : "and", left: operand(left), right: operand(right) };
   return {
     attachmentClass: attachmentClass(left.attachmentClass),
-    text: i18n?.en ?? sourceText,
-    i18n,
+    text: sourceText,
     source: "text",
     range,
-    coordination: { coordination, sourceText, range, targets },
+    coordination: { coordination, sourceText, range, targets, wording },
     actionOwner: left.actionOwner ?? right.actionOwner,
     administrationOwner: left.administrationOwner ?? right.administrationOwner,
     treatmentLocus: left.treatmentLocus && right.treatmentLocus ? true : undefined,
@@ -1129,7 +1114,7 @@ function composeMaterialReferenceInstructions(
         } else {
           const row = covered.find(row => row.frames?.some(value =>
             selectedActionOrigin(value) === selectedActionOrigin(frame)))!;
-          replacements.push({ ...row, frames: [frame], text: realizeAdviceFramesText([frame]) ?? row.text });
+          replacements.push({ ...row, frames: [frame], wordingIntent: "selected-advice-or-source" });
         }
       }
     } else replacements.push(candidate);
@@ -1352,7 +1337,18 @@ function closesSelectedTemporalCoordination(
   // A procedure can select one Time argument containing the connective
   // and both Clock daughters. An executable choice still needs its own
   // administration in each branch.
-  if (alternative) return scope === "procedure" && !!owner && !!clocks && ownsClockAlternative(owner, range, clocks);
+  if (alternative) {
+    // A complete relative Clock nominal owns the internal link before it
+    // finds its Action. Keep that link on Time valence, not in the single
+    // open connector slot that the next grammatical coordination needs.
+    if (!marker.implicit && scope !== "procedure" && !owner && !actions?.length && !left.head.dose && !right.head.dose &&
+        !left.head.method && !right.head.method && !events?.length && clocks?.length &&
+        clocks.every(point => (point.relation === AdviceRelation.Before || point.relation === AdviceRelation.After) &&
+          point.arguments?.length === point.values.length && point.values.length &&
+          point.arguments.every((arg, index) => arg.role === AdviceArgumentRole.Time && arg.relation === point.relation &&
+            arg.normalized === point.values[index]))) return true;
+    return scope === "procedure" && !!owner && !!clocks && ownsClockAlternative(owner, range, clocks);
+  }
   return true;
 }
 
@@ -1902,6 +1898,24 @@ function appendSourceRanges<T extends TextRange>(left: T[] | undefined, right: T
     length++;
   }
   return result === source && length !== source.length ? source.slice(0, length) : result;
+}
+
+type TemporalCoordination = NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"]>;
+
+/** A discharged link belongs between its source operands, independently of
+ * which child closed first. Packing observes this exact vector. Keep the
+ * original edge objects, not one different vector per binary derivation. */
+function insertTemporalCoordination(links: TemporalCoordination | undefined, link: TemporalCoordination[number]): TemporalCoordination {
+  if (!links?.length) return [link];
+  let at = links.length;
+  for (let i = 0; i < links.length; i++) {
+    const edge = links[i];
+    if (edge.start === link.start && edge.end === link.end) return links;
+    if (at === links.length && (edge.start > link.start || edge.start === link.start && edge.end > link.end)) at = i;
+  }
+  const result = links.slice();
+  result.splice(at, 0, link);
+  return result;
 }
 
 function sameOccurrenceCap(
@@ -2684,9 +2698,12 @@ function mergeConditionAntecedents(
   return result;
 }
 
+function sentenceBoundaryAt(context: HpsgUnificationContext, index: number): boolean {
+  const at = context.sourceTokens?.[index];
+  return at?.kind === LexKind.Separator && /^[;.!?]$/u.test(at.original);
+}
 function afterSentenceBoundary(sign: Pick<HpsgConditionInput, "span">, context: HpsgUnificationContext): boolean {
-  const before = context.sourceTokens?.[sign.span.start - 1];
-  return before?.kind === LexKind.Separator && /^[;.!?]$/u.test(before.original);
+  return sentenceBoundaryAt(context, sign.span.start - 1);
 }
 
 /** A sentence-initial Manner can select a measured administration
@@ -3791,7 +3808,8 @@ export function scopeInstructionCondition(
     const adjunct: HpsgClinicalAdjunctFeature = {
       withholding: { antecedent, frames: condition.frames },
       ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: predicateDaughter.calendarDayCondition } : {}),
-      localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition", ranges: [range] }]
+      localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition",
+        ...conditionEvidenceSource(range, predicateDaughter.predicate) }]
     };
     const combined = mergeClinicalAdjunct(conditionSign.synsem.cont.clinicalAdjunct, adjunct);
     if (!combined) return undefined;
@@ -3930,7 +3948,8 @@ export function scopeInstructionCondition(
         condition: value, withholding: { antecedent, frames: selected.map(member => member.frame) },
         conditionTarget: selected.length === 1 ? selected[0].target : { members: selected.map(member => member.target) },
         ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: value } : {}),
-        localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition", ranges: [range] }]
+        localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition",
+          ...conditionEvidenceSource(range, predicateDaughter.predicate) }]
       };
       const combined = mergeClinicalAdjunct(conditionSign.synsem.cont.clinicalAdjunct, adjunct);
       if (!combined) return undefined;
@@ -6481,6 +6500,8 @@ function unifySelectedScheduleAndRelative(
   const clockPoints = !instructionCondition && temporalContext?.clocks?.length
     ? sharedRelativeClockComplements(temporalContext.clocks, left, right) : temporalContext?.clocks;
   if (!instructionCondition && clockPoints?.length) {
+    if (left.valence.temporal?.clocks?.length === clockPoints.length)
+      instructionActions = bindFrontedSignedClockPositions(left, right, instructionActions, context.sourceText);
     const fronted = !left.head.dose && !left.head.method && !left.valence.instructionActions?.length &&
       right.valence.instructionActions?.length === 1 && left.valence.temporal?.clocks?.length === clockPoints.length &&
       !left.valence.temporal.eventAnchors?.length && clockPoints.every(clock =>
@@ -7234,7 +7255,10 @@ function unifyClinicalAdjunctsAndCoordination(
     coordinationMarker = undefined;
   }
   if (leftTemporal?.clocks?.length && !left.head.method && !left.head.dose &&
-      !left.valence.instructionActions?.length && right.valence.instructionActions?.length === 1 &&
+      !left.valence.instructionActions?.length && right.valence.instructionActions?.length &&
+      (right.valence.instructionActions.length === 1 ||
+       clocks?.[0].owner && selectedActionOrigin(clocks[0].owner) === selectedActionOrigin(right.valence.instructionActions[0]) &&
+       sharedSignedClockRecipients(right, right.valence.instructionActions, right.valence.instructionCoordinations ?? left.valence.instructionCoordinations)) &&
       clocks?.length === leftTemporal.clocks.length && (
         clocks[0].owner && clocks.every(point => point.selectedScope === "procedure" && point.owner === clocks[0].owner) ||
         (right.head.method || right.head.dose?.actionBinding) &&
@@ -7526,7 +7550,7 @@ function buildUnifiedSynsem(
   const marker = adjunct?.closedTemporalCoordination;
   if (marker?.sourceRange && temporal) {
     const link = { ...marker.sourceRange, coordination: marker.coordination, ...(marker.implicit ? { implicit: true as const } : {}) };
-    temporal = { ...temporal, coordinationRanges: appendSourceRanges(temporal.coordinationRanges, [link]) };
+    temporal = { ...temporal, coordinationRanges: insertTemporalCoordination(temporal.coordinationRanges, link) };
   }
   if (schedule?.frequency !== undefined && temporal &&
       (schedule.timeOfDay?.length ? schedule.timeOfDay.length > 1 || schedule.when?.length :
@@ -8709,7 +8733,8 @@ export function fixedClockEventAdjunctSynsem(
   }
   const instruction: HpsgInstructionFeature =
     meal.offset === undefined && meal.offsetMin === undefined && meal.offsetMax === undefined
-      ? mealInstructionWording(meal.when, text) : { text };
+      ? { text, wordingIntent: { kind: "selected-meal-qualification", events: meal.when } }
+      : { text };
   instruction.evidence = [{ rule: "hpsg.cx.schedule.fixed-clock-meal-qualification",
     spans: [{ start: mealStart, end: mealEnd, text }] }];
   return { synsem: {
@@ -9157,6 +9182,20 @@ function closeCoordinatedProcedureFeatures(synsem: HpsgSynsem, context: HpsgUnif
   return method === head.method && route === head.route ? synsem : { ...synsem, head: { ...head, method, route } };
 }
 
+function closeEarlierSignedMeasure(first: HpsgSynsem, second: HpsgSynsem, selectedList = false): HpsgSynsem {
+  const before = localSignedMeasure(first, selectedList), after = before && localSignedMeasure(second, selectedList);
+  if (!before || !after || selectedActionOrigin(before) === selectedActionOrigin(after)) return first;
+  const { method, route } = first.head;
+  const ownMethod = method?.headClass === "procedure" && !method.sourceRanges?.length && !!method.sourceRange &&
+    selectedActionOwnsMethod(before, method);
+  // A co-introduced default Route has no independent wording. A separate
+  // Route remains a constraint on the original unifier.
+  const ownRoute = ownMethod && route?.attachmentClass === "procedure" && !route.sourceRanges?.length &&
+    route.sourceRange?.start === method.sourceRange!.start && route.sourceRange.end === method.sourceRange!.end;
+  return { ...first, head: { ...first.head, dose: undefined, method: ownMethod ? undefined : method,
+    route: ownRoute ? undefined : route } };
+}
+
 function actionCoordinationSynsem(
   left: HpsgConditionInput, right: HpsgConditionInput, first: HpsgSynsem, second: HpsgSynsem, context: HpsgUnificationContext,
   pending = coordinatedConditionDependency(left, first, second),
@@ -9171,8 +9210,19 @@ function actionCoordinationSynsem(
           second.head.dose, second.head.method, second.valence.instructionWithholding)?.every(
             clock => clock.owner === owner && clock.selectedScope === "procedure")) return;
   }
-  const complement = dischargeCoordinationMarker(second);
-  const combined = unifySynsem(dischargeCoordinationMarker(first), complement, context,
+  const outgoing = first.cont.coordinationMarker;
+  const incoming = second.cont.coordinationMarker;
+  const list = selectedSignedActionContinuations(context);
+  const measuredPeer = incoming && list?.measuredPeers.get(incoming);
+  const binding = second.head.dose?.actionBinding;
+  const selectedLink = !!(outgoing && list?.markers.has(outgoing) || incoming && list?.markers.has(incoming));
+  const completed = selectedLink && binding?.preparation && localSignedMeasure(second, true)
+    ? { ...second, head: { ...second.head, dose: undefined } } : second;
+  const complement = dischargeCoordinationMarker(completed);
+  const previous = (outgoing && !outgoing.implicit && (outgoing.coordination === "disjunction" || list?.markers.has(outgoing)) ||
+      measuredPeer && binding && selectedActionOrigin(binding.frame) === measuredPeer)
+    ? closeEarlierSignedMeasure(first, second, selectedLink) : first;
+  const combined = unifySynsem(dischargeCoordinationMarker(previous), complement, context,
     pending ? second.valence.instructionActions : undefined);
   if (!combined) return undefined;
   if (!pending) return closeCoordinatedProcedureFeatures(combined, context);
@@ -9753,13 +9803,18 @@ export function independentTiming(synsem: HpsgSynsem): BoundaryRole {
     hasRecurringTiming(synsem.head.schedule) ? BoundaryRole.Recurring : BoundaryRole.Schedule;
 }
 
-function implicitBoundaryBlocksDaughter(marker: HpsgConditionInput, daughter: HpsgConditionInput): boolean {
+function implicitBoundaryBlocksDaughter(marker: HpsgConditionInput, daughter: HpsgConditionInput, context: HpsgUnificationContext): boolean {
   const edge = implicitBoundaryRoles(marker, marker.span.end === daughter.span.start);
   if (!edge) return false;
   const synsem = daughter.synsem;
   const token = marker.tokens.length === 1 ? conditionInputToken(marker.tokens, 0) : undefined;
   if (token && (token.original === "," || token.original === ";") && administrationMeasure(synsem)) return false;
-  if (edge & independentTiming(synsem)) return true;
+  const link = marker.synsem.cont.coordinationMarker;
+  const peer = marker.span.end === daughter.span.start && link && selectedSignedActionContinuations(context)?.measuredPeers.get(link);
+  const binding = synsem.head.dose?.actionBinding;
+  const qualified = peer && binding && selectedActionOrigin(binding.administration ?? binding.frame) === peer &&
+    peer.args.indexOf(binding.argument) >= 0 && (!binding.preparation || !binding.administration);
+  if (edge & independentTiming(synsem) & (qualified ? ~BoundaryRole.Administration : -1)) return true;
   return !!(edge & BoundaryRole.Commands && edge & commandRole(daughter, daughter.span.end === marker.span.start));
 }
 
@@ -10797,7 +10852,7 @@ export function preselectInstructionConditionDaughters<L extends HpsgConditionIn
     if (right.synsem.head.dose) left = localMeasureArgument(left, right, true);
     if (left.synsem.head.dose || left.synsem.valence.relativeInterval) right = localMeasureArgument(right, left, false);
   }
-  if (implicitBoundaryBlocksDaughter(left, right) || implicitBoundaryBlocksDaughter(right, left)) return undefined;
+  if (implicitBoundaryBlocksDaughter(left, right, context) || implicitBoundaryBlocksDaughter(right, left, context)) return undefined;
   // A fronted instruction and its trailing indication are on the
   // same side of the delimiter. Neither bracketing can make that PRN
   // a modifier of the next ordinary administration head.
@@ -10879,11 +10934,11 @@ function measuredSiteLaterality(
   const pair = registeredBilateralBodySiteDefinition({ code: site.coding.code, system: site.coding.system });
   if (!pair?.coding || pair.administrationTargetCount !== 2) return;
   const text = context.sourceText(site.range.start, site.range.end) + marker.text;
-  const target = resolveBodySiteLexeme(text, context.options?.siteCodeMap);
+  const target = resolveBodySiteLexemeMeaning(text, context.options?.siteCodeMap);
   if (!target?.coding || !sameCoding(target.coding, pair.coding) ||
       target.definition?.administrationTargetCount !== pair.administrationTargetCount) return;
   const selected: HpsgSiteFeature = {
-    ...site, text: target.displayText, coding: target.coding, i18n: target.siteI18n ?? target.definition.i18n,
+    ...site, text: target.displayText, coding: target.coding, nominalWording: target.nominalWording, i18n: target.siteI18n ?? target.definition.i18n,
     administrationTargetCount: pair.administrationTargetCount,
     lookupRequest: { ...site.lookupRequest, text, normalized: text.toLowerCase(),
       canonical: target.resolutionCanonical ?? target.canonical }
@@ -13195,10 +13250,17 @@ export function finalizeCombinedSynsem(
   // A bare preparation is a dose head only after its actual daughters
   // close the administration. An open condition or consuming Action may
   // still select the earlier phrase as a procedure, including its Site.
-  if (completeSourceLimit !== undefined && consumedCount === completeSourceLimit &&
-      synsem.head.dose?.actionBinding?.preparation === "amount" && synsem.valence.site?.spatialRelation &&
-      synsem.valence.instructionActions?.length === 1)
-    synsem = completeSelectedAdministrationNominal(synsem, context.sourceText, true);
+  if (synsem.head.dose?.actionBinding?.preparation === "amount" && synsem.valence.site?.spatialRelation &&
+      synsem.valence.instructionActions?.length === 1) {
+    const owner = synsem.valence.instructionActions[0];
+    // An original Action and its final selected complement close locally,
+    // even when punctuation or an independent instruction follows. Its
+    // source-covered provisional nominal need not await end-of-input.
+    if (completeSourceLimit !== undefined && consumedCount === completeSourceLimit ||
+        owner === synsem.head.dose.actionBinding.frame && sourceFirst(left.tokens)?.sourceStart === owner.span.start &&
+        owner.span.end <= (sourceLast(right.tokens)?.sourceEnd ?? -1) && sentenceBoundaryAt(context, right.span.end))
+      synsem = completeSelectedAdministrationNominal(synsem, context.sourceText, true);
+  }
   // An open preparation may yet select a consuming Action. Its own
   // cadence closes as procedural only on a complete standalone mother.
   if (finalPreparation && consumedCount === context.sourceTokens?.length)
@@ -13441,7 +13503,7 @@ export function leadingIndependentActionSource(
       kind: selection.construction.kind, operation: selection.construction.operation,
       headSide: selection.construction.headSide, leftType: marker.type, rightType: body.type
     },
-    warnings: appendUnique(marker.traits.warnings, body.traits.warnings)
+    warnings: appendUniqueStructured(marker.traits.warnings, body.traits.warnings)
   };
   let source: MarkedIndependentActionSource;
   const selected = deferSelectedSynsem(() => independentSourceSynsem(source), () => source);
@@ -13555,11 +13617,9 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ): NativeScalarUnificationSource<TProducing> | undefined {
-  const operation = producing.kind !== "scope-predicate" && producing.siteOperation ||
-    (producing.kind !== "scope-predicate" &&
-      (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached" && !producing.calendarSequence ||
-        producing.repeatCoordination)
-      ? "coordinate-actions" : "unify");
+  // The bounded producer owns the selected construction. Re-inferring it
+  // here from clinical family names loses new, otherwise licensed joins.
+  const operation = producing.kind === "scope-predicate" ? "unify" : producing.sourceOperation ?? "unify";
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
     const selection = selectUnification(leftInput, rightInput, context, requiredHead);
     if (!selection || selection.selectedConstruction.construction.operation !== operation) return selection;
@@ -13580,6 +13640,32 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   if (!selected) return;
   const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
+  if ("kind" in leftSource && leftSource.kind === "scalar-unification" &&
+      leftSource.producing.kind === "scalar-unification" && leftSource.producing.displacedClock === "delimited") {
+    // A lexical head beside the boundary is only a candidate. The actual
+    // native Clock must survive on that selected Action and consume its own
+    // punctuation, not become a free schedule or migrate to another member.
+    const clocks = leftInput.synsem.valence.temporal?.clocks, bound = semantic.valence.temporal?.clocks;
+    const body = rightInput.synsem.valence.instructionActions;
+    if (!clocks?.length || !bound?.length || body?.length !== 1) return;
+    const edge = leftSource.lastToken;
+    const sameBoundary = (range?: TextRange) => range?.start === edge.sourceStart && range.end === edge.sourceEnd;
+    if (sameBoundary(semantic.cont.coordinationMarker?.sourceRange) ||
+        semantic.cont.instructionRelationMarkers?.some(link => sameBoundary(link.sourceRange))) return;
+    const owner = selectedActionOrigin(body[0]);
+    // Clock arguments retain their source order in the registered temporal
+    // graph. Skip clocks already on the body; every fronted point must have
+    // been selected by this very Action, including both disjuncts.
+    let index = 0;
+    for (const clock of bound) {
+      const point = clocks[index].arguments?.[0];
+      if (!point) return;
+      if (clock.arguments?.[0] !== point) continue;
+      if (clock.selectedScope !== "procedure" || !clock.owner || selectedActionOrigin(clock.owner) !== owner) return;
+      if (++index === clocks.length) break;
+    }
+    if (index !== clocks.length) return;
+  }
   const fs = combineSignFeatureStructures(leftSource.fs, rightSource.fs, construction.motherType,
     construction.construction.headSide, combinedFeatureSelection(leftInput, rightInput, construction, prepared, finalized, semantic));
   if (!fs) return;
@@ -13593,7 +13679,7 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   const traits: HpsgMotherTraits = {
     construction: { kind: construction.construction.kind, operation: construction.construction.operation,
       headSide: construction.construction.headSide, leftType: leftInput.type, rightType: rightInput.type },
-    warnings: appendUnique(leftSource.traits.warnings, rightSource.traits.warnings)
+    warnings: appendUniqueStructured(leftSource.traits.warnings, rightSource.traits.warnings)
   };
   const a = leftSource.siteIndices ?? leftSource.traits.siteTokenIndices;
   const b = rightSource.siteIndices ?? rightSource.traits.siteTokenIndices;
@@ -13682,7 +13768,7 @@ export function composeNativeConditionScope<TProducing extends HpsgActiveConstra
   const traits: HpsgMotherTraits = {
     construction: { kind: selection.construction.kind, operation: "scope",
       headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
-    warnings: appendUnique(leftSource.traits.warnings, rightSource.traits.warnings)
+    warnings: appendUniqueStructured(leftSource.traits.warnings, rightSource.traits.warnings)
   };
   const a = leftSource.siteIndices ?? leftSource.traits.siteTokenIndices;
   const b = rightSource.siteIndices ?? rightSource.traits.siteTokenIndices;
@@ -13789,7 +13875,7 @@ function selectedPreparedTransferSource<TStage extends "marked" | "administratio
     construction: { kind: selection.construction.kind, operation: selection.construction.operation,
       headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
     siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
-    warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+    warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
   };
   const fs = combineSignFeatureStructures(left.fs, right.fs, selection.motherType,
     selection.construction.headSide, semantic);
@@ -13923,7 +14009,7 @@ export function procedureEventPayload(context: HpsgUnificationContext,
         construction: { kind: selection.construction.kind, operation: selection.construction.operation,
           headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
         siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
-        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+        warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
       };
       const span = { start, end };
       const conditionInput: BoundProcedureEventSource["conditionInput"] = {
@@ -14027,7 +14113,7 @@ export function procedureMethodPayload(context: HpsgUnificationContext,
         construction: { kind: selection.construction.kind, operation: selection.construction.operation,
           headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
         siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
-        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+        warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
       };
       const conditionInput: BoundProcedureMethodSource["conditionInput"] = {
         type: selection.motherType, span, tokens, coverage, synsem: semantic, history,
@@ -14179,7 +14265,7 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
         construction: { kind: selection.construction.kind, operation: selection.construction.operation,
           headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
         siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
-        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+        warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
       };
       let source: NativeProcedureSequenceSource;
       const selected = deferSelectedSynsem(() => procedureSequenceSynsem(source), () => source);
@@ -14331,7 +14417,7 @@ export function independentActionPayload(_context: HpsgUnificationContext,
           kind: selection.construction.kind, operation: selection.construction.operation,
           headSide: selection.construction.headSide, leftType: left.type, rightType: right.type
         },
-        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+        warnings: appendUniqueStructured(left.traits.warnings, right.traits.warnings)
       };
       let source: IndependentActionSource;
       const selected = deferSelectedSynsem(() => independentSourceSynsem(source), () => source);
@@ -15010,7 +15096,7 @@ export function combineSigns(
       rightType: right.type
     },
     siteTokenIndices: appendUnique(left.siteTokenIndices, right.siteTokenIndices),
-    warnings: appendUnique(left.warnings, right.warnings)
+    warnings: appendUniqueStructured(left.warnings, right.warnings)
   };
   if (acceptMother && !acceptMother(selectedConstruction.motherType, start, end, finalized.synsem,
       finalized.consumedCount, score,

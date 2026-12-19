@@ -1,3 +1,4 @@
+import type { NominalSiteWording } from "../body-site-nominal-wording";
 import type { NativeUnificationSource } from "./unification";
 import type { HpsgFeatureValue } from "./type-system";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
@@ -276,6 +277,7 @@ export interface HpsgRouteFeature {
 }
 
 export interface HpsgAdministrationTargetFeature {
+  nominalWording?: NominalSiteWording;
   /** Route compatibility selected with this anatomical lexical definition. */
   routeHint?: RouteCode;
   /** This lexical anatomy explicitly licenses treatment-target continuation. */
@@ -294,11 +296,19 @@ export interface HpsgAdministrationTargetFeature {
   range?: TextRange;
 }
 
+export type HpsgSiteCoordinationWording =
+  | { kind: "site"; text?: string; i18n?: Record<string, string>; nominalWording?: NominalSiteWording; grouped: boolean;
+      restrictions?: BodySiteRestriction[]; canRenderRestriction: boolean }
+  | { kind: "coordination"; connector: "and" | "or"; left: HpsgSiteCoordinationWording; right: HpsgSiteCoordinationWording };
+
 export interface HpsgSiteCoordinationFeature {
   coordination: AdministrationTargetCoordinationKind;
   sourceText: string;
   range: TextRange;
   targets: HpsgAdministrationTargetFeature[];
+  wording?: HpsgSiteCoordinationWording;
+  /** This view already owns one recipient, while retaining the authored group. */
+  selectedTargetIndex?: number;
 }
 
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
@@ -376,6 +386,8 @@ export interface HpsgInstructionDirective {
    * The selected argument discharge determines whether this obligation is still active. */
   directObjectCoordinations?: readonly {
     argument: AdviceArgument; left: AdviceArgument; right: AdviceArgument;
+    /** This provisional whole Object competes with a separated, explicitly signed right operand. */
+    signedPeer?: true;
     coordination: "conjunction" | "disjunction"; sourceRange: TextRange;
   }[];
   /** A registered coordinator and complete uncoded nominal remain beside the
@@ -465,7 +477,16 @@ export interface HpsgPrnFeature {
   lookupRequests?: PrnReasonLookupRequest[];
 }
 
-export interface HpsgInstructionFeature extends CanonicalAdditionalInstructionExpr {}
+export interface HpsgInstructionFeature extends CanonicalAdditionalInstructionExpr {
+  /** Generate display wording for the selected singleton only after the chart closes. */
+  wordingIntent?: "selected-action" | "selected-action-or-source" | "selected-advice-or-source"
+    | "apply-selected-modality" | "source-with-selected-advice-initial" | "localized-source-with-selected-advice-initial" | "selected-action-with-locales" | "selected-action-without-advice"
+    | { kind: "selected-meal-qualification"; events: readonly EventTiming[] }
+    | { kind: "append-selected-clock"; sourceLocale: string; sourceClock: string; event?: EventTiming; clock?: string }
+    | { kind: "selected-advice-argument-label"; label: string }
+    | { kind: "default-accompaniment-if-stock"; source: AdviceFrame;
+        prior?: { mode: "selected-action-or-source" | "selected-advice-or-source"; frame: AdviceFrame } };
+}
 
 /** A support method is an actual selected head awaiting its condition daughter.
  * A bound administration records the selected antecedent of that support head. */
@@ -647,7 +668,9 @@ export interface HpsgClinicalAdjunctFeature {
   evidence: Array<{
     rule: string;
     kind: NonNullable<CanonicalEvidence["clinicalKind"]>;
-    /** First range owns the selected clinical extent; subsequent ranges retain ancillary source. */
+    /** Typed source inside an otherwise wider proof. Opaque operands remain in ranges for rendering. */
+    ownedRanges?: TextRange[];
+    /** First range is the clinical daughter; subsequent ranges retain ancillary source. */
     ranges: TextRange[];
   }>;
 }
@@ -948,6 +971,8 @@ export interface HpsgSelectedScheduleDaughter {
   tokenIndices: readonly number[];
 }
 
+export type HpsgWarning = string | { kind: "unresolved-cycle"; reason: string };
+
 export interface HpsgSign {
   type: HpsgType;
   span: { start: number; end: number };
@@ -968,7 +993,7 @@ export interface HpsgSign {
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];
-  warnings?: string[];
+  warnings?: HpsgWarning[];
   evidence: HpsgEvidence[];
   score: number;
 }
@@ -1007,6 +1032,11 @@ export type HpsgMotherAcceptance = ((
   readonly observeLive?: (current: () => unknown, target?: object, key?: unknown) => void;
   /** The same mother competition over an actual certified native source. */
   readonly native?: (payload: NativeUnificationSource) => boolean;
+  /** Register the lifetime of this exact result with its original consumer.
+   * A semantic source is not a reusable witness until Work publishes it. */
+  readonly retainResultWitness?: (source: HpsgSign | NativeUnificationSource) => {
+    current(observe?: HpsgMotherAcceptance["observeLive"]): boolean;
+  };
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
   /** Compare a licensed constituent against a previously admitted realization. */
@@ -1105,8 +1135,10 @@ export interface HpsgRestrictedProduction<TContext> {
   /** Necessary receiving roles of every constructed result from this
    * bound producer. Native seed results remain separately classified leaves.
    * This proof covers the fixed lexical context and every continuation;
-   * undefined leaves both roles unknown, while zero proves exclusion. */
-  constructedRoles?(context: TContext, producer: object): { left: number; right: number } | undefined;
+   * undefined leaves both roles unknown, while zero proves exclusion.
+   * A supplied original state may narrow the union only if all of its
+   * receiving projections preserve the indicated roles. */
+  constructedRoles?(context: TContext, producer: object, state?: HpsgActiveConstraint, end?: number): { left: number; right: number } | undefined;
   /** Optional necessary selection properties of complete, correlated inputs.
    * Zero leaves an obligation open. All derivations of a packed daughter
    * must agree before its property can constrain another daughter. */
@@ -1198,6 +1230,10 @@ export interface HpsgDaughterRelation {
   /** Exact projection of the producer-certified native source through this
    * same equation and its existing interned term namespace. */
   sourceTerm?(payload: object, left: boolean): object | number | undefined;
+  /** The same equation's exact port for every constructed alternative
+   * in this original producer cell (including count-free packing).
+   * Undefined is unknown. Native seeds still use their actual signs. */
+  constructedTerm?(producer: object, active: HpsgActiveConstraint, left: boolean): object | number | undefined;
   keys?(term: object | number, left: boolean, emit: (key: object | number) => void): void;
   left(sign: HpsgSign): object | number | undefined;
   right(sign: HpsgSign): object | number | undefined;
@@ -1364,7 +1400,7 @@ export function lexicalSign(args: {
   consumedTokenIndices?: number[];
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   siteTokenIndices?: number[];
-  warnings?: string[];
+  warnings?: HpsgWarning[];
   score?: number;
   scheduleFields?: CanonicalScheduleSemanticField[];
 }): HpsgSign {

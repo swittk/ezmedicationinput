@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { uniqueIndependentMaximum } from "./chart";
 import { associativeProcedureMethod } from "./procedure-method-interface";
@@ -14,20 +15,20 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { ownsSealedIndication } from "./sealed-indication";
 import { selectedEventInterval } from "./directive-domains";
-import { implicitCoordinationDelimiter } from "./action-scope";
+import { implicitCoordinationDelimiter, unlocatedCleansingAction } from "./action-scope";
 import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink } from "./utterance";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import { selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
-import { closedLiteralActionObject, closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
+import { anchoredSiteAssociation, closedLiteralActionObject, closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
 import {
   composeProcedureSequenceTechnique, procedureSequenceLeafTechnique,
   type IndependentActionTechnique, type ProcedureSequenceTechnique
@@ -310,11 +311,12 @@ export function sealOrderedPrefix(limit: number, localEnd: Int32Array,
  * the authored Then incidence crosses a certified cell. Intermediate
  * chains therefore have one continuation interface, their left prefix.
  * Unproved covers retain ordinary native competition. */
-export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inventory) {
+export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inventory,
+  closedTail: (start: number, end: number) => boolean) {
   const { limit } = context;
   const steps: { start: number; end: number; frame: AdviceFrame; link?: ProcedureSequenceMarkerConstraint }[] = [];
   const localEnd = new Int32Array(limit), prefix = new Uint8Array(limit + 1);
-  let at = 0, terminal = false;
+  let at = 0, terminal = false, tailStart: number | undefined;
   while (at < limit) {
     const row = starts[at];
     if (!row) return;
@@ -324,7 +326,11 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
       if (selected) return;
       selected = sign;
     }
-    if (!selected) return;
+    if (!selected) {
+      if (steps.length < 2 || !closedTail(at, limit)) return;
+      tailStart = at;
+      break;
+    }
     const end = selected.span.end, frame = selected.synsem.valence.instructionActions![0];
     if (frame.span.start !== selected.tokens[0].sourceStart ||
         frame.span.end !== selected.tokens[selected.tokens.length - 1].sourceEnd) return;
@@ -386,7 +392,87 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
     const last = steps[steps.length - 1], prior = steps[steps.length - 2];
     splits[limit] = [prior.end, last.start, last.end];
   }
+  if (tailStart !== undefined) {
+    // The selected preparation Actions only publish their authored Then
+    // links. The exterior has its own complete grounded support. Keep
+    // every interior split of that region and both marker attachments;
+    // only the equivalent bracketings of the serial prefix are sealed.
+    const last = steps[steps.length - 1];
+    localEnd[last.start] = tailStart;
+    localEnd.fill(limit, last.end);
+    prefix.fill(1, tailStart + 1);
+  }
   return sealOrderedPrefix(limit, localEnd, splits, prefix);
+}
+
+/** Certificate for a sequence of original closed Actions with a registered
+ * optional reentrant Site. Every local source remains on its original edge;
+ * the only exterior dependency a section may carry is its aggregate Site.
+ * Additional competing heads, open references and treatment targets keep the
+ * unrestricted native chart. */
+export function anchoredSiteCoverage(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, closedTail: (start: number, end: number) => boolean) {
+  if (!adjacent.restricted || (starts[0]?.length ?? 0) !== 2) return;
+  const steps: { start: number; end: number; after: number }[] = [];
+  const native = adjacent.restricted;
+  let at = 0;
+  while (at < context.limit) {
+    let whole: HpsgSign | undefined, governor: HpsgSign | undefined;
+    let governorState: HpsgActiveConstraint | undefined;
+    for (const { sign } of starts[at] ?? []) {
+      if (!sign) return;
+      const s = sign.synsem;
+      if (sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+          s.nonlocal && !emptyNonlocal(s) || !onlyProcedureSourceFields(s.head, []) ||
+          !onlyProcedureSourceFields(s.cont, ["clauseKind"]) ||
+          !onlyProcedureSourceFields(s.valence, ["instructionActions", "instructionDirectives"])) break;
+      const state = native.classify(context, sign, 0);
+      if (state && "kind" in state && state.kind === "procedure-sequence" && inertThenSiteArity(state as ProcedureSequenceConstraint) === 0) {
+        if (whole) return;
+        whole = sign;
+      } else if (state && "selectedProcedureSite" in state && state.selectedProcedureSite === "pending") {
+        if (governor) return;
+        governor = sign;
+        governorState = state;
+      } else break;
+    }
+    if (!whole || !governor) break;
+    if ((starts[at]?.length ?? 0) !== 2 || governor.span.end >= whole.span.end) return;
+    const frame = whole.synsem.valence.instructionActions?.[0], other = governor.synsem.valence.instructionActions?.[0];
+    if (!frame || !other || selectedActionOrigin(frame) !== selectedActionOrigin(other) ||
+        frame.args.length !== 1 || frame.args[0].role !== AdviceArgumentRole.Site ||
+        frame.span.start !== context.tokens[at].sourceStart || frame.span.end !== context.tokens[whole.span.end - 1].sourceEnd) return;
+    const complement = starts[governor.span.end], nominal = complement?.length === 1 && complement[0].sign;
+    const sem = nominal && nominal.synsem, site = sem && sem.valence.site;
+    if (!nominal || !sem || !site || nominal.span.end !== whole.span.end || !ownsProcedureSite(frame.args[0], site) ||
+        site.administrationOwner || site.treatmentLocus || site.destination || site.restrictions?.length || site.coordination ||
+        sem.nonlocal && !emptyNonlocal(sem) || nominal.warnings?.length || nominal.selectedScheduleDaughters?.length ||
+        !onlyProcedureSourceFields(sem.valence, ["site"]) || !onlyProcedureSourceFields(sem.head, []) ||
+        !onlyProcedureSourceFields(sem.cont, ["clauseKind"])) return;
+    const b = native.classify(context, nominal, 0);
+    const selected = governorState && b && native.compose(context, governorState, b, at, governor.span.end, nominal.span.end, true);
+    const section = selected && "procedureSequence" in selected ? selected.procedureSequence as ProcedureSequenceConstraint | undefined : undefined;
+    if (!section || inertThenSiteArity(section) !== 1) return;
+    for (let index = at + 1; index < whole.span.end; index++)
+      if (index !== governor.span.end && starts[index]?.length) return;
+    const link = programLink(starts[whole.span.end]), marker = link && procedureSequenceMarkerConstraint(link);
+    if (!link || !marker || marker.implicit || marker.relation !== AdviceRelation.Then) return;
+    for (let index = whole.span.end + 1; index < link.span.end; index++) if (starts[index]?.length) return;
+    steps.push({ start: at, end: whole.span.end, after: link.span.end });
+    at = link.span.end;
+  }
+  if (steps.length < 2 || at >= context.limit || !closedTail(at, context.limit)) return;
+  const localEnd = new Int32Array(context.limit), terminal = steps[steps.length - 1].end;
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    localEnd.fill(step.end, step.start, step.end);
+    localEnd[step.start] = step.after;
+    localEnd.fill(steps[i + 1]?.end ?? context.limit, step.end, step.after);
+  }
+  localEnd.fill(context.limit, at);
+  const admits = (s: number, e: number) => s === 0 || e <= localEnd[s] || e === terminal;
+  return Object.assign(admits, { sealed: { admits, end: () => context.limit,
+    association: anchoredSiteAssociation(native, terminal) } });
 }
 
 function onlyProcedureSourceFields(value: object, allowed: readonly string[]): boolean {
@@ -2054,6 +2140,13 @@ function locallyTimedPreparation(context: HpsgClauseContext, starts: Inventory,
         sign.span.end >= context.limit || sign.warnings?.length || sem?.valence.instructionActions?.length !== 1 ||
         frame !== binding.frame || frame.polarity || frame.modality ||
         !binding.argument.span || binding.argument.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
+    // A lexical preparation can contain an opaque Object around its known
+    // Amount. An attested constituent inside that undischarged nominal can
+    // independently refine its meaning; the time suffix proves no uniqueness.
+    const amountRange = binding.argument.span;
+    if (frame.args.some(arg => arg !== binding.argument && arg.span?.start === amountRange.start &&
+        arg.span.end > amountRange.end && (arg.role === AdviceArgumentRole.Object ||
+        arg.role === AdviceArgumentRole.Theme))) continue;
     let local = true;
     let cadenceEnd = 0, cadenceCount: number | undefined;
     for (let i = sign.span.end; local && i < context.limit; i++) for (const { sign: lexical } of starts[i] ?? []) {
@@ -2829,9 +2922,9 @@ export interface ProcedureSequenceConstraint extends HpsgActiveConstraint {
   readonly method: ProcedureMethodInterface;
   readonly ownerClosedSite?: true;
   readonly siteMembers?: true;
-  /** Exact count of closed, independent Site ports on a uniform ordered
-   * headless body. Undefined keeps an interacting technique or link open. */
-  readonly siteArity?: number;
+  /** Exact observable Site classes: 0, 1, 2, odd-many or even-many.
+   * Undefined keeps interacting techniques or links open. */
+  readonly siteArity?: SiteArity;
   readonly beginsWithSite?: true;
   readonly endsWithSite?: true;
   readonly technique: ProcedureSequenceTechnique;
@@ -2866,6 +2959,8 @@ export interface ProcedureSequenceMarkerConstraint extends HpsgActiveConstraint 
   readonly owned: 0;
   readonly relation: AdviceRelation.Before | AdviceRelation.After | AdviceRelation.Then;
   readonly implicit?: true;
+  /** The same marker also marks an original action conjunct. */
+  readonly coordinates?: true;
   readonly spanStart: number;
   readonly spanEnd: number;
   readonly sourceStart: number;
@@ -2891,6 +2986,31 @@ function sparseBoundaryKey(value: ProcedureSequenceBoundary): string {
   return [value.actionStart, value.actionEnd, value.originStart, value.originEnd,
     value.headStart, value.headEnd, value.activityForm, Number(value.nonfinite),
     Number(value.cleansing), value.technique.key].join(":");
+}
+
+// The receiving production distinguishes zero, one, an exact pair,
+// and parity beyond the pair. These classes are closed under addition:
+// no later join can make a many-Site operand an exact pair again.
+// The identity of a surviving Site remains on its original source.
+type SiteArity = 0 | 1 | 2 | 3 | 4;
+
+function joinedSiteArity(left: SiteArity, right: SiteArity): SiteArity {
+  const sum = left + right;
+  return sum <= 2 ? sum as SiteArity : sum % 2 ? 3 : 4;
+}
+
+/** The packed Then equation is unary-indexable where neither endpoint
+ * can form a crossing technique and both original Method domains are
+ * absent. Other feature combinations need the full binary equation. */
+export function inertThenSiteArity(value: ProcedureSequenceConstraint): SiteArity | undefined {
+  const count = value.siteArity;
+  if (count === undefined || count < 2 && !value.neutral ||
+      value.marker && value.marker.relation !== AdviceRelation.Then ||
+      value.method.kind !== "absent-method" || !inertProcedureSequenceTechnique(value.technique)) return;
+  return count;
+}
+export function spansSitePair(value: ProcedureSequenceConstraint): boolean {
+  return value.siteArity === 2 && !!value.beginsWithSite && !!value.endsWithSite;
 }
 
 type ProcedureSequenceFields = Omit<ProcedureSequenceConstraint, "kind" | "key" | "countFreeKey">;
@@ -2931,7 +3051,7 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
     actionStart: frame.span.start, actionEnd: frame.span.end,
     originStart: origin.span.start, originEnd: origin.span.end,
     headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
-    nonfinite: false, cleansing: false, technique: action.technique
+    nonfinite: false, cleansing: unlocatedCleansingAction(frame), technique: action.technique
   };
   return sparseProcedureConstraint({
     type: sign.type, traits, members: 1, directives: 1, rows: 0, events: 0, relations: 0,
@@ -2973,6 +3093,9 @@ export function procedureSequenceConstraintFromAtom(atom: ProcedureAtomConstrain
  * observation; the actual Site owner stays on the original source. */
 export function procedureSequenceConstraintForSite(context: HpsgClauseContext, boundary: ProcedureSequenceBoundary,
   spanStart: number, spanEnd: number, owned: number): ProcedureSequenceConstraint | undefined {
+  // This zero-row projection represents only the selected Action. A local
+  // qualifier outside that Action needs its own scheduling/indication row.
+  if (context.tokens[spanEnd - 1].sourceEnd !== boundary.actionEnd) return;
   const technique = procedureSequenceLeafTechnique(boundary.technique);
   if (!technique) return;
   const method = procedureMethodInterfaceIndex(context).native(undefined);
@@ -3024,11 +3147,11 @@ export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequ
       source.start >= source.end) return;
   const traits = signTraits(sign);
   if (traits !== (SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker)) return;
-  const key = ["procedure-sequence-marker", traits, marker.kind, Number(!!marker.implicit),
+  const key = ["procedure-sequence-marker", traits, marker.kind, Number(!!marker.implicit), Number(!!conjunction),
     sign.span.start, sign.span.end, source.start, source.end].join("|");
   return { kind: "procedure-sequence-marker", type: "connector-sign", traits,
     members: 0, rows: 0, features: 0, owned: 0, relation, implicit: marker.implicit ? true : undefined,
-    spanStart: sign.span.start, spanEnd: sign.span.end, sourceStart: source.start, sourceEnd: source.end,
+    coordinates: conjunction ? true : undefined, spanStart: sign.span.start, spanEnd: sign.span.end, sourceStart: source.start, sourceEnd: source.end,
     key, countFreeKey: key };
 }
 
@@ -3086,7 +3209,7 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
   const neutral = !separateSites && left.neutral && right.neutral && neutralTechnique &&
     associativeProcedureMethod(left.method, right.method);
   const siteArity = left.siteArity !== undefined && right.siteArity !== undefined &&
-    marker.relation === AdviceRelation.Then && neutralTechnique ? left.siteArity + right.siteArity : undefined;
+    marker.relation === AdviceRelation.Then && neutralTechnique ? joinedSiteArity(left.siteArity, right.siteArity) : undefined;
   if (packed && right.members !== 1) {
     if (siteArity && siteArity > 1) {
       // Each pair of closed Sites has different actual owners. Their
@@ -3098,7 +3221,7 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
       // cancelling the last two Sites together, with their actual
       // intervening zero-Site Actions and the authored ordered links.
       // A Site-specific later recipient still sees every such owner.
-      if (!(siteArity % 2 && right.siteArity === 2 && right.beginsWithSite && right.endsWithSite)) return;
+      if (!(siteArity % 2 && spansSitePair(right))) return;
     } else if (serial || neutral) {
       // The closed neutral relation retains the same source columns and
       // dependencies across associations. Explicit deduction still accepts
@@ -3117,8 +3240,8 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
   return sparseProcedureConstraint({
     type: selection.motherType, traits: sparseProcedureTraits(method, rows, false, !!ownerClosedSite),
     ownerClosedSite, siteMembers, siteArity,
-    beginsWithSite: siteArity === undefined ? undefined : left.beginsWithSite,
-    endsWithSite: siteArity === undefined ? undefined : right.endsWithSite,
+    beginsWithSite: siteArity !== undefined && siteArity <= 2 ? left.beginsWithSite : undefined,
+    endsWithSite: siteArity !== undefined && siteArity <= 2 ? right.endsWithSite : undefined,
     members, directives: left.directives + right.directives, rows, events: left.events + right.events,
     relations: left.relations + right.relations + 1,
     features: members + rows + Number(method.kind === "method-fields") + 1,

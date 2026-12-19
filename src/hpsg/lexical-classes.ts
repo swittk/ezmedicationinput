@@ -1,3 +1,5 @@
+import { INTERVAL_UNIT_TOKENS_DATA, FIXED_TIMING_PERIOD_SECONDS, mapIntervalUnit } from "../timing-period";
+import { DeclaredWordSuffix } from "../declared-surface-postings";
 import { normalizeUnit } from "../unit-lexicon";
 import { SHORT_DECIMAL } from "../unicode-patterns";
 import { LexKind, type LexToken } from "../lexer/token-types";
@@ -8,15 +10,12 @@ import { EVENT_TIMING_TOKENS } from "../maps";
 import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement, type CanonicalScheduleExpr } from "../types";
 import { baseLanguageTag } from "../localization";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
-import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import {
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_SURFACES,
   BODY_SITE_EXTERNAL_LOCATIVE_PREFIXES,
   BODY_SITE_LOCATIVE_LEAD_TOKENS,
   listBodySiteRelationDefinitions,
-  localizeAdviceRelation,
   resolveEventOffsetRelationSurface, resolveActionRelationSurface, relationHasSemanticClass,
   getAdviceRelationCanonicalSetByGrammarFeature
 } from "../relation-terminology";
@@ -28,9 +27,7 @@ import source, {
   dosePerTargetNominalPrefixes as fixedLexicalDosePerTargetNominalPrefixes,
   maximumPeriodPrepositions as fixedLexicalMaximumPeriodPrepositions,
   doseTargetQuantifiers as fixedLexicalDoseTargetQuantifiers,
-  doseTargetDaypartClockRanges as fixedLexicalDoseTargetDaypartClockRanges,
   doseTargetMeridiemClockRanges as fixedLexicalDoseTargetMeridiemClockRanges,
-  doseTargetEventMembers as fixedLexicalDoseTargetEventMembers,
   actionCoordinationConnectorAliases as fixedLexicalActionCoordinationConnectorAliases
 } from "./lexical-classes.json";
 import { objectEntries } from "../utils/object";
@@ -265,6 +262,13 @@ export const BODY_SITE_POSTPOSITIVE_MODIFIERS = setOf(source.bodySitePostpositiv
 /** Selected Result states have their own wording, independent of any
  * homographic imperative. They do not add aliases to the action inventory. */
 export const RESULT_STATE_I18N = new Map<string, Record<string, string>>(objectEntries(source.resultStateI18n));
+const resultStateSuffix = new DeclaredWordSuffix();
+for (const state of RESULT_STATE_I18N.keys()) resultStateSuffix.add(state);
+
+export function longestResultStateSuffix(start: number, end: number,
+  keyAt: (index: number) => string): number | undefined {
+  return resultStateSuffix.longest(start, end, keyAt);
+}
 export const REPEATED_TASK_NOUN_I18N = new Map<string, Record<string, string>>(objectEntries(source.repeatedTaskNounI18n));
 export const DESTINATION_NOUN_I18N = new Map<string, Record<string, string>>(objectEntries(source.destinationNounI18n));
 export const BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N = source.bodySiteAttributiveModifierI18n as
@@ -491,25 +495,10 @@ export const DOSE_TARGET_QUANTIFIERS = new Map<string, "all" | "both">(
   Object.keys(source.doseTargetQuantifiers).map(key => [key,
     (fixedLexicalDoseTargetQuantifiers as Record<string, "all" | "both">)[key]])
 );
-/** Broad named dayparts can select a unique already stated clock, never invent one. */
-export const DOSE_TARGET_DAYPART_CLOCK_RANGES = new Map<EventTiming, { startHour: number; endHour: number }>(
-  Object.keys(source.doseTargetDaypartClockRanges).map(key => [key as EventTiming,
-    (fixedLexicalDoseTargetDaypartClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
-);
-/** Select an existing clock within a named daypart, including one crossing midnight. */
-export function clockHourInRange(hour: number, range: { startHour: number; endHour: number }): boolean {
-  return range.startHour <= range.endHour
-    ? hour >= range.startHour && hour < range.endHour
-    : hour >= range.startHour || hour < range.endHour;
-}
 /** Meridiem nominals select existing clock slots without asserting a meal time. */
 export const DOSE_TARGET_MERIDIEM_CLOCK_RANGES = new Map<string, { startHour: number; endHour: number }>(
   Object.keys(source.doseTargetMeridiemClockRanges).map(key => [key,
     (fixedLexicalDoseTargetMeridiemClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
-);
-export const DOSE_TARGET_EVENT_MEMBERS = new Map<EventTiming, readonly EventTiming[]>(
-  Object.keys(source.doseTargetEventMembers).map(key => [key as EventTiming,
-    (fixedLexicalDoseTargetEventMembers as Record<string, EventTiming[]>)[key]])
 );
 export const CALENDAR_EXCLUSION_TOKENS = setOf(source.calendarExclusionTokens);
 export const CALENDAR_EXCLUSION_DAY_HEADS = setOf(source.calendarExclusionDayHeads);
@@ -523,43 +512,6 @@ export const SINGLE_OCCURRENCE_PHRASES = (source.singleOccurrencePhrases ?? [])
   .map((parts) => [...parts])
   .sort((left, right) => right.length - left.length);
 export const FREQUENCY_ADVERB_UNITS_DATA = periodUnitRecord(source.frequencyAdverbUnits);
-export const INTERVAL_UNIT_TOKENS_DATA = periodUnitRecord(source.intervalUnitTokens);
-
-export function mapPeriodUnitLabel(label: string): FhirPeriodUnit | undefined {
-  return FhirPeriodUnit[label as keyof typeof FhirPeriodUnit];
-}
-
-const INTERVAL_UNITS = new Map<string, FhirPeriodUnit>(
-  Array.from(INTERVAL_UNIT_TOKENS_DATA.entries())
-    .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
-    .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
-);
-
-export function mapIntervalUnit(token: string):
-  | FhirPeriodUnit.Minute
-  | FhirPeriodUnit.Hour
-  | FhirPeriodUnit.Day
-  | FhirPeriodUnit.Week
-  | FhirPeriodUnit.Month
-  | FhirPeriodUnit.Year
-  | undefined {
-  const unit = INTERVAL_UNITS.get(token);
-  return unit === FhirPeriodUnit.Minute ||
-    unit === FhirPeriodUnit.Hour ||
-    unit === FhirPeriodUnit.Day ||
-    unit === FhirPeriodUnit.Week ||
-    unit === FhirPeriodUnit.Month ||
-    unit === FhirPeriodUnit.Year
-    ? unit
-    : undefined;
-}
-
-/** Exact elapsed scales used to compare a numeric cadence, without assigning
- * calendar-month lengths or choosing clinic clocks. */
-export const FIXED_TIMING_PERIOD_SECONDS: Readonly<Record<string, number>> = {
-  s: 1, min: 60, h: 3600, d: 86400, wk: 604800,
-};
-
 export const WORKFLOW_START_WORDS = new Set([
   ...source.workflowStartWords,
   ...getAdviceRelationCanonicalSetByGrammarFeature("workflowStart")
@@ -711,35 +663,6 @@ export function eventTimingExpressionAt(
   return resolveEventTimingExpression(tokens, start, limit, consumed);
 }
 
-/** Realize the existing meal lexicon's instruction wording and translations.
- * Typed qualification and offset scope remain with the HPSG construction. */
-export function mealInstructionWording(
-  events: readonly EventTiming[], sourceText: string
-): { text: string; i18n?: Record<string, string> } {
-  const i18n: Record<string, string> = {};
-  for (const provider of registeredInstructionActionLocaleAdapters()) {
-    const locale = provider.locale;
-    const descriptions: string[] = [];
-    for (const event of events) {
-      for (const [relation, values] of MEAL_TIMING_BY_RELATION) {
-        for (const [anchor, value] of values) {
-          if (value !== event) continue;
-          const kind = relation === "before" ? AdviceRelation.Before :
-            relation === "after" ? AdviceRelation.After : AdviceRelation.With;
-          descriptions.push(joinLocalizedTokens(locale, [
-            localizeAdviceRelation(kind, locale), localizedTimeArgument(anchor, locale)
-          ]));
-        }
-      }
-    }
-    if (descriptions.length) {
-      const defaultText = descriptions.join(", ");
-      i18n[locale] = provider.mealInstruction?.(events, defaultText) ?? defaultText;
-    }
-  }
-  return { text: i18n.en ?? sourceText, ...(Object.keys(i18n).length ? { i18n } : {}) };
-}
-
 export const SLEEP_EVENT_ALIASES = setOf(source.sleepEventAliases);
 export const WAKE_EVENT_ALIASES = setOf(source.wakeEventAliases);
 export const FOOD_EVENT_ALIASES = setOf(source.foodEventAliases);
@@ -755,7 +678,7 @@ export const DURATION_ARGUMENT_LEAD_TOKENS = getAdviceRelationCanonicalSetByGram
 
 // Pre-compiled regex patterns to avoid allocation on each call
 const COMPACT_FREQUENCY_RE = /^([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?x\/([^\s/]+)$/iu;
-const COMPACT_INTERVAL_RE = /^q([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?([a-z]+)$/iu;
+
 const COMPACT_DURATION_RE = /^([a-z]+)([0-9]+(?:\.[0-9]+)?)([a-z]+)$/u;
 
 /** Compact count-per-period notation, distinct from a compound dose unit.
@@ -768,21 +691,6 @@ export function compactFrequencyParts(surface: string): {
   return match && unitSurface && INTERVAL_UNIT_TOKENS_DATA.has(unitSurface) ? {
     frequency: Number(match[1]),
     ...(match[2] === undefined ? {} : { frequencyMax: Number(match[2]) }), unitSurface
-  } : undefined;
-}
-
-/** Complete compact interval token shared by grammar and timing preview.
- * Consumers retain the existing unit admission and cadence normalization. */
-export function compactIntervalParts(surface: string): {
-  period: number;
-  periodMax?: number;
-  unitSurface: string;
-} | undefined {
-  const match = COMPACT_INTERVAL_RE.exec(surface);
-  return match ? {
-    period: Number(match[1]),
-    ...(match[2] === undefined ? {} : { periodMax: Number(match[2]) }),
-    unitSurface: match[3].toLowerCase()
   } : undefined;
 }
 
@@ -892,6 +800,19 @@ export function guardConsequentPrefixAt(tokens: PhaseList<LexToken>, head: numbe
 
 /** Additional negative prefixes are licensed only after an existing coordination connector. */
 export const ACTION_COORDINATED_DIRECTIVE_PREFIXES = actionDirectivePrefixes;
+export function coordinatedProhibitionAt(tokens: readonly LexToken[], start: number, end: number): boolean {
+  if (start >= end) return false;
+  const prefixes = DIRECTIVES_BY_FIRST.get(normalizeTokenLower(tokens[start]));
+  if (!prefixes) return false;
+  for (const prefix of prefixes) {
+    const n = prefix.parts.length;
+    if (prefix.complement || prefix.polarity !== AdvicePolarity.Negate || start + n >= end) continue;
+    let i = 1;
+    while (i < n && normalizeTokenLower(tokens[start + i]) === prefix.parts[i]) i++;
+    if (i === n) return true;
+  }
+  return false;
+}
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
   .filter(prefix => prefix.polarity === AdvicePolarity.Negate && prefix.complement !== "activity")
   .map(prefix => prefix.parts[0]));

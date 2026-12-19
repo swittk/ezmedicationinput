@@ -72,7 +72,9 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   return reduce(winners, (left, j, right) => {
     const marker = scopes[j - 1].link;
     if (!marker) return;
-    const marked = j === scopes.length - 1 ? terminalTails.get(right) : link(marker, right);
+    // Normalizing the selected local operand can resolve its own
+    // dependencies. A cached terminal belongs only to that exact Sign.
+    const marked = terminalTails.get(right) ?? link(marker, right);
     return marked && link(left, marked);
   });
 }

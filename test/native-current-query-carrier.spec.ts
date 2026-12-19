@@ -158,3 +158,27 @@ it("keeps actual equal-I Site-owner alternatives correlated through original que
   expect(relation.stats.transfers).toBe(2);
   expect(relation.stats.native).toBe(3);
 });
+
+it("uses the open connector's roles for either original Site owner, not for terminal inheritance", () => {
+  const f = nativeIndependentOwnerReadings(true, false, false, "1 tablet", ".");
+  const rule = utterancePhraseRule(UNIFY_ADJACENT.restricted);
+  const plan = required(compileDaughterPlan(rule, f.context).constraint, "receiver");
+  const source = required(compileDaughterPlan(UNIFY_ADJACENT, f.context).constraint, "source");
+  const link = required(f.sequence, "original sequence connector");
+  const marker = required(plan.classify(link, 10), "selected connector");
+  const whole = required(plan.constructedRoles?.(plan.production), "producer-wide roles");
+  for (const arm of f.arms) {
+    const root = arm.root;
+    const first = required(source.classify(root, 1), "source with the selected Site owner");
+    const query = required(rule.currentQuery?.(f.context), "native receiving query");
+    const input = required(query.classify(required(query.native(root), "selected native current")), "native source interface");
+    const current = required(query.project(source.production, first, input, root.span.start, root.span.end), "projected source");
+    const member = required(plan.compose(marker, current, link.span.start, root.span.start, root.span.end), "marked member");
+    const actual = required(rule.combine(f.context, link, root), "actual pending member");
+    expect(actual.synsem.cont.utterance?.pending?.kind).toBe("sequence");
+    const narrower = plan.constructedRoles?.(plan.production, member, root.span.end);
+    expect(narrower).toEqual(rule.restricted!.daughterRoles!(member));
+    expect(narrower).not.toEqual(whole);
+    expect(plan.constructedRoles?.(plan.production, member, f.context.limit)).toEqual(whole);
+  }
+});

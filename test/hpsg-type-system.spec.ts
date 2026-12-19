@@ -24,7 +24,7 @@ import {
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "../src/hpsg/feature-structure";
 import { selectHpsgConstruction } from "../src/hpsg/constructions";
 import { emptySynsem, lexicalSign } from "../src/hpsg/signature";
-import type { HpsgType } from "../src/hpsg/signature";
+import type { HpsgSign, HpsgType } from "../src/hpsg/signature";
 import { combineSigns } from "../src/hpsg/unification";
 import { tokenize, parseClauseState, parseClauseSign } from "../src/parser";
 import * as nativeParser from "../src/parser";
@@ -1220,18 +1220,51 @@ it("does not reopen closed scope competition for unreachable registered producti
 it("still supplies adjacent native daughters to a reachable registered production", () => {
   const source = "Instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 08:00; " +
     "if eye pain, omit the right eye at 08:00.";
+  const expected = parsePublicSig(source, { locale: "en" });
   const original = chartParser.parseHpsgChart;
-  const combine = vi.fn(() => undefined);
+  const operands = new Set<string>();
+  const combine = vi.fn((_context: unknown, left: HpsgSign, right: HpsgSign) => {
+    operands.add(left.tokens.map(token => token.lower).join(" ") + "|" + right.tokens.map(token => token.lower).join(" "));
+    return undefined;
+  });
   const chart = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation(
     (context, grammar, options, closure, ranks) => original(context, { ...grammar,
       phraseRules: [...grammar.phraseRules, { admission: "exhaustive" as const, id: "test.reachable.scope.rule", left: "dose-sign", right: "site-sign", combine }]
     }, options, closure, ranks));
   try {
-    expect(parsePublicSig(source, { locale: "en" }).fhir.length).toBeGreaterThan(0);
-    expect(combine).toHaveBeenCalled();
+    expect(parsePublicSig(source, { locale: "en" })).toEqual(expected);
+    expect(operands).toEqual(new Set(["1 drop|in both eyes", "2 drops|in both eyes"]));
   } finally {
     chart.mockRestore();
   }
+});
+
+it("lets a reachable coded-site production beat the built-in reading", () => {
+  const input = "1 drop in right eye";
+  const coding = { system: "urn:test:clinic-anatomy", code: "R", display: "Right eye" };
+  expect(parsePublicSig(input).fhir[0].site?.coding?.[0].system).not.toBe(coding.system);
+  const original = chartParser.parseHpsgChart;
+  const chart = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation(
+    (context, grammar, options, closure, ranks) => original(context, { ...grammar,
+      phraseRules: [...grammar.phraseRules, { admission: "exhaustive", id: "test.clinic-measured-site",
+        left: "dose-sign", right: "site-sign", combine: (_ctx, dose, site) => {
+          const target = site.synsem.valence.site;
+          if (!target) return;
+          const coded = lexicalSign({ type: site.type, tokens: site.tokens, score: site.score,
+            siteTokenIndices: site.siteTokenIndices, rule: "test.clinic-target",
+            synsem: { ...site.synsem, valence: { ...site.synsem.valence,
+              site: { ...target, lookupRequest: undefined, coding } } } });
+          const result = combineSigns(dose, coded, clinicalRuleContext(input).deps, "test.clinic-measured-site");
+          return result && { ...result, score: result.score + 1 };
+        } }]
+    }, options, closure, ranks));
+  try {
+    const parsed = parsePublicSig(input);
+    for (const form of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const fresh = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+      expect(fresh.stages[0].administrations[0].target?.coding?.[0]).toMatchObject(coding);
+    }
+  } finally { chart.mockRestore(); }
 });
 
 it("keeps an authored successor cadence free of an earlier daily source", () => {

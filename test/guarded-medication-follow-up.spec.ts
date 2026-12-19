@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const prefix = "Take one tablet twice daily. ";
 
@@ -78,3 +78,22 @@ describe("follow-up after a guarded medication reference", () => {
     }
   });
 });
+
+it.each([["and", undefined], ["or", "negate"]] as const)(
+  "keeps the prescribed clock independent of the %s-linked safety advice in fresh exports", (link, callPolarity) => {
+    const p = parseSig("Take 1 tablet at 07:15 daily. If dizzy, do not take it " + link + " call the clinic.");
+    expect(p.meta.leftoverText).toBeFalsy();
+    const from = "2027-01-01T00:00:00Z";
+    for (const value of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const wire = JSON.parse(JSON.stringify(value));
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(a => [a.predicate.lemma, a.polarity]))
+        .toEqual([["take", "negate"], ["call", callPolarity]]);
+      expect(graph.relations?.filter(r => r.kind === "if").map(r => r.toActionIndex)).toEqual([0, 1]);
+      const due = nextDueDosesDetailed(wire, { orderedAt: from, from, timeZone: "UTC", limit: 2 });
+      expect(due.map(d => [d.time.slice(0, 16), d.administration.amounts?.[0].quantity?.value]))
+        .toEqual([["2027-01-01T07:15", 1], ["2027-01-02T07:15", 1]]);
+    }
+  });

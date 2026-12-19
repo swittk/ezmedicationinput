@@ -1,4 +1,4 @@
-import { DeclaredSurfacePostings } from "./declared-surface-postings";
+import { DeclaredSurfacePostings, DeclaredWordSuffix } from "./declared-surface-postings";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import source from "./instruction-concept-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
@@ -156,6 +156,7 @@ interface ConceptSource {
   clinicalContact?: true;
   code: string;
   role: AdviceArgumentRole;
+  eventTiming?: MedicationInstructionConceptDefinition["eventTiming"];
   conditionEvent?: true;
   conditionDomain?: AdviceArgument["conditionDomain"];
   measuredActivity?: true;
@@ -235,6 +236,32 @@ function conceptPostings(map: CustomConceptMap) {
   return index;
 }
 
+let stockResultSuffix: DeclaredWordSuffix | undefined;
+const configuredResultSuffixes = new WeakMap<CustomConceptMap, DeclaredWordSuffix>();
+
+/** Stock and caller Results expose the same exact lexical declarations as
+ * nominal resolution. Shadowed entries never become a second spelling. */
+export function longestDeclaredResultSuffix(start: number, end: number,
+  keyAt: (index: number) => string, options?: ParseOptions): number | undefined {
+  if (!stockResultSuffix) {
+    stockResultSuffix = new DeclaredWordSuffix();
+    for (const [surface, definition] of DEFAULT_BY_ALIAS)
+      if (definition.role === AdviceArgumentRole.Result) stockResultSuffix.add(surface);
+  }
+  const stock = stockResultSuffix.longest(start, end, keyAt);
+  const map = options?.instructionConceptMap;
+  if (!map) return stock;
+  let configured = configuredResultSuffixes.get(map);
+  if (!configured) {
+    configured = new DeclaredWordSuffix();
+    for (const [surface, row] of conceptPostings(map).exact)
+      if (row.input.role === AdviceArgumentRole.Result) configured.add(surface);
+    configuredResultSuffixes.set(map, configured);
+  }
+  const supplied = configured.longest(start, end, keyAt);
+  return stock === undefined ? supplied : supplied === undefined ? stock : Math.min(stock, supplied);
+}
+
 /** Bound complete nominal arbitration by the same registered surfaces as exact lookup. */
 export function medicationInstructionConceptSpanLimit(
   anchor: string, options?: ParseOptions, edge: "start" | "end" = "start"
@@ -297,6 +324,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     code: sourceDefinition.code,
     role: sourceDefinition.role,
     localInstructionObject: sourceDefinition.localInstructionObject,
+    eventTiming: sourceDefinition.eventTiming,
     conditionEvent: sourceDefinition.conditionEvent,
     conditionDomain: sourceDefinition.conditionDomain,
     measuredActivity: sourceDefinition.measuredActivity,
@@ -322,6 +350,7 @@ function normalizeCustomDefinition(
     code: input.code?.trim() || normalizedSurface.replace(/\s+/g, "-"),
     role: input.role ?? AdviceArgumentRole.Free,
     localInstructionObject: input.localInstructionObject,
+    eventTiming: input.eventTiming,
     conditionEvent: input.conditionEvent,
     conditionDomain: input.conditionDomain,
     measuredActivity: input.measuredActivity,

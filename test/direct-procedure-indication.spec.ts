@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig,
+import { calculateTotalUnits, FhirPeriodUnit, getMedicationInstructionAction, importCanonicalCourse, nextDueDosesDetailed, parseSig,
   toFhirR5Dosages } from "../src";
 
 const start = "2027-01-04T00:00:00Z";
@@ -16,13 +16,14 @@ function views(source: string) {
 it("keeps the wound indication on the procedure across the two positions of a measured calendar", () => {
   for (const v of views("Clean the wound as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.")) {
     const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
-    expect(rows).toHaveLength(2);
+    const doses = rows.filter(row => row.amounts?.length);
+    expect(doses).toHaveLength(2);
     const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
     expect(actions.filter(a => a.predicate.lemma === "clean")).toMatchObject([{ args: [
       { role: "site", text: "the wound", conceptId: "wound" }, { role: "manner", text: "as needed" }
     ] }]);
     expect(rows.some(row => row.asNeeded)).toBe(false);
-    expect(rows.map(row => row.excludedWeekdays)).toEqual([["tue"], undefined]);
+    expect(doses.map(row => row.excludedWeekdays)).toEqual([["tue"], undefined]);
     const due = nextDueDosesDetailed(v, query).filter(d => d.time < "2027-01-11");
     expect(due.map(d => d.time)).toEqual([
       "2027-01-05T22:00:00+00:00", "2027-01-07T08:00:00+00:00", "2027-01-07T22:00:00+00:00"
@@ -39,10 +40,14 @@ it.each([
 ] as const)("keeps %s on the selected direct Site before an independent tablet regimen", (manner, schedule, count) => {
   for (const v of views(`Clean the wound ${manner}. Take 1 tablet ${schedule}.`)) {
     const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
-    expect(rows).toHaveLength(1);
-    expect(rows[0].asNeeded).toBeFalsy();
-    expect(rows[0].syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "clean")?.args)
-      .toMatchObject([{ role: "site", text: "the wound" }, { role: "manner", text: manner }]);
+    const doses = rows.filter(row => row.amounts?.length);
+    expect(doses).toMatchObject([{ amounts: [{ quantity: { value: 1, unit: "tab" } }] }]);
+    expect(doses[0].asNeeded).toBeFalsy();
+    expect(doses[0].target).toBeUndefined();
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    expect(actions.filter(a => a.predicate.lemma === "clean")).toMatchObject([{ args: [
+      { role: "site", text: "the wound" }, { role: "manner", text: manner, asNeeded: true }
+    ] }]);
     expect(calculateTotalUnits({ ...query, dosage: v })).toMatchObject({
       totalUnits: count, unit: "tab", quantityKind: "scheduled"
     });
@@ -51,15 +56,21 @@ it.each([
 
 it("retains a separately authored reason on the medication", () => {
   const p = parseSig("Clean the wound as needed. Take 1 tablet daily as needed for pain.", { locale: "en" });
-  expect(p.fhir).toMatchObject([{ asNeeded: true, asNeededFor: [{ text: "pain" }] }]);
-  expect(p.fhir[0].site).toBeUndefined();
+  expect(p.meta.leftoverText).toBeFalsy();
+  expect(p.fhir.filter(d => d.doseAndRate?.length)).toMatchObject([{ asNeeded: true, asNeededFor: [{ text: "pain" }] }]);
+  for (const v of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(v))).stages.flatMap(s => s.administrations);
+    const doses = rows.filter(row => row.amounts?.length);
+    expect(doses).toMatchObject([{ asNeeded: true, syntax: { prn: { reason: { coding: { code: "22253000" } } } } }]);
+    expect(doses[0].target).toBeUndefined();
+  }
 });
 
 it("attaches a direct Site and its indication once before the measured positions", () => {
   const source = "Wash your hands as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
   for (const v of views(source)) {
     const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
-    expect(rows).toHaveLength(2);
+    expect(rows.filter(r => r.amounts?.length)).toHaveLength(2);
     const steps = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
       .filter(action => action.predicate.lemma === "wash");
     expect(steps).toMatchObject([{ sourceText: "Wash your hands as needed", args: [
@@ -73,13 +84,33 @@ it("attaches a direct Site and its indication once before the measured positions
 it("keeps a shampoo indication separate from a later measured pain indication", () => {
   for (const v of views("Shampoo the scalp as needed. Take 2 tablets every 8 hours as needed for pain.")) {
     const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
-    expect(rows).toHaveLength(1);
-    expect(rows[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "shampoo" }, args: [
+    const doses = rows.filter(row => row.amounts?.length);
+    expect(doses).toHaveLength(1);
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    expect(actions).toMatchObject([{ predicate: { lemma: "shampoo" }, args: [
       { role: "site", text: "the scalp", conceptId: "scalp" }, { role: "manner", text: "as needed" }
     ] }]);
-    expect(rows[0].syntax?.site).toBeUndefined();
-    expect(rows[0].asNeeded).toBe(true);
-    expect(rows[0].syntax?.prn?.reason?.coding?.code).toBe("22253000");
-    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(doses[0].target).toBeUndefined();
+    expect(doses[0].asNeeded).toBe(true);
+    expect(doses[0].syntax?.prn?.reason?.coding?.code).toBe("22253000");
+    expect(doses[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(calculateTotalUnits({ ...query, dosage: v })).toMatchObject({ totalUnits: 42, quantityKind: "maximum", unit: "tab" });
+  }
+});
+
+it.each([false, true])("respects an external procedure's declared dose valence (%s)", definesDose => {
+  const base = getMedicationInstructionAction("clean")!;
+  const debrist = { ...base, code: "debrist", display: "Debrist", aliases: ["debrist"], definesDose };
+  const p = parseSig("Debrist the wound PRN. Take 1 tablet every 8 hours.", { instructionActionMap: { debrist } });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const original of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(original));
+    const [procedure, medication] = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(procedure.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "debrist" },
+      args: [{ role: "site", conceptId: "wound" }, { role: "manner", asNeeded: true }] }]);
+    expect(medication.amounts?.[0]?.quantity?.value).toBe(1);
+    const total = () => calculateTotalUnits({ ...query, dosage });
+    if (definesDose) expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(total()).toMatchObject({ totalUnits: 21, quantityKind: "scheduled", unit: "tab" });
   }
 });

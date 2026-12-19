@@ -1,4 +1,3 @@
-import { completeClockWindow, hasRetainedClockOptions } from "./clock-option";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { argumentEventTiming } from "./instruction-graph-ownership";
 import { equalStructuredValues } from "./stable-structure";
@@ -24,8 +23,8 @@ import {
   FhirR6Extension
 } from "./types";
 import {
-  getPrimitiveTranslation, getPrimitiveTranslations,
-  mergeTranslationPrimitiveElement
+  FHIR_TRANSLATION_EXTENSION_URL, getTranslationParts, getPrimitiveTranslations,
+  mergeTranslationPrimitiveElement, withPrimitiveTranslation
 } from "./fhir-translations";
 import relationTerms from "./relation-terminology.json";
 
@@ -628,17 +627,6 @@ function quantityFieldMetadata(field: FhirExtension | undefined, valueKey: "valu
   return metadata;
 }
 
-/** Retained clock primitives without usable values still constrain a round.
- * An empty list means that no supplied option is complete. An absent list
- * means the argument did not specify clock alternatives. */
-export function completeClockOptions(argument: AdviceArgument): AdviceArgument["clockAlternatives"] {
-  if (argument.clockAlternatives?.length) {
-    return argument.clockAlternatives.filter(completeClockWindow);
-  }
-  if (hasRetainedClockOptions(argument)) return [];
-  return undefined;
-}
-
 function parseClockLimit(entry: FhirExtension): AdviceClockLimit | undefined {
   if (typeof entry.valueTime !== "string" || entry.url !== "beforeClockOption" && entry.url !== "afterClockOption") return undefined;
   const relation = entry.url === "beforeClockOption" ? AdviceRelation.Before : AdviceRelation.After;
@@ -790,6 +778,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
       let option: NonNullable<AdviceArgument["clockAlternatives"]>[number] | undefined;
       if (entry.url === "clockWindowOption") {
         let sources: FhirExtension[] | undefined;
+        let incomplete = false;
         let selected: AdviceClockLimit | undefined;
         for (const part of entry.extension ?? []) {
           if (selected && part.url === "quantity") {
@@ -804,7 +793,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
           // A new clock owns its own slot even if its value cannot be decoded.
           const limit = parseClockLimit(part);
           if (!limit) {
-            if (part.url === "beforeClockOption" || part.url === "afterClockOption") selected = undefined;
+            if (part.url === "beforeClockOption" || part.url === "afterClockOption") {
+              selected = undefined;
+              incomplete = true;
+            }
             (sources ??= []).push(part);
             continue;
           }
@@ -814,8 +806,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
         }
         if (option && entry.id) option.windowId = entry.id;
         if (option && sources) option.windowExtensions = sources;
+        if (option && incomplete) option.incomplete = true;
       } else option = parseClockLimit(entry);
-      if (option) (clockAlternatives ??= []).push(option);
+      clockAlternatives ??= [];
+      if (option) clockAlternatives.push(option);
       else (sourceExtensions ??= []).push(entry);
       break;
     }
@@ -1155,6 +1149,21 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
       add(fields, valueString("text", measurement.text || undefined));
     add(fields, valueString("unit", measurement.unit));
     addFieldSources(fields, source?.extension);
+    if (condition.measurementLabels) {
+      const textIndex = fields.findIndex(field => field.url === "text");
+      const text = fields[textIndex];
+      let element = text?._valueString;
+      const original = measurementPrimitiveLabels(element);
+      for (const locale of Object.keys(condition.measurementLabels)) {
+        const label = condition.measurementLabels[locale];
+        if (original?.[locale] !== label) element = withPrimitiveTranslation(element, locale, label);
+      }
+      if (element !== text?._valueString) {
+        const updated = { ...text, url: "text", _valueString: element };
+        if (textIndex >= 0) fields[textIndex] = updated;
+        else fields.push(updated);
+      }
+    }
     const node: FhirExtension = { ...source, url: "measurement", extension: fields };
     if (sourceIndex >= 0) nested[sourceIndex] = node;
     else nested.push(node);
@@ -1162,12 +1171,14 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
   return {...leaf, url: "condition", extension: nested};
 }
 
-/** A measurement label is local to its own selected predicate leaf. */
-export function measurementTextTranslation(condition: CanonicalInstructionCondition, locale: string): string | undefined {
-  if ("operator" in condition || !condition.measurement) return undefined;
-  const node = condition.sourceExtensions?.find(field => field.url === "measurement");
-  const text = node?.extension?.find(field => field.url === "text");
-  return getPrimitiveTranslation(text?._valueString, locale)?.trim() || undefined;
+function measurementPrimitiveLabels(element: FhirExtension["_valueString"]): Record<string, string> | undefined {
+  let labels: Record<string, string> | undefined;
+  for (const extension of element?.extension ?? []) {
+    if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
+    const { locale, content } = getTranslationParts(extension);
+    if (locale && content) (labels ??= Object.create(null))[locale] ??= content;
+  }
+  return labels;
 }
 
 export function parseConditionExtension(extension: FhirExtension): CanonicalInstructionCondition | undefined {
@@ -1221,6 +1232,7 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
   if (node) {
     let name: string | undefined, operation: string | undefined, value: number | undefined;
     let unit: string | undefined, text: string | undefined;
+    let labels: Record<string, string> | undefined, sawText = false;
     let retainSource = hasFieldMetadata(node, "extension");
     for (const field of node.extension ?? []) {
       switch (field.url) {
@@ -1233,6 +1245,7 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
         case "unit": unit ??= field.valueString;
           retainSource ||= hasFieldMetadata(field, "valueString"); break;
         case "text": text ??= field.valueString;
+          if (!sawText) { sawText = true; labels = measurementPrimitiveLabels(field._valueString); }
           retainSource ||= hasFieldMetadata(field, "valueString"); break;
         default: retainSource = true;
       }
@@ -1242,6 +1255,7 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
          operation === "le" || operation === "eq" || operation === "ne")) {
       condition.measurement = { kind: "measurement", name, operation, value,
         ...(unit !== undefined ? { unit } : {}), text: text ?? leaf.text };
+      if (labels) condition.measurementLabels = labels;
       if (!retainSource && text !== undefined) {
         const source = condition.sourceExtensions?.filter(field => field !== node);
         condition.sourceExtensions = source?.length ? source : undefined;

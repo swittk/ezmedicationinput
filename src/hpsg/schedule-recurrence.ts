@@ -1,6 +1,35 @@
 import { FhirPeriodUnit } from "../types";
 import type { HpsgScheduleFeature, HpsgTemporalValence } from "./signature";
 
+// Every modeled fact other than a bare clock point and its source/scope
+// changes what executing a point would mean. Unknown provider annotations
+// are not grammar facts. New native fields must explicitly join a category.
+const additionalScheduleFacts = [
+  "eventAlternatives", "cycleDayConstraint", "repeatCycle", "repeatCount", "unresolvedClock",
+  "unresolvedCalendar", "clockWindow", "weekdayOrdinal", "timingReference",
+  "treatmentStartOffsetDays", "phaseStartReference", "timingCode", "count", "countMax",
+  "duration", "durationMax", "durationUnit", "durationMaxUnit", "durationComparator",
+  "administrationDuration", "administrationDurationMax", "administrationDurationComparator",
+  "administrationDurationRange", "administrationDurationUnit", "administrationOffsetMinutes",
+  "relativeAdministrationInterval", "boundsStart", "openEndedStart", "boundsEnd", "frequency",
+  "frequencyWithinDay", "frequencyMax", "period", "periodMax", "periodUnit", "offset",
+  "offsetMin", "offsetMax", "when", "dayOfWeek", "dayOfMonth", "calendarEvents",
+  "activityTiming", "eventWindow", "occurrenceCap", "maxDosePerPeriod",
+  "maxDosePerAdministration"
+] as const satisfies readonly (keyof HpsgScheduleFeature)[];
+type AssertComplete<T extends never> = T;
+type CompleteScheduleFacts = AssertComplete<Exclude<keyof HpsgScheduleFeature,
+  "attachmentClass" | "timeOfDay" | "sourceRanges" | (typeof additionalScheduleFacts)[number]>>;
+const additionalFacts = new Set<string>(additionalScheduleFacts);
+
+export function exactPointSchedule(schedule: HpsgScheduleFeature | undefined):
+    schedule is HpsgScheduleFeature & { timeOfDay: string[] } {
+  if (!schedule?.timeOfDay?.length) return false;
+  for (const key in schedule)
+    if (additionalFacts.has(key) && schedule[key as keyof HpsgScheduleFeature] !== undefined) return false;
+  return true;
+}
+
 /** A labelled week may contain a shorter course or an explicit
  * whole week. Both ends of a duration range must fit that week. */
 export function fitsNumberedWeek(course: HpsgScheduleFeature | undefined): boolean {

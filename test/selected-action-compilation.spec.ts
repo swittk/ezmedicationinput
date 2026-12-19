@@ -1,11 +1,11 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { selectedInstructionActions } from "../src/hpsg/instruction-relations";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { selectedUtteranceClauseSigns } from "../src/hpsg/utterance-model";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { describe, expect, it } from "vitest";
 import { parseSig, formatSig, importCanonicalCourse, parseInstructionActions } from "../src/index";
 import { parseClauseSign } from "../src/parser";
-import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseInstructionActionProgram } from "../src/parser";
 import { buildInstructionGraph, realizeInstructionAction } from "../src/instruction-graph";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type CanonicalSigClause } from "../src/types";
 

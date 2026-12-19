@@ -1,3 +1,7 @@
+import { selectNativeAdditionalInstruction } from "./instruction-wording";
+import type { HpsgInstructionFeature } from "./signature";
+import type { CanonicalEvidence } from "../types";
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { EventEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
 import { compileDaughterPlan, overlapKeys, type CompiledDaughterPlan } from "./daughter-relation";
@@ -21,7 +25,7 @@ import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "../
 import { normalizeUnit } from "../unit-lexicon";
 import { inferMedicationLocale } from "../locale-detection";
 import { actionMatchAt, administrationSiteHead, nativeDeclaredMaterial } from "../instruction-action-parser";
-import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, selectAdditionalInstructionFromFrames, resolveSelectedRelationAlternativeInstruction } from "../advice";
+import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, resolveSelectedRelationAlternativeInstruction } from "../advice";
 import {
   qualifiedMealStateNominalAt, eventTimingExpressionAt, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary, isExplicitPrnClauseLead,
   type EventTimingExpression
@@ -30,7 +34,7 @@ import {
   argumentFromConceptDefinition, medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept, medicationInstructionConceptCodings, registeredConceptSurfaceState
 } from "../instruction-concept-terminology";
-import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
+import { frameActionDefinition } from "../instruction-graph-ownership";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
@@ -53,7 +57,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { directArticleSite, registeredArticleSiteSynsem } from "./rules/site-rules";
-import { intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { intrinsicActionDirective, publishSelectedActionOccurrences, selectedActionOwnsMethod } from "./action-binding";
 
 export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {
@@ -159,7 +163,9 @@ export interface HpsgEventSelection {
     anchors?: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>;
   };
   /** The selected local row travels with this actual event daughter. */
-  instruction?: CanonicalAdditionalInstructionExpr;
+  instruction?: HpsgInstructionFeature;
+  /** Typed evidence for a local row and its complete Action at selected publication. */
+  materialPublication?: { owner: AdviceFrame; complement: AdviceFrame; ownerText: string; evidence: CanonicalEvidence };
   owner?: AdviceFrame;
   condition?: HpsgConditionFeature;
   /** An unregistered temporal noun remains open until it selects a directive. */
@@ -898,7 +904,7 @@ function instructionForSelectedNominal(
   text: string, frame: AdviceFrame, event?: HpsgEventSelection
 ): CanonicalAdditionalInstructionExpr {
   // Only the completed local frame supplies the uncoded wording.
-  const selected = selectAdditionalInstructionFromFrames(text, [frame], text);
+  const selected = selectNativeAdditionalInstruction(text, [frame], text);
   // Whole-action terminology keeps the actual authored frame. An uncoded
   // nominal row owns only its completed Event arguments and source.
   const local = !selected.coding && event?.arguments?.length
@@ -906,8 +912,10 @@ function instructionForSelectedNominal(
         relation: event.arguments.find(argument => argument.relation)?.relation,
         span: event.source, sourceText: text })
     : frame;
-  return { ...selected, text: selected.coding ? selected.text : realizeSelectedInstructionAction(local, "en") || text,
+  const row: HpsgInstructionFeature = { ...selected,
+    ...(selected.coding ? {} : { text, wordingIntent: "selected-action-or-source" }),
     ...(local !== frame ? { frames: [local] } : {}), attachment: "administration" };
+  return row;
 }
 
 function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSelection): CanonicalAdditionalInstructionExpr {
@@ -3468,7 +3476,7 @@ function deduceEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   return combineEventNonHeadNominal(context, left, right, l, r);
 }
 
-function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
+export function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
   return {
     keys: overlapKeys,
     left: eventDemand,
@@ -3525,10 +3533,20 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
  * pending-member stage has no selected output synsem at all. Other current
  * producing stages stay unknown until their native equations are represented. */
 export function eventConstituentPhraseRule(
-  current: (context: HpsgClauseContext) => HpsgCurrentDaughterQuery<UtteranceCurrent>
+  current: (context: HpsgClauseContext) => HpsgCurrentDaughterQuery<UtteranceCurrent>,
+  adjacent?: () => object
 ): HpsgNativePhraseRule<HpsgClauseContext> {
   return {
     ...EVENT_CONSTITUENT_PHRASE_RULE,
+    daughterRelation(context) {
+      const join = eventDaughterRelation(context);
+      // The original procedure-sequence publisher emits selected Events
+      // and links but never eventSyntax. That is exactly the zero left
+      // Event demand, not an exclusion from another position or provider.
+      join.constructedTerm = (producer, active, left) => left && producer === adjacent?.() &&
+        "kind" in active && active.kind === "procedure-sequence" ? 0 : undefined;
+      return join;
+    },
     currentQuery(context): HpsgCurrentDaughterQuery<UtteranceCurrent> {
       const query = current(context);
       return {

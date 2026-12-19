@@ -1,3 +1,4 @@
+import { mapIntervalUnit } from "../../timing-period";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { isRepeatTime } from "../cadence-argument";
 import { framesStartingAt, licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
@@ -13,7 +14,7 @@ import {
   WORD_FREQUENCIES,
   normalizeBodySiteKey
 } from "../../maps";
-import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { resolveBodySiteLexemeMeaning, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { conditionNegationPrefixLength, negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme,
   normalizeMedicationConditionStateText } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -42,7 +43,6 @@ import {
   FREQUENCY_SIMPLE_WORDS,
   FREQUENCY_TIMES_WORDS,
   mapFrequencyAdverb,
-  mapIntervalUnit
 } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,
@@ -323,7 +323,7 @@ function canStartPrnReasonAtom(context: HpsgClauseContext, start: number): boole
     }
   }
 
-  const resolvedSite = resolveBodySiteLexeme(first.original, context.options?.siteCodeMap, {
+  const resolvedSite = resolveBodySiteLexemeMeaning(first.original, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
   });
   return isResolvedBodySite(resolvedSite);
@@ -372,7 +372,7 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
     const sourceText = joinTokenText(displayTokens).replace(/[{}]/g, "").trim();
     if (
       sourceText &&
-      isResolvedBodySite(resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+      isResolvedBodySite(resolveBodySiteLexemeMeaning(sourceText, context.options?.siteCodeMap, {
         bodySiteContext: context.options?.context?.bodySiteContext
       }))
     ) {
@@ -611,7 +611,7 @@ function createPrnReasonRequest(
     effectiveRange = { start, end };
   }
   const site = siteText
-    ? resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+    ? resolveBodySiteLexemeMeaning(siteText, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     })
     : undefined;
@@ -721,7 +721,7 @@ function parseLocatedPrnAtom(
     const siteText = joinTokenText(tokens.slice(index));
     if (
       isLocatedReasonHead(context, normalizedHead) &&
-      resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+      resolveBodySiteLexemeMeaning(siteText, context.options?.siteCodeMap, {
         bodySiteContext: context.options?.context?.bodySiteContext
       })
     ) {
@@ -735,7 +735,7 @@ function parseLocatedPrnAtom(
     const headText = joinTokenText(tokens.slice(index));
     const normalizedHead = normalizePredicativeReasonHead(context, headText, options);
     if (!isLocatedReasonHead(context, normalizedHead)) continue;
-    const site = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+    const site = resolveBodySiteLexemeMeaning(siteText, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     });
     if (!site) continue;
@@ -753,7 +753,7 @@ function parseLocatedPrnAtom(
 
   if (
     previousLocatedHead &&
-    isResolvedBodySite(resolveBodySiteLexeme(cleanDirectText, context.options?.siteCodeMap, {
+    isResolvedBodySite(resolveBodySiteLexemeMeaning(cleanDirectText, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     }))
   ) {

@@ -1,21 +1,21 @@
+import { preserveSelectedActionOrigin } from "../../action-origin";
 import { connectorLexicalRule, measuredClockSeparator, productLexicalRule } from "./core-rules";
 import { combineSigns } from "../unification";
-import { preserveSelectedActionOrigin, unannotatedCoordinatedArgument } from "../action-binding";
+import { unannotatedCoordinatedArgument } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
-import { realizeSelectedInstructionAction } from "../../instruction-graph";
-import { selectAdditionalInstructionFromFrames, selectedWarningWording, realizeAdviceFramesText, resolveAdviceEllipticalEffectAt,
+import { selectNativeAdditionalInstruction } from "../instruction-wording";
+import { selectedWarningWording, resolveAdviceEllipticalEffectAt,
   resolveAdviceStyleAt, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, isAdviceNegativeNominalLead,
   resolveCompoundAdviceNominalAt } from "../../advice";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { composeLocalizedRecords, localeKeys } from "../../localization";
+import { composeLocalizedRecords } from "../../localization";
 import { joinLocalizedTokens } from "../../locale-realization";
 import { INSTRUCTION_LEADING_SEPARATORS, isInstructionQuantityNominalConnector, QUALITATIVE_DOSE_MODIFIERS, QUALITATIVE_DOSE_UNITS } from "../lexical-classes";
 import { HpsgClauseContext, lexicalRule, normalizeTokenLower, rangeFromTokens,
   tokensAvailable } from "../rule-context";
-import { HpsgLexicalRule, lexicalSign } from "../signature";
+import { HpsgInstructionFeature, HpsgLexicalRule, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { AdviceArgument, AdviceArgumentRole, AdviceForce, AdviceFrame, AdvicePolarity,
-  CanonicalAdditionalInstructionExpr } from "../../types";
+import { AdviceArgument, AdviceArgumentRole, AdviceForce, AdviceFrame, AdvicePolarity } from "../../types";
 
 export function isInstructionSeparator(context: HpsgClauseContext, index: number): boolean {
   const token = context.tokens[index];
@@ -157,15 +157,15 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // the row; a bare administration style remains an adjunct only.
     const independent = negative || Boolean(effect) || owner?.attachmentClass === "procedure";
     const selectedFrame = independent && owner ? owner.frame : frame;
-    const row: CanonicalAdditionalInstructionExpr = {
-      ...selectAdditionalInstructionFromFrames(frame.sourceText, [selectedFrame]),
+    const row: HpsgInstructionFeature = {
+      ...selectNativeAdditionalInstruction(frame.sourceText, [selectedFrame]),
       attachment: independent ? "independent" : "administration" };
     // An elliptical effect selects the registered nominal wording, but its
     // modality belongs to the actual modal head, not the coding template.
     if (effect && row.coding?.code) {
       const wording = selectedWarningWording(frame, row.coding);
       if (wording && wording !== "avoidance") {
-        row.text = realizeAdviceFramesText([frame], "en", { argumentText: () => wording.effect }) ?? row.text;
+        row.wordingIntent = { kind: "selected-advice-argument-label", label: wording.effect };
         if (row.coding.i18n?.th) row.i18n = { th: row.coding.i18n.th, ...row.i18n };
       }
     }
@@ -186,11 +186,7 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         spans: [{ ...frame.span, text: frame.sourceText }] }];
     }
     if (independent && owner) {
-      row.text = realizeSelectedInstructionAction(selectedFrame, "en");
-      const labels: Record<string, string> = {};
-      for (const locale of localeKeys(selectedFrame.predicate.i18n, ...selectedFrame.args.map(argument => argument.i18n)))
-        labels[locale] = realizeSelectedInstructionAction(selectedFrame, locale);
-      if (Object.keys(labels).length) row.i18n = labels;
+      row.wordingIntent = "selected-action-with-locales";
     }
     // A selected qualitative presentation is a patient direction. The
     // action already carries its complete Manner and Material, so the bare

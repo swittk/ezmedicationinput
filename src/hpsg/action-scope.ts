@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList } from "./source-history";
@@ -7,7 +8,7 @@ import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, condit
 import { selectedSourceTokens } from "./source-ranges";
 export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
-import { isClockTimeArgument } from "./action-complements";
+import { isClockTimeArgument } from "../action-complements";
 import { closedCadenceNominalEnd, hasCadenceOrLimit } from "./rules/timing-rules";
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
@@ -25,7 +26,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -199,11 +200,14 @@ export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end:
 /** The two implicit delimiter views must come from the same daughter.
  * A real order relation or explicit conjunction still joins its own heads. */
 export function implicitCoordinationDelimiter(sign: HpsgConditionInput | undefined): boolean {
-  const marker = sign?.synsem.cont.coordinationMarker;
-  const links = sign?.synsem.cont.instructionRelationMarkers;
-  return Boolean(marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange &&
-    links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
-    marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end);
+  return !!sign && !!implicitCoordinationRange(sign.synsem.cont);
+}
+export function implicitCoordinationRange(cont: HpsgSynsem["cont"]): TextRange | undefined {
+  const marker = cont.coordinationMarker, links = cont.instructionRelationMarkers;
+  if (marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange &&
+      links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
+      marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end)
+    return marker.sourceRange;
 }
 
 /** A closed postposed marked indication (for example ", PRN") that can
@@ -1237,11 +1241,11 @@ export function sharedRelativeClockComplements(
  * of which side of the OR was built first. */
 function relativeClockChoice(
   clocks: readonly HpsgClockDaughter[], action: AdviceFrame,
-  marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
+  marker: HpsgSynsem["cont"]["coordinationMarker"],
   links: NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"],
   sourceText: (start: number, end: number) => string
 ): AdviceFrame | undefined {
-  if (!marker.sourceRange || marker.implicit || marker.coordination !== "disjunction" &&
+  if ((!marker?.sourceRange || marker.implicit || marker.coordination !== "disjunction") &&
       !links?.some(edge => edge.coordination === "disjunction")) return;
   const span = { start: clocks[0].sourceRange.start, end: clocks[clocks.length - 1].sourceRange.end };
   // A provisional lexical Time can already cover the whole list. Its
@@ -1254,7 +1258,7 @@ function relativeClockChoice(
     arg.clockAlternatives && arg.span?.start === span.start);
   if (first < 0) return;
   const options: NonNullable<AdviceArgument["clockAlternatives"]> = [];
-  let cursor = first, joined = false;
+  let cursor = first;
   for (let i = 0; i < clocks.length; i++) {
     const clock = clocks[i], range = clock.sourceRange, part = action.args[cursor];
     if (!part || !clock.arguments?.length || clock.arguments.length !== clock.values.length ||
@@ -1274,10 +1278,9 @@ function relativeClockChoice(
     if (i) {
       const previous = clocks[i - 1].sourceRange;
       const between = (r: TextRange) => previous.end <= r.start && r.end <= range.start;
-      const current = between(marker.sourceRange);
+      const current = marker?.sourceRange && between(marker.sourceRange);
       const edge = current ? marker : links?.find(between);
       if (!edge || edge.implicit) return;
-      if (current) joined = true;
       if (edge.coordination === "conjunction") {
         (options[options.length - 1].and ??= []).push(...limits);
         continue;
@@ -1288,7 +1291,7 @@ function relativeClockChoice(
     // inside its disjunct instead of promoting the remaining points.
     options.push(limits.length === 1 ? limits[0] : { ...limits[0], and: limits.slice(1) });
   }
-  if (!joined || options.length < 2) return;
+  if (options.length < 2) return;
   const args = action.args.slice();
   args.splice(first, cursor - first, { role: AdviceArgumentRole.Time, span, authoredPhrase: true,
     clockAlternatives: options, text: sourceText(span.start, span.end) });
@@ -1314,6 +1317,94 @@ export function unboundClockPositions(s: HpsgSynsem, recipient?: AdviceFrame): H
     }
   }
   return at === times.length ? clocks : undefined;
+}
+
+/** A complete exact-Time operand, without other schedule restrictions.
+ * Both the native receiving projection and concrete unification read this. */
+export function unboundConjunctiveClockPositions(s: HpsgSynsem) {
+  const timing = s.head.schedule, temporal = s.valence.temporal;
+  if (!timing || !temporal || s.valence.prn || s.valence.site ||
+      s.head.route || s.cont.condition || s.cont.clinicalAdjunct) return;
+  for (const key in timing) if (key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass" &&
+      timing[key as keyof typeof timing] !== undefined) return;
+  for (const key in temporal) if (key !== "clocks" && key !== "coordinationRanges" &&
+      temporal[key as keyof typeof temporal] !== undefined) return;
+  for (const edge of temporal.coordinationRanges ?? []) if (edge.coordination !== "conjunction") return;
+  return unboundClockPositions(s);
+}
+
+/** Members of an actually coordinated prohibition, selected by the same
+ * explicit negative head. A separately signed action cannot borrow its
+ * clock. The original coordination is preserved, not resynthesized. */
+export function sharedSignedClockRecipients(target: HpsgSynsem, actions: AdviceFrame[],
+  edges = target.valence.instructionCoordinations): boolean {
+  // Directive unification carries the joint edges on its left daughter;
+  // Utterance supplies them on the signed Action daughter itself.
+  const heads = target.valence.instructionDirectives;
+  if (!edges || edges.length !== actions.length - 1 || heads?.length !== actions.length ||
+      actions.length < 2 || target.head.dose || target.head.method ||
+      target.valence.instructionWithholding?.length || target.valence.instructionCondition) return false;
+  const index = new Map<AdviceFrame, number>();
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i], original = selectedActionOrigin(action);
+    if (index.has(original) || action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning ||
+        !!i !== (action.polaritySource === "shared")) return false;
+    index.set(original, i);
+  }
+  const headMembers = new Set<number>(), links = new Set<number>();
+  for (const h of heads) {
+    const at = index.get(selectedActionOrigin(h.frame));
+    if (at === undefined || headMembers.has(at) || !!h.explicit !== (at === 0) ||
+        h.dependent || h.complementRelation || h.unresolvedCoordinationTail) return false;
+    headMembers.add(at);
+  }
+  for (const edge of edges) {
+    const at = index.get(selectedActionOrigin(edge.right));
+    if (!at || links.has(at) || index.get(selectedActionOrigin(edge.left)) !== at - 1 ||
+        edge.implicit || edge.coordination !== "disjunction") return false;
+    links.add(at);
+  }
+  return true;
+}
+
+/** Only the adjacent, selected negative directive can consume these complete
+ * exact Time arguments. A true intervening instruction or an unresolved
+ * choice never becomes an independent medication schedule. */
+export function bindFrontedSignedClockPositions(
+  time: HpsgSynsem, target: HpsgSynsem, actions: AdviceFrame[] | undefined,
+  sourceText: ((start: number, end: number) => string) | undefined,
+  headDelimiter?: TextRange
+): AdviceFrame[] | undefined {
+  const owner = actions?.[0];
+  if (!actions || !owner || !sourceText || owner.polarity !== AdvicePolarity.Negate || target.head.dose || target.head.method ||
+      !target.valence.instructionDirectives?.some(d => d.explicit && d.frame === owner) ||
+      target.valence.temporal?.clocks?.length) return actions;
+  if (actions.length > 1) {
+    if (!sharedSignedClockRecipients(target, actions, target.valence.instructionCoordinations ?? time.valence.instructionCoordinations)) return actions;
+    for (const action of actions) for (const arg of action.args) if (arg.role === AdviceArgumentRole.Time) return actions;
+  }
+  const points = unboundConjunctiveClockPositions(time);
+  if (!points?.length) return actions;
+  const first = points[0].sourceRange.start, end = points[points.length - 1].sourceRange.end;
+  if (end > owner.span.start || owner.args.some(arg => arg.span && arg.span.start < end)) return actions;
+  const timeDelimiter = implicitCoordinationRange(time.cont);
+  if ((time.cont.coordinationMarker || time.cont.instructionRelationMarkers?.length) && !timeDelimiter ||
+      timeDelimiter && headDelimiter && !sameRange(timeDelimiter, headDelimiter)) return actions;
+  const delimiter = timeDelimiter ?? headDelimiter;
+  if (delimiter) {
+    if (delimiter.start < end || delimiter.end > owner.span.start ||
+        sourceText(end, delimiter.start).trim() || sourceText(delimiter.end, owner.span.start).trim()) return actions;
+  } else if (sourceText(end, owner.span.start).trim()) return actions;
+  const args = owner.args.slice();
+  for (const point of points) for (const arg of point.arguments!) args.push(arg);
+  const span = { start: first, end: owner.span.end };
+  const bound = [preserveSelectedActionOrigin(owner, { ...owner, span, args, sourceText: sourceText(first, span.end) })];
+  for (let i = 1; i < actions.length; i++) {
+    const peer = actions[i], own = peer.args.slice();
+    for (const point of points) for (const arg of point.arguments!) own.push(arg);
+    bound.push(preserveSelectedActionOrigin(peer, { ...peer, args: own }));
+  }
+  return bound;
 }
 
 /** The selected OR joins two complete clock operands. A lexical list
@@ -1399,7 +1490,7 @@ export function bindSelectedRelativeClockDaughters(
     });
   }
   const marker = left?.coordinationMarker ?? right?.coordinationMarker;
-  if (sourceText && clocks.length > 1 && marker && !(left?.coordinationMarker && right?.coordinationMarker)) {
+  if (sourceText && clocks.length > 1 && (marker || links?.length) && !(left?.coordinationMarker && right?.coordinationMarker)) {
     for (let index = 0; index < selected.length; index++) {
       const choice = relativeClockChoice(clocks, selected[index], marker, links, sourceText);
       if (!choice) continue;
@@ -1457,6 +1548,11 @@ export function selectClockDaughters(
   });
 }
 
+/** Directional points name a bound, not an exact administration hour. */
+export function unownedRelativeClock(clock: HpsgClockDaughter): boolean {
+  return !clock.owner && (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After);
+}
+
 /** A clock value remains tied to its own lexical daughter when schedules merge. */
 export function scopeClockSchedule(
   schedule: HpsgScheduleFeature | undefined, clocks: readonly HpsgClockDaughter[] | undefined
@@ -1465,7 +1561,7 @@ export function scopeClockSchedule(
   const contributed = new Set<string>(), admitted = new Set<string>();
   for (const clock of clocks) for (const value of clock.values) {
     contributed.add(value);
-    if (clock.selectedScope !== "procedure") admitted.add(value);
+    if (clock.selectedScope !== "procedure" && !unownedRelativeClock(clock)) admitted.add(value);
   }
   const values = schedule.timeOfDay.filter(value => !contributed.has(value) || admitted.has(value));
   if (values.length === schedule.timeOfDay.length)
@@ -1474,7 +1570,8 @@ export function scopeClockSchedule(
   const otherMeaning = Object.keys(schedule).some(key =>
     ["timeOfDay", "attachmentClass", "sourceRanges", "timingCode"].indexOf(key) < 0 &&
     schedule[key as keyof HpsgScheduleFeature] !== undefined);
-  if (!values.length && !otherMeaning) return { ...schedule, attachmentClass: "procedure" };
+  if (!values.length && !otherMeaning)
+    return schedule.attachmentClass === "procedure" ? schedule : { ...schedule, attachmentClass: "procedure" };
   // The Clock no longer contributes these values. Retaining its envelope
   // here would make an independently scoped cadence look shared.
   const ranges = schedule.sourceRanges?.filter(range => !clocks.some(clock =>
@@ -1626,13 +1723,17 @@ interface TreatmentSiteSelection {
 const procedureMethodOwners = new WeakMap<TextRange, WeakMap<object, AdviceFrame | false>>();
 const continuingTreatmentRows = new WeakMap<AdviceFrame, WeakMap<object, number | false>>();
 
-function continuingTreatmentAction(action: AdviceFrame, origin: AdviceFrame): 0 | 1 | false {
-  if (selectedActionOrigin(action) === origin) return 0;
+export function unlocatedCleansingAction(action: AdviceFrame): boolean {
   if (action.predicate.semanticClass !== "cleanse" || action.polarity === AdvicePolarity.Negate) return false;
   for (const argument of action.args)
     if (argument.role === AdviceArgumentRole.Site ||
         argument.role === AdviceArgumentRole.Amount && argument.quantity) return false;
-  return 1;
+  return true;
+}
+
+function continuingTreatmentAction(action: AdviceFrame, origin: AdviceFrame): 0 | 1 | false {
+  if (selectedActionOrigin(action) === origin) return 0;
+  return unlocatedCleansingAction(action) ? 1 : false;
 }
 
 
@@ -2512,27 +2613,39 @@ export function selectedUnresolvedEventTiming(
         if (measure && (measure.minutes === undefined || daughter.unresolved && measure.bound === "maximum")) return event;
       }
     }
+    // A closed qualitative argument (e.g. a registered meal state) conveys
+    // the direction itself; it need not supply a clock for a separate cadence.
+    // Only an unresolved temporal obligation can suspend that cadence.
     if (event.daughters.some(daughter => !daughter.nominalRelation &&
         (daughter.nominal.event || daughter.nominal.modifiedMealState ||
-          daughter.nominal.argument?.role === AdviceArgumentRole.MealState) &&
+          daughter.nominal.argument?.role === AdviceArgumentRole.MealState &&
+          (time.role === AdviceArgumentRole.Time || daughter.quantity || daughter.recurring ||
+            daughter.cadence || daughter.unresolved || daughter.immediateSource)) &&
         (daughter.relation === "before" || daughter.relation === "after" || daughter.relation === "with" ||
           daughter.recurring || daughter.quantity && daughter.relation !== "without"))) return event;
   }
   return;
 }
 
-/** An isolated authored Amount can remain on its advice Action, without
- * introducing any new standing cadence or inheriting an adjacent dose. */
-export function closedAdviceAmount(target: HpsgSynsem, frame: AdviceFrame): boolean {
+/** The Dose and Method were selected on this exact affirmative Action.
+ * Its arguments can later remain on the Action under a signed governor. */
+export function ownsAdviceDose(target: HpsgSynsem, frame: AdviceFrame): boolean {
   const { head, cont, valence } = target, dose = head.dose, binding = dose?.actionBinding;
-  const arg = frame.args[0], method = head.method;
+  const method = head.method;
   return !!binding && !binding.preparation && !dose?.defaulted &&
     frame.predicate.semanticClass === "administration" && !frame.polarity && !frame.modality &&
-    frame.args.length === 1 && arg?.role === AdviceArgumentRole.Amount && !!arg.quantity &&
     selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
     (method?.headClass !== "administration" || selectedActionOwnsMethod(frame, method)) &&
     !head.schedule && !valence.prn && !cont.utterance && !cont.eventSelections?.length &&
     !valence.instructionConditionAntecedents?.length;
+}
+
+/** An isolated authored Amount can remain on its advice Action, without
+ * introducing any new standing cadence or inheriting an adjacent dose. */
+export function closedAdviceAmount(target: HpsgSynsem, frame: AdviceFrame): boolean {
+  const arg = frame.args[0];
+  return frame.args.length === 1 && arg.role === AdviceArgumentRole.Amount && !!arg.quantity &&
+    ownsAdviceDose(target, frame);
 }
 
 export function amountIsPredicateScopedAdvice(target: HpsgSynsem, frames: readonly AdviceFrame[],

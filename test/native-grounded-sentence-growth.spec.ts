@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { importCanonicalCourse, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 import type { constraintForest } from "../src/hpsg/constraint-forest";
 
 type Stats = ReturnType<typeof constraintForest>["stats"];
@@ -107,4 +107,36 @@ it("does not post every closed Action as a different Method of the complete sign
       }
     }
   }
+}, 30_000);
+
+it("keeps the signed Clock list's work linear with a weekday on the other administration", () => {
+  const counts: [number, number][] = [];
+  const from = "2027-01-04T00:00:00Z";
+  for (const width of [4, 8, 12]) {
+    const times: string[] = [];
+    for (let i = 1; i <= width; i++) times.push(String(i).padStart(2, "0") + ":25");
+    const src = times.map(t => "at " + t).join(" and ") +
+      ", do not take 1 tablet; then take 2 tablets at 22:00 on Mondays.";
+    observations.length = 0;
+    const p = parseSig(src);
+    expect(p.meta.leftoverText).toBeUndefined();
+    let pairs = 0, probes = 0;
+    for (const s of observations) { pairs += s.constructivePairs; probes += s.requestOwnershipProbes; }
+    expect(pairs).toBeGreaterThan(0);
+    expect(probes).toBeGreaterThan(0);
+    counts.push([pairs, probes]);
+    for (const v of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const wire = JSON.parse(JSON.stringify(v));
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.map(a => a.quantity?.value)).toEqual([2]);
+      const warning = rows[0].syntax?.instructionGraph?.actions.find(a => a.polarity === "negate");
+      expect(warning?.args.find(a => a.role === "amount")?.quantity?.value).toBe(1);
+      expect(warning?.args.filter(a => a.role === "time").map(a => a.normalized)).toEqual(times.map(t => t + ":00"));
+      expect(nextDueDoses(wire, { from, orderedAt: from, timeZone: "UTC", limit: 2 }))
+        .toEqual(["2027-01-04T22:00:00+00:00", "2027-01-11T22:00:00+00:00"]);
+    }
+  }
+  for (let i = 0; i < 2; i++)
+    expect(counts[2][i] - counts[1][i]).toBeLessThanOrEqual(counts[1][i] - counts[0][i] + 1);
 }, 30_000);

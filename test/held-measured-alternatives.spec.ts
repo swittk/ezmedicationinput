@@ -1,6 +1,6 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { parseClauseSign } from "../src/parser";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 
 it.each([
   ["Hold 3 tablets on Monday and take 2 tablets daily at bedtime or 3 tablets daily at bedtime.", 3, [2, 3], "mon"],

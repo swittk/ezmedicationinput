@@ -158,7 +158,7 @@ import {
 } from "./regimen/parallel-course";
 import {
   eventAlternativeScheduleProjections
-} from "./regimen/coordination-scope";
+} from "./event-alternatives";
 import { getQuantityComparator, retainedTextLimit } from "./fhir-quantity-operator";
 import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
@@ -231,14 +231,9 @@ export {
   FHIR_QUANTITY_COMPARATOR_SYSTEM,
   getEmaQuantityComparator
 } from "./fhir-quantity-operator";
-export {
-  parseInstructionActions,
-  realizeInstructionGraph
-} from "./instruction-graph";
-export {
-  getInstructionActionLocaleAdapter,
-  registerInstructionActionLocaleAdapter
-} from "./instruction-action-locale-adapter";
+export { parseInstructionActions } from "./parser";
+export { realizeInstructionGraph } from "./instruction-graph";
+export { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 export type {
   InstructionActionLocaleAdapter,
   InstructionActionRealizationInput
@@ -549,7 +544,7 @@ function buildWholeCourseResult(
   // The established editable R5 persistence contract is an OUTPUT adapter.
   // Neither canonical course construction nor native execution consumes it.
   const nativeR5Metadata = !parallel && canonical.stages.some(stage => stage.start || stage.end || stage.count !== undefined ||
-    stage.administrations.some(a => a.phaseStart || a.phaseEnd || a.phaseOrigin ||
+    stage.administrations.some(a => a.phaseStart || a.phaseEnd || a.phaseOrigin || a.anchoredLength ||
       a.syntax?.schedule?.maxDosePerAdministration?.length ||
       a.schedule?.recurrence?.calendarWindow?.end !== a.syntax?.schedule?.boundsEnd));
   const courseProjection = typedRepeatCycle || nativeR5Metadata || parallel

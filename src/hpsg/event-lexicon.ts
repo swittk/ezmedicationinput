@@ -1,10 +1,11 @@
+import { mapIntervalUnit, DOSE_TARGET_EVENT_MEMBERS } from "../timing-period";
 import { EventTiming, FhirPeriodUnit } from "../types";
 import type { Token } from "../parser-state";
 import { LexKind } from "../lexer/token-types";
 import { quantityTokenAvailable, type QuantityLexicalContext } from "./quantity-lexicon";
 import { clinicalDurationAt } from "./rule-context";
-import { FREQUENCY_NUMBER_WORDS, mapIntervalUnit } from "./timing-lexicon";
-import { DOSE_TARGET_EVENT_MEMBERS, MEAL_RELATION_BY_TOKEN, MAX_EVENT_TIMING_EXPRESSION_PARTS,
+import { FREQUENCY_NUMBER_WORDS } from "./timing-lexicon";
+import { MEAL_RELATION_BY_TOKEN, MAX_EVENT_TIMING_EXPRESSION_PARTS,
   normalizeTokenLower, EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES,
   EVENT_OFFSET_FRACTIONS, EVENT_OFFSET_ARTICLES, DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS,
   doseComparatorNumberAt, doseComparatorPrefixAt, RANGE_HEAD_CONNECTORS } from "./lexical-classes";

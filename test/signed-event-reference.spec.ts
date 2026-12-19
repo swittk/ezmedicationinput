@@ -1,8 +1,8 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 import { lexicalSign, type HpsgSign, type HpsgSynsem } from "../src/hpsg/signature";
-import { preserveSelectedActionOrigin } from "../src/hpsg/action-binding";
 import { signedMemberFactors } from "../src/hpsg/signed-member-factors";
 import { clinicalMemberInputs } from "../src/hpsg/clinical-daughter-domains";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";

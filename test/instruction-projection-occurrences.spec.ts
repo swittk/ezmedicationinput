@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseClauseSign, tokenize } from "../src/parser";
+import { clauseProjectionPresentation, parseClauseSign, tokenize } from "../src/parser";
 import { parseInstructionActions } from "../src";
 import { ParserState } from "../src/parser-state";
 import { projectHpsgSignToState } from "../src/hpsg/projection";
@@ -13,7 +13,7 @@ function project(rows: Instruction[], existing: Instruction[] = []) {
   projectHpsgSignToState(sign, state, state.tokens, {
     addDayOfWeekList() {}, addWhen() {}, markToken() {}, refreshMethodSurface() {}, setRoute() {},
     recordEvidence() {}
-  });
+  }, clauseProjectionPresentation());
   return state.additionalInstructions;
 }
 

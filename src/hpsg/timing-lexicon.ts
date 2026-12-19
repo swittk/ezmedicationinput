@@ -1,24 +1,9 @@
+import { mapPeriodUnitLabel, mapIntervalUnit, INTERVAL_UNIT_TOKENS_DATA, normalizePeriodRange, normalizePeriodValue } from "../timing-period";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { TIMING_ABBREVIATIONS } from "../maps";
 import { ParserState } from "../parser-state";
 import { EventTiming, FhirPeriodUnit } from "../types";
-import {
-  mapPeriodUnitLabel, mapIntervalUnit,
-  COUNT_CONNECTOR_WORDS_DATA,
-  CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS,
-  COURSE_CONTINUATION_MODIFIERS, COURSE_INITIAL_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS,
-  EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES, EVENT_OFFSET_UNRESOLVED_CONNECTORS,
-  TEMPORAL_RELATION_LEAD_WORDS, AS_NEEDED_LEAD_PHRASES, coordinationConnectorKind,
-  OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt,
-  COUNT_MARKER_TOKENS_DATA,
-  EVERY_INTERVAL_TOKENS_DATA,
-  FREQUENCY_ADVERB_UNITS_DATA,
-  FREQUENCY_CONNECTOR_WORDS_DATA,
-  FREQUENCY_NUMBER_WORDS_DATA,
-  FREQUENCY_SIMPLE_WORDS_DATA,
-  FREQUENCY_TIMES_WORDS_DATA,
-  INTERVAL_UNIT_TOKENS_DATA
-} from "./lexical-classes";
+import { COUNT_CONNECTOR_WORDS_DATA, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, COURSE_CONTINUATION_MODIFIERS, COURSE_INITIAL_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES, EVENT_OFFSET_UNRESOLVED_CONNECTORS, TEMPORAL_RELATION_LEAD_WORDS, AS_NEEDED_LEAD_PHRASES, coordinationConnectorKind, OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt, COUNT_MARKER_TOKENS_DATA, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA } from "./lexical-classes";
 import { HpsgScheduleFeature } from "./signature";
 
 export const EVERY_INTERVAL_TOKENS = EVERY_INTERVAL_TOKENS_DATA;
@@ -34,35 +19,6 @@ const FREQUENCY_ADVERB_UNITS = new Map<string, FhirPeriodUnit>(
     .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
     .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
 );
-
-export function normalizePeriodValue(value: number, unit: FhirPeriodUnit): {
-  value: number;
-  unit: FhirPeriodUnit;
-} {
-  // Avoid fractional-hour repeats in FHIR output: q0.5h/q0.25h become minutes.
-  if (unit === FhirPeriodUnit.Hour && (!Number.isInteger(value) || value < 1)) {
-    return { value: Math.round(value * 60 * 1000) / 1000, unit: FhirPeriodUnit.Minute };
-  }
-  return { value, unit };
-}
-
-export function normalizePeriodRange(
-  low: number,
-  high: number,
-  unit: FhirPeriodUnit
-): { low: number; high: number; unit: FhirPeriodUnit } {
-  if (
-    unit === FhirPeriodUnit.Hour &&
-    (!Number.isInteger(low) || !Number.isInteger(high) || low < 1 || high < 1)
-  ) {
-    return {
-      low: Math.round(low * 60 * 1000) / 1000,
-      high: Math.round(high * 60 * 1000) / 1000,
-      unit: FhirPeriodUnit.Minute
-    };
-  }
-  return { low, high, unit };
-}
 
 const FIXED_PERIOD_SECONDS: Partial<Record<FhirPeriodUnit, number>> = {
   [FhirPeriodUnit.Second]: 1,
@@ -129,22 +85,6 @@ function maybeAssignTimingCode(
   }
 }
 
-/** Standard code for a selected exact daily count, shared by lexical and local cadence. */
-export function timingCodeForDailyFrequency(value: number): string | undefined {
-  switch (value) {
-    case 1:
-      return "QD";
-    case 2:
-      return "BID";
-    case 3:
-      return "TID";
-    case 4:
-      return "QID";
-    default:
-      return undefined;
-  }
-}
-
 function deriveDefaultTimingForPeriod(
   value: number,
   unit: FhirPeriodUnit,
@@ -207,7 +147,6 @@ export function buildPeriodScheduleFeature(
   };
 }
 
-export { mapIntervalUnit } from "./lexical-classes";
 
 /** Complete remaining-day nominal shared by calendar and preposition ownership. */
 export function weekdayComplementNominalEnd(tokens: readonly LexToken[], start: number, limit = tokens.length): number | undefined {

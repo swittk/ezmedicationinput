@@ -17,7 +17,8 @@ import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserSt
 import { buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { getQuantityComparator, simpleQuantityForR5 } from "../src/fhir-quantity-operator";
 import { resolveSigLocalization, resolveCourseLanguage, type SigFormatContext, registerSigLocalization } from "../src/i18n";
-import { parseInstructionActions, realizeInstructionAction, realizeInstructionGraph, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose } from "../src/instruction-graph";
+import { parseInstructionActions } from "../src/parser";
+import { realizeInstructionAction, realizeInstructionGraph, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose } from "../src/instruction-graph";
 import { resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { buildInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { tokenize } from "../src/parser";

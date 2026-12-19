@@ -1,6 +1,8 @@
+import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
+import { bodySiteCodingTargetCount, doseAllocationForTargets } from "./body-site-selection";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
-import { anchoredScheduleDurationEnd } from "./regimen/regimen";
+import { anchoredScheduleDurationEnd } from "./schedule-duration";
 import { administrationTechniqueFromCodings, serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
@@ -14,7 +16,7 @@ import {
   reconcileDerivedTimingCode,
 } from "./dosage-course";
 import type { ParseOptions } from "./types";
-import { normalizeClock } from "./execution/calendar";
+import { normalizeClock } from "./civil-clock";
 import type { HpsgClinicalQuantityFeature } from "./hpsg/signature";
 import {
   buildAdditionalInstructionFramesFromCoding,
@@ -26,8 +28,7 @@ import { realizeSelectedInstructionAction, generateInstructionAdviceTranslations
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
-  bodySiteCodingTargetCount, getBodySiteAdministrationTargetCount, resolveBodySiteTargetText, qualifiedSiteDisplay, doseAllocationForTargets
-} from "./body-site-target";
+  getBodySiteAdministrationTargetCount, resolveBodySiteTargetText, qualifiedSiteDisplay } from "./body-site-target";
 import {
   selectPreferredSiteCoding,
   buildBodySiteSpatialRelationExtensions,
@@ -109,7 +110,6 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
 import { measuredWeekdayPoint, separateClockRestrictions, preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: normal Timing fields retain recognized facts, but eligibility is unresolved. */
@@ -1537,6 +1537,16 @@ function selectCanonicalSiteCoding(
     : site?.coding ?? postcoordinated;
 }
 
+/** Whole-site wording (e.g. a focus modifier) is not always a translation of the anatomical code. */
+function hasIndependentSiteLabel(site: CanonicalSite, coding: CanonicalSite["coding"]): boolean {
+  if (!site.i18n || !coding?.i18n) return false;
+  for (const locale in site.i18n) {
+    const head = localizedValue(coding.i18n, locale);
+    if (head && site.i18n[locale] && site.i18n[locale] !== head) return true;
+  }
+  return false;
+}
+
 function buildSiteCodingArray(
   siteCoding: CanonicalSite["coding"] | undefined,
   options?: FhirProjectionOptions, selectedDisplay = false
@@ -2009,7 +2019,8 @@ export function serializeCanonicalContext(
     // coding translations.
     const siteTextElement = options?.includeTranslationExtensions ||
       (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code ||
-        clause.site.source === "selection" || clause.site.source === "resolver"))
+        clause.site.source === "selection" || clause.site.source === "resolver" ||
+        hasIndependentSiteLabel(clause.site, siteCoding)))
       ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
       : undefined;
     const siteTargetCount = clause.site?.administrationTargetCount;

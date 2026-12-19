@@ -1,4 +1,4 @@
-import type { CanonicalScheduleExpr } from "../types";
+import type { CanonicalScheduleExpr } from "./types";
 
 /** Project alternatives already selected by the grammar; no clause scope is inferred here. */
 export function eventAlternativeScheduleProjections(

@@ -1,3 +1,4 @@
+import { clockHourInRange } from "../timing-period";
 import { hasAdviceArgumentFacts } from "../advice";
 import { inferRouteFromContext, inferUnitFromContext, normalizeDosageForm } from "../context";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_ROUTE, ROUTE_TEXT } from "../maps";
@@ -5,7 +6,6 @@ import { mergeI18nRecords } from "../fhir-translations";
 import { AdviceArgumentRole, AdvicePolarity, EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode } from "../types";
 import { enforceHouseholdUnitPolicy, isDiscreteUnit } from "../unit-lexicon";
 import { signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { clockHourInRange } from "./lexical-classes";
 import { UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import { publishSelectedActionOccurrences, selectActionArguments, selectedClauseDose, selectOwnedRouteMethod } from "./action-binding";
 import { localPreparationSchedule, selectedPositionCadence } from "./unification";

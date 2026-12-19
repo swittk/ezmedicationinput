@@ -20,6 +20,12 @@ import {
 
 export const MEDICATION_INSTRUCTION_ACTION_SYSTEM = source.system;
 
+export function definitionCanRepresentPrimaryAdministration(
+  definition: MedicationInstructionActionDefinition | undefined
+): boolean {
+  return Boolean(definition && (!definition.procedural || definition.primaryAdministrationHead));
+}
+
 /** A provider-owned Object or a purely procedural action cannot
  * receive a medication Amount through Repeat ellipsis. */
 export function acceptsElidedRepeatDose(definition: MedicationInstructionActionDefinition | undefined): boolean {

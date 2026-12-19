@@ -1,9 +1,9 @@
+import { disjointBodySiteSelections } from "../src/body-site-selection";
 import { expect, it } from "vitest";
 import {
   calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
   toFhirR5Dosages, type ParseOptions
 } from "../src";
-import { disjointBodySiteSelections } from "../src/body-site-target";
 
 const from = "2027-01-01T00:00:00Z";
 const query = { from, orderedAt: from, timeZone: "UTC", limit: 4, durationValue: 2, durationUnit: FhirPeriodUnit.Day };

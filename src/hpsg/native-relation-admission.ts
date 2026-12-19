@@ -1,3 +1,4 @@
+import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
 import { nativeSourceMeaning as actualMeaning, canonicalSource, completeCoverage, phasePrefixes, foldPhaseRow, phaseSequences, SourceCursor, JoinedVector, type PhaseList, type SourceVector } from "./source-history";
 import { ArgumentEvidenceIndex, evidenceLength } from "./evidence-history";
 import { ObligationAgenda } from "./obligation-agenda";
@@ -34,6 +35,7 @@ import type {
   HpsgInstructionRelation,
   HpsgInstructionRelationEndpoint,
   HpsgInstructionRelationMarker,
+  HpsgInstructionFeature,
   HpsgInstructionWithholdingDaughter,
   HpsgMethodFeature,
   HpsgRouteFeature,
@@ -114,7 +116,7 @@ type CompleteTemporalFields = AssertNoMissingFields<
 type CompleteEventSelectionFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventSelection,
     "kind" | "start" | "end" | "source" | "sourceText" | "daughters" | "immediateBase" | "alternativeDaughters" | "coordination" |
-    "arguments" | "timing" | "instruction" | "owner" | "condition" | "representation" |
+    "arguments" | "timing" | "instruction" | "materialPublication" | "owner" | "condition" | "representation" |
     "administration" | "inheritedAdministration" | "initialActivity">
 >;
 type CompleteUtteranceFields = AssertNoMissingFields<
@@ -198,27 +200,14 @@ type CompleteDoseActionBindingFields = AssertNoMissingFields<
   Exclude<keyof NonNullable<HpsgDoseFeature["actionBinding"]>,
     "frame" | "argument" | "nominal" | "preparation" | "administration">
 >;
-type CompleteScheduleFeatureFields = AssertNoMissingFields<
-  Exclude<keyof HpsgScheduleFeature,
-    "eventAlternatives" | "cycleDayConstraint" | "repeatCycle" | "repeatCount" | "unresolvedClock" | "unresolvedCalendar" | "clockWindow" |
-    "weekdayOrdinal" | "timingReference" | "treatmentStartOffsetDays" | "phaseStartReference" |
-    "attachmentClass" | "sourceRanges" | "timingCode" | "count" | "countMax" | "duration" |
-    "durationMax" | "durationUnit" | "durationMaxUnit" | "durationComparator" |
-    "administrationDuration" | "administrationDurationMax" | "administrationDurationComparator" |
-    "administrationDurationRange" | "administrationDurationUnit" | "administrationOffsetMinutes" |
-    "relativeAdministrationInterval" | "boundsStart" | "openEndedStart" | "boundsEnd" |
-    "frequency" | "frequencyWithinDay" | "frequencyMax" | "period" | "periodMax" | "periodUnit" |
-    "offset" | "offsetMin" | "offsetMax" | "when" | "dayOfWeek" | "dayOfMonth" | "timeOfDay" |
-    "calendarEvents" | "activityTiming" | "eventWindow" | "occurrenceCap" |
-    "maxDosePerPeriod" | "maxDosePerAdministration">
->;
+// Exact point-vs-other schedule features are exhaustively declared in schedule-recurrence.
 type CompleteSiteTargetFields = AssertNoMissingFields<
   Exclude<keyof HpsgAdministrationTargetFeature,
     "routeHint" | "treatmentLocus" | "distributive" | "attachmentClass" | "text" | "i18n" | "source" | "coding" |
-    "spatialRelation" | "restrictions" | "lookupRequest" | "administrationTargetCount" | "range">
+    "spatialRelation" | "restrictions" | "lookupRequest" | "administrationTargetCount" | "range" | "nominalWording">
 >;
 type CompleteSiteCoordinationFields = AssertNoMissingFields<
-  Exclude<keyof HpsgSiteCoordinationFeature, "coordination" | "sourceText" | "range" | "targets">
+  Exclude<keyof HpsgSiteCoordinationFeature, "coordination" | "sourceText" | "range" | "targets" | "wording" | "selectedTargetIndex">
 >;
 type CompleteSiteFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgSiteFeature,
@@ -370,6 +359,7 @@ const K_ROLE = hashKey("role"), K_TEXT = hashKey("text"), K_AUTHORED_PHRASE = ha
 const K_CLOCK_ALTS = hashKey("clockAlternatives");
 const K_MED_REF_I18N = hashKey("medicationReferenceI18n"), K_REL_ALTS = hashKey("relationAlternatives");
 const K_NORMALIZED = hashKey("normalized"), K_CONCEPT_ID = hashKey("conceptId");
+const K_NOMINAL_WORDING = hashKey("nominalWording");
 const K_ADMIN_SITE_REF = hashKey("administrationSiteReference"), K_ADMIN_TARGET_COUNT = hashKey("administrationTargetCount");
 const K_CONDITION_DOMAIN = hashKey("conditionDomain");
 const K_COMPONENTS = hashKey("components"), K_QUANTITY = hashKey("quantity");
@@ -597,6 +587,27 @@ function equalAdviceArgument(a: AdviceArgument | undefined, b: AdviceArgument | 
       a.conceptId !== b.conceptId || a.normalized !== b.normalized || a.conditionDomain !== b.conditionDomain ||
       a.asNeeded !== b.asNeeded || a.authoredPhrase !== b.authoredPhrase || a.administrationSiteReference !== b.administrationSiteReference ||
       a.administrationTargetCount !== b.administrationTargetCount || a.sourceId !== b.sourceId) return false;
+  const aSite = (a as PresentationArgument)[argumentPresentation];
+  const bSite = (b as PresentationArgument)[argumentPresentation];
+  if (aSite !== bSite) {
+    if (aSite?.kind === "coordinated-nominal" || bSite?.kind === "coordinated-nominal") {
+      if (aSite?.kind !== "coordinated-nominal" || bSite?.kind !== "coordinated-nominal" ||
+          aSite.daughters.length !== bSite.daughters.length) return false;
+      for (let i = 0; i < aSite.daughters.length; i++) {
+        const left = aSite.daughters[i], right = bSite.daughters[i];
+        if (left.connector !== right.connector || !equalAdviceArgument(left.argument, right.argument)) return false;
+      }
+    } else if (aSite?.kind === "object-determiner" || bSite?.kind === "object-determiner") {
+      if (aSite?.kind !== "object-determiner" || bSite?.kind !== "object-determiner" ||
+          aSite.determiner !== bSite.determiner || aSite.normalize !== bSite.normalize ||
+          !equalStringRecord(aSite.labels, bSite.labels) ||
+          !equalStructuredValues(aSite.source, bSite.source) || !equalAdviceArgument(aSite.base, bSite.base)) return false;
+    } else if (aSite?.kind === "localized-relative" || bSite?.kind === "localized-relative") {
+      if (aSite?.kind !== "localized-relative" || bSite?.kind !== "localized-relative" ||
+          aSite.sourceLocale !== bSite.sourceLocale || !equalAdviceArgument(aSite.base, bSite.base) ||
+          !equalStructuredValues(aSite.restriction, bSite.restriction)) return false;
+    } else if (!equalStructuredValues(aSite, bSite)) return false;
+  }
   if (!equalRange(a.span, b.span)) return false;
   if (!equalStringList(a.relationAlternatives, b.relationAlternatives)) return false;
   if (!equalAdviceArgQuantity(a.quantity, b.quantity)) return false;
@@ -632,10 +643,28 @@ function equalCanonicalEvidenceList(a: readonly CanonicalEvidence[] | undefined,
   return true;
 }
 
-function equalInstructionExpr(a: CanonicalAdditionalInstructionExpr | undefined, b: CanonicalAdditionalInstructionExpr | undefined): boolean {
+function equalInstructionExpr(a: HpsgInstructionFeature | undefined, b: HpsgInstructionFeature | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   if (a.text !== b.text || a.attachment !== b.attachment) return false;
+  const leftWording = a.wordingIntent, rightWording = b.wordingIntent;
+  if (leftWording !== rightWording) {
+    if (typeof leftWording !== "object" || typeof rightWording !== "object") return false;
+    if (leftWording.kind === "append-selected-clock") {
+      if (rightWording.kind !== leftWording.kind || leftWording.sourceLocale !== rightWording.sourceLocale ||
+          leftWording.sourceClock !== rightWording.sourceClock || leftWording.event !== rightWording.event ||
+          leftWording.clock !== rightWording.clock) return false;
+    } else if (leftWording.kind === "selected-meal-qualification") {
+      if (rightWording.kind !== leftWording.kind || !equalStringList(leftWording.events, rightWording.events)) return false;
+    } else if (leftWording.kind === "selected-advice-argument-label") {
+      if (rightWording.kind !== leftWording.kind || leftWording.label !== rightWording.label) return false;
+    } else {
+      if (rightWording.kind !== leftWording.kind || !equalAdviceFrame(leftWording.source, rightWording.source)) return false;
+      const leftPrior = leftWording.prior, rightPrior = rightWording.prior;
+      if (leftPrior !== rightPrior && (!leftPrior || !rightPrior ||
+          leftPrior.mode !== rightPrior.mode || !equalAdviceFrame(leftPrior.frame, rightPrior.frame))) return false;
+    }
+  }
   if (a.unresolvedMaximum !== b.unresolvedMaximum) {
     if (!a.unresolvedMaximum || !b.unresolvedMaximum ||
         a.unresolvedMaximum.count !== b.unresolvedMaximum.count ||
@@ -768,7 +797,7 @@ function equalSiteTarget(a: HpsgAdministrationTargetFeature, b: HpsgAdministrati
       a.administrationTargetCount !== b.administrationTargetCount) return false;
   if (!equalRange(a.range, b.range)) return false;
   if (!equalFhirCoding(a.coding, b.coding)) return false;
-  if (!equalStringRecord(a.i18n, b.i18n)) return false;
+  if (!equalStringRecord(a.i18n, b.i18n) || !equalStructuredValues(a.nominalWording, b.nominalWording)) return false;
   return (a.spatialRelation === b.spatialRelation || equalStructuredValues(a.spatialRelation, b.spatialRelation)) &&
     (a.restrictions === b.restrictions || equalStructuredValues(a.restrictions, b.restrictions)) &&
     (a.lookupRequest === b.lookupRequest || equalStructuredValues(a.lookupRequest, b.lookupRequest));
@@ -786,7 +815,9 @@ function equalSiteFeature(a: HpsgSiteFeature | undefined, b: HpsgSiteFeature | u
   if (a.coordination !== b.coordination) {
     if (!a.coordination || !b.coordination || a.coordination.coordination !== b.coordination.coordination ||
         a.coordination.sourceText !== b.coordination.sourceText || !equalRange(a.coordination.range, b.coordination.range) ||
-        a.coordination.targets.length !== b.coordination.targets.length) return false;
+        a.coordination.targets.length !== b.coordination.targets.length ||
+        a.coordination.selectedTargetIndex !== b.coordination.selectedTargetIndex ||
+        a.coordination.wording !== b.coordination.wording && !equalStructuredValues(a.coordination.wording, b.coordination.wording)) return false;
     for (let i = 0; i < a.coordination.targets.length; i++) {
       if (!equalSiteTarget(a.coordination.targets[i], b.coordination.targets[i])) return false;
     }
@@ -1139,6 +1170,9 @@ function equalEventSelection(
   left: HpsgSynsem["valence"], right: HpsgSynsem["valence"], at: number
 ): boolean {
   if (a === b) return true;
+  const ap = a?.materialPublication, bp = b?.materialPublication;
+  if (ap !== bp && (!ap || !bp || ap.ownerText !== bp.ownerText || !equalAdviceFrame(ap.owner, bp.owner) ||
+      !equalAdviceFrame(ap.complement, bp.complement) || !equalCanonicalEvidence(ap.evidence, bp.evidence))) return false;
   if (a.kind !== b.kind || a.start !== b.start || a.end !== b.end ||
       a.source.start !== b.source.start || a.source.end !== b.source.end || a.sourceText !== b.sourceText ||
       a.coordination !== b.coordination || a.representation !== b.representation ||
@@ -1493,20 +1527,21 @@ function equalProcedureSource(a: NativeProcedureSequenceSource, b: ActualNativeM
   let events: PhaseList<HpsgEventSelection> | undefined;
   if (isProcedureMeaning(b)) {
     const other = b.procedure;
-    if (source.clause !== other.clause || !equalAdminTechnique(source.path, other.path)) return false;
+    if (source.clause !== other.clause || !equalAdminTechnique(source.path, other.path) ||
+        !equalSiteFeature(source.site, other.site)) return false;
     actions = other.actions; directives = other.directives;
     instructions = other.instructions; events = other.events;
   } else {
     if (b.head.route !== undefined || b.head.dose !== undefined || b.head.schedule !== undefined) return false;
     if ("producing" in b) {
-      if (!equalValenceLocal(sourceEventValence, { site: b.site }) ||
+      if (!equalSiteFeature(source.site, b.site) ||
           !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path }, {
             clauseKind: b.clause, administrationTechnique: b.path
           })) return false;
       actions = b.actions; directives = b.directives; coordinations = b.coordinations;
       instructions = b.instructions; events = b.events;
     } else {
-      if (!equalNonlocal({}, b.nonlocal) || !equalValenceLocal(sourceEventValence, b.valence) ||
+      if (!equalNonlocal({}, b.nonlocal) || !equalValenceLocal(source.site ? { site: source.site } : sourceEventValence, b.valence) ||
           !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path }, b.cont)) return false;
       actions = b.valence.instructionActions; directives = b.valence.instructionDirectives;
       coordinations = b.valence.instructionCoordinations;
@@ -1867,6 +1902,26 @@ export class NativeRelationAdmissionHash {
     if (a.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(a.i18n), 0x01000193)) >>> 0; count++; }
     if (a.sourceId !== undefined) { hash = (hash + Math.imul(K_SOURCE_ID ^ hashStr(a.sourceId), 0x01000193)) >>> 0; count++; }
     if (a.sourceExtensions !== undefined) { hash = (hash + Math.imul(K_SOURCE_EXT ^ hashStructuredValue(a.sourceExtensions, this.values), 0x01000193)) >>> 0; count++; }
+    const site = (a as PresentationArgument)[argumentPresentation];
+    if (site !== undefined) {
+      let siteHash = hashKey(site.kind);
+      if (site.kind === "coordinated-nominal") {
+        for (const daughter of site.daughters)
+          siteHash = appendArrayHash(siteHash, this.hashAdviceArgument(daughter.argument) ^ hashStr(daughter.connector));
+      } else if (site.kind === "object-determiner") {
+        siteHash = appendArrayHash(siteHash, hashStr(site.determiner));
+        if (site.normalize) siteHash = appendArrayHash(siteHash, hashBool(site.normalize));
+        if (site.labels) siteHash = appendArrayHash(siteHash, hashStringRecord(site.labels));
+        if (site.source) siteHash = appendArrayHash(siteHash, hashStr(site.source.locale) ^ hashStr(site.source.text));
+        if (site.base) siteHash = appendArrayHash(siteHash, this.hashAdviceArgument(site.base));
+      } else if (site.kind === "localized-relative") {
+        siteHash = appendArrayHash(siteHash, hashStr(site.sourceLocale));
+        siteHash = appendArrayHash(siteHash, this.hashAdviceArgument(site.base));
+        siteHash = appendArrayHash(siteHash, hashStructuredValue(site.restriction, this.values));
+      } else siteHash = hashStructuredValue(site, this.values);
+      hash = (hash + Math.imul(hashKey("argumentPresentation") ^ siteHash, 0x01000193)) >>> 0;
+      count++;
+    }
     if (a.quantity !== undefined) { hash = (hash + Math.imul(K_QUANTITY ^ this.hashAdviceArgQuantity(a.quantity), 0x01000193)) >>> 0; count++; }
     if (a.span !== undefined) { hash = (hash + Math.imul(K_SPAN ^ hashRange(a.span), 0x01000193)) >>> 0; count++; }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
@@ -1909,7 +1964,7 @@ export class NativeRelationAdmissionHash {
     return result;
   }
 
-  private hashInstructionExpr(inst: CanonicalAdditionalInstructionExpr): number {
+  private hashInstructionExpr(inst: HpsgInstructionFeature): number {
     const cached = this.values.get(inst);
     if (cached !== undefined) return cached;
     let hash = 0x6a09e667, count = 0;
@@ -1925,6 +1980,20 @@ export class NativeRelationAdmissionHash {
       const th = Math.imul(((0x6a09e667 + Math.imul(K_AS_TEXT ^ hashStr(tm.valueAsText), 0x01000193) +
         Math.imul(hashKey("scope") ^ hashStr(tm.scope), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
       hash = (hash + Math.imul(K_TEXT_MAX ^ th, 0x01000193)) >>> 0; count++;
+    }
+    if (inst.wordingIntent !== undefined) {
+      const intent = inst.wordingIntent;
+      let wording = typeof intent === "string" ? hashStr(intent)
+        : Math.imul(hashStr(intent.kind) ^ (intent.kind === "selected-advice-argument-label"
+          ? hashStr(intent.label) : intent.kind === "selected-meal-qualification"
+            ? hashStringList(intent.events) : intent.kind === "append-selected-clock"
+              ? hashStructuredValue(intent, this.values) : this.hashAdviceFrame(intent.source)), 0x01000193);
+      if (typeof intent !== "string" && intent.kind === "default-accompaniment-if-stock" && intent.prior) {
+        wording = Math.imul(wording ^ hashStr(intent.prior.mode), 0x01000193);
+        wording = Math.imul(wording ^ this.hashAdviceFrame(intent.prior.frame), 0x01000193);
+      }
+      hash = (hash + Math.imul(hashKey("wordingIntent") ^ wording, 0x01000193)) >>> 0;
+      count++;
     }
     if (inst.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(inst.text), 0x01000193)) >>> 0; count++; }
     if (inst.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(inst.i18n), 0x01000193)) >>> 0; count++; }
@@ -2104,6 +2173,7 @@ export class NativeRelationAdmissionHash {
     if (s.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(s.attachmentClass), 0x01000193)) >>> 0; count++; }
     if (s.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(s.text), 0x01000193)) >>> 0; count++; }
     if (s.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(s.i18n), 0x01000193)) >>> 0; count++; }
+    if (s.nominalWording !== undefined) { hash = (hash + Math.imul(K_NOMINAL_WORDING ^ hashStructuredValue(s.nominalWording, this.values), 0x01000193)) >>> 0; count++; }
     if (s.source !== undefined) { hash = (hash + Math.imul(K_SOURCE ^ hashStr(s.source), 0x01000193)) >>> 0; count++; }
     if (s.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(s.coding), 0x01000193)) >>> 0; count++; }
     if (s.spatialRelation !== undefined) { hash = (hash + Math.imul(K_SPATIAL_REL ^ hashStructuredValue(s.spatialRelation, this.values), 0x01000193)) >>> 0; count++; }
@@ -2135,11 +2205,15 @@ export class NativeRelationAdmissionHash {
         th = appendArrayHash(th, (Math.imul(tHash ^ tCount, 0x01000193) >>> 0));
       }
       th = Math.imul(th ^ c.targets.length, 0x01000193) >>> 0;
+      const selected = c.selectedTargetIndex;
       const ch = Math.imul(((0x6a09e667 +
         Math.imul(K_COORDINATION ^ hashStr(c.coordination), 0x01000193) +
         Math.imul(K_SOURCE_TEXT ^ hashStr(c.sourceText), 0x01000193) +
         Math.imul(K_RANGE ^ hashRange(c.range), 0x01000193) +
-        Math.imul(K_TARGETS ^ th, 0x01000193)) >>> 0) ^ 4, 0x01000193) >>> 0;
+        Math.imul(K_TARGETS ^ th, 0x01000193) +
+        (c.wording ? Math.imul(hashKey("siteCoordinationWording") ^ hashStructuredValue(c.wording, this.values), 0x01000193) : 0) +
+        (selected === undefined ? 0 : Math.imul(hashKey("siteCoordinationSelectedTarget") ^ hashNumber(selected), 0x01000193))) >>> 0) ^
+        (4 + Number(c.wording !== undefined) + Number(selected !== undefined)), 0x01000193) >>> 0;
       hash = (hash + Math.imul(K_COORDINATION ^ ch, 0x01000193)) >>> 0; count++;
     }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
@@ -2569,7 +2643,7 @@ export class NativeRelationAdmissionHash {
     const v: HpsgSynsem["valence"] = native ? {} : value as HpsgSynsem["valence"];
     const cached = native ? undefined : this.values.get(v);
     if (cached !== undefined) return cached;
-    const site = coordinate ? coordinate.site : v.site;
+    const site = procedure ? procedure.site : coordinate ? coordinate.site : v.site;
     const actions = procedure ? procedure.actions : coordinate ? coordinate.actions : v.instructionActions;
     const directives = procedure ? procedure.directives : coordinate ? coordinate.directives : v.instructionDirectives;
     const coordinations = coordinate ? coordinate.coordinations : v.instructionCoordinations;
@@ -2668,6 +2742,12 @@ export class NativeRelationAdmissionHash {
         let tc = 3;
         if (tm.anchors !== undefined) { th = (th + Math.imul(K_ANCHORS ^ this.hashEventAnchorList(tm.anchors), 0x01000193)) >>> 0; tc++; }
         h = (h + Math.imul(K_TIMING ^ (Math.imul(th ^ tc, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+      }
+      if (e.materialPublication) {
+        const proof = e.materialPublication;
+        const content = Math.imul(this.hashAdviceFrame(proof.owner) ^ this.hashAdviceFrame(proof.complement), 0x01000193)
+          ^ hashStr(proof.ownerText) ^ this.hashCanonicalEvidenceList([proof.evidence]);
+        h = (h + Math.imul(hashKey("materialPublication") ^ content, 0x01000193)) >>> 0; cnt++;
       }
       if (e.instruction !== undefined) { h = (h + Math.imul(K_INSTRUCTION ^ this.hashInstructionExpr(e.instruction), 0x01000193)) >>> 0; cnt++; }
       if (e.owner !== undefined) { h = (h + Math.imul(K_OWNER ^ this.hashAdviceFrame(e.owner), 0x01000193)) >>> 0; cnt++; }
@@ -3509,13 +3589,16 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
     name(method?.doseReference?.frame);
     name(method?.doseReference?.argument);
   }
-  function administration(h: HpsgSynsem["head"], site?: HpsgSiteFeature, prn?: HpsgSynsem["valence"]["prn"]) {
-    methodOwners(h.method);
-    binding(h.dose);
+  function siteOwners(site?: HpsgSiteFeature) {
     name(site?.actionOwner);
     name(site?.administrationOwner);
     name(site?.destination);
     for (const frame of site?.preparationHeads ?? []) name(frame);
+  }
+  function administration(h: HpsgSynsem["head"], site?: HpsgSiteFeature, prn?: HpsgSynsem["valence"]["prn"]) {
+    methodOwners(h.method);
+    binding(h.dose);
+    siteOwners(site);
     for (const arg of prn?.instructionArguments ?? []) name(arg);
   }
   function condition(selected: NonNullable<HpsgSynsem["cont"]["condition"]>) {
@@ -3538,6 +3621,7 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
   if (isProcedureMeaning(s)) {
     const source = s.procedure;
     methodOwners(source.method?.fields);
+    siteOwners(source.site);
     column(source.actions, observeNominalOwner);
     column(source.directives, observeDirectiveOwners);
     if (relations && observeRelations) observeRelations(relations);
@@ -3730,7 +3814,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
       const owner = this.owners.intern([{ kind: "nominal", origin: prohibitedAlternative }]);
       key = Math.imul(key ^ owner.id, 0x01000193);
     }
-    if (warnings) key = Math.imul(key ^ hashStringList(warnings), 0x01000193);
+    if (warnings) key = Math.imul(key ^ hashStructuredValue(warnings), 0x01000193);
     const indices = selectedSiteIndices(source);
     if (indices) key = Math.imul(key ^ selectedIndexHash(indices, this.siteIndexRows), 0x01000193);
     return key;

@@ -1,12 +1,14 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "./action-origin";
+import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./timing-period";
 import { isCadenceArgument } from "./timing-coding";
-import { isClockTimeArgument } from "./hpsg/action-complements";
+import { isClockTimeArgument } from "./action-complements";
 import { completeClockWindowWording, hasRetainedClockOptions } from "./clock-option";
-import { measurementTextTranslation } from "./instruction-graph-fhir";
+import { measurementTextTranslation } from "./measurement-labels";
 import { objectValues } from "./utils/object";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
-import { selectedRelativeClockChoice, ownsProcedureIndication, selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
+import { selectedRelativeClockChoice, ownsProcedureIndication, selectsCompleteSite, selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { authoredWarningOccurrence } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
@@ -27,7 +29,7 @@ import {
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { getBodySiteText } from "./body-site-lookup";
-import { codingSystemWithSnomedDefault } from "./snomed";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { scanSurfaceTokens } from "./lexer/surface";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS, routeCodeFromCodings } from "./maps";
@@ -40,33 +42,10 @@ import {
   conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme,
   medicationConditionLexicalFeatures, medicationGuardClauseBoundary
 } from "./medication-condition";
-import {
-  getInstructionActionLocaleAdapter,
-  translatedQuantity,
-  instructionDirectivePrefixCoversSource,
-  matchesNativeNegatedWording,
-  stockSiteObject,
-  hasRegisteredInstructionActionWording,
-  hasSelectedActionWording,
-  timedRepeatObject,
-  hasRegisteredConditionWording,
-  articleSelectsInstructionObject,
-  selectedConditionalContinuation,
-  instructionArgumentNeedsAuthoredDirections,
-  instructionSiteRelation,
-  instructionFrameMaterialRelation,
-  instructionActionDefinitionForRealization,
-  hasRelativeActivityRealization,
-  conditionTimeSuffix,
-  qualifiedConditionTime,
-  realizeTimeArgument, typedClockWordingCovered, retainedTimeNeedsSpace,
-  realizeArgumentRelationAlternatives,
-  realizeDurationArgument,
-  realizeMedicationMeasurement, measurementComparisonSuffix, usesNativeMeasurementComparison,
-  localizedWeekdayArgument,
-  InstructionActionRealizationInput,
-  type InstructionActionLocaleAdapter
-} from "./instruction-action-locale-adapter";
+import { translatedQuantity, instructionDirectivePrefixCoversSource, matchesNativeNegatedWording, stockSiteObject, hasSelectedActionWording, timedRepeatObject, articleSelectsInstructionObject, selectedConditionalContinuation, instructionArgumentNeedsAuthoredDirections, instructionSiteRelation, instructionFrameMaterialRelation, instructionActionDefinitionForRealization, hasRelativeActivityRealization, conditionTimeSuffix, qualifiedConditionTime, realizeTimeArgument, typedClockWordingCovered, retainedTimeNeedsSpace, realizeArgumentRelationAlternatives, realizeDurationArgument, InstructionActionRealizationInput, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { realizeMedicationMeasurement, measurementComparisonSuffix } from "./measurement-wording";
+import { localizedWeekdayArgument } from "./weekday-wording";
+import { hasRegisteredInstructionActionWording, hasRegisteredConditionWording, usesNativeMeasurementComparison, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { FhirPeriodUnit } from "./types";
 import { localAsNeededLabels, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, recurringEventLabels, registeredTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
 import {
@@ -81,13 +60,11 @@ import {
 } from "./relation-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
-  DOSE_TARGET_DAYPART_CLOCK_RANGES,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DISCOURSE_CONNECTORS,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
-  ACTION_SEQUENCE_RELATION_TOKENS,
-  MEAL_TIMING_BY_RELATION
+  ACTION_SEQUENCE_RELATION_TOKENS
 } from "./hpsg/lexical-classes";
 import { isAuthoredMeasuredTime, isFirstAdministrationReference, resolveMedicationInstructionConcept,
   getMedicationInstructionConcept, instructionConceptDefinitionForWording, modalRepeat } from "./instruction-concept-terminology";
@@ -120,15 +97,14 @@ import {
   ParseOptions,
   TextRange
 } from "./types";
+import { definitionCanRepresentPrimaryAdministration } from "./instruction-action-terminology";
 import {
-  definitionCanRepresentPrimaryAdministration,
-  SNOMED_SYSTEM,
   type ActionDefinition,
   type InstructionActionProgram,
   trimSemanticText
 } from "./instruction-action-parser";
 import {
-  frameActionDefinition,
+  isMedicationAdministrationAdvice, isSupplementalHydrationInstruction, frameActionDefinition,
   argumentEventTiming,
   codingEquivalent,
   selectedAdviceFrameMatchesGraph,
@@ -160,7 +136,7 @@ import {
 } from "./instruction-graph-ownership";
 import { resolveCourseLanguage } from "./i18n";
 import { getPrimitiveTranslation } from "./fhir-translations";
-export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal, parseInstructionActions } from "./instruction-action-parser";
+export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal } from "./instruction-action-parser";
 export {
   frameActionDefinition,
   sameTypedWarning,
@@ -182,52 +158,6 @@ type SemanticSourceKind = "workflow" | "instruction";
 
 interface SemanticSourceSpan extends TextRange {
   kind: SemanticSourceKind;
-}
-
-/** Complete medication nominals already resolved by the registered concept owner. */
-const MEDICATION_NOMINAL_CONCEPTS = new Set([
-  "product", "medication-dose", "medication-tablet", "medication-capsule"
-]);
-
-/** An undosed administration frame can supply counsel about an existing dose.
- * Its typed manner/accompaniment stays distinct from a new dose or clock. */
-export function isMedicationAdministrationAdvice(frame: AdviceFrame, options?: ParseOptions): boolean {
-  if (!definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, options))) return false;
-  let counsel = false;
-  for (const argument of frame.args) {
-    if (argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Duration ||
-        argument.role === AdviceArgumentRole.Site) return false;
-    if (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) {
-      if (argument.quantity || !argument.conceptId || !MEDICATION_NOMINAL_CONCEPTS.has(argument.conceptId)) return false;
-    } else if (argument.role === AdviceArgumentRole.Time) {
-      const timing = argumentEventTiming(argument), relation = argument.relation ?? frame.relation;
-      if (!timing || !relation || !MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")?.has(timing)) return false;
-      counsel = true;
-    } else if (argument.role === AdviceArgumentRole.Manner ||
-        relationHasSemanticClass(argument.relation ?? frame.relation, "accompaniment")) {
-      counsel = true;
-    }
-  }
-  return counsel;
-}
-
-/** A water-consumption counseling frame with a typed fluid substance is
- * supplemental advice, not an independent administered medication. A numeric
- * medicine drink (e.g. 5 mL solution BID) has a separate Amount/medication
- * entity and remains an ordinary drug administration.
- */
-const HYDRATION_SUBSTANCE_CONCEPTS = new Set([
-  "water", "clean_water", "plenty-of-water"
-]);
-export function isSupplementalHydrationInstruction(frame: AdviceFrame, allowMeasured = false): boolean {
-  if (frame.predicate.lemma !== "drink") return false;
-  const amount = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
-  if (amount && (!allowMeasured || frame.args.some(arg => arg.role === AdviceArgumentRole.Time))) return false;
-  return frame.args.some(arg =>
-    (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Object) &&
-    arg.conceptId !== undefined && HYDRATION_SUBSTANCE_CONCEPTS.has(arg.conceptId) &&
-    (!amount || frame.args.every(candidate => candidate.role !== AdviceArgumentRole.Amount ||
-      !candidate.quantity || argumentContainsAmountOccurrence(arg, candidate))));
 }
 
 function frameIsProcedural(frame: AdviceFrame, options?: ParseOptions): boolean {
@@ -1396,18 +1326,25 @@ function finalizeInstructionGraph(
     let instructionOnly = true;
     instructionOwnership: for (const action of graph.actions) {
       const definition = frameActionDefinition(action, options);
-      if (definition?.semanticClass !== "observe" || !definition.procedural || definition.definesDose ||
-          definition.primaryAdministrationHead || definition.administrationMethod ||
-          action.polarity || action.modality || !action.args.some(isCadenceArgument)) {
+      if (!definition?.procedural || definition.definesDose || action.polarity || action.modality) {
         instructionOnly = false;
         break;
       }
-      // An unresolved Amount remains a possible medication quantity.
-      // A procedure-only Method does not prove what that Amount measures.
+      const observation = definition.semanticClass === "observe" && !definition.primaryAdministrationHead &&
+        !definition.administrationMethod;
+      const site = action.args[0]?.role === AdviceArgumentRole.Site;
+      let ownsQualifier = false;
       for (const argument of action.args) {
-        if (argument.role !== AdviceArgumentRole.Amount) continue;
+        // A procedure-only Method cannot decide what an unresolved Amount measures.
+        if (argument.role === AdviceArgumentRole.Amount) {
+          instructionOnly = false;
+          break instructionOwnership;
+        }
+        if (observation && isCadenceArgument(argument) || site && ownsProcedureIndication(action, argument)) ownsQualifier = true;
+      }
+      if (!ownsQualifier) {
         instructionOnly = false;
-        break instructionOwnership;
+        break;
       }
     }
     if (instructionOnly) ownership.instructionOnly = true;
@@ -1627,7 +1564,16 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
     // The selected nominal owns its wording; a broad event code supplies
     // only the fallback when that occurrence has no requested translation.
-    const localized = localizedValue(arg.i18n, locale) ?? localizedTimeArgument(arg.normalized, locale);
+    const supplied = localizedValue(arg.i18n, locale);
+    if (!supplied && !arg.span && !arg.conceptId && !arg.coding && !arg.codings?.length &&
+        arg.text && arg.text !== arg.normalized) {
+      // Registered aliases may localize the same whole label, but a broad
+      // normalized legacy value cannot discard the caller's qualification.
+      const event = resolveMedicationInstructionConcept(arg.normalized)?.eventTiming;
+      if (event !== undefined && resolveMedicationInstructionConcept(arg.text)?.eventTiming !== event)
+        return arg.text;
+    }
+    const localized = supplied ?? localizedTimeArgument(arg.normalized, locale);
     if (localized) return qualifiedConditionTime(arg, inferMedicationLocale(arg.text) ?? "en", locale)?.anchor ?? localized;
   }
   const direct = localizedValue(arg.i18n, locale);
@@ -2351,7 +2297,11 @@ function realizeAction(
     frame: argumentFrame, locale, label, amount, theme, container, destination, site,
     // Object-time selects the Theme directly. Expose it to the stock
     // wording adapter without changing a caller's realization context.
-    selectedObject: objectArg ?? (realizerKey === "object-time" && themeArg && !registeredWording &&
+    selectedObject: objectArg ?? (realizerKey === "amount-duration" && !amount && !registeredWording &&
+      !hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate)
+      ? frame.args.find(arg => !arg.relation && !arg.quantity &&
+          (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance)) : undefined) ??
+      (realizerKey === "object-time" && themeArg && !registeredWording &&
       !hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate) ? themeArg : undefined),
     presentation,
     modalityText: registeredWording && hasRegisteredAdviceWording(locale, "realizeModality")
@@ -3309,7 +3259,7 @@ export function measurementConditionWordingCovered(
   // the entire comparison. Compare the chosen label, not the source scalar.
   // Reuse the exact displayed suffix even for a translated, qualified name
   // outside the observation lexicon. This never determines a cutoff.
-  if (!("operator" in condition) && condition.measurement && condition.sourceExtensions &&
+  if (!("operator" in condition) && condition.measurement &&
       measurementTextTranslation(condition, locale)) {
     const label = displayedWording ?? localizedValue(condition.i18n, locale);
     if (!label) return false;

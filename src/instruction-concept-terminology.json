@@ -267,6 +267,7 @@
     },
     {
       "code": "immediacy",
+      "eventTiming": "IMD",
       "coding": {"system": "http://snomed.info/sct", "code": "88694003", "display": "Immediate"},
       "role": "time",
       "display": "immediately",
@@ -904,6 +905,7 @@
     },
     {
       "code": "morning",
+      "eventTiming": "MORN",
       "coding": {"system": "http://snomed.info/sct", "code": "73775008", "display": "Morning"},
       "role": "time",
       "display": "the morning",
@@ -919,6 +921,7 @@
     },
     {
       "code": "noon",
+      "eventTiming": "NOON",
       "coding": {"system": "http://snomed.info/sct", "code": "71997007", "display": "Noon"},
       "role": "time",
       "display": "noon",
@@ -933,6 +936,7 @@
     },
     {
       "code": "afternoon",
+      "eventTiming": "AFT",
       "coding": {"system": "http://snomed.info/sct", "code": "422133006", "display": "Afternoon"},
       "role": "time",
       "display": "the afternoon",
@@ -948,6 +952,7 @@
     },
     {
       "code": "evening",
+      "eventTiming": "EVE",
       "coding": {"system": "http://snomed.info/sct", "code": "3157002", "display": "Evening"},
       "role": "time",
       "display": "the evening",
@@ -963,6 +968,7 @@
     },
     {
       "code": "night",
+      "eventTiming": "NIGHT",
       "coding": {"system": "http://snomed.info/sct", "code": "2546009", "display": "Night time"},
       "role": "time",
       "display": "night",
@@ -1213,6 +1219,7 @@
     },
     {
       "code": "bedtime",
+      "eventTiming": "HS",
       "coding": {"system": "http://snomed.info/sct", "code": "21029003", "display": "Bedtime"},
       "role": "time",
       "display": "bedtime",

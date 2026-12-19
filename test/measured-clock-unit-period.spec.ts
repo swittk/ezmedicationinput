@@ -519,10 +519,28 @@ it("retains an unresolved measured clock target before an indicated amount", () 
 });
 
 it.each([
+  ["", 60, 12],
+  [". If dizzy, take 2 mL at 10 pm", 74, 19]
+] as const)("keeps a configured weekday target separate from its following command (%s)", (suffix, total, count) => {
+  for (const dosage of forms(en + "Hold 5 lune on Friday" + suffix, { unitMap: { lune: "mL" } })) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual(suffix ? [5, 2] : [5]);
+    expect(rows[0].asNeeded).toBeFalsy();
+    if (suffix) expect(rows[1].syntax?.prn?.reasons?.map(item => item.text)).toEqual(["dizziness"]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
+    const due = nextDueDoses(dosage, { ...query, limit: 40 }).filter(t => t < "2027-01-11");
+    expect(due).toHaveLength(count);
+    expect(due.filter(t => t.startsWith("2027-01-08"))).toEqual(suffix ? ["2027-01-08T22:00:00+00:00"] : []);
+  }
+});
+
+it.each([
   [en + "Hold 5 mL on Friday if dizzy take 2 mL at 10 pm", "dizziness", 74, 19],
   [th + "งด 5 มล วันศุกร์ ถ้าเวียนศีรษะ 2 มล เวลา 22:00", "เวียนศีรษะ", 74, 19],
   [th + "งด 5 มล ก่อนเวลา 21:00 น. วันศุกร์ ถ้าเวียนศีรษะ กิน 2 มล เวลา 22:00", "เวียนศีรษะ", 79, 20],
   [en + "Hold 5 mL on Friday before 9 pm if dizzy take 2 mL every 6 hours up to 2 doses", "dizziness", 69, 15],
+  [en + "Withhold 5 mL on Friday before 9 pm if unusual symptom take 2 mL every 8 hours up to 2 doses", "unusual symptom", 69, 15],
+  [en + "Hold 5 mL on Friday before 9 pm if dizzy take 2 mL every 6 hours up to 2 times", "dizziness", 69, 15],
   [th + "งด 5 มล วันศุกร์ ถ้าเวียนศีรษะ กิน 2 มล ทุก 6 ชั่วโมง ไม่เกิน 2 ครั้ง", "เวียนศีรษะ", 64, 14]
 ] as const)("preserves the measured consequent and its own maximum after a hold in %s", (source, reason, total, count) => {
   for (const dosage of forms(source)) {
@@ -643,4 +661,18 @@ it("preserves an incomplete per-dose marker without inventing a quantity", () =>
   const rows = parsed.meta.canonical.course!.stages[0].administrations;
   expect(rows[0].amounts).toBeUndefined();
   expect(() => calculateTotalUnits({ ...query, dosage: parsed.fhir })).toThrow(expect.objectContaining({ code: "missing-dose" }));
+});
+
+it("keeps each completed recipient's own weekday when a third scoped administration joins", () => {
+  const source = "Take 1 mL at 8 am. Hold 1 mL on Tuesday. Take 2 mL at 9 am. Hold 2 mL on Thursday. Take 3 mL at 10 am. Hold 3 mL on Friday";
+  for (const dosage of forms(source)) {
+    const quantities = importCanonicalCourse(dosage).stages.flatMap(stage =>
+      stage.administrations.map(row => row.amounts?.[0]?.quantity?.value));
+    expect(quantities).toEqual([1, 2, 3]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(36);
+    const due = nextDueDoses(dosage, { ...query, limit: 40 }).filter(t => t < "2027-01-11");
+    expect(due).toHaveLength(18);
+    for (const excluded of ["2027-01-05T08:", "2027-01-07T09:", "2027-01-08T10:"])
+      expect(due.some(t => t.startsWith(excluded))).toBe(false);
+  }
 });

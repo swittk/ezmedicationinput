@@ -3,7 +3,7 @@ import { medicationConditionLexicalFeatures } from "../src/medication-condition"
 import { ParserState } from "../src/parser-state";
 import { tokenize } from "../src/parser";
 import { registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
-import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-locale-providers";
 import type { ParseOptions } from "../src/types";
 import { expect, it } from "vitest";
 import { getAdviceLocaleAdapter } from "../src/advice-locale-adapter";

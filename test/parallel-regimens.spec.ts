@@ -1,4 +1,4 @@
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
+import { selectedActionOrigin } from "../src/action-origin";
 import { observeSelectedRegimen } from "./helpers/selected-regimen";
 import { projectCanonicalCourse, evaluateMedicationCondition, nextDueDosesDetailed } from "../src/index";
 import { describe, expect, it } from "vitest";
@@ -16,9 +16,9 @@ import {
 import {
   buildRegimenGraph
 } from "../src/regimen/regimen";
-import { normalizeClock } from "../src/execution/calendar";
+import { normalizeClock } from "../src/civil-clock";
 import { lexInput } from "../src/lexer/lex";
-import { anchoredScheduleDurationEnd } from "../src/regimen/regimen";
+import { anchoredScheduleDurationEnd } from "../src/schedule-duration";
 import { clauseForAdministration } from "../src/canonical/compile";
 import { courseToR5 } from "../src/adapters/canonical-course";
 import { courseToR6 } from "../src/adapters/canonical-course";

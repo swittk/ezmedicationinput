@@ -1249,9 +1249,11 @@ export interface AdviceArgument {
   /** This Manner carries its own Action's PRN, independent of the dose. */
   asNeeded?: true;
   text: string;
-  /** Each option is a window. All limits in that option must hold together. */
+  /** Each option is a window. An empty list records alternatives with no usable clocks. */
   clockAlternatives?: Array<AdviceClockLimit & {
     and?: AdviceClockLimit[];
+    /** The source asserts another limit without supplying its clock. */
+    incomplete?: true;
     windowId?: string;
     windowExtensions?: FhirExtension[];
   }>;
@@ -1727,6 +1729,8 @@ export interface MedicationInstructionActionInput
 export interface MedicationInstructionConceptDefinition {
   /** An instruction-owned Object retains its own temporal complements. */
   localInstructionObject?: true;
+  /** Event code a Time argument selecting this concept denotes. */
+  eventTiming?: EventTiming;
   code: string;
   role: AdviceArgumentRole;
   /** The registered activity can itself close an instruction predicate. */
@@ -2258,7 +2262,9 @@ export interface CanonicalAdditionalInstructionExpr {
 export type CanonicalInstructionCondition =
   | (AdviceArgument & { aspect?: "persists" | "worsens";
       /** The selected predicate's live observation fields, independent of wording. */
-      measurement?: Extract<MedicationCondition, { kind: "measurement" }> })
+      measurement?: Extract<MedicationCondition, { kind: "measurement" }>;
+      /** Localized labels for the selected measurement, not the whole predicate. */
+      measurementLabels?: Record<string, string> })
   | { operator: "all" | "any"; operands: CanonicalInstructionCondition[];
       /** Complete source selected by the compound predicate mother. */
       text?: string; span?: TextRange; sourceExtensions?: FhirExtension[] }

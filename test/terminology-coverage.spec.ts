@@ -1,7 +1,8 @@
+import { bodySiteSelectionIncludes } from "../src/body-site-selection";
 import { convertQuantityValue } from "../src/utils/units";
 import { getQuantityDurationUnit } from "../src/unit-lexicon";
 import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL } from "../src/fhir";
-import { bodySiteSelectionIncludes, BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
+import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { calculateTotalUnits, nextDueDoses, importCanonicalCourse, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, parseSig as parsePublicSig, buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, lookupBodySite, getBodySiteCode } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { cloneBodySiteSpatialRelation } from "../src/body-site-spatial";

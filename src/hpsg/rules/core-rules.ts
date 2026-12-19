@@ -1,3 +1,7 @@
+import { tokenBoundaryAtOrAfter } from "../../lexer/lex";
+import { clinicalQuantityAt } from "./clinical-quantity-rules";
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
+import { mapIntervalUnit } from "../../timing-period";
 import { courseTotalAmountAt } from "./timing-rules";
 import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
 import { parseClockAt, clockOperandEndsAt, clockOperandStartBefore, clockRangeAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
@@ -11,7 +15,7 @@ import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
-import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments, selectedActionOrigin, selectedDoseObjectEnd } from "../action-binding";
+import { intrinsicActionDirective, selectActionArguments, selectedDoseObjectEnd } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
   phaseTargetRestrictors as fixedLexicalPhaseTargetRestrictors,
@@ -31,24 +35,24 @@ import {
   ROUTE_TEXT
 } from "../../maps";
 import { getRouteMeaning, getDayOfWeekMeaning } from "../../lexer/meaning";
-import { selectAdditionalInstructionFromFrames, registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
+import { registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
+import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { LexKind } from "../../lexer/token-types";
 import { organRestatedAfterAmount } from "../../instruction-action-parser";
 import { Token } from "../../parser-state";
-import { resolveBodySiteLexeme } from "../../body-site-grammar";
+import { resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import { dottedDoseUnitAt } from "../quantity-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
-import { actionMatchAt, isInstructionConditionActivity } from "../../instruction-action-parser";
+import { actionMatchAt, isInstructionConditionActivity, materialAtQuantityBoundary } from "../../instruction-action-parser";
 import { isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { frameActionDefinition } from "../../instruction-graph";
+import { frameActionDefinition } from "../../instruction-graph-ownership";
 import {
   EVERY_INTERVAL_TOKENS,
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_TIMES_WORDS,
-  mapIntervalUnit,
   weekdayComplementNominalEnd
 } from "../timing-lexicon";
 import {
@@ -144,7 +148,7 @@ import { HpsgLexicalRule, HpsgSign, HpsgDoseFeature, emptySynsem, lexicalSign } 
 import { combineSigns } from "../unification";
 import { combineSignFeatureStructures, signFeatureStructure } from "../feature-structure";
 import { clinicalQuantityLexicalRule, dividedDoseCountAt } from "./clinical-quantity-rules";
-import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "../../instruction-locale-providers";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -593,6 +597,33 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
       // adjacent complete nominal form the positive complement construction.
       const nominalSign = directActionNominalSign(context, sign, actionValence, selectedAction);
       if (nominalSign) signs.push(nominalSign);
+      const port = selectedAction && materialAtQuantityBoundary(selectedAction);
+      if (port && selectedAction && actionValence && headClass === "administration" &&
+          port.argument.span?.start === context.tokens[sign.span.end]?.sourceStart) {
+        const right = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", port.quantityStart, sign.span.end);
+        const rates = context.tokens[right]?.sourceStart === port.quantityStart ? clinicalQuantityAt(context, right) : [];
+        for (const rate of rates) {
+          const quantity = rate.synsem.head.dose?.clinicalQuantity;
+          if (!quantity || quantity.representation === "dose" || quantity.status !== "resolved" || rate.span.start !== right ||
+              rate.tokens[rate.tokens.length - 1].sourceEnd > selectedAction.span.end) continue;
+          const argument = port.argument;
+          const runtime = quantity.administrationDuration;
+          const duration = runtime && selectedAction.args.find(arg => arg.role === AdviceArgumentRole.Duration &&
+            !arg.relation && !arg.sourceId && !arg.sourceExtensions?.length && arg.span &&
+            arg.span.start >= rate.tokens[0].sourceStart && arg.span.end <= rate.tokens[rate.tokens.length - 1].sourceEnd &&
+            arg.quantity?.value === runtime.value && arg.quantity.unit === runtime.unit &&
+            arg.quantity.comparator === runtime.comparator && !arg.quantity.range && !arg.quantity.id &&
+            !arg.quantity.fieldMetadata && !arg.quantity.comparatorElement && !arg.quantity.comparatorExtensions?.length);
+          const base = duration ? selectActionArguments(selectedAction, [duration]) : selectedAction;
+          const frame = preserveSelectedActionOrigin(base, { ...base, args: [argument, ...base.args] });
+          const selected = { ...sign, synsem: { ...sign.synsem,
+            valence: { ...sign.synsem.valence, instructionActions: [frame] } } };
+          const bound = directActionNominalSign(context, selected, { ...actionValence, frame,
+            complements: [{ argument, span: argument.span, attachmentClass: "administration" }] }, frame, argument);
+          const measured = bound && combineSigns(bound, rate, context.deps, "hpsg.cx.selected-material-rate");
+          if (measured) signs.push(measured);
+        }
+      }
       // Resultative applications can select a Site without carrying
       // the intervening direct reference on the procedure reading.
       // Only the registered nominal can fill the Method complement.
@@ -657,7 +688,7 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
  * and procedural heads. It retains the actual selected Action and argument. */
 export function directActionNominalSign(
   context: HpsgClauseContext, sign: HpsgSign, actionValence: ActionValenceSelection | undefined,
-  selectedAction: AdviceFrame | undefined
+  selectedAction: AdviceFrame | undefined, rateMaterial?: AdviceArgument
 ): HpsgSign | undefined {
   const amountSpan = actionValence?.dose?.actionBinding?.argument.span;
   const nominal = selectedAction && selectedAction.polarity !== AdvicePolarity.Negate
@@ -701,7 +732,7 @@ export function directActionNominalSign(
     actionValence?.dose?.attachmentClass === "administration" &&
     actionValence.dose.actionBinding?.frame === selectedAction &&
     selectedDoseObjectEnd(selectedAction, actionValence.dose.actionBinding.argument) === nominal.span.end;
-  let synsem: HpsgSynsem = !method || method.doseReference || measured || !material && selectedAction.args.some(argument =>
+  let synsem: HpsgSynsem = !method || method.doseReference || measured || nominal.argument === rateMaterial || !material && selectedAction.args.some(argument =>
     argument.role === AdviceArgumentRole.Site) ? sign.synsem : { ...sign.synsem,
     head: { ...sign.synsem.head, method: { ...method, headClass: "procedure" },
       route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass: "procedure" } : undefined } };
@@ -778,7 +809,7 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
       .join(" ")
       .trim();
     if (!siteText) continue;
-    const resolved = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+    const resolved = resolveBodySiteLexemeMeaning(siteText, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     }, true);
     if (resolved?.coding || resolved?.definition) return true;
@@ -1007,7 +1038,7 @@ function routeTokenIsPartitiveSiteHead(
     if (tokens.some((token) => context.state.consumed.has(token.index))) {
       return false;
     }
-    const resolved = resolveBodySiteLexeme(joinTokenText(tokens), context.options?.siteCodeMap, {
+    const resolved = resolveBodySiteLexemeMeaning(joinTokenText(tokens), context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     });
     if (resolved?.features.kind === "partitive") {
@@ -1026,7 +1057,7 @@ function routeFromSitePrepositionPhrase(
     return undefined;
   }
   const siteText = context.tokens.slice(start + 1, end).map((token) => token.original).join(" ");
-  const resolved = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+  const resolved = resolveBodySiteLexemeMeaning(siteText, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
   });
   const routeHint = resolved?.definition?.routeHint ??
@@ -1262,7 +1293,7 @@ function matchCompoundDoseUnit(
     lowerValue &&
     (
       DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(lowerValue)] ||
-      resolveBodySiteLexeme(lowerValue, context.options?.siteCodeMap, {
+      resolveBodySiteLexemeMeaning(lowerValue, context.options?.siteCodeMap, {
         bodySiteContext: context.options?.context?.bodySiteContext
       })
     )
@@ -1661,7 +1692,7 @@ export function perTargetCountDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
     ) return [];
     const siteToken = context.tokens[start - 1];
     if (!siteToken) return [];
-    const site = resolveBodySiteLexeme(siteToken.original, context.options?.siteCodeMap, {
+    const site = resolveBodySiteLexemeMeaning(siteToken.original, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     }, true);
     const definition = site?.definition;
@@ -1944,7 +1975,7 @@ function matchDoseQualitative(
         value.span.start <= source.start && value.span.end === source.end)) return [];
   const argument = selected?.complements.find(complement =>
     complement.span?.start === source?.start && complement.span?.end === source?.end)?.argument;
-  const matched = selectAdditionalInstructionFromFrames(phrase, selected && argument
+  const matched = selectNativeAdditionalInstruction(phrase, selected && argument
     ? [{ ...selected.frame, args: [argument], sourceText: phrase, span: source! }] : []);
   const coded = matched.coding?.code ? { ...matched, attachment: "administration" as const } : undefined;
   return [lexicalSign({
@@ -2180,7 +2211,7 @@ function matchDoseRangeOrWordForm(
         for (let length = 1; length <= 4 && start + 2 + length <= context.limit; length++) {
           const siteTokens = tokensAvailable(context, start + 2, length);
           if (!siteTokens) break;
-          const site = resolveBodySiteLexeme(joinTokenText(siteTokens), context.options?.siteCodeMap, {
+          const site = resolveBodySiteLexemeMeaning(joinTokenText(siteTokens), context.options?.siteCodeMap, {
             bodySiteContext: context.options?.context?.bodySiteContext
           }, true);
           if (!site?.coding && !site?.definition) continue;

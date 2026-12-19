@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole as Role, AdvicePolarity, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
-import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseInstructionActionProgram } from "../src/parser";
 import { parseClauseSign } from "../src/parser";
 
 describe("selected site adjunct daughters", () => {

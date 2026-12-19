@@ -1,8 +1,8 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../src/types";
 import { emptySynsem, lexicalSign, type HpsgConditionFeature } from "../src/hpsg/signature";
-import { preserveSelectedActionOrigin } from "../src/hpsg/action-binding";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { combineSigns } from "../src/hpsg/unification";
 import { selectHpsgConstruction } from "../src/hpsg/constructions";

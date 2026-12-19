@@ -2,7 +2,8 @@ import { precedingCalendarDay, orderedCalendarBounds } from '../canonical/compil
 import { earliestCalendarOpening, compareRegimenPositions, isPreviousPhaseAnchor, type CanonicalBoundary, type CanonicalChoice, type RegimenPosition } from '../canonical/course';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan } from '../hpsg/signature';
-import { anchoredScheduleDurationEnd, hasExactScheduleDuration, type RegimenGraph } from './regimen';
+import { anchoredScheduleDurationEnd, hasExactScheduleDuration } from '../schedule-duration';
+import type { RegimenGraph } from './regimen';
 import type { CanonicalSigClause } from '../types';
 
 export type { RegimenPosition } from '../canonical/course';

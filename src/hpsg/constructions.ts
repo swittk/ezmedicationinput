@@ -1,3 +1,5 @@
+import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
+import { selectedActionOrigin } from "../action-origin";
 import { publishNominatedDaughter } from "./daughter-relation";
 import type { NativeUnificationSource, IndependentActionSource } from "./unification";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
@@ -7,13 +9,14 @@ export type HpsgConstructionInput = HpsgConditionInput & Pick<HpsgSign, "constru
 import { conditionAffixEnd } from "../condition-morphology";
 import { EvidenceHistory, evidenceHistory } from "./evidence-history";
 import { guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
-import { containingRanges } from "./source-ranges";
+import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
 import { medicationLimit, conditionCanCloseMarker, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
 import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
-import { governedActionComplement } from "./action-complements";
-import { clockAlternativeOwner, intrinsicActionDirective, selectedActionOrigin } from "./action-binding";
-import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
+import { governedActionComplement } from "../action-complements";
+import { clockAlternativeOwner, intrinsicActionDirective } from "./action-binding";
+import { realizeMedicationMeasurement } from "../measurement-wording";
+import { getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
 import { inferMedicationLocale, medicationSourceLocales } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import {
@@ -30,7 +33,7 @@ import type { HpsgClauseContext } from "./rule-context";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { framesStartingAt } from "./procedural-context";
+import { actionCandidatePositions, framesStartingAt, getInstructionActionCandidates } from "./procedural-context";
 import { argumentFromConceptDefinition, medicationInstructionConceptSurfaceState, registeredConceptSurfaceState, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, sequenceConnectorEnd, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
@@ -138,7 +141,11 @@ export function signTraits(sign: HpsgConstructionInput, selectedCondition = fals
   if (head.route || head.dose || site) traits |= SIGN_TRAIT_BITS["complement"];
   if (head.dose) traits |= SIGN_TRAIT_BITS["dose"];
   if (site) traits |= SIGN_TRAIT_BITS["site"];
-  if (sign.type === "site-sign" || sign.type === "restricted-site-phrase") {
+  // The nominal article widens the Site's grammatical constituent, not
+  // its anatomical range. The whole selected nominal still heads a relative.
+  const completeSiteNominal = sign.type === "head-marker-phrase" && site?.nominalRange &&
+    site.nominalRange.start === first.sourceStart && site.nominalRange.end === last.sourceEnd;
+  if (sign.type === "site-sign" || sign.type === "restricted-site-phrase" || completeSiteNominal) {
     traits |= SIGN_TRAIT_BITS["site-head"];
     if (sign.type === "site-sign" &&
         (site?.locativeGovernor || site?.spatialRelation) &&
@@ -2079,15 +2086,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
       const quantity = {value:counted.count,unit:counted.unit,...(counted.comparator ? {comparator:counted.comparator}: {})};
       // The code belongs to the underlying situation, not the entire
       // counted proposition. Preserve a typed quantity and composition.
-      const result:AdviceArgument = {...leaf,normalized:body,coding:undefined,codings:undefined,components,quantity};
-      const i18n:Record<string,string> = {};
-      for(const language of Object.keys(leaf.i18n??{})){
-        const provider=getInstructionActionLocaleAdapter(language);
-        const rendered=provider.locale===language ? provider.renderCountedAdviceSituation?.(result) : undefined;
-        if(rendered)i18n[language]=rendered;
-      }
-      i18n[locale]=body;
-      return {...result,i18n};
+      const result: PresentationArgument = { ...leaf, normalized: body, coding: undefined, codings: undefined,
+        components, quantity, i18n: { [locale]: body },
+        [argumentPresentation]: { kind: "counted-condition", baseLabels: leaf.i18n, sourceLocale: locale, source: body } };
+      return result;
     }
   }
   // Exact identity owns the complete wording; lexical morphology separately
@@ -2662,6 +2664,28 @@ function followingFrontedCondition(context: HpsgClauseContext, head: IntrinsicCo
   return false;
 }
 
+/** The list can supply a consequent before its first explicit negative head.
+ * Both actual, unembedded Actions must own adjacent source on either side
+ * of the coordinator. A modal inside a nominal cannot supply this proof. */
+function signedListHeadEnd(context: HpsgClauseContext, start: number, headStart: number, headEnd: number) {
+  const candidates = getInstructionActionCandidates(context), tokens = context.tokens;
+  const signed = (frame: AdviceFrame) => {
+    const d = intrinsicActionDirective(frame);
+    return d?.explicit && !d.dependent && !d.complementRelation && !frame.modality &&
+      frame.polarity === AdvicePolarity.Negate ? d : undefined;
+  };
+  for (const id of actionCandidatePositions(candidates, start)) {
+    const frame = candidates.frames[id], owner = signed(frame);
+    if (!owner || owner.head.start !== headStart || owner.head.end !== headEnd) continue;
+    const last = exactSourceTokenIndex(tokens, "ends", frame.span.end);
+    if (last < 0 || last + 2 >= context.limit) continue;
+    const marker = tokens[last + 1];
+    if (marker.original !== "," && coordinationConnectorKind(normalizeTokenLower(marker)) === "unknown") continue;
+    for (const peer of actionCandidatePositions(candidates, tokens[last + 2].sourceStart))
+      if (signed(candidates.frames[peer])) return frame.span.end;
+  }
+}
+
 /** Intrinsic predicate alternatives are shared by lookahead and the same main chart. */
 export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   const cache = context.clinicalCache.conditionLookahead ??= new Map();
@@ -2793,9 +2817,20 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
         // state cannot absorb it as prose. Keep registered whole predicates
         // and boundary-dependent modal readings available.
         if (directive?.polarity === AdvicePolarity.Negate &&
-            !(directive.modality && directive.requiresDirectiveBoundary) &&
-            boundary > start + 1 && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[boundary])))
-          signedConsequentEnd ??= context.tokens[cursor + action.length - 1].sourceEnd;
+            !(directive.modality && directive.requiresDirectiveBoundary) && boundary > start + 1) {
+          const headEnd = context.tokens[cursor + action.length - 1].sourceEnd;
+          if (ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[boundary])))
+            signedConsequentEnd ??= headEnd;
+          else if (signedConsequentEnd === undefined) {
+            // A recognized predicate and a distinct, explicitly signed head
+            // need not have a THEN between them. Preserve competing known
+            // whole predicates; an opaque state cannot own that imperative.
+            const part = intrinsicConditionSign(context, head, context.tokens[boundary - 1].sourceEnd,
+              "known", undefined, independentMaxima);
+            if (part) signedConsequentEnd = signedListHeadEnd(context, context.tokens[boundary].sourceStart,
+              token.sourceStart, headEnd);
+          }
+        }
         let punctuated = false, coordinated = false;
         while (boundary > start + 1) {
           const preceding = normalizeTokenLower(context.tokens[boundary - 1]);

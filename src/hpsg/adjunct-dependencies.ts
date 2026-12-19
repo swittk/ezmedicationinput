@@ -1,7 +1,7 @@
+import { selectedActionOrigin, selectedActionPredecessor } from "../action-origin";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { equalStructuredValues } from "../stable-structure";
-import { selectedActionOrigin, selectedActionPredecessor } from "./action-binding";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgClosedInstructionCondition, HpsgSign, HpsgSynsem } from "./signature";
 import { utteranceAdjunctSigns } from "./utterance-model";

@@ -1,0 +1,62 @@
+import { expect, it } from "vitest";
+import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+
+it.each([
+  ["Wipe the scalp twice daily as needed, then take 1 capsule at bedtime.", "wipe", { frequency: 2, period: 1, periodUnit: "d" }, { anchors: ["HS"] }],
+  ["Rinse the scalp every 6 hours then take 1 tablet at 08:00.", "rinse", { period: 6, periodUnit: "h" }, { clocks: ["08:00:00"] }]
+] as const)("does not reassign a procedure's independently authored recurrence: %s", (source, action, own, following) => {
+  const p = parseSig(source);
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].amounts?.length ?? 0).toBe(0);
+    expect(rows[0].syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual([action]);
+    expect(rows[0].schedule?.recurrence).toMatchObject(own);
+    expect(rows[0].syntax?.site?.coding?.code).toBe("41695006");
+    expect(rows[1].amounts?.[0]?.quantity?.value).toBe(1);
+    expect(rows[1].asNeeded ?? false).toBe(false);
+    expect(rows[1].schedule?.recurrence).toMatchObject(following);
+    expect(rows[1].schedule?.recurrence?.period).toBeUndefined();
+    const directions = formatSig(wire, "long");
+    expect(directions.toLowerCase()).toContain(action);
+    expect(directions.toLowerCase()).not.toContain("use the medication");
+  }
+});
+
+it("keeps a bound indication on its original governed Site without making the following dose PRN", () => {
+  const p = parseSig("Massage into the scalp as needed then take 1 capsule at bedtime.");
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].syntax?.instructionGraph?.actions?.[0]?.args).toEqual([
+      expect.objectContaining({ role: "site", relation: "into" }),
+      expect.objectContaining({ role: "manner", asNeeded: true })
+    ]);
+    expect(rows[1].asNeeded ?? false).toBe(false);
+    expect(rows[1].amounts?.[0]?.quantity?.value).toBe(1);
+  }
+});
+
+it.each([
+  ["เช็ดผิว วันละ 2 ครั้ง แล้วกิน 1 เม็ด ก่อนนอน", "wipe", "181469002"],
+  ["Rinse cliniczone twice daily then take 1 capsule at bedtime.", "rinse", "focus|local"]
+])("keeps independent activity and dose on the registered anatomical source: %s", (text, lemma, siteCode) => {
+  const p = parseSig(text, { siteCodeMap: { cliniczone: {
+    text: "Clinic region", coding: { system: "urn:clinic", code: "focus|local" }
+  } } });
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].syntax?.instructionGraph?.actions[0].predicate.lemma).toBe(lemma);
+    expect(rows[0].syntax?.site?.coding?.code).toBe(siteCode);
+    expect(rows[0].amounts?.length ?? 0).toBe(0);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(rows[1].amounts?.[0]?.quantity?.value).toBe(1);
+    expect(rows[1].schedule?.recurrence?.anchors).toEqual(["HS"]);
+    expect(rows[1].schedule?.recurrence?.frequency).toBeUndefined();
+  }
+});

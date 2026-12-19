@@ -1,4 +1,4 @@
-import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type SymptomDefinition, type FhirCoding } from "./types";
 import { baseLanguageTag, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";

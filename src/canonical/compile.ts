@@ -1,3 +1,5 @@
+import { statedProcedurePhaseDuration } from "../instruction-phase-duration";
+import { doseAllocationForTargets } from "../body-site-selection";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "../instruction-action-terminology";
 /** Compile the EXISTING scoped HPSG clause/regimen into the native clinical
  * course. No FHIR serialization or reconstruction occurs in this module.
@@ -16,8 +18,8 @@ import type {
 } from "./course";
 import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, acceptsIndependentOnset, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
-import { anchoredScheduleDurationEnd } from "../regimen/regimen";
-import { resolveBodySiteTargetText, qualifiedSiteDisplay, doseAllocationForTargets } from "../body-site-target";
+import { anchoredScheduleDurationEnd } from "../schedule-duration";
+import { resolveBodySiteTargetText, qualifiedSiteDisplay } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
   routeCodeFromCodings, routeDisplayForFormat, ROUTE_TEXT, getDoseQuantityUnit, getStandardDoseUnitCoding,
@@ -967,6 +969,13 @@ export function courseFromAdministrations(
   for (const key of [...byStage.keys()].sort((a, b) => a - b)) {
     let administrations = byStage.get(key)!;
     const first = administrations[0];
+    // A standalone procedure phase was selected by the native sequence.
+    // Publish its authored local length as a typed completion bound.
+    if (key > 1 && administrations.length === 1 && first.syntax?.instructionGraph?.primaryOwnership?.instructionOnly &&
+        !first.anchoredLength && !first.schedule && !first.amounts?.length && !first.delayMinutes) {
+      const duration = statedProcedurePhaseDuration(first.syntax.instructionGraph.actions);
+      if (duration) administrations = [{ ...first, anchoredLength: { quantity: duration } }];
+    }
     let start: CanonicalBoundary | undefined;
     const minutes = first.delayMinutes;
     if (

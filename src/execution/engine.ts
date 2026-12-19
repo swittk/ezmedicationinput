@@ -1,3 +1,6 @@
+import { normalizeClock, pad, parseClockParts, type ClockParts } from "../civil-clock";
+import { FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS } from "../timing-period";
+import { bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-selection";
 import { equalStructuredValues } from "../stable-structure";
 import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod } from "../instruction-action-terminology";
 import { singleClockTargetDomain, namedDailyEventCount, measuredClockPoint, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
@@ -6,10 +9,6 @@ import { singleClockTargetDomain, namedDailyEventCount, measuredClockPoint, meas
  * happens in adapters/canonical-course. Calendar, count, phase and supply
  * calculations operate on native clinical facts, never FHIR storage markers. */
 import {
-  pad,
-  normalizeClock,
-  parseClockParts,
-  ClockParts,
   getTimeParts,
   getOffset,
   calendarOffsetTransition,
@@ -56,7 +55,7 @@ import {
   recurrenceMonthDays as getTimingMonthDays,
   recurrenceCap as getTimingOccurrenceCap,
   administrationCycleDays as getCycleDayConstraint,
-  primaryRoundLimits, timedRepeatFollowUp, isUnscheduledProcedure,
+  primaryRoundLimits, timedRepeatFollowUp, isUnscheduledProcedure, canonicalChoiceSelected,
   recurrenceClockWindow as getTimingClockWindow,
   recurrenceEventWindow as getTimingEventWindow,
 } from "../canonical/course";
@@ -93,12 +92,10 @@ import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, sameConvertedQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
 import { getDoseQuantityUnit } from "../maps";
-import { bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
-  FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
   dailyClockCountConflict, dailyEventCountConflict, dailyEventCountLimit, matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,
@@ -4038,29 +4035,6 @@ function datedMemberReplacementEnds(
  * An implicit counted successor inherits its predecessor's actual final
  * point, but its first eligible administration is strictly after that point.
  */
-/** A non-dose instruction in a measured phase has no dosing window.
- * Its complete local duration can prove it does not hold that phase
- * open; an unbounded or later procedure never invents a transition. */
-function boundedInstructionCompletion(administration: CanonicalAdministration, start: Date, zone: string): Date | undefined {
-  if (administration.phaseStart || administration.phaseEnd || administration.phaseOrigin ||
-      administration.phasePredecessors?.length || administration.delayMinutes ||
-      !isUnscheduledProcedure(administration)) return;
-  let latest: Date | undefined;
-  for (const action of administration.syntax!.instructionGraph!.actions) {
-    let end: Date | undefined;
-    for (const arg of action.args) {
-      if (arg.role !== "duration") continue;
-      const duration = arg.quantity;
-      if (end || arg.relation !== "for" || !duration?.value || duration.range || duration.comparator) return;
-      end = durationStepper(duration, zone, start)?.(start) ?? undefined;
-      if (!end) return;
-    }
-    if (!end) return;
-    if (!latest || latest < end) latest = end;
-  }
-  return latest;
-}
-
 function treatmentStepWindow(
   course: CanonicalCourse,
   index: number,
@@ -4144,7 +4118,6 @@ function treatmentStepWindow(
   let allFinite = stage.administrations.length > 0;
   let completionPending = false;
   let latest: { end: Date; point?: Date } | undefined;
-  let instructionCompletion: Date | undefined;
   const successorFloor =
     predecessorPoint && !stage.start ? new Date(predecessorPoint.getTime() + 1) : undefined;
   let dependencies: PhaseDependencies | undefined;
@@ -4209,11 +4182,8 @@ function treatmentStepWindow(
       clinicalOpening = window.recurrenceOrigin;
     completionPending ||= Boolean(window.completionPending);
     const completionEnd = window.completionEnd;
-    if (!completionEnd) {
-      const instruction = boundedInstructionCompletion(administration, start, timeZone);
-      if (!instruction) allFinite = false;
-      else if (!instructionCompletion || instructionCompletion < instruction) instructionCompletion = instruction;
-    } else if (!latest || completionEnd > latest.end)
+    if (!completionEnd) allFinite = false;
+    else if (!latest || completionEnd > latest.end)
       latest = { end: completionEnd, point: window.completionPoint };
     else if (completionEnd.getTime() === latest.end.getTime() && !window.completionPoint)
       latest.point = undefined;
@@ -4239,7 +4209,6 @@ function treatmentStepWindow(
         throw new MedicationQuantityCalculationError("previous-phase-required",
           "The same-track predecessor is missing; retain that phase before executing its dependent dosage.");
   }
-  if (instructionCompletion && (!latest || instructionCompletion > latest.end)) allFinite = false;
   let completionPoint: Date | undefined;
   let emptyAtKnownOrigin = false;
   // Use the counted member's actual completion, including its opening
@@ -7510,11 +7479,26 @@ function advanceInitialStageCompletion<T extends NextDueDoseOptions>(
   return { ...options, initialStageCompletion: advance(initial, anchor) };
 }
 
+function requireExactAdministrationOffsets(input: CanonicalScheduleInput,
+  choices: NextDueDoseOptions["alternativeChoices"]): void {
+  const check = (member: CanonicalAdministration): void => {
+    if (member.qualifiedDelay && typeof member.delayMinutes !== "number" && canonicalChoiceSelected(member.choice, choices))
+      throw new MedicationQuantityCalculationError("administration-offset-unresolved",
+        "A qualified administration offset cannot be executed as an exact delay.");
+  };
+  if ("stages" in input) {
+    for (const stage of input.stages) for (const member of stage.administrations) check(member);
+  } else if ("kind" in input) check(input);
+  else for (const member of input) check(member);
+}
+
 export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): string[] {
+  requireExactAdministrationOffsets(dosage, options.alternativeChoices);
   return scheduleDue(dosage, options) as string[];
 }
 
 export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): DueDose[] {
+  requireExactAdministrationOffsets(dosage, options.alternativeChoices);
   if (Array.isArray(dosage)) dosage = courseFromCanonicalRows(dosage);
   const detail: DetailedExecution = { owners: new Map() };
   let scalar: DueOwner | undefined;
@@ -12748,6 +12732,7 @@ function calculateSupply(options: CanonicalSupplyOptions): TotalUnitsResult {
       "A medication dosage or complete treatment course is required for supply calculation."
     );
   const input = options.dosage;
+  requireExactAdministrationOffsets(input, options.alternativeChoices);
   const course = Array.isArray(input) ? courseFromCanonicalRows(input)
     : "stages" in input ? input as CanonicalCourse : undefined;
   if (course) {

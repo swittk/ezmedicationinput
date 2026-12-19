@@ -1,6 +1,6 @@
 import { parseClauseSign } from "../src/parser";
 import { evaluateMedicationCondition, nextDueDosesDetailed, hasUntranslatedText as rootConditionWordingAudit } from "../src/index";
-import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseInstructionActionProgram } from "../src/parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
 import { isNegatedEventListSeparator } from "./helpers/event-chart";
@@ -4252,6 +4252,9 @@ describe("round32 action meaning combinations", () => {
     row.extension = row.extension.filter((item: { url: string }) => item.url !== extension.url);
     row.extension.push(extension);
     row.site = parsePublicSig("Instill 1 drop into left eye").fhir[0].site;
+    // A structured site edit does not carry authored translations from the old action.
+    delete row.site._text;
+    for (const coding of row.site.coding ?? []) delete coding._display;
     const before = JSON.stringify(row);
     for (const input of [row, toDosageDetails([row])]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
       expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
@@ -6194,6 +6197,26 @@ describe("round68 graph relation metadata and precise realization", () => {
     }
   });
 
+  it("preserves a qualified event label despite an unqualified legacy normalized value", () => {
+    const expression = "morning of surgery", normalized = "morning";
+    const frame = parseInstructionActions("Swallow 1 tablet whole")[0];
+    frame.args.push({ role: AdviceArgumentRole.Time, text: expression, normalized });
+    const primaryOwnership = manualPrimaryAmount(frame, 0);
+    const row: FhirDosage = { method: { text: "Swallow" },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { when: [EventTiming.Morning] } }, extension: [buildInstructionGraphExtension({
+        sourceText: "", sourceLocale: "en", primaryAdministrationSpan: frame.span, primaryOwnership, actions: [frame]
+      })!] };
+    for (const input of [fresh([row]), fresh(toDosageDetails([row]))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(primaryOwnership);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/\bmorning\b/gu)).toHaveLength(2);
+      expect(text).toContain(expression);
+      expect(text).toContain("in the morning");
+    }
+  });
+
   it.each([false, true])("renders the first mixing companion quantity once with a named material=%s", named => {
     const frame = parseInstructionActions("Mix powder with water")[0];
     frame.sourceText = "";
@@ -6608,6 +6631,12 @@ it("round74 retains distinct saved Time quantities with the same normalized unit
 });
 
 
+// HS names the selected bedtime event. Its English display may name sleep
+// or bedtime, but the governing relation, event count and word order matter.
+function oralEventWording(text: string, locale: string): string {
+  return locale === "en" ? text.replace(/\bbefore bedtime\b/g, "before sleep") : text;
+}
+
 describe("round74 event daughters beside an oral procedure duration", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   it.each([
@@ -6635,13 +6664,16 @@ describe("round74 event daughters beside an oral procedure duration", () => {
       const options = { locale, realizationMode: "normalized" as const };
       for (const text of [formatCanonicalCourse(native, "long", options),
         ...[rows, fresh(parsed.fhirNext), r6, saved].map(input => formatSig(input, "long", options))]) {
-        expect(text).toBe(locale === "en"
+        expect(oralEventWording(text, locale)).toBe(locale === "en"
           ? "Rinse mouth 15 mL for 30 seconds " + english + "."
           : "บ้วนปาก 15 มิลลิลิตร นาน 30 วินาที" + thai + ".");
       }
     }
     expect(formatSig(parsed.fhir, "long", { locale: sourceLocale, realizationMode: "roundtrip" })).toBe(source);
-    expect(parseInstructionGraphExtension(saved[0].extension)?.sourceText).toBe(source);
+    const reopened = parseInstructionGraphExtension(saved[0].extension)!;
+    expect(reopened.sourceText).toBe(source);
+    expect(reopened.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Time)
+      .map(arg => [arg.normalized, arg.relation])).toEqual([[event, relation]]);
     expect(saved[0].extension).toContainEqual(note);
     expect(JSON.stringify(rows)).toBe(before);
     const changed = fresh(saved);
@@ -6650,7 +6682,7 @@ describe("round74 event daughters beside an oral procedure duration", () => {
       for (const locale of ["en", "th"]) {
         const current = formatSig(input, "long", { locale, realizationMode: "normalized" })
           .split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
-        expect(current).toContain(locale === "en" ? "10 mL for 30 seconds " + english : "10 มิลลิลิตร นาน 30 วินาที" + thai);
+        expect(oralEventWording(current, locale)).toContain(locale === "en" ? "10 mL for 30 seconds " + english : "10 มิลลิลิตร นาน 30 วินาที" + thai);
         expect(current).not.toContain(locale === "en" ? "15 mL" : "15 มิลลิลิตร");
       }
   });
@@ -6710,7 +6742,7 @@ describe("round75 coordinated Time daughters", () => {
         const current = formatSig(input, "long", { locale, realizationMode: "normalized" })
           .split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
         for (const [, , english, thai] of expected)
-          expect(current.split(locale === "en" ? english : thai), current).toHaveLength(2);
+          expect(oralEventWording(current, locale).split(locale === "en" ? english : thai), current).toHaveLength(2);
         if (expected[0][0] === "08:00:00")
           expect(current).toBe(locale === "en"
             ? "Rinse mouth 15 mL for 30 seconds at 8:00 am, 8:00 pm."

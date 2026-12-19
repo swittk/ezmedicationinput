@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import "../src/index";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
@@ -8,7 +9,7 @@ import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { combineSigns, unificationDaughterPorts } from "../src/hpsg/unification";
-import { selectedActionOccurrences, selectedActionOrigin } from "../src/hpsg/action-binding";
+import { selectedActionOccurrences } from "../src/hpsg/action-binding";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import type { HpsgMotherAcceptance, HpsgSign } from "../src/hpsg/signature";
 

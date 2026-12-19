@@ -1,3 +1,4 @@
+import { parseClauseSign } from "../src/parser";
 import { resolveCourseLanguage } from "../src/i18n";
 import { describe, expect, it } from "vitest";
 import {
@@ -180,6 +181,21 @@ describe("C40 selected timing and retained clinical meaning", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/every other day|every 2 days/i);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/วันเว้นวัน|ทุก 2 วัน/u);
     }
+  });
+
+  it("calls the cycle warning provider only after selecting a clause", () => {
+    const source = "1 tablet on days 1, 8 and 15 of every 28-day cycle";
+    const calls: string[] = [];
+    const options = { locale: "en", i18n: { course: { ...resolveCourseLanguage("en"),
+      cycleScheduleWarning: (reason: string) => { calls.push(reason); return "Confirm cycle: " + reason; }
+    } } };
+    const sign = parseClauseSign(source, options);
+    expect(sign?.warnings).toContainEqual({ kind: "unresolved-cycle", reason: expect.any(String) });
+    expect(calls).toHaveLength(0);
+    const parsed = parseSig(source, options);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(parsed.warnings.filter(warning => warning.startsWith("Confirm cycle: ")))
+      .toEqual(["Confirm cycle: " + calls[0]]);
   });
 
   it("M05 shares the typed cycle reason with stock and registered warning providers", () => {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, importCanonicalCourse, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 import {
   nativeCombinationStrategies,
   type NativeCombinationStrategy
@@ -287,5 +287,96 @@ it("reuses the existing Amount owner across alternating Clock and Event phase po
         expect(rows[1].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
       }
     }
+  }
+});
+
+it("does not combine calendar-dependent daughters across closed sentence intervals", () => {
+  let prior = 0;
+  for (const count of [2, 4, 8]) {
+    const sentences: string[] = [];
+    for (let i = 0; i < count; i++)
+      sentences.push("Take " + (i % 3 + 1) + (i % 3 ? " tablets" : " tablet") +
+        " at 08:00 on dialysis days and half a tablet on other days.");
+    const run = observeStrategyWork(() => parseSig(sentences.join(" ")));
+    const { result } = run;
+    expect(result.meta.leftoverText).toBeFalsy();
+    const present = { kind: "text", text: "dialysis days" };
+    for (const raw of [result.meta.canonical.course!, result.fhirNext, toFhirR5Dosages(result.fhirNext)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(raw))).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2 * count);
+      for (let i = 0; i < count; i++) {
+        const first = rows[2 * i], next = rows[2 * i + 1];
+        expect(first.amounts?.[0]?.quantity?.value).toBe(i % 3 + 1);
+        expect(next.amounts?.[0]?.quantity?.value).toBe(0.5);
+        expect(first.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(next.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(first.predicate).toEqual(present);
+        expect(next.predicate).toEqual({ kind: "not", condition: present });
+      }
+    }
+    expect(run.attempted.independentIntervalFold).toBe(count - 1);
+    if (prior) expect(run.totalAttempted).toBeLessThanOrEqual(prior * 2.1);
+    prior = run.totalAttempted;
+  }
+});
+
+it("retains distinct explicit Calendar sets before joining independent sentences", () => {
+  let prior = 0;
+  for (const count of [2, 4, 8]) {
+    const sentences: string[] = [];
+    for (let i = 0; i < count; i++)
+      sentences.push("Take " + (i % 3 + 1) + (i % 3 ? " tablets" : " tablet") +
+        " at 08:00 on Monday Wednesday Friday and half a tablet on other days.");
+    const run = observeStrategyWork(() => parseSig(sentences.join(" ")));
+    const { result } = run;
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const raw of [result.meta.canonical.course!, result.fhirNext, toFhirR5Dosages(result.fhirNext)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(raw))).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2 * count);
+      for (let i = 0; i < count; i++) {
+        const first = rows[2 * i], next = rows[2 * i + 1];
+        expect(first.amounts?.[0]?.quantity?.value).toBe(i % 3 + 1);
+        expect(next.amounts?.[0]?.quantity?.value).toBe(0.5);
+        expect(first.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(next.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(first.schedule?.recurrence?.dayOfWeek).toEqual(["mon", "wed", "fri"]);
+        expect(next.schedule?.recurrence?.dayOfWeek).toEqual(["tue", "thu", "sat", "sun"]);
+      }
+    }
+    expect(run.attempted.independentIntervalFold).toBe(count - 1);
+    if (prior) expect(run.totalAttempted).toBeLessThanOrEqual(prior * 2.1);
+    prior = run.totalAttempted;
+  }
+});
+
+it("extends a closed preparation prefix with a measured administration without enumerating its subintervals", () => {
+  const options: ParseOptions = {
+    instructionActionMap: { twirlvial: { code: "twirlvial", display: "Twirl", semanticClass: "prepare",
+      aliases: ["twirlvial"], procedural: true, argumentParser: "container-activity", realizer: "container-activity" } },
+    instructionConceptMap: { vial: { role: AdviceArgumentRole.Container, display: "vial", code: "provider-vial" } }
+  };
+  let previous = 0;
+  for (const count of [4, 8, 16]) {
+    const steps = [];
+    for (let i = 0; i < count; i++) steps.push(i % 2 ? "twirlvial vial" : "open container");
+    const source = steps.join(" then ") + " then take 1 tablet daily";
+    const run = observeStrategyWork(() => parseSig(source, options));
+    const result = run.result;
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const actions = rows[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions).toHaveLength(count);
+      for (let i = 0; i < count; i++) {
+        expect(actions[i].predicate.lemma).toBe(i % 2 ? "twirlvial" : "open");
+        expect(actions[i].args[0].role).toBe(i % 2 ? "container" : "object");
+        expect(source.slice(actions[i].span.start, actions[i].span.end)).toBe(steps[i]);
+      }
+    }
+    if (previous) expect(run.totalAttempted).toBeLessThanOrEqual(previous * 2.1);
+    previous = run.totalAttempted;
   }
 });

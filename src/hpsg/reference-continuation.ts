@@ -1,6 +1,7 @@
+import { selectedActionOrigin } from "../action-origin";
 import { isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { AdviceForce, type AdviceFrame } from "../types";
-import { hasOpenActionDose, selectedActionOrigin } from "./action-binding";
+import { hasOpenActionDose } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { orderedRightOperands } from "./selected-operands";

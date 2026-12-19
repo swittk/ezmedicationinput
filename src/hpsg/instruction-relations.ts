@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { JoinedCoverage, SourceCursor } from "./source-history";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
@@ -7,7 +8,7 @@ import { isDirectElapsedRepeat, isElapsedRepeatReference, selectsRepeatDose, isM
 import { LexKind } from "../lexer/token-types";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
-import { selectedActionOrigin, selectedActionOccurrences, hasOrderedActionOrigins, orderedOriginPosition } from "./action-binding";
+import { selectedActionOccurrences, hasOrderedActionOrigins, orderedOriginPosition } from "./action-binding";
 import type {
   HpsgDaughterRelation, HpsgInstructionRelation, HpsgInstructionRelationEndpoint,
   HpsgInstructionRelationMarker, HpsgScopedAdministrationFeature, HpsgSign, HpsgSynsem

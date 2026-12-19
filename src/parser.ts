@@ -1,9 +1,16 @@
+import { selectedArgumentPresenter } from "./selected-argument-wording";
+import type { InstructionActionProgram } from "./instruction-action-parser";
+import { withMedicationSourceI18n } from "./locale-detection";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
+import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
+import { realizeAdviceFramesText } from "./advice";
+import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { nativeUnificationContext } from "./hpsg/native-unification-context";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
-import { projectHpsgSignToState } from "./hpsg/projection";
+import { projectHpsgSignToState, type HpsgProjectionPresentation } from "./hpsg/projection";
 import type { HpsgSign } from "./hpsg/signature";
 import type { HpsgClauseContext } from "./hpsg/rule-context";
 import { scanMedicationDateListSpans } from "./date-interpretation";
@@ -17,7 +24,7 @@ import {
   normalizeBodySiteKey
 } from "./maps";
 import { ParserState, Token } from "./parser-state";
-import { buildInstructionGraph } from "./instruction-graph";
+import { buildInstructionGraph, defaultAccompanimentWording, realizeSelectedInstructionAction } from "./instruction-graph";
 import { resolveMedicationAdministrationMethod } from "./hpsg/method-lexicon";
 export {
   applyPrnReasonCoding,
@@ -283,6 +290,17 @@ function finalizeClause(
       clocks: state.temporalValence?.clocks
     }
   );
+  const argumentWording = argumentWordingForState(state);
+  const graph = clause.instructionGraph;
+  if (graph) {
+    graph.actions = argumentWording.frames(graph.actions);
+    if (graph.relations) graph.relations = argumentWording.conditionRows(graph.relations);
+  }
+  if (clause.instructionScopes)
+    clause.instructionScopes = argumentWording.conditionRows(clause.instructionScopes);
+  for (const instruction of clause.additionalInstructions ?? []) {
+    if (instruction.frames?.length) instruction.frames = argumentWording.frames(instruction.frames);
+  }
 }
 
 export function findUnparsedTokenGroups(
@@ -349,7 +367,8 @@ function parseTypedClauseSign(
   inheritedAdministration?: true | Readonly<CanonicalSigClause>,
   inheritedSite?: CanonicalSiteExpr
 ) {
-  return parseHpsgClause({
+  const deps = clauseProjectionDependencies(state, options);
+  const selected = parseHpsgClause({
     state,
     tokens: state.tokens,
     rawTokens,
@@ -367,9 +386,43 @@ function parseTypedClauseSign(
     clinicalCache: {},
     inheritedAdministration,
     inheritedSite,
-    deps: clauseProjectionDependencies(state, options),
+    deps,
     project
   });
+  if (project && selected && !selected.synsem.cont.utterance)
+    projectHpsgSignToState(selected, state, state.tokens, deps, clauseProjectionPresentation(options, state));
+  return selected;
+}
+
+const argumentWordingByState = new WeakMap<ParserState, ReturnType<typeof selectedArgumentPresenter>>();
+function argumentWordingForState(state: ParserState) {
+  let presenter = argumentWordingByState.get(state);
+  if (!presenter) {
+    presenter = selectedArgumentPresenter();
+    argumentWordingByState.set(state, presenter);
+  }
+  return presenter;
+}
+
+export function clauseProjectionPresentation(options?: ParseOptions, state?: ParserState): HpsgProjectionPresentation {
+  const argumentWording = state ? argumentWordingForState(state) : selectedArgumentPresenter();
+  return {
+    renderOpaqueInstructionScope: (instruction, owner, argument, conditions, explicitProhibition, scope) =>
+      renderOpaqueInstructionScope(instruction, argumentWording.frame(owner), argumentWording.argument(argument),
+        conditions?.map(condition => condition.predicate ? {
+          ...condition, predicate: argumentWording.condition(condition.predicate)
+        } : condition), explicitProhibition, scope),
+    renderSelectedInstruction: (frame: AdviceFrame, locale = "en", useAdviceWording = true) =>
+      realizeSelectedInstructionAction(argumentWording.frame(frame), locale, undefined, useAdviceWording),
+    renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([argumentWording.frame(frame)], "en",
+      argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel }),
+    localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
+    renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(argumentWording.frame(frame), "en"),
+    renderSelectedModality: (text: string, frame: AdviceFrame) =>
+      getInstructionActionLocaleAdapter("en").applyPositiveModality(text, argumentWording.frame(frame)),
+    renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
+      resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
+  };
 }
 
 /** Raw typed analysis for grammar/treebank tests; no canonical or FHIR projection. */
@@ -383,6 +436,25 @@ export function parseClauseSign(input: string, options?: ParseOptions) {
 export function parseInstructionActions(input: string, baseOffset = 0, options?: ParseOptions): AdviceFrame[] {
   const sign = parseClauseSign(input, options);
   return sign ? projectInstructionActions(sign, input, baseOffset) : [];
+}
+
+/** Project the selected native action program with its authored opaque spans. */
+export function parseInstructionActionProgram(
+  sourceText: string, baseOffset = 0, options?: ParseOptions
+): InstructionActionProgram {
+  const sign = parseClauseSign(sourceText, options);
+  if (!sign) return { frames: [] };
+  const frames = projectInstructionActions(sign, sourceText, baseOffset);
+  // A wholly opaque workflow is already an authored lexical daughter.
+  // No action or partial coverage can be inferred from the empty list.
+  const instruction = sign.synsem.valence.patientInstruction;
+  if (!frames.length && instruction?.text && sign.evidence.length === 1 &&
+      sign.evidence[0].lexicalCategory === "workflow" && sign.tokens.length) {
+    const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    if (sourceText.slice(start, end) === instruction.text)
+      return { frames, opaqueSpans: [{ start: start + baseOffset, end: end + baseOffset, text: instruction.text }] };
+  }
+  return { frames };
 }
 
 /** Both the frame and program views project the same selected daughter. */
@@ -400,9 +472,10 @@ export function projectInstructionActions(sign: HpsgSign, input: string, baseOff
     if (end > frame.span.end) (projected ??= actions.slice())[edge.leftActionIndex] = { ...frame,
       sourceText: input.slice(frame.span.start, end), span: { start: frame.span.start, end } };
   }
+  const argumentWording = selectedArgumentPresenter();
   return (projected ?? actions).map((frame, sequenceIndex) => ({
     ...frame, sequenceIndex, span: { start: frame.span.start + baseOffset, end: frame.span.end + baseOffset },
-    args: frame.args.map(argument => ({ ...argument,
+    args: frame.args.map(argument => ({ ...argumentWording.argument(argument),
       ...(argument.span ? { span: { start: argument.span.start + baseOffset, end: argument.span.end + baseOffset } } : {}),
       ...(argument.quantity ? { quantity: { ...argument.quantity,
         ...(argument.quantity.range ? { range: { ...argument.quantity.range } } : {}) } } : {}),
@@ -418,7 +491,7 @@ export function projectSelectedClauseSign(
 ): ParserState {
   const state = new ParserState(input, tokens);
   state.selectedHpsgSign = sign;
-  projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options));
+  projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options), clauseProjectionPresentation(options, state));
   if (repeatedAdministration && !state.selectedAdministrationHead)
     state.selectedAdministrationHead = repeatedAdministration;
   // Evidence uses the original token coordinates; only authored local tokens

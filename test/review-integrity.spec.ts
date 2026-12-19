@@ -1,3 +1,4 @@
+import { bodySiteSelectionIncludes } from "../src/body-site-selection";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension, BODY_SITE_SPATIAL_RELATION_EXTENSION_URL } from "../src/body-site-spatial";
 import { FhirDayOfWeek, type FhirR6Extension } from "../src/types";
@@ -83,7 +84,7 @@ import { courseFromParallel } from "../src/canonical/compile";
 import type { BoundaryPlan } from "../src/hpsg/signature";
 import type { HpsgSigSegment } from "../src/hpsg/segmenter";
 import { BODY_SITE_RESTRICTION_EXTENSION_URL } from "../src/fhir";
-import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteSelectionIncludes } from "../src/body-site-target";
+import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 
 const beginning = "2026-10-19T08:00:00+07:00";
 const scheduler = {
@@ -2319,6 +2320,28 @@ describe("HPSG calendar clock ellipsis", () => {
       JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
       expect(nextDueDoses(dosage, { ...options, limit: 7 }).map(date => new Date(date).toISOString())).toEqual(expected);
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(13);
+    }
+  });
+
+  it.each([
+    ["weekdays", ["mon", "tue", "wed", "thu", "fri"]],
+    ["Monday Tuesday", ["mon", "tue"]]
+  ] as const)("keeps each Clock and the complete declared calendar: %s", (calendar, days) => {
+    const parsed = parseSig("Take 1 tablet at 08:00 and 20:00 on " + calendar + ".");
+    expect(parsed.meta.leftoverText ?? "").toBe("");
+    const expected: string[] = [];
+    for (let day = 0; day < days.length; day++) {
+      for (const clock of [8, 20])
+        expected.push(new Date(Date.parse(start) + (day * 24 + clock) * 3600000).toISOString());
+    }
+    for (const value of [parsed.meta.canonical.course!, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const dosage = JSON.parse(JSON.stringify(value));
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity?.value).toBe(1);
+      expect(rows[0].schedule?.recurrence).toMatchObject({ clocks: ["08:00:00", "20:00:00"], dayOfWeek: days });
+      expect(nextDueDoses(dosage, { ...options, limit: expected.length })
+        .map(value => new Date(value).toISOString())).toEqual(expected);
     }
   });
 

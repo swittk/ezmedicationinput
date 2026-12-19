@@ -1,8 +1,12 @@
+import { preserveSelectedActionOrigin } from "../../action-origin";
+import {
+  DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
+} from "../../timing-period";
 import { absorbsIndicationAndPredicate, indicationDoseAt, prnAt } from "./prn-rules";
 import { hasAdviceArgumentFacts } from "../../advice";
 import { canPlanNativeUnification } from "../native-unification-context";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
-import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
+import { intrinsicActionDirective } from "../action-binding";
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, unresolvedHourAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 export { actionArgumentSpan } from "../procedural-context";
@@ -11,8 +15,9 @@ import { inferMedicationLocale } from "../../locale-detection";
 import { incompleteClockRangeAt, medicationAmountAt } from "../quantity-lexicon";
 import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt, parseClockAt } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
-import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
-import { lookupBodySiteDefinition, resolveBodySiteLexeme } from "../../body-site-grammar";
+import { frameActionDefinition } from "../../instruction-graph-ownership";
+import { parseQuantityArgument } from "../../instruction-action-parser";
+import { lookupBodySiteDefinition, resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {
   findMedicationDateListSpans,
@@ -29,19 +34,19 @@ import {
 } from "../../relation-terminology";
 import { actionArgumentSpan, actionCandidatePositions, getInstructionActionCandidates, prepareInstructionCandidates } from "../procedural-context";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
-import { ACTION_DIRECTIVE_PREFIXES, sequenceConnectorEnd, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, DOSE_INTERVAL_DETERMINERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, sequenceConnectorEnd, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, DOSE_INTERVAL_DETERMINERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "../../maps";
 import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type MedicationDoseSlotEventSelection, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { CLOCK_WINDOW_HEADS, hasCadenceOrLimit, closedCadenceNominalEnd, coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
-import { isClockTimeArgument } from "../action-complements";
+import { isClockTimeArgument } from "../../action-complements";
 import { dottedDoseUnitAt, tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
 import { siteLexicalRule } from "./site-rules";
-import { mapIntervalUnit, weekdayComplementNominalEnd } from "../timing-lexicon";
+import { weekdayComplementNominalEnd } from "../timing-lexicon";
 import {
   HpsgClauseContext,
   isMedicationGuardMarker,
@@ -428,7 +433,7 @@ function withholdingSiteAt(
   context: HpsgClauseContext, frame: AdviceFrame, tokens: Readonly<HpsgClauseContext["tokens"]>, start: number, limit: number
 ) {
   for (let end = limit; end > start; end--) {
-    const site = resolveBodySiteLexeme(
+    const site = resolveBodySiteLexemeMeaning(
       context.state.input.slice(tokens[start].sourceStart, tokens[end - 1].sourceEnd),
       context.options?.siteCodeMap,
       { bodySiteContext: context.options?.context?.bodySiteContext }

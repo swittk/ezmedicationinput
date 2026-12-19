@@ -1,5 +1,5 @@
 export * from '../../src/index';
-export { parseSigSegments as boundarySegments } from '../../src/hpsg/segmenter';
+export { parseSigSegments as boundarySegments } from '../../src/regimen/planner';
 export { planBoundaries } from './planner';
 export { resetStats, getStats } from './stats';
 import { ORIGINAL_CORPUS } from './corpus';

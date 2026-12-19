@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eventAlternativeScheduleProjections } from "../src/regimen/coordination-scope";
+import { eventAlternativeScheduleProjections } from "../src/event-alternatives";
 import type { CanonicalScheduleExpr } from "../src/types";
 import {
   EventTiming, FhirPeriodUnit, parseSig, importCanonicalCourse, nextDueDosesDetailed, calculateTotalUnits,

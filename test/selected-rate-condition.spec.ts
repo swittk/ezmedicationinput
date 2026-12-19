@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
   nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
-import { FhirPeriodUnit, type MedicationCondition } from "../src/types";
+import { AdviceArgumentRole, FhirPeriodUnit, type MedicationCondition } from "../src/types";
 
 const suffix = "infuse saline at 100 mL/hr over 2 hours";
 const query = { orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-02T00:00:00Z", timeZone: "UTC",
@@ -83,11 +83,29 @@ describe("a condition before a named infusion with a rate", () => {
     for (const view of views(parseSig(source))) {
       const course = importCanonicalCourse(view);
       expect(course.instruction).toBe(source);
-      const first = course.stages[0].administrations[0];
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      const [first, second] = members;
+      expect(second.asNeeded).not.toBe(true);
+      expect(second.amounts).toMatchObject([{ rate: { value: 100, unit: "mL/h" } }]);
+      expect(second.schedule?.recurrence).toMatchObject({ occurrenceDuration: 2, occurrenceDurationUnit: "h" });
       expect(first.asNeeded).toBe(true);
       expect(first.amounts).toMatchObject([{ rate: { value: 50, unit: "mL/h" } }]);
       expect(first.schedule?.recurrence).toMatchObject({ occurrenceDuration: 1, occurrenceDurationUnit: "h" });
       expect(first.syntax?.prn?.reasons).toMatchObject([{ text: "dizziness" }]);
+    }
+  });
+
+  it("keeps a separately introduced indication on the second timed administration", () => {
+    const source = "Infuse saline at 50 mL/hr over 1 hour then if dizzy " + suffix;
+    for (const view of views(parseSig(source))) {
+      const members = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].asNeeded).not.toBe(true);
+      expect(members[0].amounts).toMatchObject([{ rate: { value: 50, unit: "mL/h" } }]);
+      expect(members[1].asNeeded).toBe(true);
+      expect(members[1].amounts).toMatchObject([{ rate: { value: 100, unit: "mL/h" } }]);
+      expect(members[1].syntax?.prn?.reasons).toMatchObject([{ text: "dizziness" }]);
     }
   });
 
@@ -106,4 +124,28 @@ describe("a condition before a named infusion with a rate", () => {
       expect(input).toStrictEqual(view);
     }
   });
+});
+
+it("keeps the registered infusion material and its guarded rate off the next administration", () => {
+  const source = "If SBP < 90, drip blue solution at 20 mL/hr over 2 hours then take 1 tablet daily";
+  const result = parseSig(source, { instructionConceptMap: {
+    "blue solution": { role: AdviceArgumentRole.Material, display: "clinic fluid", code: "clinic-fluid",
+      i18n: { th: "น้ำคลินิก" } }
+  } });
+  for (const wire of views(result)) {
+    const input = JSON.parse(JSON.stringify(wire));
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "lt", value: 90 });
+    expect(members[0].amounts).toMatchObject([{ rate: { value: 20, unit: "mL/h" } }]);
+    expect(members[0].amounts?.[0].quantity).toBeUndefined();
+    expect(members[1].predicate).toBeUndefined();
+    expect(members[1].asNeeded).not.toBe(true);
+    expect(members[1].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+    expect(members[1].amounts?.[0].rate).toBeUndefined();
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(en.split("clinic fluid")).toHaveLength(2);
+    expect(en.split("2 hours")).toHaveLength(2);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("น้ำคลินิก");
+  }
 });

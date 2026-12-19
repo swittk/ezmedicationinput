@@ -1,9 +1,10 @@
+import { selectedActionOrigin } from "../action-origin";
 import type { HpsgConditionInput } from "./condition-input";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation } from "../types";
 import type { AdviceArgument, AdviceFrame } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
-import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgAdministrationTechnique, HpsgSiteFeature, HpsgSynsem } from "./signature";
 
 function sameHead(left: AdviceFrame, right: AdviceFrame): boolean {

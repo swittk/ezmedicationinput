@@ -12,9 +12,8 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { completeClockOptions } from "../instruction-graph-fhir";
-import { inheritedFrameTimeRelation } from "../instruction-graph-ownership";
-import { additionalInstructionHasAdministrationAmount } from "../advice";
+import { additionalInstructionHasAdministrationAmount } from "../advice-coding";
+import { statedFrameRelationOwner } from "../typed-action-relation";
 import { isCadenceArgument } from "../timing-coding";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { codingSystemWithSnomedDefault } from "../snomed";
@@ -85,13 +84,26 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
   if (!action) return undefined;
   let before: AdviceClockLimit[] | undefined, after: AdviceClockLimit[] | undefined;
   let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;
+  const frameRelation = action.relation;
+  const owner = statedFrameRelationOwner(action);
+  // An interchange author can state the relation on the selected action.
+  // A different explicit owner excludes that relation from this clock.
+  const frameClockRelation = (!owner || owner.role === AdviceArgumentRole.Time) &&
+    (frameRelation === AdviceRelation.Before || frameRelation === AdviceRelation.After) ? frameRelation : undefined;
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
-    const options = completeClockOptions(arg);
-    if (options) (choices ??= []).push(options);
+    // The producer or decoder already classified the clinical constraints.
+    // Raw wire metadata cannot supply or invalidate an execution limit.
+    if (arg.clockAlternatives) {
+      const complete: NonNullable<AdviceArgument["clockAlternatives"]> = [];
+      for (const option of arg.clockAlternatives) if (!option.incomplete) complete.push(option);
+      (choices ??= []).push(complete);
+    }
     if (!arg.normalized ||
         !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
-    const relation = arg.relation ?? inheritedFrameTimeRelation(action);
+    // The canonical producer states a Time's relation; this consumer
+    // does not derive one from the frame's grammar.
+    const relation = arg.relation ?? frameClockRelation;
     if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
       const limit: AdviceClockLimit = { relation, time: arg.normalized, quantity: arg.quantity };
       if (relation === AdviceRelation.Before) (before ??= []).push(limit);
@@ -365,6 +377,8 @@ export interface CanonicalAdministration {
   phaseEnd?: CanonicalBoundary;
   phaseOriginIssue?: boolean;
   delayMinutes?: number;
+  /** An authored non-exact displacement, not a schedulable delay. */
+  qualifiedDelay?: CanonicalMeasure;
   anchoredLength?: { quantity?: CanonicalMeasure; range?: CanonicalRange };
   cycleDays?: CanonicalCycleDayConstraint;
   contextIssue?: "conflicting-course-phase" | "missing-course-context";

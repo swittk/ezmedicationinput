@@ -9,7 +9,7 @@ import { scanSurfaceTokens } from "../src/lexer/surface";
 import { SurfaceTokenKind } from "../src/lexer/token-types";
 import { unifySynsem } from "../src/hpsg/unification";
 import { describe, expect, it } from "vitest";
-import { parseClauseSign, parseClauseState, tokenize } from "../src/parser";
+import { clauseProjectionPresentation, parseClauseSign, parseClauseState, tokenize } from "../src/parser";
 import { explicitDoseLexicalEnd } from "../src/hpsg/rules/core-rules";
 import { projectHpsgSignToState } from "../src/hpsg/projection";
 import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, parseTimingAdministrationDuration, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
@@ -987,7 +987,7 @@ it.each([
     recordEvidence: () => {},
     refreshMethodSurface: () => {},
     setRoute: () => {}
-  });
+  }, clauseProjectionPresentation());
   expect(state.primaryClause.schedule?.administrationDuration).toBe(60);
   expect(state.primaryClause.schedule?.administrationDurationUnit).toBe("min");
   expect(state.primaryClause.schedule?.duration).toBe(courseDuration);

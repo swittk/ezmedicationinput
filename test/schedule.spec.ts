@@ -10,12 +10,12 @@ import {
   EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6RelativeTime, NextDueDoseOptions,
   FhirPeriodUnit, FhirDayOfWeek
 } from "../src/types";
-import { normalizeClock } from "../src/execution/calendar";
+import { normalizeClock } from "../src/civil-clock";
 import { lexInput } from "../src/lexer/lex";
 import { parseClauseState } from "../src/parser";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import { buildRegimenGraph } from "../src/regimen/regimen";
-import { anchoredScheduleDurationEnd } from "../src/regimen/regimen";
+import { anchoredScheduleDurationEnd } from "../src/schedule-duration";
 import { buildCanonicalParallelRegimen } from "../src/regimen/parallel-course";
 import { courseFromAdministrations, courseFromParallel } from "../src/canonical/compile";
 import { clauseForAdministration } from "../src/canonical/compile";

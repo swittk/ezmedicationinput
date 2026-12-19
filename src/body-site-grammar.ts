@@ -1,5 +1,7 @@
+import { selectedSpatialRelation, spatialTargetPresentation, type NativeSpatialRelation } from "./body-site-spatial-wording";
 import { inferMedicationLocale } from "./locale-detection";
-import { applyBodySiteNominalModifiersEnglish, getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
+import { selectedNominalSiteLabels, type AttributiveSiteHead, type NominalSiteWording } from "./body-site-nominal-wording";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { localizedValue } from "./localization";
 import type { Token } from "./parser-state";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
@@ -106,6 +108,8 @@ export type BodySiteFeatureStructure =
   | BodySitePartitiveFeatures
   | BodySiteLocativeFeatures;
 
+export type BodySiteObjectWording = readonly (string | BodySiteRestriction | { kind: "site-object"; features: BodySiteFeatureStructure })[];
+
 export interface ResolvedBodySitePhrase {
   lookupCanonical: string;
   resolutionCanonical: string;
@@ -116,10 +120,12 @@ export interface ResolvedBodySitePhrase {
   definition?: BodySiteDefinition;
   features: BodySiteFeatureStructure;
   englishObjectText: string;
+  englishObjectWording?: BodySiteObjectWording;
   /** Composed localization of clinical qualifier + known nominal head.
    * It deliberately grants no code to a qualified site merely because its
    * unqualified anatomy is coded. */
   siteI18n?: Record<string, string>;
+  nominalWording?: NominalSiteWording;
   /** Registered modifiers retained outside the selected anatomical head. */
   nominalModifiers?: readonly string[];
   restrictions?: BodySiteRestriction[];
@@ -211,13 +217,13 @@ export function bodySiteModifierNominalAt(
     if (end <= index + 1) continue;
     const daughter = parts.slice(start, end);
     const authored = daughter.map(part => part.original).join(" ");
-    let resolved = resolveBodySiteLexeme(authored, customSiteMap, context);
+    let resolved = resolveBodySiteLexemeMeaning(authored, customSiteMap, context);
     if (!resolved?.coding && !resolved?.definition) {
       // The lexer already selected the modifier's meaning. Keep the anatomical
       // head's exact authored/provider identity while composing that modifier.
       const selected = daughter.map(part => isBodySiteNominalModifier(normalizeTokenLower(part))
         ? normalizeTokenLower(part) : part.original).join(" ");
-      if (selected !== authored) resolved = resolveBodySiteLexeme(selected, customSiteMap, context);
+      if (selected !== authored) resolved = resolveBodySiteLexemeMeaning(selected, customSiteMap, context);
     }
     if (resolved?.coding || resolved?.definition) {
       nominalEnd = end;
@@ -550,13 +556,13 @@ function modifiedBodySiteDefinition(
  * The symptom/predicate lexicons own the modifier meaning and locale; the
  * body-site lexicon owns the nominal head. Unknown modifiers stay source-only.
  */
-function composeClinicalAttributiveSite(
+function clinicalAttributiveSiteHeads(
   normalized: string,
   customSiteMap?: Record<string, BodySiteDefinition>
-): Record<string, string> | undefined {
+): NominalSiteWording["attributive"] {
   const words = normalized.split(/\s+/u).filter(Boolean);
   if (words.length < 2) return undefined;
-  const result: Record<string, string> = {};
+  let heads: AttributiveSiteHead[] | undefined;
   const modifiers: NonNullable<BodySiteDefinition["i18n"]>[] = [];
   let clinical = false;
   for (let start = 1; start < words.length; start++) {
@@ -575,16 +581,9 @@ function composeClinicalAttributiveSite(
     if (!clinical) continue;
     const definition = lookupDefinitionForCanonical(words.slice(start).join(" "), customSiteMap);
     if (!definition?.i18n) continue;
-    for (const adapter of registeredInstructionActionLocaleAdapters()) {
-      if (result[adapter.locale] !== undefined || !adapter.composeAttributiveSite) continue;
-      const head = localizedValue(definition.i18n, adapter.locale);
-      if (!head) continue;
-      const qualifiers = modifiers.map(value => localizedValue(value, adapter.locale));
-      if (qualifiers.some(value => !value)) continue;
-      result[adapter.locale] = adapter.composeAttributiveSite(head, qualifiers as string[], normalized);
-    }
+    (heads ??= []).push({ head: definition.i18n, modifierCount: modifiers.length });
   }
-  return Object.keys(result).length ? result : undefined;
+  return heads ? { heads, modifiers } : undefined;
 }
 
 function isAdjectivalSitePhrase(phrase: string): boolean {
@@ -787,7 +786,7 @@ function partitiveWhole(
   if (!definition) {
     const nominal = withoutBodySiteNominalArticles(text);
     if (nominal !== text) {
-      const site = resolveBodySiteLexeme(nominal, customSiteMap);
+      const site = resolveBodySiteLexemeMeaning(nominal, customSiteMap);
       if (site?.features.kind === "nominal" && (site.coding || site.definition)) return site.features;
     }
   }
@@ -865,7 +864,7 @@ function bodySiteStructure(
       !lookupDefinitionForCanonical(normalized, customSiteMap)) {
     const nominal = withoutBodySiteNominalArticles(text);
     if (nominal !== text) {
-      const resolved = resolveBodySiteLexeme(nominal, customSiteMap);
+      const resolved = resolveBodySiteLexemeMeaning(nominal, customSiteMap);
       if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding?.code)
         return resolved.features;
     }
@@ -975,10 +974,6 @@ function renderBodySiteObject(features: BodySiteFeatureStructure): string {
   return getInstructionActionLocaleAdapter("en").bodySiteObject!(features);
 }
 
-function featureDisplayText(features: BodySiteFeatureStructure): string {
-  return getInstructionActionLocaleAdapter("en").bodySiteDisplay!(features);
-}
-
 /** Compose resolved modifiers in the selected wording's registered locale.
  * A missing capability leaves the caller's complete authored wording intact. */
 export function composeBodySiteNominalModifiers(text: string, modifiers: readonly string[]): string | undefined {
@@ -1009,18 +1004,20 @@ function resolveFeatureCoding(
 function buildSpatialRelation(
   features: BodySiteFeatureStructure,
   sourceText: string,
-  customSiteMap?: Record<string, BodySiteDefinition>
-): BodySiteSpatialRelation | undefined {
+  customSiteMap?: Record<string, BodySiteDefinition>,
+  native = false
+): NativeSpatialRelation | undefined {
   switch (features.kind) {
     case "locative": {
       const relationCoding = BODY_SITE_SPATIAL_RELATION_CODINGS.get(features.relation);
-      return {
-        relationText: features.relation,
-        relationCoding,
-        targetText: featureDisplayText(features.target),
+      const relation = {
+        relationText: features.relation, relationCoding,
+        targetText: features.target.kind === "nominal" ? features.target.text : features.target.canonical,
+        [spatialTargetPresentation]: features.target,
         targetCoding: resolveFeatureCoding(features.target, customSiteMap),
         sourceText
       };
+      return native ? relation : selectedSpatialRelation(relation);
     }
     case "partitive": {
       const relationCoding = BODY_SITE_SPATIAL_RELATION_CODINGS.get(features.relationKey ?? features.part);
@@ -1208,12 +1205,13 @@ export function realizeBodySiteRestriction(restriction: BodySiteRestriction, loc
 
 function resolveQualifiedBodySite(
   lookupCanonical: string,
-  customSiteMap?: Record<string, BodySiteDefinition>,
-  context?: BodySitePhraseContext
+  customSiteMap: Record<string, BodySiteDefinition> | undefined,
+  context: BodySitePhraseContext | undefined,
+  deferred: boolean
 ): ResolvedBodySitePhrase | undefined {
   const match = matchBodySiteQualifier(lookupCanonical);
   if (!match) return undefined;
-  const base = resolveBodySitePhrase(lookupCanonical.slice(0, match.start), customSiteMap, context);
+  const base = bodySitePhrase(lookupCanonical.slice(0, match.start), customSiteMap, context, deferred);
   if (!base) return undefined;
   const targetText = lookupCanonical.slice(match.end);
   const realization = getBodySiteRelationRealization(match.relation, "en");
@@ -1227,7 +1225,7 @@ function resolveQualifiedBodySite(
     const symptom = predicate.lemma ? resolveSymptomDefinition(predicate.lemma) : undefined;
     const lexical = predicate.lemma ? SITE_RESTRICTION_PREDICATES_BY_LEMMA.get(predicate.lemma) : undefined;
     const restriction = formBodySiteRestriction(predicate, undefined, lookupCanonical.slice(match.start + 1));
-    const relative = realizeBodySiteRestriction(restriction, "en") ?? restriction.sourceText;
+    const relative = deferred ? restriction.sourceText : realizeBodySiteRestriction(restriction, "en") ?? restriction.sourceText;
     // Existing qualifier consumers receive a view of the shared predicate,
     // not a second recognizer or a competing clinical interpretation.
     const qualifier: BodySiteQualifierFeatures = {
@@ -1244,11 +1242,12 @@ function resolveQualifiedBodySite(
       displayText: `${base.displayText} ${relative}`,
       features: withBodySiteQualifier(base.features, qualifier),
       restrictions: [...(base.restrictions ?? []), restriction],
-      englishObjectText: `${base.englishObjectText} ${relative}`
+      englishObjectText: `${base.englishObjectText} ${relative}`,
+      ...(deferred ? { englishObjectWording: [...(base.englishObjectWording ?? [base.englishObjectText]), restriction] } : {})
     };
   }
 
-  const target = resolveBodySitePhrase(targetText, customSiteMap, context);
+  const target = bodySitePhrase(targetText, customSiteMap, context, deferred);
   if (!target) return undefined;
   if (base.resolutionCanonical === target.resolutionCanonical) return base;
   if (!(base.coding || base.definition || base.spatialRelation)) return undefined;
@@ -1265,23 +1264,39 @@ function resolveQualifiedBodySite(
     canonical: `${base.canonical} ${match.relation} ${target.canonical}`,
     displayText: `${base.displayText} ${realization.surface} ${target.displayText}`,
     features: withBodySiteQualifier(base.features, qualifier),
-    englishObjectText: `${base.englishObjectText} ${realization.surface} ${target.englishObjectText}`
+    englishObjectText: `${base.englishObjectText} ${realization.surface} ${target.englishObjectText}`,
+    ...(deferred && (base.englishObjectWording || target.englishObjectWording) ? { englishObjectWording: [
+      ...(base.englishObjectWording ?? [base.englishObjectText]), realization.surface,
+      ...(target.englishObjectWording ?? [target.englishObjectText])
+    ] } : {})
   };
 }
 
 export function resolveBodySitePhrase(
-  text: string,
-  customSiteMap?: Record<string, BodySiteDefinition>,
-  context?: BodySitePhraseContext
+  text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext
+): ResolvedBodySitePhrase | undefined {
+  return bodySitePhrase(text, customSiteMap, context, false);
+}
+
+/** The native chart receives the same typed anatomy without provider wording. */
+export function resolveBodySitePhraseMeaning(
+  text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext
+): ResolvedBodySitePhrase | undefined {
+  return bodySitePhrase(text, customSiteMap, context, true);
+}
+
+function bodySitePhrase(
+  text: string, customSiteMap: Record<string, BodySiteDefinition> | undefined,
+  context: BodySitePhraseContext | undefined, deferred: boolean
 ): ResolvedBodySitePhrase | undefined {
   const trimmed = text.trim().replace(/\s+/g, " ");
   if (!trimmed) {
     return undefined;
   }
   const lookupCanonical = normalizeBodySiteKey(trimmed);
-  const qualified = resolveQualifiedBodySite(lookupCanonical, customSiteMap, context);
+  const qualified = resolveQualifiedBodySite(lookupCanonical, customSiteMap, context, deferred);
   if (qualified) return qualified;
-  return resolveBodySiteLexeme(trimmed, customSiteMap, context);
+  return bodySiteLexeme(trimmed, customSiteMap, context, false, deferred);
 }
 
 /** Anatomical vocabulary lookup only. Full-SIG lexical rules use this entrypoint
@@ -1293,6 +1308,21 @@ export function resolveBodySitePhrase(
 export function resolveBodySiteLexeme(
   text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext,
   requireDefinition = false
+): ResolvedBodySitePhrase | undefined {
+  return bodySiteLexeme(text, customSiteMap, context, requireDefinition, false);
+}
+
+/** Match the same anatomy for native grammar without realizing its object label. */
+export function resolveBodySiteLexemeMeaning(
+  text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext,
+  requireDefinition = false
+): ResolvedBodySitePhrase | undefined {
+  return bodySiteLexeme(text, customSiteMap, context, requireDefinition, true);
+}
+
+function bodySiteLexeme(
+  text: string, customSiteMap: Record<string, BodySiteDefinition> | undefined,
+  context: BodySitePhraseContext | undefined, requireDefinition: boolean, deferred: boolean
 ): ResolvedBodySitePhrase | undefined {
   const trimmed = text.trim().replace(/\s+/g, " ");
   if (!trimmed) return undefined;
@@ -1311,8 +1341,6 @@ export function resolveBodySiteLexeme(
   const displaySourceText = contextualCanonical ?? trimmed;
   const displayText = normalizeSiteDisplayText(displaySourceText, customSiteMap);
   const canonical = normalizeBodySiteKey(displayText);
-  let siteI18n = lookupDefinitionForCanonical(lookupCanonical, customSiteMap)
-    ? undefined : composeClinicalAttributiveSite(canonical, customSiteMap);
   const directDefinition =
     lookupBodySiteDefinition(customSiteMap, lookupCanonical) ??
     (contextualCanonical
@@ -1328,7 +1356,7 @@ export function resolveBodySiteLexeme(
     // determiner class. Avoid rendering speculative opaque complements.
     const nominal = withoutBodySiteNominalArticles(trimmed, context?.allowSiteDeterminer ? SITE_FILLERS : EVENT_ARTICLE_TOKENS);
     if (nominal !== trimmed) {
-      const resolved = resolveBodySiteLexeme(nominal, customSiteMap, context, context?.allowSiteDeterminer);
+      const resolved = bodySiteLexeme(nominal, customSiteMap, context, Boolean(context?.allowSiteDeterminer), deferred);
       if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding?.code) return {
         ...resolved, lookupCanonical,
         spatialRelation: resolved.spatialRelation ? { ...resolved.spatialRelation, sourceText: trimmed } : undefined
@@ -1353,23 +1381,15 @@ export function resolveBodySiteLexeme(
   }
   const definition = baseDefinition ?? inheritedDefinition;
   if (requireDefinition && !customSiteMap && !definition) return undefined;
-  if (terminal?.modifiers.length && definition?.i18n) {
-    for (const adapter of registeredInstructionActionLocaleAdapters()) {
-      if (!adapter.bodySiteNominalModifiers || siteI18n?.[adapter.locale] !== undefined) continue;
-      const head = localizedValue(definition.i18n, adapter.locale);
-      if (!head) continue;
-      // The modifier list contains semantic words only. When the same English
-      // head follows its selected modifiers, their complete nominal still
-      // carries the author's list separators and conjunction.
-      const originalOrder = adapter.locale === "en" &&
-        adapter.bodySiteNominalModifiers === applyBodySiteNominalModifiersEnglish &&
-        head === terminal.canonical && terminal.modifiers.length > 1 &&
-        !terminal.modifiers.some(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word));
-      (siteI18n ??= {})[adapter.locale] = originalOrder
-        ? finalDisplayText.replace(/\s+,/gu, ",")
-        : adapter.bodySiteNominalModifiers(head, terminal.modifiers);
-    }
-  }
+  const attributive = lookupDefinitionForCanonical(lookupCanonical, customSiteMap)
+    ? undefined : clinicalAttributiveSiteHeads(canonical, customSiteMap);
+  const focus = terminal?.modifiers.length && definition?.i18n ? {
+    head: definition.i18n, canonical: terminal.canonical, modifiers: terminal.modifiers,
+    preserveOrder: terminal.modifiers.length > 1 &&
+      !terminal.modifiers.some(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))
+  } : undefined;
+  const nominalWording = attributive || focus
+    ? { canonical, source: finalDisplayText, attributive, focus } : undefined;
   const coding = buildBodySiteCoding(definition);
   const features = candidateFeatures && !coding ? candidateFeatures
     : parseBodySiteFeatures(finalDisplayText, coding, customSiteMap);
@@ -1382,7 +1402,7 @@ export function resolveBodySiteLexeme(
     ? { ...features, text: englishNominal } : features;
   const spatialRelation =
     definition?.spatialRelation ??
-    buildSpatialRelation(features, finalDisplayText, customSiteMap);
+    buildSpatialRelation(features, finalDisplayText, customSiteMap, deferred);
 
   return {
     lookupCanonical,
@@ -1393,8 +1413,10 @@ export function resolveBodySiteLexeme(
     spatialRelation,
     definition,
     features,
-    englishObjectText: renderBodySiteObject(englishFeatures),
-    siteI18n,
+    englishObjectText: deferred ? (englishNominal ?? finalDisplayText) : renderBodySiteObject(englishFeatures),
+    ...(deferred ? { englishObjectWording: [{ kind: "site-object", features: englishFeatures } as const] } : {}),
+    siteI18n: !deferred && nominalWording ? selectedNominalSiteLabels(nominalWording) : undefined,
+    ...(deferred && nominalWording ? { nominalWording } : {}),
     nominalModifiers: terminal?.modifiers.length ? terminal.modifiers : undefined,
     preferredPreposition: inferPreferredPreposition(
       normalizeBodySiteKey(finalDisplayText) || canonical,

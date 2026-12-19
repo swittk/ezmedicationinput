@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type CanonicalInstructionGraph,
-  type FhirDosage, formatSig, importCanonicalCourse, toDosageDetails, parseSig
+  type FhirDosage, formatSig, importCanonicalCourse, nextDueDoses, toDosageDetails, parseSig
 } from "../src";
 import { parseClauseSign } from "../src/parser";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -73,6 +73,13 @@ it.each(["and", "or"])("keeps each procedural Clock and only the first offset ac
   expect(parsed.meta.leftoverText).toBeFalsy();
   for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
     const row = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(row.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(row.schedule?.recurrence?.clocks).toBeUndefined();
+    // Neither limit is an instruction to give a dose at that instant.
+    expect(() => nextDueDoses(input, {
+      from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+      frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
+    })).toThrowError(expect.objectContaining({ code: "timing-required" }));
     const times = row.syntax!.instructionGraph!.actions[0].args.filter(a => a.role === "time");
     if (connector === "and") {
       expect(times.map(arg => [arg.normalized, arg.relation, arg.quantity])).toEqual(expected);
@@ -81,5 +88,33 @@ it.each(["and", "or"])("keeps each procedural Clock and only the first offset ac
       expect(times).toHaveLength(1);
       expect(times[0].clockAlternatives?.map(arg => [arg.time, arg.relation, arg.quantity])).toEqual(expected);
     }
+  }
+});
+
+it.each([
+  ["Take 5 mL twice daily 20 minutes after 8 pm", "20:00:00", "after", 20],
+  ["15 minutes before 8 am take 5 mL", "08:00:00", "before", 15],
+  ["กิน 5 มล. วันละ 2 ครั้ง 15 นาทีก่อน 08:00", "08:00:00", "before", 15]
+] as const)("retains the complete displaced Clock on an ordinary administration: %s", (source, normalized, relation, value) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+    const row = importCanonicalCourse(input).stages[0].administrations[0];
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    expect(args.filter(a => a.role === "time")).toMatchObject([{ normalized, relation, quantity: { value, unit: "min" } }]);
+    expect(args.some(a => a.role === "duration")).toBe(false);
+    expect(row.schedule?.recurrence?.clocks).toBeUndefined();
+  }
+});
+
+it("keeps an explicitly governed elapsed duration distinct from the following Clock", () => {
+  const parsed = parseSig("Gargle 5 mL for 15 minutes before 8 am");
+  for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+    const row = importCanonicalCourse(input).stages[0].administrations[0];
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    expect(args.filter(a => a.role === "duration")).toMatchObject([{ relation: "for", quantity: { value: 15, unit: "min" } }]);
+    const clocks = args.filter(a => a.role === "time");
+    expect(clocks).toMatchObject([{ normalized: "08:00:00", relation: "before" }]);
+    expect(clocks[0].quantity).toBeUndefined();
   }
 });
