@@ -13796,13 +13796,14 @@ function lexicalCompanionTime(sign: HpsgSign): boolean {
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
-  observeLexicalInventory(context, starts, grammar) {
+  observeLexicalInventory(context, starts) {
+    context.clinicalCache.governedMarkerRelation = undefined;
     certifyAuthoredText(context, starts);
-    if (nativePhraseGrammar(context, grammar) && grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1)
-      context.clinicalCache.governedMarkerRelation = governedMarkerRelation(context, starts);
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
+      if (grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1)
+        context.clinicalCache.governedMarkerRelation = governedMarkerRelation(context, starts);
       return serialProcedureCoverage(context, starts,
         (start, end) => groundedSentenceRegion(context, starts, start, end, true, true, false, true)) ??
         scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??

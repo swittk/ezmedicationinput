@@ -196,7 +196,7 @@ export interface HpsgLexicalClosure<TContext> {
     starts: readonly (readonly LiveDaughter[] | undefined)[]): ForestSpanAdmission | undefined;
 
   /** Read the admitted lexical inventory before selecting semantic closure or rank. */
-  observeLexicalInventory?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[], grammar: HpsgGrammar<TContext>): void;
+  observeLexicalInventory?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): void;
 
   /** Publish prospective lexical obligations before any rule observes
    * its daughters. The actual winner still belongs to the live chart. */
@@ -4137,7 +4137,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       });
     }
   }
-  lexicalClosure?.observeLexicalInventory?.(context, byStart, grammar);
+  lexicalClosure?.observeLexicalInventory?.(context, byStart);
   const argumentsBound = argumentsToBind && lexicalClosure!.bindArguments!(context,
     argumentsToBind, byStart, byEnd, grammar, () => generation);
   // Native constraint edges retain correlated support independently of
