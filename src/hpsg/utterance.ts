@@ -2302,6 +2302,16 @@ function independentClosedWarningBody(left: HpsgSign, right: HpsgSign): boolean 
     return false;
   const member = body.members[0], { head, valence, cont } = member.synsem;
   const actions = valence.instructionActions, guards = valence.instructionConditionAntecedents;
+  // A closed signed command is an independent instruction as well as an
+  // available adjunct. The same Action must own its whole member and its
+  // explicit directive; an open target or external guard cannot qualify.
+  if (!guards?.length && !body.adjuncts?.length && !head.dose && !head.schedule && !valence.prn &&
+      actions?.length === 1 && link.sourceRange.end <= member.sourceRange.start) {
+    const action = actions[0];
+    if (action.polarity === AdvicePolarity.Negate && action.span.start === member.sourceRange.start &&
+        action.span.end === member.sourceRange.end && valence.instructionDirectives?.some(d =>
+          d.frame === action && d.explicit && !d.dependent)) return true;
+  }
   if (!cont.scopeClosed || head.dose || head.schedule || valence.prn || !actions?.length ||
       guards?.length !== 1 || guards[0].alternative || guards[0].frames.length !== actions.length ||
       guards[0].sourceStart !== member.sourceRange.start ||
@@ -24750,7 +24760,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       return { key: "foreign-prohibition:" + start + ":" + source.key, members: 1, rankMode: 12,
         actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
         hasExternalRange: false,
-        nativeConstraints: { measuredProhibition: !!source.measuredProhibition && !start, administration: false, juxtaposition: false, terminalBody: true,
+        nativeConstraints: { measuredProhibition: !!source.measuredProhibition, administration: false, juxtaposition: false, terminalBody: true,
           adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: UtteranceRole.BeforeIndependent | (initial ? UtteranceRole.BeforeSequence : 0) },
         nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent | (initial ? UtteranceRole.BeforeSequence : 0) |
           UtteranceRole.Terminal | UtteranceRole.Following | UtteranceRole.Warning | (initial ? UtteranceRole.Pending : 0),
@@ -27777,7 +27787,8 @@ function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstrain
   if (value.stage === "scalar-source") {
     const source = value.source;
     if (!source.directiveScope || source.pendingEnd !== undefined) return;
-    if (source.positionedWithholdTarget && source.measuredWithholdTarget && source.measuredProhibition === "time" ||
+    if (source.signedNegative && source.measuredProhibition ||
+        source.positionedWithholdTarget && source.measuredWithholdTarget && source.measuredProhibition === "time" ||
         source.kind === "guarded-scalar" &&
           (source.signedNegative || source.measuredWithholdTarget || source.positionedWithholdTarget))
       return source.features;
@@ -31214,7 +31225,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // instruction with both temporal dependents.
     if (b?.synsem.cont.eventSyntax?.kind === "positions") {
       const shared = b.synsem.cont.eventSyntax.shared;
-      if (a && negativeAdjunct(a)) return make(undefined, undefined, 1, undefined);
+      if (a ? negativeAdjunct(a) : ac?.measuredProhibition) return make(undefined, undefined, 1, undefined);
       if (ac?.administration) {
         const cadence = left.selectedPositionCadence;
         const size = a ? displacedEventArity(a.synsem.head.schedule, a.synsem.valence.temporal, shared) :
@@ -31283,7 +31294,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const adjunctInput = (leftComposed || ac?.administration && (bc?.conditionedCalendar || bc?.selectedCalendarTarget)) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
         markedInstructionWarning(b) && (a ? independentInstructionBody(a, b) :
-          ac?.measuredProhibition || ac?.independentInstructionHost)) &&
+          !_start && ac?.measuredProhibition || ac?.independentInstructionHost)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b) ||
         bc?.postposedText) ? right :
       a && b && rightAdministration && frontedCalendarWarning(a) ? left : undefined;

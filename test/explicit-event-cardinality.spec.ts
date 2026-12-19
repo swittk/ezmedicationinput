@@ -137,3 +137,29 @@ it.each([
     }
   }
 });
+
+it("keeps measured Event positions and their course on a prohibition in either dose order", () => {
+  const warning = "Do not take 1 tablet twice daily 30 minutes before and 1 hour after breakfast for 2 weeks";
+  const positive = "Take 2 tablets at 20:00";
+  for (const entry of [warning, warning + "; " + positive, positive + "; " + warning]) {
+    const p = parseSig(entry);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext,
+      toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+      const input = JSON.parse(JSON.stringify(view));
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      const action = members[0].syntax?.instructionGraph?.actions?.[0];
+      expect(action?.polarity).toBe("negate");
+      expect(action?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "amount", quantity: expect.objectContaining({ value: 1 }) }),
+        expect.objectContaining({ role: "time", text: "30 minutes before and 1 hour after breakfast" }),
+        expect.objectContaining({ role: "duration", quantity: expect.objectContaining({ value: 2 }) })
+      ]));
+      const independent = entry !== warning;
+      expect(members.flatMap(row => row.amounts?.map(amount => amount.quantity?.value) ?? []))
+        .toEqual(independent ? [2] : []);
+      expect(nextDueDoses(input, { ...query, eventClock: { CM: "08:00" } })
+        .map(time => time.slice(11, 16))).toEqual(independent ? ["20:00", "20:00"] : []);
+    }
+  }
+});
