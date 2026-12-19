@@ -2926,7 +2926,9 @@ function realizeAction(
       : genericRealizer(input)
     : undefined);
   // Discarded generic wording must not claim the Time the warning omits.
-  if (collectiveWarning) input.timeWasRendered = !!timeArg && wordingIncludesLabel(collectiveWarning, timeArg.text);
+  const warningCoversTimeLabel = Boolean(collectiveWarning && timeArg && wordingIncludesLabel(collectiveWarning, timeArg.text));
+  if (collectiveWarning) input.timeWasRendered = warningCoversTimeLabel && !missingClockOptions(timeArg!) &&
+    (!timeArg!.clockAlternatives?.length || coversClockWindows(collectiveWarning, timeArg!.clockAlternatives, locale));
   const realized = collectiveWarning ?? (negated ? adapter.renderNegated(input, genericText ??
       (realizerKey === "mix-substance" || realizerKey === "amount-duration" || realizerKey === "site-relation" ||
         realizerKey === "object-amount-material" ||
@@ -2940,8 +2942,11 @@ function realizeAction(
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
   let complete = localCadence ? joinLocalizedTokens(locale, [realized, localCadence]) : realized;
-  if (negated && input.time && !input.timeWasRendered)
-    complete = joinLocalizedTokens(locale, [complete, realizeTimeArgument(input)]);
+  if (negated && input.time && !input.timeWasRendered) {
+    const timeInput = warningCoversTimeLabel && timeArg
+      ? { ...input, time: "", selectedTime: { ...timeArg, text: "", i18n: undefined } } : input;
+    complete = joinLocalizedTokens(locale, [complete, realizeTimeArgument(timeInput)]);
+  }
   if (coverage && clause) coverage.singleScheduledEvent = Boolean(
     input.timeWasRendered && timeArg && timeArgumentCoversSingleScheduledEvent(frame, timeArg, clause)
   );
@@ -2959,7 +2964,9 @@ function realizeAction(
     let preparationPhrases: string[] | undefined;
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
-      if (collectiveWarning && adjunct.text && wordingIncludesLabel(collectiveWarning, adjunct.text)) continue;
+      const warningCoversAdjunctLabel = Boolean(collectiveWarning && adjunct.text && wordingIncludesLabel(collectiveWarning, adjunct.text));
+      if (warningCoversAdjunctLabel && !missingClockOptions(adjunct) &&
+          (!adjunct.clockAlternatives?.length || coversClockWindows(collectiveWarning!, adjunct.clockAlternatives, locale))) continue;
       if (adjunct === siteCadence && adjunct.text && !missingClockOptions(adjunct) && !adjunct.coding && !adjunct.conceptId && !adjunct.i18n) {
         // A complete cadence is not a point in time. Do not prefix it with
         // the direct-Time governor a second time.
@@ -2969,9 +2976,11 @@ function realizeAction(
           continue;
         }
       }
-      const value = argumentText(adjunct);
-      const temporalPhrase = (adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
-        locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
+      const effectiveAdjunct = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time
+        ? { ...adjunct, text: "", i18n: undefined } : adjunct;
+      const value = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time ? "" : argumentText(adjunct);
+      const temporalPhrase = (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
+        locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
         localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
       ]);
@@ -3364,7 +3373,7 @@ function primaryConditionOwnsRelation(
   if (!relation.text && !relation.span && selected && !("operator" in selected) && selected.measurement &&
       samePrimaryConditionOccurrence(condition, selected, negative, true)) return true;
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
-  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireSelectedMeasurement));
+  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireSelectedMeasurement, Boolean(relation.span)));
 }
 
 function conditionBodyHasAspect(text: string, aspect: "persists" | "worsens", locale: string): boolean {
@@ -3429,13 +3438,13 @@ function samePrimaryConditionOccurrence(
  * matching authored descriptions alone cannot cover different measurements. */
 function primaryConditionOwnsSource(
   condition: MedicationCondition, source: string, negative: boolean, negated = false,
-  selected?: CanonicalInstructionCondition, requireSelectedMeasurement = false
+  selected?: CanonicalInstructionCondition, requireSelectedMeasurement = false, acceptsLabel = false
 ): boolean {
   if (condition.kind === "not")
-    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected, requireSelectedMeasurement);
+    return primaryConditionOwnsSource(condition.condition, source, negative, !negated, selected, requireSelectedMeasurement, acceptsLabel);
   if ("conditions" in condition) {
     if (!condition.conditions.length) return false;
-    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected, requireSelectedMeasurement);
+    const owns = (child: MedicationCondition) => primaryConditionOwnsSource(child, source, negative, negated, selected, requireSelectedMeasurement, acceptsLabel);
     const conjunction = (condition.kind === "all") !== negated;
     return conjunction ? condition.conditions.some(owns) : condition.conditions.every(owns);
   }
@@ -3446,7 +3455,7 @@ function primaryConditionOwnsSource(
     (!requireSelectedMeasurement || selected !== undefined ||
       condition.kind !== "measurement" && !(condition.kind === "state" && condition.finding)) &&
     (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true,
-      !requireSelectedMeasurement));
+      !requireSelectedMeasurement && acceptsLabel));
 }
 
 function sameInstructionConditionScope(
@@ -3922,7 +3931,7 @@ function localizeConditionRelationText(
   const windows = timing?.clockAlternatives?.length ? timing.clockAlternatives : undefined;
   const windowWording = windows && timing!.text?.trim();
   const inWording = Boolean(windowWording && text.includes(windowWording));
-  const windowsStated = inWording && coversClockWindows(windowWording!, windows!, sourceLocale);
+  const windowsStated = inWording && !missingClockOptions(timing!) && coversClockWindows(windowWording!, windows!, sourceLocale);
   const authoredEdge = !compound && !windows && timing?.span && relation.span && !timing.quantity &&
     timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
   const covered = selectedInlineBody === undefined && !windows && timing && text &&

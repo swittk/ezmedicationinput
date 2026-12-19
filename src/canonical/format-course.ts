@@ -204,7 +204,10 @@ export function courseTimeUnitWording(
   // A qualified translation may name the same unit (e.g. elapsed hours).
   // An unrelated duration label cannot redefine a known period unit.
   const label = selected && (!stock || selected === stock ||
-    selected.split(/\s+/u).some(word => word === stock || getQuantityDurationUnit({ unit: word }) === unit) ||
+    selected.split(/\s+/u).some(word => {
+      const clean = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+      return clean === stock || getQuantityDurationUnit({ unit: clean }) === unit;
+    }) ||
     // The unit heads a joined qualification. A unit embedded later may
     // instead name a different quantity (for example, a two-week span).
     selected.startsWith(stock) && shouldJoinAdjacentSourceTokens(stock, selected.slice(stock.length)))
@@ -1287,15 +1290,22 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
 /** Independent role wording qualifies the selected coded amount itself. */
 export function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string,
   words?: CourseLanguage): string | undefined {
-  const text = selected === undefined ? role?.text?.trim() || coding.display?.trim() : selected.trim();
-  if (text && text.toLowerCase() !== coding.code) {
-    const roleCode = standardAmountRoleCode(coding);
-    if (!roleCode || text.toLowerCase() !== words?.amountRoleNames?.[roleCode]?.toLowerCase()) return text;
-  }
-  if (selected === undefined && !role?.text?.trim() && role?.coding) {
+  const roleCode = standardAmountRoleCode(coding);
+  const stockName = roleCode ? words?.amountRoleNames?.[roleCode]?.toLowerCase() : undefined;
+  const isStock = (value: string) => {
+    const lower = value.toLowerCase();
+    return lower === coding.code || (stockName !== undefined && lower === stockName);
+  };
+  const roleText = role?.text?.trim();
+  const text = selected === undefined ? roleText || coding.display?.trim() : selected.trim();
+  if (text && !isStock(text)) return text;
+  if (selected === undefined && role?.coding) {
     for (const item of role.coding) {
       const display = item.display?.trim();
-      if (display && !standardAmountRoleCode(item) && display.toLowerCase() !== coding.code) return display;
+      if (!display || standardAmountRoleCode(item) || isStock(display)) continue;
+      if (!roleText || isStock(roleText) || amountRoleCodingApplies(roleText, item) || amountRoleCodingApplies(roleText, coding)) {
+        return display;
+      }
     }
   }
   return undefined;
@@ -2110,6 +2120,7 @@ export function formatCanonicalCourse(
     sourceReplayAllowed && oneOrCourse.instruction &&
     // An R5 carrier can retain a header and a separate course safety action.
     (!courseAction || headerInstruction?.includes(courseAction)) &&
+    !(oneOrCourse.stages.length === 0 && oneOrCourse.safety?.limits?.length) &&
     (options === undefined ||
       options.realizationMode === "roundtrip" ||
       (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse) && !courseAction) ||

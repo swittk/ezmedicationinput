@@ -6278,3 +6278,328 @@ describe("observation durations, imported wording and weekly allowances", () => 
     expect(compareDosages(step(true), step(true), { policy: { unknownContent: "exact" } }).status).toBe("equivalent");
   });
 });
+
+describe("round 19 root-cause fixes across formatting, execution, graph and agreement", () => {
+  it("keeps loading-only rate qualification beside stock Ordered role text", () => {
+    const course: CanonicalCourse = {
+      kind: "course",
+      stages: [{
+        administrations: [{
+          kind: "administration",
+          amounts: [{
+            quantity: { value: 100, unit: "mL" },
+            rate: { value: 25, unit: "mL/h" },
+            role: {
+              text: "Ordered",
+              coding: [
+                { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered", display: "Ordered" },
+                { system: "urn:example:role", code: "loading-only", display: "For the loading dose only" }
+              ]
+            }
+          }]
+        }]
+      }]
+    };
+    const formatted = formatSig(course, "long", { locale: "en" });
+    expect(formatted).toContain("For the loading dose only");
+    expect(formatted).toContain("100 mL");
+    expect(formatted).toContain("25 mL/h");
+  });
+
+  it("keeps course safety cap when a header-only course repeats the response text", () => {
+    const course: CanonicalCourse = {
+      kind: "course",
+      instruction: "Call the clinic",
+      stages: [],
+      safety: {
+        limits: [{ scope: "period", amount: { value: 4, unit: "tab" }, period: { value: 1, unit: "d" } }],
+        ifExceeded: "Call the clinic"
+      }
+    };
+    const formatted = formatSig(course, "long", { locale: "en" });
+    expect(formatted).toContain("4 tablets");
+    expect(formatted).toContain("Call the clinic");
+  });
+
+  it("keeps known supply subtotal when an uncounted later appointment is month-only", () => {
+    const course: CanonicalCourse = {
+      kind: "course",
+      stages: [
+        {
+          administrations: [{
+            kind: "administration",
+            amounts: [{ quantity: { value: 1, unit: "tab" } }],
+            schedule: {
+              recurrence: {
+                frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+                clocks: ["08:00:00"],
+                courseLength: { value: 1, unit: "d", comparator: "~" }
+              }
+            }
+          }]
+        },
+        {
+          administrations: [{
+            kind: "administration",
+            amounts: [{ quantity: { value: 2, unit: "tab" } }],
+            schedule: { explicitEvents: ["2027-01-04T09:00:00Z", "2027-02"] }
+          }]
+        }
+      ]
+    };
+    const subtotal = calculateTotalUnits({
+      dosage: course,
+      orderedAt: "2027-01-02T00:00:00Z",
+      from: "2027-01-02T00:00:00Z",
+      durationValue: 58,
+      durationUnit: FhirPeriodUnit.Day,
+      timeZone: "UTC"
+    });
+    expect(subtotal.totalUnits).toBe(3);
+    expect(subtotal.incomplete).toBe(true);
+    expect(subtotal.quantityKind).toBe("scheduled");
+    expect(() => calculateTotalUnits({
+      dosage: course,
+      orderedAt: "2027-01-02T00:00:00Z",
+      from: "2027-02-01T00:00:00Z",
+      durationValue: 24,
+      durationUnit: FhirPeriodUnit.Hour,
+      timeZone: "UTC"
+    })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  });
+
+  it("keeps feasible upper rounds for an independent member when another member upper plan fails", () => {
+    const course: CanonicalCourse = {
+      kind: "course",
+      stages: [{
+        administrations: [
+          {
+            kind: "administration",
+            amounts: [{ quantity: { value: 10, unit: "mL" } }],
+            limits: [{ scope: "period", amount: { value: 10, unit: "mL" }, period: { value: 1, unit: "d" } }],
+            schedule: {
+              recurrence: {
+                frequency: 1, frequencyMax: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+                clocks: ["08:00:00"],
+                clockOptions: [{ time: "08:00:00" }, { time: "20:00:00" }]
+              }
+            }
+          },
+          {
+            kind: "administration",
+            amounts: [{ quantity: { value: 10, unit: "mL" } }],
+            schedule: {
+              recurrence: {
+                frequency: 1, frequencyMax: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+                clocks: ["09:00:00"],
+                clockOptions: [{ time: "09:00:00" }, { time: "21:00:00" }]
+              }
+            }
+          }
+        ]
+      }]
+    };
+    const result = calculateTotalUnits({
+      dosage: course,
+      orderedAt: "2027-01-02T00:00:00Z",
+      from: "2027-01-02T00:00:00Z",
+      durationValue: 1,
+      durationUnit: FhirPeriodUnit.Day,
+      timeZone: "UTC"
+    });
+    expect(result.totalUnits).toBe(30);
+  });
+
+  it("retains typed clock bounds in collective dose warnings without duplicating the daypart label", () => {
+    const sourceText = "Do not take more than 2 tablets in the morning";
+    const graph: CanonicalInstructionGraph = {
+      sourceText,
+      sourceLocale: "en",
+      actions: [{
+        predicate: { lemma: "take", display: "take", semanticClass: "administer" },
+        polarity: AdvicePolarity.Negative,
+        force: AdviceForce.Instruction,
+        sourceText,
+        span: { start: 0, end: sourceText.length },
+        args: [
+          { role: AdviceArgumentRole.Amount, text: "more than 2 tablets", normalized: "more than 2 tablets" },
+          {
+            role: AdviceArgumentRole.Time,
+            text: "in the morning",
+            normalized: "in the morning",
+            clockAlternatives: [{ relation: AdviceRelation.Before, time: "08:00:00" }]
+          }
+        ]
+      }]
+    };
+    const text = realizeInstructionGraph(graph, "en", { preferSourceText: false }) ?? "";
+    expect(text).toContain("in the morning");
+    expect(text).toContain("08:00");
+    expect(text.match(/in the morning/gi)?.length).toBe(1);
+  });
+
+  it("does not let an uncoded state guard hide a separately supplied measured condition relation", () => {
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "Apply 1 g",
+      sourceLocale: "en",
+      actions: [{
+        predicate: { lemma: "apply", display: "Apply", semanticClass: "administer" },
+        force: AdviceForce.Instruction,
+        span: { start: 0, end: 9 },
+        sourceText: "Apply 1 g",
+        args: [{ role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } }]
+      }],
+      relations: [{
+        kind: AdviceRelation.If,
+        toActionIndex: 0,
+        text: "If low blood pressure",
+        condition: {
+          role: AdviceArgumentRole.Condition,
+          text: "low blood pressure",
+          measurement: { kind: "measurement", name: "systolic blood pressure", operation: "<", value: 90, unit: "mmHg", text: "SBP < 90 mmHg" }
+        }
+      }]
+    };
+    const primaryConditions: InstructionGraphPrimaryCondition[] = [];
+    realizeInstructionGraph(graph, "en", {
+      omitRenderedAction: graph.actions[0],
+      omitCanonicalAdministration: {
+        ...parseSig("Apply 1 g").meta.canonical.clauses[0],
+        clinicalAdjuncts: { condition: { kind: "state", text: "low blood pressure", expected: true } }
+      },
+      primaryConditions
+    });
+    expect(primaryConditions).toHaveLength(1);
+  });
+
+  it("divides biweekly clock split frequencies across rows", () => {
+    const parsed = parseSig("Take 1 tablet twice every 2 weeks at 8 am and 8 pm; hold the 8 pm dose if dizzy");
+    expect(parsed.fhir).toHaveLength(2);
+    for (const row of parsed.fhir) {
+      expect(row.timing?.repeat?.frequency ?? 1).toBe(1);
+      expect(row.timing?.repeat?.period).toBe(2);
+      expect(row.timing?.repeat?.periodUnit).toBe(FhirPeriodUnit.Week);
+    }
+    const total = calculateTotalUnits({
+      dosage: parsed.meta.canonical.course!,
+      orderedAt: "2027-01-01T00:00:00Z",
+      from: "2027-01-01T00:00:00Z",
+      durationValue: 14,
+      durationUnit: FhirPeriodUnit.Day,
+      timeZone: "UTC"
+    });
+    expect(total.totalUnits).toBe(2);
+  });
+
+  it("retains product strength after a ranged tablet count", () => {
+    const parsed = parseSig("Take between 1 and 2 of the 500 mg tablets daily");
+    expect(parsed.fhir[0].doseAndRate?.[0].doseRange?.low?.value).toBe(1);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseRange?.high?.value).toBe(2);
+    expect(parsed.fhir[0].patientInstruction).toContain("500 mg");
+  });
+
+  it("separates swapped primary and regional boundary labels under exact comparison", () => {
+    const make = (primary: string, regional: string) => ({
+      step: [{
+        start: {
+          contextCode: {
+            coding: [{
+              system: "http://hl7.org/fhir/evidence-variable-event",
+              code: "treatment-start",
+              display: primary,
+              _display: withPrimitiveTranslation(undefined, "en-GB", regional)
+            }]
+          }
+        },
+        component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }]
+      }]
+    });
+    const swapped = compareDosages(
+      make("Start of infusion", "Start of the second infusion"),
+      make("Start of the second infusion", "Start of infusion"),
+      { policy: { unknownContent: "exact" } }
+    );
+    expect(swapped.status).not.toBe("equivalent");
+  });
+
+  it("marks differing qualifier measurement cutoffs as different rather than indeterminate", () => {
+    const make = (label: string, cutoff: number): CanonicalCourse => ({
+      kind: "course",
+      stages: [{
+        administrations: [{
+          kind: "administration",
+          amounts: [{ quantity: { value: 1, unit: "tab" } }],
+          qualifiers: [{
+            kind: "hold-if",
+            text: label,
+            wording: {
+              text: label,
+              measurement: { name: "systolic blood pressure", operation: "<", value: cutoff, unit: "mmHg" }
+            }
+          }]
+        }]
+      }]
+    });
+    const result = compareDosages(
+      make("Hold if low systolic BP", 90),
+      make("Hold if very low BP", 85)
+    );
+    expect(result.status).toBe("different");
+  });
+
+  it("imports multi-coding step details regardless of coding order", () => {
+    const make = (codings: FhirCoding[]) => ({
+      step: [{
+        component: [{
+          doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+          additionalInstruction: [{ text: "With meals", coding: codings }]
+        }]
+      }]
+    });
+    const primary = { system: "http://snomed.info/sct", code: "311504000", display: "With or after food" };
+    const secondary = { system: "urn:example:inst", code: "with-meals", display: "With meals" };
+    const forward = importCanonicalCourse(make([primary, secondary]));
+    const reversed = importCanonicalCourse(make([secondary, primary]));
+    expect(forward.stages[0].administrations[0].instruction).toEqual(
+      reversed.stages[0].administrations[0].instruction
+    );
+  });
+
+  it("keeps determinate totals when querying strictly before a clipped stage cutoff", () => {
+    const course: CanonicalCourse = {
+      kind: "course",
+      stages: [
+        {
+          administrations: [{
+            kind: "administration",
+            amounts: [{ quantity: { value: 1, unit: "tab" } }],
+            schedule: {
+              recurrence: {
+                frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+                clocks: ["08:00:00"],
+                courseLength: { value: 3, unit: "d", comparator: "~" }
+              }
+            }
+          }]
+        },
+        {
+          administrations: [{
+            kind: "administration",
+            amounts: [{ quantity: { value: 2, unit: "tab" } }],
+            schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["08:00:00"] } }
+          }]
+        }
+      ]
+    };
+    const early = calculateTotalUnits({
+      dosage: course,
+      orderedAt: "2027-01-01T00:00:00Z",
+      from: "2027-01-01T00:00:00Z",
+      durationValue: 2,
+      durationUnit: FhirPeriodUnit.Day,
+      timeZone: "UTC"
+    });
+    expect(early.totalUnits).toBe(2);
+    expect(early.incomplete).toBeFalsy();
+  });
+});

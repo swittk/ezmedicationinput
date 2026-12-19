@@ -331,25 +331,26 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
   }, state);
 }
 
-function boundaryMeaning(boundary: CanonicalBoundary) {
+function boundaryMeaning(boundary: CanonicalBoundary, exact = false) {
   const concept = boundary.contextCode;
   const phase = concept?.coding?.[0] as FhirCoding | undefined;
   if (phase?.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" &&
       phase.code === boundary.anchor && concept?.coding?.length === 1) {
     const labels = new Set<string>();
-    const add = (text?: string, locale?: string) => {
+    const add = (slot: string, text?: string, locale?: string) => {
       const label = text?.trim();
       if (!label) return;
       const words = resolveCourseLanguage(locale ?? inferMedicationLocale(label));
       const stock = boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase
         : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
         : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart : undefined;
-      if (label.toLowerCase() !== stock?.toLowerCase()) labels.add(label);
+      if (label.toLowerCase() !== stock?.toLowerCase()) labels.add(exact ? slot + "\0" + label : label);
     };
-    add(concept.text);
-    add(phase.display);
-    for (const translations of [concept.i18n, getPrimitiveTranslations(phase._display, phase.i18n)])
-      for (const locale in translations) add(translations[locale], locale);
+    add("text", concept.text);
+    add("display", phase.display);
+    for (const locale in concept.i18n) add("text:" + locale, concept.i18n[locale], locale);
+    const displayI18n = getPrimitiveTranslations(phase._display, phase.i18n);
+    for (const locale in displayI18n) add("display:" + locale, displayI18n[locale], locale);
     return labels.size ? labels : undefined;
   }
   if (boundary.anchor === "treatment-start" && concept) {
@@ -368,15 +369,15 @@ function boundaryMeaning(boundary: CanonicalBoundary) {
     const translated = getPrimitiveTranslations(coding._display, coding.i18n);
     // Shared concept text does not cover a different Coding label.
     const labels: string[] = [];
-    for (const source of [concept.text, coding.display]) {
+    for (const [slot, source] of [["text", concept.text], ["display", coding.display]] as const) {
       const label = qualifier(source);
-      if (label) labels.push(label);
+      if (label) labels.push(exact ? slot + "\0" + label : label);
     }
     for (const locale of new Set([...Object.keys(concept.i18n ?? {}), ...Object.keys(translated ?? {})])) {
       // A generic concept label cannot hide the Coding's named treatment.
-      for (const source of [localizedValue(concept.i18n, locale), translated?.[locale]]) {
+      for (const [slot, source] of [["text:" + locale, localizedValue(concept.i18n, locale)], ["display:" + locale, translated?.[locale]]] as const) {
         const text = qualifier(source, locale);
-        if (text) labels.push(text);
+        if (text) labels.push(exact ? slot + "\0" + text : text);
       }
     }
     return labels.length ? new Set(labels) : undefined;
@@ -401,13 +402,14 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
         // Extra site-specific codings do not make the phase name redundant.
         if (a.anchor === "treatment-start" && ((a.contextCode?.coding?.length ?? 0) > 1 ||
             (b.contextCode?.coding?.length ?? 0) > 1) && !sameConcept(a.contextCode, b.contextCode)) return false;
-        const first = boundaryMeaning(a), second = boundaryMeaning(b);
+        const exact = state?.policy.unknownContent === "exact";
+        const first = boundaryMeaning(a, exact), second = boundaryMeaning(b, exact);
         if (first instanceof Set || second instanceof Set) {
-          // An exact policy retains every supplied qualifier; otherwise a copy
-          // carrying fewer translations still agrees.
-          if (first instanceof Set && second instanceof Set &&
-              (state?.policy.unknownContent !== "exact" || first.size === second.size) &&
-              ([...first].every(label => second.has(label)) || [...second].every(label => first.has(label)))) return true;
+          if (first instanceof Set && second instanceof Set) {
+            if (exact) return first.size === second.size && [...first].every(label => second.has(label));
+            // A copy carrying fewer translations still agrees outside exact mode.
+            if ([...first].every(label => second.has(label)) || [...second].every(label => first.has(label))) return true;
+          }
           return state?.policy.unknownContent === "indeterminate" && uncertain(state, path, a, b, "unresolved-context");
         }
         return sameConcept(first, second);
@@ -547,6 +549,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         }
         // An observation can have an anatomical or other condition on
         // its meaning even when neither wording contains a quantity.
+        let qualifierUncertain = false;
         if (a.wording?.components?.length || b.wording?.components?.length) {
           const qualifiers = (wording?: AdviceArgument) => {
             const values: string[] = [];
@@ -569,13 +572,17 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
               }
               return values;
             };
-            if (!sameSet(labels(a.wording), labels(b.wording)))
-              return !!state && state.policy.unknownContent !== "exact" && uncertain(state, path, a.wording, b.wording, "uncompared-modifier");
+            if (!sameSet(labels(a.wording), labels(b.wording))) {
+              if (!state || state.policy.unknownContent === "exact") return false;
+              qualifierUncertain = true;
+            }
           }
         }
         if ((a.wording?.measurement || b.wording?.measurement) &&
             !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
               comparisonPath(state, path, "wording.measurement"))) return false;
+        if (qualifierUncertain && state)
+          return uncertain(state, path, a.wording, b.wording, "uncompared-modifier");
         let first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : a.wording?.codings?.find(entry => entry.code));
         let second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : b.wording?.codings?.find(entry => entry.code));
         if (a.wording?.codings?.length || b.wording?.codings?.length ||

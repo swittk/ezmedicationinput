@@ -933,34 +933,35 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
         value.operation === "eq" || value.operation === "ne")) {
     for (const coding of value.code?.coding ?? []) {
       if (coding.code !== "problem-presents" || coding.system && coding.system !== CONDITION_CODE_SYSTEM) continue;
-      let finding: Extract<MedicationCondition, { kind: "state" }>["finding"];
+      const detailFindings: NonNullable<Extract<MedicationCondition, { kind: "state" }>["finding"]>[] = [];
       for (const detail of value.details?.coding ?? []) {
         const { system, code, version, display } = detail;
         if (!system || !code) continue;
-        finding = { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) };
-        break;
+        detailFindings.push({ system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) });
       }
+      const finding = detailFindings[0];
       const stateName = problem ?? finding?.code;
       if (!stateName) continue;
       const expected = value.operation === "ne" ? !value.valueBoolean : value.valueBoolean;
       // The logic can add wording while the same observation carries its
       // finding only in native details. Keep the decoded predicate intact.
       if (state) {
-        if (finding && state.expected === expected) {
-          const observedFinding = finding;
-          const sameFinding = (label: string) => {
-            const coded = resolveSymptomDefinition(label)?.coding;
-            return coded?.system === observedFinding.system && coded.code === observedFinding.code;
+        if (detailFindings.length && state.expected === expected) {
+          const matchesFinding = (candidate: NonNullable<Extract<MedicationCondition, { kind: "state" }>["finding"]>) => {
+            const sameFinding = (label: string) => {
+              const coded = resolveSymptomDefinition(label)?.coding;
+              return coded?.system === candidate.system && coded.code === candidate.code;
+            };
+            return state.wording?.coding?.system === candidate.system && state.wording.coding.code === candidate.code ||
+              Boolean(state.wording?.codings?.some(item => item.system === candidate.system && item.code === candidate.code)) ||
+              sameFinding(state.name) && sameFinding(stateName);
           };
+          const matched = detailFindings.find(matchesFinding);
           // An absent optional label does not contradict the logic's wording.
           // Only one native finding can supply this otherwise missing identity.
-          const unlabelledFinding = findingLabel === undefined &&
-            value.details?.coding?.filter(detail => detail.system && detail.code).length === 1;
-          if (unlabelledFinding || state.name === stateName ||
-              state.wording?.coding?.system === observedFinding.system && state.wording.coding.code === observedFinding.code ||
-              state.wording?.codings?.some(item => item.system === observedFinding.system && item.code === observedFinding.code) ||
-              sameFinding(state.name) && sameFinding(stateName))
-            state.finding = finding;
+          const unlabelledFinding = findingLabel === undefined && detailFindings.length === 1;
+          if (matched) state.finding = matched;
+          else if (unlabelledFinding || state.name === stateName) state.finding = finding;
         }
         return state;
       }

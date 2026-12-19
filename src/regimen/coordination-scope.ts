@@ -1970,7 +1970,7 @@ function partitionConditionTargetStates(
     const remainingEvents = (schedule.when ?? []).filter(event => selected.events.indexOf(event) < 0);
     schedule.timeOfDay = remainingTimes.length ? remainingTimes : undefined;
     schedule.when = remainingEvents.length ? remainingEvents : undefined;
-    if (!state.primaryClause.prn?.enabled && schedule.frequency === total && schedule.period === 1 && schedule.periodUnit === 'd') {
+    if (!state.primaryClause.prn?.enabled && schedule.frequency === total) {
       schedule.frequency = total - count;
       selectedSchedule.frequency = count;
       // The daughters own their selected cadence, not the complete source code.
