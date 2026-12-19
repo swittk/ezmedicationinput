@@ -25733,7 +25733,7 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
       (source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
-          (source.calendarHold === "attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
+          (source.calendarHold === "attached" || source.calendarHold === "direct-attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "scalar-unification" && source.members === 1 &&
             (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
@@ -25827,7 +25827,19 @@ function completedPreparationReceiving(context: HpsgClauseContext, source: Scala
 function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
-  start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  start: number, end: number): ScalarAdministrationReceivingRead | null | undefined {
+  // The native UNIFY recipient is the preceding administration. The signed
+  // operand keeps its own canonical restriction; it contributes no schedule.
+  if (source?.calendarHold === "direct-attached" && right.stage === "terminal-directive-observation") {
+    const read = left.stage === "bound-amount-owner" ? left.read :
+      left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
+    if (read?.doseRange && read.bound) return scalarAdministrationReceiving(context, read, start, end);
+    // A complete coordinated scalar can itself have no extra receiving port.
+    // Attaching the signed target preserves that reading, not a fabricated
+    // subsequent Dose receiver; the native forest retains its alternatives.
+    if (left.stage === "scalar-source" && !left.receiving && left.source.scopeOwner &&
+        left.source.members === 1 && left.source.schedule && left.source.traits & SIGN_TRAIT_BITS.dose) return null;
+  }
   if (source?.materialAttachment && left.stage === "scalar-source" && left.source.materialValence &&
       right.stage === "instruction-text") return measuredMaterialReceiving(context, source, start, end);
   if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparation && right.stage === "scalar-source") {
@@ -30526,8 +30538,8 @@ export function utteranceCurrentQuery(
       if (scalar?.localSiteCoordination || scalar?.precedingProcedure && right.stage === "scalar-source" && right.source.precedingProcedure)
         return { stage: "scalar-source" as const, key: scalar.key, source: scalar, memberRead: { fields: scalarProcedureFields(scalar, 0) } };
 
-      const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
-        adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
+      const closed = closedInstructionReceiving(context, scalar, left, right, start, end);
+      const complement = closed !== undefined ? closed : adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement ?? undefined);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return scalarSourceQuery(scopedProcedure, 0);
@@ -30775,8 +30787,8 @@ export function utteranceCurrentQuery(
       const nested = producer === independentActions && selectedProcedureAdministration(context, active, left, right, split, end);
       if (nested) return { stage: "scalar-source", source: nested, memberRead: { fields: scalarProcedureFields(nested, 0) } };
 
-      const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
-        adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
+      const closed = closedInstructionReceiving(context, scalar, left, right, start, end);
+      const complement = closed !== undefined ? closed : adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
       if (complement !== undefined && scalar) return { stage: "scalar-source", source: scalar, receiving: complement ?? undefined,
         memberRead: { fields: scalarProcedureFields(scalar, 0) } };
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);

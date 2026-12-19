@@ -4172,6 +4172,21 @@ function independentCalendarAdjuncts(values: HpsgClinicalAdjunctFeature[]): Hpsg
     evidence: appendUniqueStructured(evidence, undefined) ?? [] };
 }
 
+/** A source-complete Calendar consumes whole selected Time arguments. A
+ * weekday at the beginning of a longer argument cannot close it alone. */
+export function governedCalendarArguments(frame: AdviceFrame, selected: readonly { sourceRange: TextRange }[]): AdviceArgument[] {
+  let first = Infinity, last = -Infinity;
+  for (const constraint of selected) {
+    first = Math.min(first, constraint.sourceRange.start);
+    last = Math.max(last, constraint.sourceRange.end);
+  }
+  const complete: AdviceArgument[] = [];
+  for (const argument of frame.args)
+    if (argument.role === AdviceArgumentRole.Time && argument.span &&
+        first <= argument.span.start && argument.span.end <= last) complete.push(argument);
+  return complete;
+}
+
 function selectedWithholdingCalendar(
   members: HpsgSynsem["valence"]["instructionWithholding"],
   constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
@@ -4203,11 +4218,7 @@ function selectedWithholdingCalendar(
       constraints.filter(constraint => constraint.owner && constraint.selectedScope === "procedure" &&
         constraint.value.dayOfWeek?.length && selectedActionOrigin(constraint.owner) === owner);
     if (!selected?.length) continue;
-    const first = Math.min(...selected.map(value => value.sourceRange.start));
-    const last = Math.max(...selected.map(value => value.sourceRange.end));
-    // A list's first weekday cannot discharge its whole Time complement.
-    const complete = member.frame.args.filter(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
-      first <= argument.span.start && argument.span.end <= last);
+    const complete = governedCalendarArguments(member.frame, selected);
     if (!complete.length) continue;
     frames.push(member.frame);
     // The selected weekday refines this withholding sense even under Until,
@@ -6858,7 +6869,7 @@ export function statedWindowClocks(
 /** The complete measured negative or hold selects this unresolved Time.
  * The Amount must be its actual bound argument, not a similar quantity
  * from another occurrence. */
-function measuredPendingWindow(
+export function measuredPendingWindow(
   member: HpsgInstructionWithholdingDaughter, calendar?: readonly AdviceArgument[]
 ): boolean {
   const { frame, target, clockWindowRange: window } = member;

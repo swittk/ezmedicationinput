@@ -26,7 +26,7 @@ import { inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMe
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { administrationMeasure, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { administrationMeasure, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
@@ -1556,7 +1556,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly unboundWithholdTarget?: true;
   readonly activityDay?: "operand" | "selected";
   readonly treatmentInterruption?: { state: "local" | "marked" | "coordinated" | "bound"; range: TextRange };
-  readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
+  readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
   readonly calendarNominalStart?: number;
@@ -3484,6 +3484,33 @@ function completeCalendarGuardTarget(sign: HpsgSign, context?: HpsgClauseContext
   return owned === undefined ? undefined : calendarState(scalarConstraint(sign.type, signTraits(sign),
     false, false, false, false, cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, undefined,
     "target", frame.polarity === AdvicePolarity.Negate ? true : undefined), "dated");
+}
+
+/** A complete signed target carries its own governed Calendar, even when no
+ * punctuation separates it from the independently measured administration.
+ * The original clause still owns the unresolved Window and its target. */
+function signedMeasuredCalendarOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  if (sign.type !== "clause-sign") return;
+  const { head, valence, cont } = sign.synsem;
+  const act = valence.instructionActions?.[0], hold = valence.instructionWithholding?.[0];
+  if (!act || !hold?.clockWindowRange ||
+      valence.instructionActions?.length !== 1 || valence.instructionWithholding?.length !== 1 ||
+      head.dose || head.schedule || head.route || valence.instructionCondition || valence.prn ||
+      cont.guard || cont.scopedAdministrations?.length || cont.clinicalAdjunct ||
+      selectedActionOrigin(hold.frame) !== selectedActionOrigin(act) ||
+      act.span.start !== sign.tokens[0].sourceStart ||
+      act.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  const constraints = valence.temporal?.constraints;
+  if (!constraints?.length) return;
+  const owner = selectedActionOrigin(act);
+  for (const constraint of constraints)
+    if (!constraint.owner || selectedActionOrigin(constraint.owner) !== owner ||
+        constraint.selectedScope !== "procedure" || !constraint.value.dayOfWeek?.length) return;
+  const calendar = governedCalendarArguments(act, constraints);
+  if (!calendar.length || !measuredPendingWindow(hold, calendar)) return;
+  const owned = scalarSourceOwned(sign);
+  return owned === undefined ? undefined : calendarState(scalarConstraint(sign.type, signTraits(sign),
+    false, false, false, false, cont.clauseKind, 1, owned, true, sign.tokens.length, false), "direct-target");
 }
 
 /** The original signed directive can receive a clinical predicate without
@@ -5705,7 +5732,7 @@ function hasSelectedConsequent(context: HpsgClauseContext, end: number): boolean
 // technique contradiction49199 is corrected by the shared native operation.
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
-    const value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign);
+    const value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign) ?? signedMeasuredCalendarOperand(sign);
     // A complete unowned Event can fill a recurrence's adjunct port even
     // when its original producer is a procedure Activity rather than Time.
     // Its lexical material, owner and any competing attachment stay native.
@@ -5799,10 +5826,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           state.treatmentInterruption.state !== "bound" ? HoldRecipient : 0 };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
+        if (state.calendarHold === "direct-target") return { left: 0, right: HoldRecipient };
         if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
         if (state.calendarHold === "marked") return { left: SignedTimeScopeRole, right: 0 };
         if (state.calendarHold === "selected") return { left: 0, right: state.calendarSiteReference ? 0 : HoldRecipient };
-        if (state.calendarHold === "attached") return { left: 0, right: 0 };
+        if (state.calendarHold === "attached" || state.calendarHold === "direct-attached") return { left: 0, right: 0 };
         // An open Time selects its Event. A measured prohibition can instead
         // bind a schedule to its own signed Action.
         // Bare guarded and measured operands never enter that join.
@@ -6062,18 +6090,22 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           calendarBoundary.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"), "marked",
           a.kind === "implicit-then-marker" ? true : undefined, b.calendarNominalStart);
       }
-      if (b.kind === "scalar-unification" && b.calendarHold === "selected" && a.kind === "scalar-unification") {
+      if (b.kind === "scalar-unification" && (b.calendarHold === "selected" || b.calendarHold === "direct-target") &&
+          a.kind === "scalar-unification") {
+        const direct = b.calendarHold === "direct-target";
         if (b.calendarSiteReference || a.members !== 1 || !a.schedule || !a.scopeOwner || a.pendingEnd !== undefined ||
-            a.preparationBinding || !(a.traits & SIGN_TRAIT_BITS.dose) ||
+            a.preparationBinding || direct && a.directiveScope || !(a.traits & SIGN_TRAIT_BITS.dose) ||
             !(a.traits & SIGN_TRAIT_BITS["administration-head"])) return;
-        // Preserve the original outer relation. An implicit Then is a
-        // procedure sequence, not a fabricated conjunct.
-        const traits = b.calendarSequence ? b.traits : b.traits | SIGN_TRAIT_BITS["marked-action"];
+        // The original schema selects a direct or explicitly sequenced pair
+        // as is. Only the marked coordination contributes a marked Action.
+        const sequence = direct || b.calendarSequence;
+        const traits = sequence ? b.traits : b.traits | SIGN_TRAIT_BITS["marked-action"];
         const schema = selectSchema(a.traits, traits, undefined, undefined, false);
-        if (!schema || (b.calendarSequence ? schema.construction.kind !== "procedure-sequence" ||
+        if (!schema || (sequence ? schema.construction.kind !== "procedure-sequence" ||
             schema.construction.operation !== "unify" : schema.construction.operation !== "coordinate-actions")) return;
         return calendarState(scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, a.prn, a.cycle,
-          a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), "attached", b.calendarSequence);
+          a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false),
+          direct ? "direct-attached" : "attached", b.calendarSequence);
       }
       // For independently closed guarded clauses under the same overt
       // conjunction, append the next guarded clause to the left prefix.
