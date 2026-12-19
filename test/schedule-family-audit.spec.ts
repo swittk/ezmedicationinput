@@ -2434,6 +2434,27 @@ describe("typed activity-day complement ownership", () => {
       }
     });
 
+  it("does not turn an unknown provider activity date into another day", () => {
+    const parsed = parseSig("Take 1 tablet at 08:00 on recovery clinic days and half a tablet at 10:00 on other days.", {
+      instructionConceptMap: { "recovery clinic": {
+        code: "clinic-followup", role: AdviceArgumentRole.Activity, display: "Recovery clinic"
+      } }
+    });
+    const knownDay = (condition: import("../src").MedicationCondition, at: string): boolean | undefined => {
+      const date = at.slice(0, 10);
+      if (date !== "2026-11-02" && date !== "2026-11-04") return undefined;
+      return onActivityDay(condition, date === "2026-11-02");
+    };
+    for (const raw of [parsed.meta.canonical.course!, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const dosage = JSON.parse(JSON.stringify(raw));
+      expect(nextDueDoses(dosage, { ...options, evaluateCondition: knownDay })).toEqual([
+        "2026-11-02T08:00:00+07:00", "2026-11-04T10:00:00+07:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...options, evaluateCondition: knownDay,
+        durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1.5);
+    }
+  });
+
   it("keeps ordinary weekday complements and every-other-day cadence independent", () => {
     const weekday = parseSig("Take 1 tablet at 08:00 on Monday Wednesday Friday and half a tablet at 08:00 on other days.");
     expect(weekday.fhir[1].timing?.repeat?.dayOfWeek).toEqual(["tue", "thu", "sat", "sun"]);
