@@ -9236,6 +9236,8 @@ export function instructionActionLexicalCandidates(
     let localCourseCut: { start: number; end: number } | undefined;
     let reachedMeasuredMemberBoundary = false;
     let sharedClockMember: { stop: number; amountEnd: number } | undefined;
+    let positionedCalendarMember: ReturnType<typeof buildActionFrame>;
+    let checkedPositionedCalendarBoundary = false;
     let sharedCourseSelected = false;
     let cadenceBoundary: number | undefined;
     let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
@@ -9722,16 +9724,34 @@ export function instructionActionLexicalCandidates(
             localCourseCut = { start: index, end: courseEnd };
             if (sharedClockMember && index > sharedClockMember.amountEnd) sharedCourseSelected = true;
           }
-        } else if (coordinationConnectorKind(key(parts[index])) === "conjunction") {
-          const next = medicationAmountAt({ tokens: parts, options, limit: end }, index + 1);
+        } else {
+          const connective = coordinationConnectorKind(key(parts[index]));
+          const next = (connective === "conjunction" || connective === "disjunction")
+            ? medicationAmountAt({ tokens: parts, options, limit: end }, index + 1) : undefined;
           if (next?.unit === primaryAmount.unit && next.end < end && !heads[index + 1]) {
             // A later peer cannot prove this earlier member's own boundary.
             // Retain the wider native alternatives without rescanning the prefix.
-            if (localCourseCut?.end === index) {
+            if (localCourseCut?.end === index && connective === "conjunction") {
               reachedMeasuredMemberBoundary = true;
               measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(index, localCourseCut.start);
-            } else if (!sharedClockMember) {
-              sharedClockMember = { stop: index, amountEnd: next.end };
+            } else {
+              if (!sharedClockMember && connective === "conjunction")
+                sharedClockMember = { stop: index, amountEnd: next.end };
+              if (!checkedPositionedCalendarBoundary &&
+                  weekdayNominalAt({ tokens: parts, options, limit: index }, index - 1)?.end === index) {
+                // Only the first independently selected Calendar/Amount
+                // boundary can witness the original head's local extent.
+                checkedPositionedCalendarBoundary = true;
+                const local = closedMeasuredTimePrefix(index, index);
+                const calendar = local?.frame.args.find(arg =>
+                  arg.role === AdviceArgumentRole.Time && arg.span?.end === parts[index - 1].sourceEnd);
+                if (local && calendar?.span && local.frame.args.some(isClockTimeArgument)) {
+                  const first = partIndexForAbsoluteSourceStart(parts, calendar.span.start, 0);
+                  const selected = first === undefined ? undefined :
+                    weekdayNominalAt({ tokens: parts, options, limit: index }, first);
+                  if (selected?.end === index && !selected.alternative) positionedCalendarMember = local;
+                }
+              }
             }
           }
         }
@@ -11088,10 +11108,11 @@ export function instructionActionLexicalCandidates(
     }
     // The extra lexical reading has a concrete receiving Course requirement.
     // A bare pair can already use the original native Amount and Time roles.
-    if (!measuredTimeBeforeEllipsis && sharedCourseSelected && sharedClockMember &&
-        parts[sharedClockMember.stop - 1].sourceEnd < built.frame.span.end) {
-      const local = closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.stop, true);
-      if (local) {
+    if (!measuredTimeBeforeEllipsis) {
+      const local = positionedCalendarMember ??
+        (sharedCourseSelected && sharedClockMember && parts[sharedClockMember.stop - 1].sourceEnd < built.frame.span.end
+          ? closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.stop, true) : undefined);
+      if (local && local.frame.span.end < built.frame.span.end) {
         // The same original Amount can keep every local Time under its
         // existing lexical owner, even if that owner's extent also contains
         // the shared trailing Course. Do not manufacture a second Amount
