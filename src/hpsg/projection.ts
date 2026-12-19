@@ -20,7 +20,7 @@ import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
-import { closedLocalSiteQualifier } from "./utterance";
+import { closedLocalSiteQualifier } from "./operand-closure";
 import { exactPointSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
