@@ -10406,7 +10406,8 @@ function measureRangedSchedule(
   }
   const selected = accept.finish(accepted, from.getTime());
   if (eventStatus?.possible && (quota.remaining === undefined ||
-      quota.remaining + provisionalFutureCount - selected.length > 0)) unresolvedExplicitEventSupply();
+      quota.remaining + provisionalFutureCount - selected.length > 0))
+    recordPartialSupply(eventStatus.unlocatedVisitDate, (options as PhaseCountOptions).shortfall);
   let quantity = 0;
   const times: string[] = [];
   for (const event of selected) {

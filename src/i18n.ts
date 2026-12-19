@@ -112,13 +112,33 @@ import {
   type TimingSummaryOptions
 } from "./timing-summary";
 import { injectionSiteConveysRoute } from "./instruction-graph-ownership";
+import { inferMedicationLocale } from "./locale-detection";
+import {
+  isMeasurementName, measurementUnitIdentity, medicationConditionAtomLexeme, medicationConditionLexicalFeatures
+} from "./medication-condition";
 
 function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage, locale: string): string {
   switch (condition.kind) {
     case "measurement": {
-      // Live typed predicate values own the generated instruction. Its
-      // authored text remains source data and may describe an older value.
-      return realizeMedicationMeasurement(condition, words);
+      // Live typed predicate values own the generated instruction. Preserve
+      // qualified authored wording (e.g. "standing SBP < 100 mmHg") only when
+      // its embedded comparison still matches the live threshold.
+      let preserveAuthored = false;
+      const authored = condition.text?.trim();
+      if (authored) {
+        const lexicon = medicationConditionLexicalFeatures(inferMedicationLocale(authored));
+        const match = lexicon.measurement.exec(authored);
+        if (match && (match.index > 0 || match[0].length < authored.length)) {
+          const parsed = medicationConditionAtomLexeme(match[0], lexicon).expression;
+          if (parsed?.kind === "predicate" && parsed.value.kind === "measurement") {
+            const value = parsed.value;
+            preserveAuthored = isMeasurementName(value.name, condition.name) &&
+              value.operation === condition.operation && value.value === condition.value &&
+              (!value.unit || measurementUnitIdentity(value.unit) === measurementUnitIdentity(condition.unit));
+          }
+        }
+      }
+      return realizeMedicationMeasurement(condition, words, preserveAuthored);
     }
     case "state": {
       const finding = condition.finding;

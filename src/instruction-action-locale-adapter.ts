@@ -1496,20 +1496,28 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
         : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity, relation) : undefined;
+      const qualifiedDurationOnly = Boolean(
+        supplied && supplied !== anchor && suppliedAnchor === undefined &&
+        clinicalDurationAt(suppliedTimeContext(supplied, suppliedLocale), 0, true) &&
+        !conditionWordingCoversTime(supplied, selected, suppliedLocale)
+      );
       let rendered: string | undefined;
-      if (supplied && supplied !== anchor && suppliedAnchor === undefined) rendered = supplied;
+      if (supplied && supplied !== anchor && suppliedAnchor === undefined && !qualifiedDurationOnly) rendered = supplied;
       else {
+        const timeText = qualifiedDurationOnly ? supplied! : c.time;
         const adapter = getInstructionActionLocaleAdapter(c.locale);
         const directTime = adapter.directTime;
         const before = relation === AdviceRelation.Before;
         rendered = directTime === englishDirectTime
-          ? ENGLISH_COURSE.relativeEvent(c.time, suppliedAnchor ?? anchor, before)
+          ? ENGLISH_COURSE.relativeEvent(timeText, suppliedAnchor ?? anchor, before)
           : directTime === thaiDirectTime
-            ? THAI_COURSE.relativeEvent(c.time, suppliedAnchor ?? anchor, before)
-            : adapter.directTime?.(c.time, selected, relation, c.locale);
+            ? THAI_COURSE.relativeEvent(timeText, suppliedAnchor ?? anchor, before)
+            : adapter.directTime?.(timeText, selected, relation, c.locale);
       }
       const complete = rendered ?? joinLocalizedTokens(c.locale, [
-        c.time, localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, suppliedAnchor ?? supplied ?? anchor
+        qualifiedDurationOnly ? supplied! : c.time,
+        localizeAdviceRelation(relation, c.locale, "temporal") ?? relation,
+        suppliedAnchor ?? (qualifiedDurationOnly ? anchor : supplied ?? anchor)
       ]);
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return complete;

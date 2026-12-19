@@ -1205,8 +1205,11 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     // Identity and the selected base label may occupy different Codings.
     // Keep the identity's translations when that label denotes the same
     // complete activity; a qualified independent label still owns its words.
+    const codingIsStock = Boolean(coding?.code && codingSystemWithSnomedDefault(coding) !== undefined &&
+      getMedicationInstructionConcept(coding.code, coding.system));
     const identityTranslations = !activityConcept?.text && coding &&
-      (!coding.display && displayCoding !== coding || instructionConceptDefinitionForWording(text, coding))
+      (!text || instructionConceptDefinitionForWording(text, coding) ||
+        (!coding.display && displayCoding !== coding && !codingIsStock))
       ? getPrimitiveTranslations(coding._display) : undefined;
     const displayTranslations = activityConcept?.text === undefined
       ? getPrimitiveTranslations((displayCoding ?? coding)?._display) : undefined;

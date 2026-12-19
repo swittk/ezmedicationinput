@@ -331,27 +331,42 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
   }, state);
 }
 
+type BoundaryLabelSet = { readonly kind: "boundary-labels"; readonly primary: Set<string>; readonly all: Set<string> };
+
+function isBoundaryLabelSet(value: unknown): value is BoundaryLabelSet {
+  return Boolean(value && typeof value === "object" && (value as BoundaryLabelSet).kind === "boundary-labels");
+}
+
 function boundaryMeaning(boundary: CanonicalBoundary, exact = false) {
   const concept = boundary.contextCode;
   const phase = concept?.coding?.[0] as FhirCoding | undefined;
-  if (phase?.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" &&
-      phase.code === boundary.anchor && concept?.coding?.length === 1) {
-    const labels = new Set<string>();
-    const add = (slot: string, text?: string, locale?: string) => {
+  const isPhaseAnchor = boundary.anchor === "previous-phase-end" ||
+    boundary.anchor === "previous-phase-next-day" ||
+    boundary.anchor === "treatment-day-start";
+  if (concept && isPhaseAnchor && (!concept.coding?.length ||
+      phase?.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" &&
+      phase.code === boundary.anchor && concept.coding.length === 1)) {
+    const primary = new Set<string>();
+    const all = new Set<string>();
+    const add = (slot: string, text: string | undefined, isPrimary: boolean, locale?: string) => {
       const label = text?.trim();
       if (!label) return;
       const words = resolveCourseLanguage(locale ?? inferMedicationLocale(label));
       const stock = boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase
         : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
         : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart : undefined;
-      if (label.toLowerCase() !== stock?.toLowerCase()) labels.add(exact ? slot + "\0" + label : label);
+      if (label.toLowerCase() !== stock?.toLowerCase()) {
+        const entry = exact ? slot + "\0" + label : label;
+        all.add(entry);
+        if (isPrimary) primary.add(entry);
+      }
     };
-    add("text", concept.text);
-    add("display", phase.display);
-    for (const locale in concept.i18n) add("text:" + locale, concept.i18n[locale], locale);
-    const displayI18n = getPrimitiveTranslations(phase._display, phase.i18n);
-    for (const locale in displayI18n) add("display:" + locale, displayI18n[locale], locale);
-    return labels.size ? labels : undefined;
+    add("text", concept.text, true);
+    add("display", phase?.display, true);
+    for (const locale in concept.i18n) add("text:" + locale, concept.i18n[locale], false, locale);
+    const displayI18n = phase ? getPrimitiveTranslations(phase._display, phase.i18n) : undefined;
+    for (const locale in displayI18n) add("display:" + locale, displayI18n[locale], false, locale);
+    return all.size ? { kind: "boundary-labels" as const, primary, all } : undefined;
   }
   if (boundary.anchor === "treatment-start" && concept) {
     const coding: FhirCoding | undefined = concept.coding?.length
@@ -368,19 +383,24 @@ function boundaryMeaning(boundary: CanonicalBoundary, exact = false) {
     };
     const translated = getPrimitiveTranslations(coding._display, coding.i18n);
     // Shared concept text does not cover a different Coding label.
-    const labels: string[] = [];
+    const primary = new Set<string>();
+    const all = new Set<string>();
     for (const [slot, source] of [["text", concept.text], ["display", coding.display]] as const) {
       const label = qualifier(source);
-      if (label) labels.push(exact ? slot + "\0" + label : label);
+      if (label) {
+        const entry = exact ? slot + "\0" + label : label;
+        primary.add(entry);
+        all.add(entry);
+      }
     }
     for (const locale of new Set([...Object.keys(concept.i18n ?? {}), ...Object.keys(translated ?? {})])) {
       // A generic concept label cannot hide the Coding's named treatment.
       for (const [slot, source] of [["text:" + locale, localizedValue(concept.i18n, locale)], ["display:" + locale, translated?.[locale]]] as const) {
         const text = qualifier(source, locale);
-        if (text) labels.push(exact ? slot + "\0" + text : text);
+        if (text) all.add(exact ? slot + "\0" + text : text);
       }
     }
-    return labels.length ? new Set(labels) : undefined;
+    return all.size ? { kind: "boundary-labels" as const, primary, all } : undefined;
   }
   return concept;
 }
@@ -404,11 +424,17 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
             (b.contextCode?.coding?.length ?? 0) > 1) && !sameConcept(a.contextCode, b.contextCode)) return false;
         const exact = state?.policy.unknownContent === "exact";
         const first = boundaryMeaning(a, exact), second = boundaryMeaning(b, exact);
-        if (first instanceof Set || second instanceof Set) {
-          if (first instanceof Set && second instanceof Set) {
-            if (exact) return first.size === second.size && [...first].every(label => second.has(label));
-            // A copy carrying fewer translations still agrees outside exact mode.
-            if ([...first].every(label => second.has(label)) || [...second].every(label => first.has(label))) return true;
+        if (isBoundaryLabelSet(first) || isBoundaryLabelSet(second)) {
+          if (isBoundaryLabelSet(first) && isBoundaryLabelSet(second)) {
+            if (exact) return first.all.size === second.all.size && [...first.all].every(label => second.all.has(label));
+            // A copy carrying fewer translations (or a monolingual translated copy
+            // matching a translation of a single primary label) still agrees outside
+            // exact mode, while an extra primary qualifier cannot be silently dropped.
+            const covers = (sup: BoundaryLabelSet, sub: BoundaryLabelSet) =>
+              [...sub.all].every(label => sup.all.has(label)) &&
+              ([...sup.primary].every(label => sub.all.has(label)) ||
+                (sup.primary.size === 1 && [...sub.all].some(label => !sup.primary.has(label))));
+            if (covers(first, second) || covers(second, first)) return true;
           }
           return state?.policy.unknownContent === "indeterminate" && uncertain(state, path, a, b, "unresolved-context");
         }
@@ -925,7 +951,13 @@ function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?:
     if (a !== b) return false;
     if (left.text && right.text && left.text !== right.text && state?.policy.unknownContent !== "ignore") {
       const normalizeLabel = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
-      const bareClock = (text: string) => comparisonClock(text.trim()) === a;
+      const bareClock = (text: string) => {
+        const trimmed = text.trim();
+        if (comparisonClock(trimmed) === a) return true;
+        const tokens = lexInput(trimmed);
+        const parsed = tokens.length ? parseClockAt(tokens, 0) : undefined;
+        return Boolean(parsed && parsed.tokens.length === tokens.length && comparisonClock(parsed.value) === a);
+      };
       const translatedMatch = (from: AdviceArgument, to: AdviceArgument) => {
         if (!from.i18n || !to.text) return false;
         const target = normalizeLabel(to.text);

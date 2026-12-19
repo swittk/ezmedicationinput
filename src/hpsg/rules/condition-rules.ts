@@ -1100,6 +1100,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     let rangeStart = frame.span.start, rangeEnd = frame.span.end;
     let calendarSpan: { start: number; end: number } | undefined;
     let hasSelectedCalendar = false;
+    let hasTemporalBoundary = false;
     let excluded: FhirDayOfWeek[] = [];
     for (const argument of frame.args) {
       if (argument.role !== AdviceArgumentRole.Time &&
@@ -1117,6 +1118,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
         // The selected calendar still proves the omitted medication target.
         // Its directional boundary is local advice, not a recurring exclusion.
         refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
+        hasTemporalBoundary = true;
         continue;
       }
       for (const day of days.dayOfWeek) {
@@ -1128,6 +1130,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
         : span;
       hasSelectedCalendar = true;
     }
+    if (hasTemporalBoundary) continue;
     if (isExclusion && frame.span.start >= lead.sourceEnd &&
         !context.state.input.slice(lead.sourceEnd, frame.span.start).trim()) rangeStart = lead.sourceStart;
     else if (relation === AdviceRelation.On && frame.span.start > lead.sourceStart) {

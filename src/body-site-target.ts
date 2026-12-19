@@ -654,13 +654,15 @@ export function bodySiteWordingIncludesTarget(
     const aliases = targetIdentity
       ? index?.laterality.get(targetIdentity.lateralityCode)?.get(targetIdentity.siteCode)
       : index?.code.get(coding.code);
-    // A negated mention ("left heel only, not both heels") selects no pair.
-    if (aliases) for (const alias of aliases) {
-      const at = wording.indexOf(alias);
-      if (at >= 0) {
-        const before = wording.slice(0, at);
-        const clauseBreak = Math.max(before.lastIndexOf(";"), before.lastIndexOf("."));
-        if (!containsNegation(clauseBreak >= 0 ? before.slice(clauseBreak + 1) : before)) return true;
+    // A negated mention ("left heel only, not both heels") selects no pair,
+    // while a separate clause ("not the neck; both knees") stays affirmative.
+    if (aliases) {
+      const clauses = text.split(/[;.]+/u).map(part => " " + normalizeBodySiteKey(part) + " ");
+      for (const clause of clauses) {
+        for (const alias of aliases) {
+          const at = clause.indexOf(alias);
+          if (at >= 0 && !containsNegation(clause.slice(0, at))) return true;
+        }
       }
     }
     return false;
@@ -812,6 +814,11 @@ export function resolveBodySiteSpatialTargetText(
     ? resolveBodySiteTargetText({ text: targetText, coding: relation.targetCoding })
     : targetText) ?? relation.targetCoding?.display ??
     resolveBodySiteTargetText({ coding: relation.targetCoding });
+  const placedTarget = Boolean(
+    targetText !== undefined && relation.targetCoding &&
+    targetOrCoding !== undefined && targetOrCoding !== targetText &&
+    targetOrCoding === placedBodySite(relation.targetCoding, targetText)
+  );
   const resolved = targetOrCoding ?? conceptText ??
     relation.targetConcept?.coding?.find(coding => coding.display)?.display;
   // A translation labels its own selected primitive, never a different
@@ -824,12 +831,12 @@ export function resolveBodySiteSpatialTargetText(
           coding.code === relation.targetCoding?.code &&
           codingSystemWithSnomedDefault(coding) === codingSystemWithSnomedDefault(relation.targetCoding) &&
           coding.version === (relation.targetCoding as FhirCoding | undefined)?.version));
-  if (locale && (resolved === targetText || selectedConcept)) {
-    const translated = (resolved === targetText && targetText === relation.targetText
+  if (locale && (resolved === targetText || placedTarget || selectedConcept)) {
+    const translated = ((resolved === targetText || placedTarget) && targetText === relation.targetText
       ? getPrimitiveTranslation(relation.targetTextSource?._valueString, locale) : undefined) ??
       (selectedConcept
         ? getPrimitiveTranslation(relation.targetConcept?._text, locale) : undefined);
-    if (translated !== undefined) return translated;
+    if (translated !== undefined) return placedTarget ? placedBodySite(relation.targetCoding!, translated) : translated;
   }
   if (locale && resolved !== undefined && targetText === undefined && conceptText === undefined) {
     const selectedCoding = resolved === relation.targetCoding?.display ? relation.targetCoding
@@ -930,7 +937,8 @@ function inferredBodySiteTargetCount(
   // alias or placement alone cannot override an authored singular site.
   const authored = typeof site === "string" ? site : site.text && compatibleBodySiteText(site.text, coding);
   const paired = coding?.display && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(coding.display)];
-  const refined = authored && paired && paired.administrationTargetCount && paired.coding?.code &&
+  const pairedCount = paired && (paired.administrationTargetCount ?? bodySiteCodingTargetCount(paired.coding));
+  const refined = authored && paired && pairedCount && paired.coding?.code &&
     paired.coding.code !== coding?.code && resolveBodySiteTargetText(site, options) === coding?.display;
   const text = refined ? coding?.display : authored || resolveBodySiteTargetText(site, options);
   const key = text && nativeTargetVocabulary(options) ? (options?.bodySiteContext ?? "") + "\u0000" + text : undefined;

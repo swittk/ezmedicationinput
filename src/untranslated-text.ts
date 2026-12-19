@@ -324,6 +324,7 @@ function untranslatedInstructionQuantity(quantity: AdviceArgument["quantity"], l
   // The graph renderer uses exact instruction unit keys. An alias that
   // the dose vocabulary can normalize may still be printed verbatim.
   if (INSTRUCTION_QUANTITY_UNIT_LABELS.has(quantity.unit)) return false;
+  if (getPrimitiveTranslation(quantity.fieldMetadata?.unit?._valueString, locale)) return false;
   return !compatibleLocale(getPrimitiveLanguage(quantity.fieldMetadata?.unit?._valueString), locale) &&
     untranslatedVerbatimUnitLabel(quantity.unit, locale);
 }
