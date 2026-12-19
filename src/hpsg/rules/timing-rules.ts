@@ -4354,7 +4354,8 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   }
   const endClock = clock ?? trailingClock;
   const text = endClock ? sourceText : definition.display;
-  const i18n = { ...definition.i18n };
+  const i18n: Record<string, string> = {};
+  Object.assign(i18n, definition.i18n);
   const wordingIntent = endClock ? {
     kind: "append-selected-clock" as const,
     sourceLocale: inferMedicationLocale(sourceText, context.options?.locale),

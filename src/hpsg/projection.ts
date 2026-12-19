@@ -13,7 +13,6 @@ import { dailyClockCountConflict, dailyEventCountConflict, conflictingDailyCaden
 import { normalizeTokenLower } from "./lexical-classes";
 import { getAdviceRelationRealizations, resolveActionRelationSurface } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
-import { joinLocalizedTokens } from "../locale-realization";
 import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
 import { selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
