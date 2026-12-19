@@ -35,7 +35,7 @@ import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructi
 import { isClockTimeArgument, isWeekdayTimeArgument } from "../action-complements";
 import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
-import { countFrequencyNominalAt } from "./rules/timing-rules";
+import { closedClockChoiceOperand, countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
 import { composeAdministrationTechnique, composeIndependentActionTechnique, composeIndependentActionTechniquePayload, procedureSequenceLeafTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -5145,12 +5145,13 @@ function selectedActionCalendarDaughters(
             (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After)))
           ? temporal.clocks : undefined
       : undefined;
-    const alternatives = link && operands?.length === 2 &&
+    const lexicalChoice = edge && !calendar.cont.coordinationMarker && closedClockChoiceOperand(schedule);
+    const alternatives = lexicalChoice || (link && operands?.length === 2 &&
       operands[0].sourceRange.end <= link.start && link.end <= operands[1].sourceRange.start &&
       operands.every((part, i) => {
         const nominal = schedule!.sourceRanges![i];
         return part.sourceRange.start <= nominal.start && part.sourceRange.end === nominal.end;
-      }) ? { start: operands[0].sourceRange.start, end: operands[1].sourceRange.end } : undefined;
+      }) ? { start: operands[0].sourceRange.start, end: operands[1].sourceRange.end } : undefined);
     // Sentence-final punctuation can attach to the measured phrase.
     // The implicit delimiter remains outside the signed Time argument.
     const closing = relative && anchored && calendar.cont.instructionRelationMarkers?.length === 1 &&

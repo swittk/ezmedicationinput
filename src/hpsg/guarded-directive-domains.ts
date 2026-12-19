@@ -33,7 +33,7 @@ import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-c
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { pendingRepeatIndication } from "./rules/prn-rules";
-import { cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
+import { closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1520,6 +1520,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly positionedTime?: true;
   /** A complete registered clock interval, including an explicitly unresolved one. */
   readonly clockIntervalOperand?: true;
+  /** The original disjunctive Time is either waiting for its other Clock or closed. */
+  readonly clockChoiceOperand?: "open" | "closed";
   /** An original governed weekday joined to an individually sourced Clock. */
   readonly datedClockOperand?: true;
   /** Orthogonal local Time facet still selectable on this measured prohibition. */
@@ -3005,6 +3007,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const suffix = "|clock-interval";
     result = { ...result, clockIntervalOperand: true, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
   }
+  if (timing?.eventAlternatives && !result.members) {
+    const choice = closedClockChoiceOperand(sign.synsem.head.schedule);
+    if (choice && choice.start === firstSource && choice.end === lastSource) {
+      const suffix = "|clock-choice";
+      result = { ...result, clockChoiceOperand: "closed", key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+    }
+  }
   if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
       timing.calendarEvents?.length || timing.eventAlternatives?.length)) result = positionedCalendarSource(result);
   if (!action && !site && !head.method && !head.dose && timing?.timeOfDay?.length && valence.temporal?.clocks?.length === 1) {
@@ -4193,7 +4202,7 @@ function composeScalarConstraintFields(
     const first = left.procedureCadence === "bound";
     const weekday = right.governedCalendar && right.type === "head-marker-phrase";
     const paired = first && right.datedClockOperand;
-    if (paired || weekday && (first || left.nextMeasuredQualifier === "weekday") ||
+    if (paired || first && right.clockChoiceOperand === "closed" || weekday && (first || left.nextMeasuredQualifier === "weekday") ||
         right.clockIntervalOperand && (first || left.nextMeasuredQualifier === "interval")) {
       const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
       if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
@@ -4202,7 +4211,7 @@ function composeScalarConstraintFields(
       const scoped = scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
         left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
         undefined, undefined, "target", true);
-      const nextMeasuredQualifier = first && !paired ? (weekday ? "interval" : "weekday") : undefined;
+      const nextMeasuredQualifier = first && !paired && !right.clockChoiceOperand ? (weekday ? "interval" : "weekday") : undefined;
       const suffix = "|measured-prohibition:time" + (nextMeasuredQualifier ? "|next:" + nextMeasuredQualifier : "");
       return signedAlternativeScope({ ...scoped, measuredProhibition: "time", nextMeasuredQualifier,
         key: scoped.key + suffix, countFreeKey: scoped.countFreeKey + suffix }, "closed-action");
@@ -6319,7 +6328,21 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification" &&
             leftScalar.displacedClock && rightScalar.displacedClock) {
           const role = continuedClockRole(leftScalar, rightScalar, result);
-          if (role) return clockSourceRole(result, role);
+          if (role) {
+            const original = clockSourceRole(result, role);
+            // Keep the disjunctive linker on its own actual Clock daughter.
+            // A lexical list denotes a single operand; a structural OR closes
+            // only after its other real position has been joined.
+            const open = role === "open-point" && (leftScalar.signedAlternative === "connector" ||
+              rightScalar.signedAlternative === "connector");
+            const closed = role === "point" && (leftScalar.clockChoiceOperand === "open" ||
+              rightScalar.clockChoiceOperand === "open");
+            if (open || closed) {
+              const port = open ? "open" : "closed", suffix = "|clock-choice:" + port;
+              return { ...original, clockChoiceOperand: port, key: original.key + suffix, countFreeKey: original.countFreeKey + suffix };
+            }
+            return original;
+          }
         }
         if (result?.kind === "scalar-unification" && result.selectedProcedureSite === "closed" && result.pendingProcedureAdjunctEnd === undefined && result.siteBoundary)
           return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary,

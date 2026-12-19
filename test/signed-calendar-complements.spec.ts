@@ -1153,3 +1153,30 @@ it.each([
     }
   }
 });
+
+it.each([
+  ["", "at 7 am or 11 am or 9 pm"],
+  ["Take 1 tablet at 10:00 daily. ", "at 7 am or 9 pm"]
+])("keeps each clock choice local to the signed recipient: %s %s", (standing, clocks) => {
+  const parsed = parseSig(standing + "No alcohol or taking 2 tablets twice daily " + clocks + ".");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const value of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const input = JSON.parse(JSON.stringify(value));
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].choice).toBeUndefined();
+    const acts = rows[0].syntax!.instructionGraph!.actions;
+    expect(acts).toMatchObject([
+      { predicate: { lemma: "drink" }, polarity: "negate", args: [{ role: "substance" }] },
+      { predicate: { lemma: "take" }, polarity: "negate", args: [
+        { role: "amount", quantity: { value: 2 } }, { role: "time", coding: { code: "BID" } },
+        { role: "time", text: clocks }
+      ] }
+    ]);
+    if (!standing) onlyWarnings(input);
+    else {
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T10:00:00+00:00", "2027-01-05T10:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(7);
+    }
+  }
+});
