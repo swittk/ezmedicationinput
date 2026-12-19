@@ -50,3 +50,25 @@ it.each([
       .toEqual([["take","negate",1],["give","negate",2],["take","negate",3]]);
   }
 });
+
+it.each([
+  ["Do not take 1 tablet, give 2 mL and take 3 tablets.", ["take","give","take"], []],
+  ["Do not take 1 tablet, give 2 mL, and take 3 tablets.", ["take","give","take"], []],
+  ["Do not inject 1 mL, give 2 mL, and apply 3 drops.", ["inject","give","apply"], []],
+  ["ห้ามรับประทาน 1 เม็ด, รับประทาน 2 เม็ด และรับประทาน 3 เม็ด", ["take","take","take"], []],
+  ["Take 4 tablets daily. Do not take 1 tablet, give 2 mL, and take 3 tablets. Take 5 tablets daily.",
+    ["take","give","take"], [4,5]],
+] as const)("closes independent measured warnings under an overt conjunction: %s", (text, lemmas, positive) => {
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const f of [p.meta.canonical.course!,p.fhir,toFhirR5Dosages(p.fhir,p.course),p.fhirNext]) {
+    const w=JSON.parse(JSON.stringify(f)), rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+    expect(rows.flatMap(r=>r.amounts?.map(a=>a.quantity?.value)??[])).toEqual(positive);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(a=>[a.predicate.lemma,a.polarity,a.args.find(x=>x.role==="amount")?.quantity?.value]))
+      .toEqual(lemmas.map((l,i)=>[l,"negate",i+1]));
+    expect(graph.connectorSpans?.find(c=>c.coordination==="conjunction")?.actionEndpoints).toEqual(
+      {leftActionIndex:1,rightActionIndex:2});
+    if (!positive.length) expect(nextDueDoses(w,when)).toHaveLength(0);
+  }
+});

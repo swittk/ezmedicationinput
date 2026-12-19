@@ -9172,10 +9172,12 @@ function actionCoordinationSynsem(
             clock => clock.owner === owner && clock.selectedScope === "procedure")) return;
   }
   const complement = dischargeCoordinationMarker(second);
+  const outgoing = first.cont.coordinationMarker;
   const incoming = second.cont.coordinationMarker;
-  const measuredPeer = incoming && selectedSignedActionContinuations(context)?.measuredPeers.get(incoming);
+  const list = selectedSignedActionContinuations(context);
+  const measuredPeer = incoming && list?.measuredPeers.get(incoming);
   const binding = second.head.dose?.actionBinding;
-  const previous = (first.cont.coordinationMarker?.coordination === "disjunction" && !first.cont.coordinationMarker.implicit ||
+  const previous = (outgoing && !outgoing.implicit && (outgoing.coordination === "disjunction" || list?.markers.has(outgoing)) ||
       measuredPeer && binding && selectedActionOrigin(binding.frame) === measuredPeer)
     ? closeEarlierSignedMeasure(first, second) : first;
   const combined = unifySynsem(dischargeCoordinationMarker(previous), complement, context,
