@@ -73,7 +73,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
@@ -17726,6 +17726,26 @@ function frontedTimeOnDirective(sign: HpsgSign, owner: AdviceFrame): boolean {
 function completedSequenceWarning(sign: HpsgSign, context: HpsgClauseContext): boolean {
   const { cont, valence } = sign.synsem;
   const local = cont.clinicalAdjunct, guards = valence.instructionConditionAntecedents;
+  const group = valence.instructionActions, points = valence.temporal?.clocks;
+  if (group && group.length > 1 && points?.length && !local && !guards?.length &&
+      beginsIndependentDirective(context, sign.span.start) && !cont.coordinationMarker &&
+      !cont.instructionRelationMarkers?.length && sign.synsem.head.schedule?.attachmentClass === "procedure" &&
+      sharedSignedClockRecipients(sign.synsem, group)) {
+    const governor = group[0], head = valence.instructionDirectives?.find(d => d.explicit)?.head;
+    if (!head) return false;
+    const args = [];
+    for (const p of points) {
+      if (p.selectedScope !== "procedure" || p.owner !== governor || !p.arguments?.length ||
+          p.sourceRange.start < governor.span.start || head.start < p.sourceRange.end) return false;
+      for (const arg of p.arguments) args.push(arg);
+    }
+    for (const frame of group) {
+      let at = 0;
+      for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Time && arg !== args[at++]) return false;
+      if (at !== args.length) return false;
+    }
+    return selectedDirectiveClosure(sign).closed;
+  }
   // An independent sentence boundary opens a new directive domain. A comma
   // after a condition does not release its measured consequent.
   if (beginsIndependentDirective(context, sign.span.start) && !local && !guards?.length && !valence.instructionCondition &&
@@ -24236,7 +24256,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           (left.position?.day ? left.position.lastDay < markerRange.start : context.tokens[start].sourceStart < markerRange.start) &&
           markerRange.end <= right.position.firstDay ||
         rightOuterDayLink === coordinationMarker));
-  const clockPair = !coordinationMarker && overlap === ScalarModifierDimension.Time &&
+  // A conjunction internal to this native exact-Clock phrase is already
+  // discharged. Its span can reach a subsequent measured receiver, but a
+  // disjunction or an outside marker remains a separate dependency.
+  const joinedClocks = source.displacedClock === "point" && coordinationMarker?.coordination === "conjunction" &&
+    !coordinationMarker.implicit && !(left.coordinationMarker && right.coordinationMarker) && markerRange &&
+    leftTime?.clock && rightTime?.clock && leftTime.clock.end <= markerRange.start && markerRange.end <= rightTime.clock.start;
+  const clockPair = (!coordinationMarker || joinedClocks) && overlap === ScalarModifierDimension.Time &&
     !(left.route && !left.productRoute || right.route && !right.productRoute ||
       left.procedureSchedule || right.procedureSchedule) &&
     !!leftTime?.clock && !!rightTime?.clock && leftTime.clock.end <= rightTime.clock.start;
@@ -24269,7 +24295,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   // Disjunction keeps its actual marker: only a receiving choice rule
   // can select the alternatives. It cannot become the same closed Time.
   const alternativeEvents = independentEvent && signedEvents && coordinationMarker?.coordination === "disjunction";
-  if (alternativeEvents) coordinationMarker = undefined;
+  if (alternativeEvents || clockPair && joinedClocks) coordinationMarker = undefined;
   if (signedDays && internalDayLink?.coordination === "conjunction") coordinationMarker = rightOuterDayLink;
   else if (unsignedDays && coordinationMarker?.implicit) coordinationMarker = undefined;
   else if ((joinsOpenTimes || (independentEvent && signedEvents || eventToClock)) && coordinationMarker?.coordination === "conjunction") coordinationMarker = undefined;

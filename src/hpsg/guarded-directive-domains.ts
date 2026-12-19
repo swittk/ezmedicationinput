@@ -3768,6 +3768,10 @@ function scopedProcedureConjunction(a: IndependentActionInput, b: IndependentAct
     retainIndependentAdvice(withDirectiveCoordination(value, "coordinated"), true)));
 }
 
+function receivesSharedSignedClock(value: ScalarConstraintFields): boolean {
+  return value.signedAlternative === "closed-action" && value.directiveCoordination === "coordinated" &&
+    !!value.signedNegative && !value.measuredProhibition && !value.displacedClock;
+}
 function receivesProhibitionModifier(value: ScalarConstraintFields): boolean {
   return value.directiveScope === "target" && !!value.signedNegative && value.pendingEnd === undefined &&
     !!value.measuredProhibition && value.measuredProhibition !== "both";
@@ -3781,8 +3785,9 @@ function prohibitedModifier(left: ScalarConstraintFields, right: ScalarConstrain
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
   if (selected?.construction.operation !== "unify" || selected.motherType !== "clause-sign") return;
   const result = scalarConstraint(selected.motherType, target.traits, false, false, false, false,
-    target.clause, 1, left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth,
+    target.clause, target.members, left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth,
     false, undefined, undefined, "target", true);
+  if (receivesSharedSignedClock(target)) return clockSourceRole(signedAlternativeScope(result, "closed-action"), "signed-argument");
   if (target.displacedClock === "signed-recipient") return clockSourceRole(result, "signed-argument");
   const measuredProhibition = target.measuredProhibition === "bare" ? slot : "both";
   const key = result.key + "|measured-prohibition:" + measuredProhibition;
@@ -5646,8 +5651,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (state.kind === "scalar-unification" && receivesProhibitionModifier(state) &&
-            state.measuredProhibition !== "time" ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
+          right: scalar | sparse.right | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+            state.measuredProhibition !== "time") ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
@@ -5884,11 +5889,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // actual native daughters. Only the adjacent selected Action may
       // consume the marked Clock; it never becomes a scheduling point.
       if (a.kind === "scalar-unification" && a.displacedClock === "point" &&
-          b.kind === "scalar-unification" && (receivesProhibitionModifier(b) || b.displacedClock === "signed-recipient"))
+          b.kind === "scalar-unification" && (receivesProhibitionModifier(b) || b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
         return prohibitedModifier(a, b, b, "time");
       if (a.kind === "scalar-unification" && (a.displacedClock === "delimited" || a.displacedClock === "delimited-point")) {
-        if (b.kind !== "scalar-unification" || b.members !== 1 || !b.scopeOwner) return;
-        if (receivesProhibitionModifier(b) || a.displacedClock === "delimited-point" && b.displacedClock === "signed-recipient")
+        if (b.kind !== "scalar-unification" || (b.members !== 1 && !receivesSharedSignedClock(b)) || !b.scopeOwner) return;
+        if (receivesProhibitionModifier(b) || a.displacedClock === "delimited-point" && (b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
           return prohibitedModifier(a, b, b, "time");
         if (a.displacedClock === "delimited-point" || b.directiveScope || !(b.traits & SIGN_TRAIT_BITS["administration-head"])) return;
       }

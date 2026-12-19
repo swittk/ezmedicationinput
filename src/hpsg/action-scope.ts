@@ -1333,6 +1333,40 @@ export function unboundConjunctiveClockPositions(s: HpsgSynsem) {
   return unboundClockPositions(s);
 }
 
+/** Members of an actually coordinated prohibition, selected by the same
+ * explicit negative head. A separately signed action cannot borrow its
+ * clock. The original coordination is preserved, not resynthesized. */
+export function sharedSignedClockRecipients(target: HpsgSynsem, actions: AdviceFrame[],
+  edges = target.valence.instructionCoordinations): boolean {
+  // Directive unification carries the joint edges on its left daughter;
+  // Utterance supplies them on the signed Action daughter itself.
+  const heads = target.valence.instructionDirectives;
+  if (!edges || edges.length !== actions.length - 1 || heads?.length !== actions.length ||
+      actions.length < 2 || target.head.dose || target.head.method ||
+      target.valence.instructionWithholding?.length || target.valence.instructionCondition) return false;
+  const index = new Map<AdviceFrame, number>();
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i], original = selectedActionOrigin(action);
+    if (index.has(original) || action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning ||
+        !!i !== (action.polaritySource === "shared")) return false;
+    index.set(original, i);
+  }
+  const headMembers = new Set<number>(), links = new Set<number>();
+  for (const h of heads) {
+    const at = index.get(selectedActionOrigin(h.frame));
+    if (at === undefined || headMembers.has(at) || !!h.explicit !== (at === 0) ||
+        h.dependent || h.complementRelation || h.unresolvedCoordinationTail) return false;
+    headMembers.add(at);
+  }
+  for (const edge of edges) {
+    const at = index.get(selectedActionOrigin(edge.right));
+    if (!at || links.has(at) || index.get(selectedActionOrigin(edge.left)) !== at - 1 ||
+        edge.implicit || edge.coordination !== "disjunction") return false;
+    links.add(at);
+  }
+  return true;
+}
+
 /** Only the adjacent, selected negative directive can consume these complete
  * exact Time arguments. A true intervening instruction or an unresolved
  * choice never becomes an independent medication schedule. */
@@ -1341,10 +1375,14 @@ export function bindFrontedSignedClockPositions(
   sourceText: ((start: number, end: number) => string) | undefined,
   headDelimiter?: TextRange
 ): AdviceFrame[] | undefined {
-  const owner = actions?.length === 1 && actions[0];
-  if (!owner || !sourceText || owner.polarity !== AdvicePolarity.Negate || target.head.dose || target.head.method ||
+  const owner = actions?.[0];
+  if (!actions || !owner || !sourceText || owner.polarity !== AdvicePolarity.Negate || target.head.dose || target.head.method ||
       !target.valence.instructionDirectives?.some(d => d.explicit && d.frame === owner) ||
       target.valence.temporal?.clocks?.length) return actions;
+  if (actions.length > 1) {
+    if (!sharedSignedClockRecipients(target, actions, target.valence.instructionCoordinations ?? time.valence.instructionCoordinations)) return actions;
+    for (const action of actions) for (const arg of action.args) if (arg.role === AdviceArgumentRole.Time) return actions;
+  }
   const points = unboundConjunctiveClockPositions(time);
   if (!points?.length) return actions;
   const first = points[0].sourceRange.start, end = points[points.length - 1].sourceRange.end;
@@ -1360,7 +1398,13 @@ export function bindFrontedSignedClockPositions(
   const args = owner.args.slice();
   for (const point of points) for (const arg of point.arguments!) args.push(arg);
   const span = { start: first, end: owner.span.end };
-  return [preserveSelectedActionOrigin(owner, { ...owner, span, args, sourceText: sourceText(first, span.end) })];
+  const bound = [preserveSelectedActionOrigin(owner, { ...owner, span, args, sourceText: sourceText(first, span.end) })];
+  for (let i = 1; i < actions.length; i++) {
+    const peer = actions[i], own = peer.args.slice();
+    for (const point of points) for (const arg of point.arguments!) own.push(arg);
+    bound.push(preserveSelectedActionOrigin(peer, { ...peer, args: own }));
+  }
+  return bound;
 }
 
 /** The selected OR joins two complete clock operands. A lexical list
