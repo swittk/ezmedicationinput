@@ -19803,7 +19803,7 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
     let object: TextRange | undefined, site: TextRange | undefined;
     for (const argument of action.args) {
       if (argument.role === AdviceArgumentRole.Site && argument.relation) site = argument.span;
-      else if (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Instrument)
+      else if (argument.role === AdviceArgumentRole.Object)
         object = argument.span;
     }
     // A locally grounded manipulation already owns the object at its Site.
