@@ -1,7 +1,7 @@
 import type { NominalSiteWording } from "../body-site-nominal-wording";
 import type { InstructionObjectDeterminer } from "../instruction-action-locale-adapter";
 import type { BodySiteObjectWording } from "../body-site-grammar";
-import type { AdviceArgument, BodySiteRestriction } from "../types";
+import type { AdviceArgument, BodySiteRestriction, BodySiteSpatialRelation } from "../types";
 
 /** Typed ownership of a selected nominal and its presentation, not a display label. */
 export const argumentPresentation = Symbol("native-argument-presentation");
@@ -10,7 +10,8 @@ export type ArgumentPresentation = {
   base: AdviceArgument;
   sourceLocale: string;
   restriction: BodySiteRestriction;
-} | { kind: "nominal-site"; wording: NominalSiteWording; englishObjectWording?: BodySiteObjectWording }
+} | { kind: "spatial-site"; relation: BodySiteSpatialRelation; targetLabels?: Record<string, string>; targetWording?: NominalSiteWording }
+  | { kind: "nominal-site"; wording: NominalSiteWording; englishObjectWording?: BodySiteObjectWording }
   | { kind: "english-object"; parts: BodySiteObjectWording }
   | { kind: "object-determiner"; determiner: InstructionObjectDeterminer;
       labels?: Readonly<Record<string, string>>; base?: AdviceArgument;

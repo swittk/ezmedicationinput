@@ -14,7 +14,7 @@ import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, longest
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
-  isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
+  resolveBodySiteLexemeMeaning, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
   registeredBodySiteSuffix,
   resolveBodySitePhraseMeaning,
@@ -574,7 +574,7 @@ function rangeFor(parts: Lexeme[], start: number, endExclusive: number, offset: 
 }
 
 export function codingFromSite(text: string, options?: ParseOptions): AdviceArgument | undefined {
-  return argumentFromResolvedSite(resolveInstructionSite(text, options), text);
+  return argumentFromResolvedSite(resolveInstructionSite(text, options), text, options);
 }
 
 function resolveInstructionSite(text: string, options?: ParseOptions, allowSiteDeterminer = false) {
@@ -591,8 +591,28 @@ function resolveInstructionSite(text: string, options?: ParseOptions, allowSiteD
 }
 
 function argumentFromResolvedSite(
-  resolved: ReturnType<typeof resolveBodySitePhraseMeaning>, text: string, incorporatedSite?: string
+  resolved: ReturnType<typeof resolveBodySitePhraseMeaning>, text: string, options?: ParseOptions, incorporatedSite?: string
 ): AdviceArgument | undefined {
+  if (resolved?.features.kind === "locative" && resolved.spatialRelation && !resolved.coding && !resolved.definition &&
+      !resolved.siteI18n && !resolved.nominalWording && !resolved.nominalModifiers?.length && !resolved.restrictions?.length &&
+      !resolved.features.qualifier && !resolved.features.target.qualifier &&
+      (resolved.features.target.kind !== "partitive" || !resolved.features.target.whole.qualifier)) {
+    const target = resolved.features.target;
+    const targetMeaning = resolveBodySiteLexemeMeaning(target.canonical, options?.siteCodeMap,
+      { allowTerminalModifierInheritance: true }, true);
+    const anatomy = targetMeaning?.definition;
+    const relation = resolved.spatialRelation;
+    // A typed spatial operator on a registered anatomical daughter is a Site,
+    // not an opaque Object and not the code of the underlying body part.
+    if (relation.targetText && (relation.targetCoding?.code || anatomy)) {
+      const result: PresentationArgument = { role: AdviceArgumentRole.Site, text, normalized: resolved.canonical,
+        components: [{ role: "head", text: relation.targetText, coding: relation.targetCoding },
+          { role: "qualifier", text: relation.relationText, coding: relation.relationCoding }],
+        [argumentPresentation]: { kind: "spatial-site", relation, targetLabels: anatomy?.i18n,
+          targetWording: targetMeaning?.nominalWording } };
+      return result;
+    }
+  }
   if (!resolved || (!resolved.coding && !resolved.definition && !resolved.siteI18n && !resolved.nominalWording)) return undefined;
   // Stock entries without an explicit display text let the site grammar
   // inflect the localized noun. Retain whole display forms, clinic overrides
@@ -1017,7 +1037,7 @@ function argumentFromParts(
   // A declared Object slot keeps an unclassified noun instead of choosing
   // its bare anatomical homonym. Complete concepts and qualified Sites win above.
   let resolvedSite = declaredRole === AdviceArgumentRole.Object ? undefined :
-    argumentFromResolvedSite(resolveInstructionSite(text, options, preferredRole === AdviceArgumentRole.Destination), text);
+    argumentFromResolvedSite(resolveInstructionSite(text, options, preferredRole === AdviceArgumentRole.Destination), text, options);
   // A transfer can select a locative phrase as its Destination. Preserve
   // the complete governed source while resolving its nominal daughter.
   // Complete registered phrases above and interactive lookups take priority.
@@ -1026,14 +1046,14 @@ function argumentFromParts(
       relationHasSemanticClass(resolveActionRelationSurface(key(parts[start])), "locative")) {
     const nominal = sourceFor(parts, start + 1, endExclusive, input);
     const site = resolveInstructionSite(nominal, options);
-    if (site?.coding?.code) resolvedSite = argumentFromResolvedSite(site, text);
+    if (site?.coding?.code) resolvedSite = argumentFromResolvedSite(site, text, options);
   }
   if (!resolvedSite && isBodySiteNominalModifier(key(parts[start]))) {
     const nominal = bodySiteModifierNominalAt(parts, start, options?.siteCodeMap, {
       bodySiteContext: options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
     }, endExclusive);
     if (nominal?.start === start && nominal.end === endExclusive)
-      resolvedSite = argumentFromResolvedSite(nominal.site, text);
+      resolvedSite = argumentFromResolvedSite(nominal.site, text, options);
   }
   if (resolvedSite) {
     if (preferredRole === AdviceArgumentRole.Destination) resolvedSite.role = AdviceArgumentRole.Destination;
@@ -4661,7 +4681,7 @@ function boundedClockDoseNominal(
       const candidate = doseIntervalPositionAt(parts, index, limit);
       if (!candidate || candidate.head !== index) continue;
       const text = sourceFor(parts, first, index, input);
-      site = argumentFromResolvedSite(resolveInstructionSite(text, options), text);
+      site = argumentFromResolvedSite(resolveInstructionSite(text, options), text, options);
       if (site?.coding?.code) {
         site.span = rangeFor(parts, first, index, offset);
         position = candidate;
@@ -5064,7 +5084,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           resolveMedicationInstructionAction(alias, options)?.code !== c.definition.code) continue;
       const text = matched.slice(alias.length).trim();
       const nominal: AdviceArgument | undefined = internalArgument(text, text, options) ??
-        argumentFromResolvedSite(resolveInstructionSite(text, options), text, implicitConcept);
+        argumentFromResolvedSite(resolveInstructionSite(text, options), text, options, implicitConcept);
       if (nominal?.conceptId !== implicitConcept) continue;
       const end = rangeFor(parts, c.actionIndex, argumentStart, offset).end;
       object = { ...nominal, span: { start: end - text.length, end } };

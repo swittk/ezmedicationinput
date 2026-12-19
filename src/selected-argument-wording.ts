@@ -1,3 +1,5 @@
+import { getBodySiteRelationDefinition } from "./relation-terminology";
+import { selectedSpatialRelation } from "./body-site-spatial-wording";
 import { selectedNominalSiteLabels, type NominalSiteWording } from "./body-site-nominal-wording";
 import { withMedicationSourceI18n } from "./locale-detection";
 import type { HpsgSiteCoordinationWording } from "./hpsg/signature";
@@ -7,7 +9,7 @@ import type { AdviceArgument, AdviceFrame, CanonicalInstructionCondition } from 
 import { preserveSelectedActionOrigin } from "./action-origin";
 import { realizeBodySiteRestriction, type BodySiteObjectWording } from "./body-site-grammar";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
-import { composeLocalizedRecords, localizedValue } from "./localization";
+import { composeLocalizedRecords, localizedConfig, localizedValue } from "./localization";
 import { joinLocalizedTokens } from "./locale-realization";
 import { argumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 
@@ -77,6 +79,28 @@ export function selectedArgumentPresenter() {
           labels[locale] = adapter.matchedSiteObject(value.text, label);
       }
       result = { ...rest, i18n: withMedicationSourceI18n(value.text, labels) };
+    } else if (site.kind === "spatial-site") {
+      const relation = selectedSpatialRelation(site.relation), labels: Record<string, string> = {};
+      const realizations = getBodySiteRelationDefinition(relation.relationText)?.realization;
+      const nominal = site.targetWording && selectedNominalSiteLabels(site.targetWording);
+      for (const adapter of registeredInstructionActionLocaleAdapters()) {
+        if (!relation.targetText) continue;
+        // A provider's selected English display is output, not the identity
+        // against which another locale looks up its anatomical target.
+        const target = localizedValue(nominal, adapter.locale) ?? (adapter.locale === "en" ? relation.targetText :
+          localizedValue(site.targetLabels, adapter.locale) ??
+          adapter.bodySiteTranslation?.(site.relation.targetText ?? relation.targetText, relation.targetCoding?.code));
+        if (!target) continue;
+        const lexical = localizedConfig(realizations, adapter.locale);
+        const wording = adapter.bodySiteSpatialText?.(relation.relationText, target, "locative") ??
+          (lexical?.strategy === "prefix" ? joinLocalizedTokens(adapter.locale, [lexical.surface, target])
+            : lexical?.strategy === "suffix" ? joinLocalizedTokens(adapter.locale, [target, lexical.surface]) : undefined);
+        if (wording) labels[adapter.locale] = wording;
+      }
+      let components = rest.components;
+      if (relation.targetText && components?.[0].role === "head" && components[0].text !== relation.targetText)
+        components = [{ ...components[0], text: relation.targetText }, ...components.slice(1)];
+      result = { ...rest, components, i18n: withMedicationSourceI18n(value.text, labels) };
     } else if (site.kind === "nominal-site") {
       const labels = selectedNominalSiteLabels(site.wording);
       const i18n = { ...value.i18n, ...labels };

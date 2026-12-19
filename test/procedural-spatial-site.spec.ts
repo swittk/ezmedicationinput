@@ -1,0 +1,98 @@
+import { expect, it } from "vitest";
+import { parseClauseSign } from "../src/parser";
+import { formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig, registerInstructionActionLocaleAdapter,
+  toFhirR5Dosages, type ParseOptions } from "../src";
+
+function publicReadings(text: string, options?: ParseOptions) {
+  const parsed = parseSig(text, options), readings = [];
+  for (const input of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(input));
+    const member = importCanonicalCourse(wire).stages[0].administrations[0];
+    readings.push({ member, action: member.syntax?.instructionGraph?.actions[0],
+      thai: formatSig(wire, "long", { locale: "th", realizationMode: "normalized" }) });
+  }
+  return readings;
+}
+
+it.each([
+  ["wash around left elbow", "wash", "left elbow", "368148009", "around", "355648006", "ล้างรอบข้อศอกซ้าย."],
+  ["rinse underneath right eyelid", "rinse", "right eyelid", "80243003", "under", "351726001", "ล้างใต้เปลือกตาด้านขวา."],
+  ["clean outside wound", "clean", "wound", undefined, "outside", "261074009", "ทำความสะอาดด้านนอกแผล."]
+] as const)("keeps the selected procedural target and its separate operator in %s",
+  (source, verb, head, headCode, qualifier, qualifierCode, thai) => {
+    for (const reading of publicReadings(source)) {
+      const argument = reading.action?.args[0];
+      expect(reading.action?.predicate.lemma).toBe(verb);
+      expect(argument?.role).toBe("site");
+      expect(argument?.coding).toBeUndefined();
+      expect(argument?.components).toMatchObject([{ role: "head", text: head },
+        { role: "qualifier", text: qualifier, coding: { code: qualifierCode } }]);
+      expect(argument?.components?.[0].coding?.code).toBe(headCode);
+      expect(reading.member.syntax?.site).toBeUndefined();
+      expect(reading.member.amounts ?? []).toHaveLength(0);
+      expect(reading.thai).toBe(thai);
+    }
+  });
+
+it("accepts a registered uncoded anatomical head without guessing unknown or nonanatomical objects", () => {
+  const options = { siteCodeMap: { "bare retinal port": { text: "bare retinal port",
+    i18n: { th: "จุดพอร์ต" } } } };
+  for (const { action, thai } of publicReadings("wash around bare retinal port", options)) {
+    const arg = action?.args[0];
+    expect(arg).toMatchObject({ role: "site", components: [{ role: "head", text: "bare retinal port" },
+      { role: "qualifier", coding: { code: "355648006" } }] });
+    expect(arg?.components?.[0].coding).toBeUndefined();
+    expect(thai).toBe("ล้างรอบจุดพอร์ต.");
+  }
+  for (const source of ["wash around blue orb", "wash under supervision"])
+    for (const { action } of publicReadings(source, options)) {
+      expect(action?.args[0].role).toBe("object");
+      expect(action?.args[0].components).toBeUndefined();
+    }
+});
+
+it("renders only selected Sites, keeping another locale's anatomical lookup independent of English display", () => {
+  const en = getInstructionActionLocaleAdapter("en"), th = getInstructionActionLocaleAdapter("th");
+  const source = "Wash below back of head";
+  let calls = 0;
+  try {
+    registerInstructionActionLocaleAdapter({ ...en, bodySiteDisplay(features) {
+      calls++;
+      return features.kind === "partitive" ? "posterior region of " + features.whole.text : en.bodySiteDisplay!(features);
+    } });
+    registerInstructionActionLocaleAdapter({ ...th, bodySiteSpatialText(_relation, target) {
+      calls++;
+      return "ตำแหน่ง" + target;
+    } });
+    expect(parseClauseSign(source)).toBeDefined();
+    expect(calls).toBe(0);
+    for (const { action, thai } of publicReadings(source)) {
+      expect(action?.args[0].components?.[0]).toMatchObject({ text: "posterior region of head", coding: { code: "182322006" } });
+      expect(thai).toBe("ล้างตำแหน่งด้านหลังศีรษะ.");
+    }
+    expect(calls).toBeGreaterThan(0);
+  } finally {
+    registerInstructionActionLocaleAdapter({ ...en, bodySiteDisplay: en.bodySiteDisplay });
+    registerInstructionActionLocaleAdapter({ ...th, bodySiteSpatialText: th.bodySiteSpatialText });
+  }
+});
+
+it("keeps the complete spatial recipient when the Action selects a clock, focus or relative", () => {
+  for (const { action, member, thai } of publicReadings("Wash around the left elbow at 08:00.")) {
+    expect(action?.args).toMatchObject([{ role: "site", components: [{ role: "head", text: "left elbow" },
+      { role: "qualifier", text: "around" }] }, { role: "time", normalized: "08:00:00" }]);
+    expect(member.amounts ?? []).toHaveLength(0);
+    expect(thai).toContain("ล้างรอบข้อศอกซ้าย");
+    expect(thai).toContain("08:00");
+  }
+  for (const { action, member, thai } of publicReadings("Wash around left elbow only.")) {
+    expect(action?.predicate.lemma).toBe("wash");
+    expect(member.amounts ?? []).toHaveLength(0);
+    expect(thai).toBe("ล้างรอบข้อศอกซ้ายเท่านั้น.");
+  }
+  for (const { action, member, thai } of publicReadings("Wash around the left elbow where itchy.")) {
+    expect(action?.args).toMatchObject([{ role: "site", text: "around the left elbow where itchy" }]);
+    expect(member.syntax?.site).toBeUndefined();
+    expect(thai).toBe("ล้างรอบข้อศอกซ้ายที่คัน.");
+  }
+});
