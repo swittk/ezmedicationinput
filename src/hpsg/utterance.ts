@@ -1,3 +1,4 @@
+import { statedProcedurePhaseDuration } from "../instruction-phase-duration";
 import { clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../timing-period";
 import {
   bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope
@@ -16400,7 +16401,15 @@ function join(
           ? { ...synsem.valence, site: { ...site, attachmentClass: undefined } } : synsem.valence,
         cont: consumed ? { ...synsem.cont, instructionRelationMarkers: undefined } : synsem.cont });
   }
-  const separate = periodBoundary || !!intervalRepeat || pauseBoundary ||
+  const priorCourse = predecessor.synsem.head.schedule;
+  // An explicit sequence into a positive, independently timed procedure must
+  // retain its own completion when the preceding treatment has a finite end.
+  const timedProcedurePhase = procedureInPhase && !connective.implicit && !predecessor.choice &&
+    !successor.choice && priorCourse?.duration !== undefined && priorCourse.duration > 0 &&
+    !priorCourse.durationComparator && !priorCourse.durationIsRange &&
+    (priorCourse.durationMax === undefined || priorCourse.durationMax === priorCourse.duration) &&
+    statedProcedurePhaseDuration(successor.synsem.valence.instructionActions);
+  const separate = periodBoundary || !!intervalRepeat || pauseBoundary || !!timedProcedurePhase ||
     sequential && !procedureInPhase && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);

@@ -549,7 +549,7 @@ function buildWholeCourseResult(
   // The established editable R5 persistence contract is an OUTPUT adapter.
   // Neither canonical course construction nor native execution consumes it.
   const nativeR5Metadata = !parallel && canonical.stages.some(stage => stage.start || stage.end || stage.count !== undefined ||
-    stage.administrations.some(a => a.phaseStart || a.phaseEnd || a.phaseOrigin ||
+    stage.administrations.some(a => a.phaseStart || a.phaseEnd || a.phaseOrigin || a.anchoredLength ||
       a.syntax?.schedule?.maxDosePerAdministration?.length ||
       a.schedule?.recurrence?.calendarWindow?.end !== a.syntax?.schedule?.boundsEnd));
   const courseProjection = typedRepeatCycle || nativeR5Metadata || parallel
