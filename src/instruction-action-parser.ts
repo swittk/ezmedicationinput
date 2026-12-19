@@ -11135,15 +11135,23 @@ export function instructionActionLexicalCandidates(
         // existing lexical owner, even if that owner's extent also contains
         // the shared trailing Course. Do not manufacture a second Amount
         // receipt unless the wider source actually lost a local argument.
-        const roleStart = (arg: AdviceArgument) => arg.role + ":" + arg.span?.start;
+        const argumentInterval = (arg: AdviceArgument, span: TextRange) =>
+          arg.role + ":" + span.start + ":" + span.end;
         const remaining = new Map<string, AdviceArgument>();
-        for (const arg of local.frame.args) if (arg.span) remaining.set(roleStart(arg), arg);
-        for (const arg of built.frame.args) {
+        let distinctLocalRead = false;
+        for (const arg of local.frame.args) {
+          if (!arg.span) { distinctLocalRead = true; break; }
+          const key = argumentInterval(arg, arg.span);
+          const prior = remaining.get(key);
+          if (prior && !equalStructuredValues(prior, arg)) { distinctLocalRead = true; break; }
+          remaining.set(key, arg);
+        }
+        if (!distinctLocalRead) for (const arg of built.frame.args) {
           if (!arg.span) continue;
-          const key = roleStart(arg), selected = remaining.get(key);
+          const key = argumentInterval(arg, arg.span), selected = remaining.get(key);
           if (selected && equalStructuredValues(selected, arg)) remaining.delete(key);
         }
-        if (remaining.size || local.frame.args.some(arg => !arg.span)) measuredTimeBeforeEllipsis = local;
+        if (distinctLocalRead || remaining.size) measuredTimeBeforeEllipsis = local;
       }
     }
     if (measuredTimeBeforeEllipsis && measuredTimeBeforeEllipsis.frame.span.end < built.frame.span.end)
