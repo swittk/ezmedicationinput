@@ -26,7 +26,7 @@ import { RepeatFields, directCourseResultRange, closedLiteralActionObject, close
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -1978,6 +1978,11 @@ function measuredProhibition(sign: HpsgSign): boolean {
   if (dose?.attachmentClass !== "procedure" || !dose.actionBinding || !frames || frames.length < 2 ||
       sign.synsem.head.method && sign.synsem.head.method.headClass !== "procedure") return false;
   const last = frames[frames.length - 1];
+  // Each conjunct may have its own original Amount. None belongs to
+  // the adjacent prescription, even when its method and unit agree.
+  if (last.polaritySource === "shared" && localSignedMeasure(sign.synsem) === last &&
+      frames.every(frame => frame.args.every(arg => arg.role === AdviceArgumentRole.Amount && !!arg.quantity)) &&
+      sharedProhibition(sign)) return true;
   return last === dose.actionBinding.frame && last.args.length === 1 && last.args[0] === dose.actionBinding.argument &&
     last.args[0].role === AdviceArgumentRole.Amount && !!last.args[0].quantity &&
     frames.every(frame => frame.predicate.semanticClass === "manipulate" && frame.force === AdviceForce.Warning &&
@@ -1991,10 +1996,10 @@ function frontedMeasuredWarning(sign: HpsgSign): boolean {
   const actions = sign.synsem.valence.instructionActions;
   if (!actions?.length) return false;
   const last = actions[actions.length - 1];
+  if (measuredProhibition(sign) && last.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return true;
   if (last.predicate.semanticClass !== "manipulate" || last.args.length !== 1 ||
       last.args[0].role !== AdviceArgumentRole.Amount || !last.args[0].quantity ||
       last.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
-  if (measuredProhibition(sign)) return true;
   return terminalInstruction(sign) && (actions.length === 1
     ? independentInstructionHead(sign, true)
     : sharedProhibition(sign) && actions.every(a => a.predicate.semanticClass === "manipulate" &&

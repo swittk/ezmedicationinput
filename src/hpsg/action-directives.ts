@@ -2182,6 +2182,35 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     const original = occurrence(owner);
     return original && eventsByOwner!.get(original);
   }
+  // Earlier peers are also original daughters when the signed series
+  // grows. Read their own clock and measured occurrence, not the
+  // newly combined mother's single head.
+  type Clock = NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"]>[number];
+  let signedClocks: Map<AdviceFrame, Clock[]> | undefined;
+  function measuredClocks(receiver: AdviceFrame): readonly Clock[] | undefined {
+    if (signedClocks) return signedClocks.get(receiver);
+    if (!left.synsem.valence.temporal?.clocks?.length && !right.synsem.valence.temporal?.clocks?.length) return;
+    signedClocks = new Map();
+    for (const daughter of [left.synsem, right.synsem]) {
+      const clocks = daughter.valence.temporal?.clocks;
+      if (!clocks?.length) continue;
+      const measured = new Set<AdviceFrame>();
+      function add(dose: HpsgSynsem["head"]["dose"]): void {
+        const binding = dose?.actionBinding;
+        const owner = binding && !binding.preparation && occurrence(binding.administration ?? binding.frame);
+        if (owner) measured.add(owner);
+      }
+      add(daughter.head.dose);
+      for (const amount of daughter.valence.instructionAmounts ?? []) add(amount.dose);
+      for (const clock of clocks) {
+        const owner = clock.owner && occurrence(clock.owner);
+        if (!owner || !measured.has(owner)) continue;
+        const row = signedClocks.get(owner);
+        if (row) row.push(clock); else signedClocks.set(owner, [clock]);
+      }
+    }
+    return signedClocks.get(receiver);
+  }
   let changed = false, changedArguments = false;
   const edges = coordinations.length > 1
     ? coordinations.slice().sort((a, b) => b.sourceRange.start - a.sourceRange.start)
@@ -2201,9 +2230,7 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     // A clock already selected by this measured sister is not a common
     // argument of the coordination. Shared negation changes its polarity,
     // not the owner of a clock selected inside the positive daughter.
-    const binding = right.synsem.head.dose?.actionBinding;
-    const localClocks = binding && !binding.preparation && occurrence(binding.administration ?? binding.frame) === toSource
-      ? right.synsem.valence.temporal?.clocks : undefined;
+    const localClocks = toSource && measuredClocks(toSource);
     const qualification: AdviceArgument[] = [];
     for (let j = 0; j < to.args.length; j++) {
       const argument = to.args[j];

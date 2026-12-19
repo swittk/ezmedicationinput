@@ -3415,8 +3415,14 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   const coordinated = withDirectiveCoordination(scalarConstraint(selected.motherType, traits,
     false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, true,
     a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "coordinated");
-  return rightMarked || b.signedAlternative === "action" || b.signedAlternative === "peer"
-    ? signedAlternativeScope(coordinated, "closed-action") : coordinated;
+  // The selected measured peer is a conjunct just like an unmeasured peer.
+  // The completed coordination can receive the next original coordinator.
+  const result = signedAlternativeScope(coordinated, "closed-action");
+  if (b.localMeasuredAdviceTarget) {
+    const key = result.key + "|measured-prohibition:bare";
+    return { ...result, key, countFreeKey: key, measuredProhibition: "bare" };
+  }
+  return result;
 }
 
 function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {

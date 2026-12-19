@@ -1368,6 +1368,29 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
   return index;
 }
 
+/** A previous signed conjunct's completed Amount survives in its Action
+ * valence. It is not a Dose constraint on a different measured conjunct. */
+export function localSignedMeasure(s: HpsgSynsem): AdviceFrame | undefined {
+  const dose = s.head.dose, binding = dose?.actionBinding;
+  if (dose?.attachmentClass !== "procedure" || !binding || binding.preparation) return;
+  const actions = s.valence.instructionActions;
+  const amounts = s.valence.instructionAmounts;
+  if (!actions?.length || !amounts?.length) return;
+  // A left-to-right series appends its current quantity last.
+  let present = false;
+  for (let i = amounts.length - 1; i >= 0; --i) {
+    const live = amounts[i].dose.actionBinding;
+    if (live?.argument === binding.argument && selectedActionOrigin(live.frame) === selectedActionOrigin(binding.frame)) {
+      present = true;
+      break;
+    }
+  }
+  if (!present) return;
+  const owner = selectedActionOccurrences(actions).current(binding.frame);
+  return owner?.polarity === AdvicePolarity.Negate && owner.args.indexOf(binding.argument) >= 0 ? owner : undefined;
+}
+
+
 
 /** Exact source parameters of the current selected Site/Action reading.
  * The carrier retains their correlated original support separately. */

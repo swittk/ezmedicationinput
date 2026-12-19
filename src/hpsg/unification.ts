@@ -49,7 +49,7 @@ import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sha
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
-import { directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction } from "./action-binding";
+import { localSignedMeasure, directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -9143,6 +9143,20 @@ function closeCoordinatedProcedureFeatures(synsem: HpsgSynsem, context: HpsgUnif
   return method === head.method && route === head.route ? synsem : { ...synsem, head: { ...head, method, route } };
 }
 
+function closeEarlierSignedMeasure(first: HpsgSynsem, second: HpsgSynsem): HpsgSynsem {
+  const before = localSignedMeasure(first), after = before && localSignedMeasure(second);
+  if (!before || !after || selectedActionOrigin(before) === selectedActionOrigin(after)) return first;
+  const { method, route } = first.head;
+  const ownMethod = method?.headClass === "procedure" && !method.sourceRanges?.length && !!method.sourceRange &&
+    selectedActionOwnsMethod(before, method);
+  // A co-introduced default Route has no independent wording. A separate
+  // Route remains a constraint on the original unifier.
+  const ownRoute = ownMethod && route?.attachmentClass === "procedure" && !route.sourceRanges?.length &&
+    route.sourceRange?.start === method.sourceRange!.start && route.sourceRange.end === method.sourceRange!.end;
+  return { ...first, head: { ...first.head, dose: undefined, method: ownMethod ? undefined : method,
+    route: ownRoute ? undefined : route } };
+}
+
 function actionCoordinationSynsem(
   left: HpsgConditionInput, right: HpsgConditionInput, first: HpsgSynsem, second: HpsgSynsem, context: HpsgUnificationContext,
   pending = coordinatedConditionDependency(left, first, second),
@@ -9158,7 +9172,9 @@ function actionCoordinationSynsem(
             clock => clock.owner === owner && clock.selectedScope === "procedure")) return;
   }
   const complement = dischargeCoordinationMarker(second);
-  const combined = unifySynsem(dischargeCoordinationMarker(first), complement, context,
+  const previous = first.cont.coordinationMarker?.coordination === "disjunction" && !first.cont.coordinationMarker.implicit
+    ? closeEarlierSignedMeasure(first, second) : first;
+  const combined = unifySynsem(dischargeCoordinationMarker(previous), complement, context,
     pending ? second.valence.instructionActions : undefined);
   if (!combined) return undefined;
   if (!pending) return closeCoordinatedProcedureFeatures(combined, context);
