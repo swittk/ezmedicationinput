@@ -68,3 +68,11 @@ it("keeps clock normalization out of the execution dependency of comparison and 
   checkRuntimeBoundary("timing-summary.ts", ["execution"]);
   checkRuntimeBoundary("fhir.ts", ["execution"]);
 });
+
+it("keeps shared measurement and weekday wording independent of grammar and execution runtimes", () => {
+  const directories = [...parserDirectories, "execution"];
+  const modules = [...parserModules, "instruction-action-locale-adapter.ts"];
+  checkRuntimeBoundary("measurement-wording.ts", directories, modules);
+  checkRuntimeBoundary("weekday-wording.ts", directories, modules);
+  checkRuntimeBoundary("action-complements.ts", directories, modules);
+});

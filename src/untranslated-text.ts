@@ -1,5 +1,6 @@
 import { measurementTextTranslation } from "./measurement-labels";
-import { realizeMedicationMeasurement, retainedMedicationMeasurementWording, usesNativeMeasurementComparison } from "./instruction-action-locale-adapter";
+import { usesNativeMeasurementComparison } from "./instruction-action-locale-adapter";
+import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./measurement-wording";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { inferMedicationLocale } from "./locale-detection";
 import { inheritedFrameTimeRelation, instructionSourceRange, translatedProductMethod } from "./instruction-graph-ownership";

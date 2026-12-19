@@ -19,7 +19,7 @@ import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMemb
 import { materialize, phaseArray, foldPhaseRow, canonicalSource, completeCoverage, nativeSourceMeaning, joinedTokens, joinedCoverage, SourceCursor,
   JoinedVector, JoinedCoverage, motherSources, type PhaseList, type SourceVector } from "./source-history";
 import { conditionInputToken, conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
-import { weekdayListLabels } from "../instruction-action-locale-adapter";
+import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
 import { completeWithholdingSign, selectsWithholdingTime } from "./withholding-source";

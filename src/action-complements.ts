@@ -44,3 +44,10 @@ const FHIR_DAYS_OF_WEEK = new Set<string>([
 export function isWeekdayTimeArgument(arg: AdviceArgument): boolean {
   return arg.role === AdviceArgumentRole.Time && !!arg.normalized && FHIR_DAYS_OF_WEEK.has(arg.normalized);
 }
+
+export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined): boolean {
+  return Boolean(arg?.quantity && !arg.conceptId && !arg.coding && !arg.codings?.length &&
+    (arg.normalized !== undefined && arg.normalized === arg.quantity.unit ||
+      arg.normalized === undefined && !arg.i18n && arg.quantity.value !== undefined &&
+      arg.text.replace(/\s+/gu, "") === `${arg.quantity.value}${arg.quantity.unit ?? ""}`));
+}

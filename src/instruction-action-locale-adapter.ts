@@ -1,3 +1,5 @@
+import { hasRegisteredWeekdayForm, isRecurringWeekdayForm, localizedWeekdayArgument } from "./weekday-wording";
+import { realizeMedicationMeasurement } from "./measurement-wording";
 import { mapPeriodUnitLabel, mapIntervalUnit } from "./timing-period";
 import { SNOMED_SYSTEM } from "./snomed";
 import { conditionAspectBody, type MedicationConditionAspects } from "./condition-morphology";
@@ -7,13 +9,12 @@ import { registerInstructionActionLocaleAdapter, getInstructionActionLocaleAdapt
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, weeklyWeekdayFromSurface,
   eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
-import { selectedActionSiteRelation } from "./action-complements";
+import { quantityOnlyInstructionArgument, selectedActionSiteRelation } from "./action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
   INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, eventTimingExpressionAt, parseClockAt, relativeNoonAt, CLOCK_LEAD_TOKENS, normalizeTokenLower } from "./hpsg/lexical-classes";
-import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
@@ -34,8 +35,8 @@ import { inferMedicationLocale } from "./locale-detection";
 import { hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
 import { joinLocalizedTokens, localizedTimeArgument, registeredTimeArgument, registeredCadenceArgument, matchesCadenceArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
-import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
-import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
+import { ENGLISH_COURSE } from "./locales/course/en";
+import { THAI_COURSE } from "./locales/course/th";
 import {
   type BodySiteRestriction,
   AdviceArgument,
@@ -169,18 +170,6 @@ export interface InstructionActionLocaleAdapter {
   bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
 }
 
-/** A typed measurement supplies its live operator, value and unit. The
- * language provider owns only the registered observation name. */
-export function retainedMedicationMeasurementWording(
-  text: string, canonical: string, comparison: string, normalized?: string
-): string | undefined {
-  const authored = text.trim();
-  if (!authored) return undefined;
-  const wording = authored.toLowerCase();
-  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
-    ? undefined : authored;
-}
-
 /** Stock renderers separate an observation name from its live comparison.
  * A provider's own renderer retains control of its complete comparison. */
 export function usesNativeMeasurementComparison(adapter: InstructionActionLocaleAdapter): boolean {
@@ -188,25 +177,6 @@ export function usesNativeMeasurementComparison(adapter: InstructionActionLocale
   if (!renderer) return true;
   for (const native of NATIVE_ADAPTERS.values()) if (native.renderConditionMeasurement === renderer) return true;
   return false;
-}
-
-export function measurementComparisonSuffix(condition: Extract<MedicationCondition, { kind: "measurement" }>): string {
-  const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
-  return " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
-}
-
-export function realizeMedicationMeasurement(
-  condition: Extract<MedicationCondition, { kind: "measurement" }>,
-  words?: Pick<CourseLanguage, "measurementName">,
-  preserveAuthoredWording = false,
-  normalized?: string
-): string {
-  const value = measurementComparisonSuffix(condition);
-  const canonical = condition.name + value;
-  const comparison = (words?.measurementName(condition.name) ?? condition.name) + value;
-  const authored = preserveAuthoredWording &&
-    retainedMedicationMeasurementWording(condition.text, canonical, comparison, normalized);
-  return authored ? comparison + " (" + authored + ")" : comparison;
 }
 
 function temporalInstructionLabel(text: string): string {
@@ -1035,7 +1005,7 @@ function suppliedCadenceQualifier(
   if (alternateUnit) return { frequency: 1, period: 2, unit: alternateUnit };
   let cursor = start + (alternate ? 2 : 1);
   while (cursor < limit) {
-    if (!WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[cursor++]))) return undefined;
+    if (!hasRegisteredWeekdayForm(normalizeTokenLower(tokens[cursor++]))) return undefined;
     if (cursor === limit) return true;
     const separator = normalizeTokenLower(tokens[cursor]);
     const punctuation = tokens[cursor].kind === LexKind.Separator && LIST_SEPARATORS.has(separator);
@@ -1709,13 +1679,6 @@ function renderEnglishRelationDuration(c: InstructionActionRealizationInput): st
     (course ? cadence + duration : duration + cadence);
 }
 
-export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined): boolean {
-  return Boolean(arg?.quantity && !arg.conceptId && !arg.coding && !arg.codings?.length &&
-    (arg.normalized !== undefined && arg.normalized === arg.quantity.unit ||
-      arg.normalized === undefined && !arg.i18n && arg.quantity.value !== undefined &&
-      arg.text.replace(/\s+/gu, "") === `${arg.quantity.value}${arg.quantity.unit ?? ""}`));
-}
-
 /** A typed measured nominal without its own noun label retains the opaque
  * argument separately; its source text cannot override the current quantity. */
 export function instructionArgumentNeedsAuthoredDirections(arg: AdviceArgument, locale: string): boolean {
@@ -1857,42 +1820,6 @@ function mixArgumentContent(c: InstructionActionRealizationInput & { presentatio
     coextensiveAmount, primaryAmount, substanceAmount };
 }
 
-const WEEKDAY_ARGUMENTS = new Map<string, { day: string; labels: Record<string, string> }>();
-const RECURRING_ENGLISH_WEEKDAYS = new Set<string>();
-export function isRecurringWeekdayForm(surface: string): boolean {
-  return RECURRING_ENGLISH_WEEKDAYS.has(surface);
-}
-for (const entry of lexicalClasses.calendarWeekdayLexemes) {
-  const weekday = { day: entry.day, labels: { en: ENGLISH_DAY_NAMES[entry.day], th: THAI_DAY_NAMES[entry.day] } };
-  for (const form of entry.en) WEEKDAY_ARGUMENTS.set(form, weekday);
-  for (const form of entry.recurringEn) RECURRING_ENGLISH_WEEKDAYS.add(form);
-  // Contextual short Thai aliases remain the calendar parser's responsibility.
-  for (const form of entry.th) {
-    WEEKDAY_ARGUMENTS.set(form, weekday);
-    WEEKDAY_ARGUMENTS.set(lexicalClasses.calendarWeekdayPrefix + form, weekday);
-  }
-}
-
-/** The calendar grammar has selected a complete, conjunctive weekday
- * nominal. Retain the authored order and the locale's own list grammar. */
-export function weekdayListLabels(days: readonly string[]): Record<string, string> {
-  const en: string[] = [], th: string[] = [];
-  for (const day of days) {
-    en.push(ENGLISH_COURSE.weekdayName(day));
-    th.push(THAI_COURSE.weekdayName(day));
-  }
-  return { en: ENGLISH_COURSE.joinList(en), th: THAI_COURSE.joinList(th) };
-}
-
-/** Realize an already selected weekday Time through the existing locale labels. */
-export function localizedWeekdayArgument(
-  value: string, locale: string | undefined, weekdayName?: (day: string) => string
-): string | undefined {
-  const weekday = WEEKDAY_ARGUMENTS.get(value.trim().toLowerCase());
-  if (!weekday) return undefined;
-  return weekdayName?.(weekday.day) ?? localizedValue(weekday.labels, locale) ?? localizedValue(weekday.labels, "en");
-}
-
 /** Existing stock concept and clock meanings supplement each stock adapter's wording. */
 function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | undefined, locale: string): boolean {
   const value = selected?.normalized ?? time;
@@ -1977,7 +1904,7 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
   }
   const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "en") : undefined;
-  if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
+  if (authoredWeekday && isRecurringWeekdayForm(selected!.text.trim().toLowerCase()))
     return joinLocalizedTokens("en", [localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), authoredWeekday + "s"]);
   const weekday = localizedWeekdayArgument(time, "en");
   if (weekday) return joinLocalizedTokens("en", [
@@ -2308,7 +2235,7 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
   }
   const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "th") : undefined;
-  if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
+  if (authoredWeekday && isRecurringWeekdayForm(selected!.text.trim().toLowerCase()))
     return `ทุก${authoredWeekday}`;
   const weekday = localizedWeekdayArgument(time, "th");
   if (weekday) return joinLocalizedTokens("th", [
