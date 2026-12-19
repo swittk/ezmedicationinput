@@ -13,7 +13,7 @@ import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { coversClockWindows, inheritedFrameTimeRelation, instructionSourceRange, patientInstructionRanges } from "./instruction-graph-ownership";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
-import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations } from "./fhir-translations";
+import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, siteReferenceWording } from "./fhir-translations";
 import { inferMedicationLocale } from "./locale-detection";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { isEnglishMetricUnitName, DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeWordingCode, routeCodingForDisplay, retainedRouteQualification, routePrimitiveQualification, stockRouteLabel, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
@@ -310,8 +310,10 @@ function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: stri
 function untranslatedLimitAmount(amount: CanonicalMeasure | undefined, locale: string): boolean {
   if (!amount || amount.value !== undefined && Number.isFinite(amount.value))
     return untranslatedMeasure(amount, locale);
-  return Boolean(amount.unit?.trim() && !measureUnitTranslation(amount, locale) &&
-    untranslatedVerbatimUnitLabel(amount.unit, locale));
+  if (measureUnitTranslation(amount, locale)) return false;
+  const primitive = (amount as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
+  const unit = amount.unit?.trim() || firstTranslationContent(primitive);
+  return Boolean(unit && untranslatedVerbatimUnitLabel(unit, locale));
 }
 
 function untranslatedInstructionQuantity(quantity: AdviceArgument["quantity"], locale: string): boolean {
@@ -720,8 +722,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     const targetSuppliesWording = a.target?.text !== undefined ||
       Boolean(siteCode?.code && (getBodySiteText(siteCode) ?? siteCode.display) !== undefined) ||
       Boolean(a.target?.coding?.some(coding => coding.display));
-    if (!targetSuppliesWording && (reference.display?.trim()
-      ? untranslatedWording({ text: reference.display, _text: reference._display }, locale, "site")
+    const referenceWording = siteReferenceWording(reference, locale);
+    if (!targetSuppliesWording && (referenceWording
+      ? untranslatedWording({ text: referenceWording, _text: reference._display }, locale, "site")
       : missingCompanionWording(reference._display, locale))) return true;
   }
 

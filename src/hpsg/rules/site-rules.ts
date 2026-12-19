@@ -1108,6 +1108,8 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   if (amounts.length !== 1) return;
   // A measured total on the organ does not enter two openings.
   if (openingCode && !doseUnitUsesTargetScope(amounts[0].synsem.head.dose?.unit)) return;
+  const siteRange = leading.length ? { start: site.range.start, end: leading[leading.length - 1].sourceEnd } : site.range;
+  const lookupText = leading.length ? context.state.input.slice(siteRange.start, siteRange.end) : nominal;
   const selected = lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.bare",
     tokens: [...head.tokens, ...leading],
     siteTokenIndices: [...(head.siteTokenIndices ?? []), ...leading.map(token => token.index)],
@@ -1115,8 +1117,8 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
     synsem: { ...head.synsem, valence: { site: {
       ...(leading.length ? { administrationTargetCount: pair.administrationTargetCount } : {}),
       text: target.displayText, coding: target.coding, i18n: target.siteI18n ?? target.definition?.i18n,
-      source: "text", range: site.range,
-      lookupRequest: { ...site.lookupRequest, text: nominal, normalized: nominal.toLowerCase(),
+      source: "text", range: siteRange,
+      lookupRequest: { ...site.lookupRequest, text: lookupText, normalized: lookupText.toLowerCase(),
         canonical: target.resolutionCanonical ?? target.canonical }
     } } } });
   const measured = combineSigns(selected, amounts[0], context.deps, "hpsg.phrase.unify-adjacent");

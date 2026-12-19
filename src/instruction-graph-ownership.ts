@@ -613,7 +613,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   // method edit cannot revoke its current schedule/site ownership.
   if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite) return frame;
   const args: AdviceArgument[] = [];
-  let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameRelation = false;
+  let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameRelation = false, retainedUnmarkedFrameTime = false;
   let frameRelationOwner: AdviceArgument | undefined, removedFrameRelationOwner = false;
   for (const arg of frame.args) {
     // Preserve the first explicitly governed daughter selected by defaultActionArguments.
@@ -684,6 +684,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
         continue;
       }
       if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) retainedFrameTime = true;
+      if (!arg.relation && frame.relation && inheritedFrameTimeRelation(frame) === frame.relation) retainedUnmarkedFrameTime = true;
     }
     // The graph's plain Site argument cannot express live spatial relations
     // or restrictions. The canonical site phrase owns this primary display;
@@ -727,7 +728,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   if (!changed && clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks) return frame;
   // A consumed temporal daughter cannot donate its owned governor to an
   // unmarked survivor. Explicit surviving attachments remain on their child.
-  const relation = removedFrameRelationOwner || removedFrameRelation && !frameRelationOwner ||
+  const relation = removedFrameRelationOwner || removedFrameRelation && !frameRelationOwner && !retainedUnmarkedFrameTime ||
     removedFrameTime && !retainedFrameTime && relationHasSemanticClass(frame.relation, "locative")
       ? undefined : frame.relation;
   return { ...frame, relation, sourceText: "", args: changed ? args : frame.args };

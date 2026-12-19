@@ -3586,7 +3586,7 @@ function resolveAdministrationWindow(
   let completionPoint: Date | undefined;
   let ownedCompletion: AcceptedStageCompletion | undefined;
   let explicitThrough: Date | undefined;
-  let datedCompletion = false;
+  let datedCompletion = Boolean(absoluteEnd && completionEnd && completionEnd.getTime() === absoluteEnd.getTime());
   const hasCountCompletion = finiteCompletionCount(recurrence) !== undefined;
   const retained = retainedCompletion && (hasCountCompletion || administration.schedule?.explicitEvents?.length)
     ? retainedCompletion(cadence.origin, countEligibilityStart) : undefined;
@@ -4097,7 +4097,7 @@ function treatmentStepWindow(
   const administrations: ResolvedAdministrationWindow[] = [];
   let allFinite = stage.administrations.length > 0;
   let completionPending = false;
-  let latest: { end: Date; point?: Date } | undefined;
+  let latest: { end: Date; point?: Date; clinicalEndKnown?: boolean } | undefined;
   const successorFloor =
     predecessorPoint && !stage.start ? new Date(predecessorPoint.getTime() + 1) : undefined;
   let dependencies: PhaseDependencies | undefined;
@@ -4164,11 +4164,14 @@ function treatmentStepWindow(
       clinicalOpening = window.recurrenceOrigin;
     completionPending ||= Boolean(window.completionPending);
     const completionEnd = window.completionEnd;
+    const windowEndKnown = window.clinicalOpeningKnown !== false || !!window.completionPoint || !!window.datedCompletion;
     if (!completionEnd) allFinite = false;
     else if (!latest || completionEnd > latest.end)
-      latest = { end: completionEnd, point: window.completionPoint };
-    else if (completionEnd.getTime() === latest.end.getTime() && !window.completionPoint)
-      latest.point = undefined;
+      latest = { end: completionEnd, point: window.completionPoint, clinicalEndKnown: windowEndKnown };
+    else if (completionEnd.getTime() === latest.end.getTime()) {
+      if (!window.completionPoint) latest.point = undefined;
+      if (!windowEndKnown) latest.clinicalEndKnown = false;
+    }
     if (dependencies && sourceMember !== undefined && !window.completionPending && completionEnd) {
       const ready = completePhaseDependency(dependencies, sourceMember,
         memberCompletion(window, completionEnd));
@@ -4176,11 +4179,14 @@ function treatmentStepWindow(
         administrations.push(resolved);
         completionPending ||= Boolean(resolved.completionPending);
         const end = resolved.completionEnd;
+        const resolvedEndKnown = resolved.clinicalOpeningKnown !== false || !!resolved.completionPoint || !!resolved.datedCompletion;
         if (!end) allFinite = false;
         else if (!latest || end > latest.end)
-          latest = { end, point: resolved.completionPoint };
-        else if (end.getTime() === latest.end.getTime() && !resolved.completionPoint)
-          latest.point = undefined;
+          latest = { end, point: resolved.completionPoint, clinicalEndKnown: resolvedEndKnown };
+        else if (end.getTime() === latest.end.getTime()) {
+          if (!resolved.completionPoint) latest.point = undefined;
+          if (!resolvedEndKnown) latest.clinicalEndKnown = false;
+        }
       }
     }
   }
@@ -4235,8 +4241,7 @@ function treatmentStepWindow(
         ...(datedAdmissions ? { datedAdmissions } : {}) };
     end = latest.end;
     completionPoint = latest.point;
-    clinicalEndKnown = !!latest.point || administrations.every(member =>
-      member.clinicalOpeningKnown !== false || !!member.completionPoint || !!member.datedCompletion);
+    clinicalEndKnown = !!latest.point || latest.clinicalEndKnown !== false;
   }
   const nextStage = course.stages[nextStageIndex];
   let nextUnlocatedVisits: Set<number> | undefined;
@@ -5440,7 +5445,7 @@ function scheduleTreatmentRelativeCourse(
         }
         const completionEnd = member.completionEnd;
         if (resumed && canComplete && completionEnd)
-          finishMember({ end: completionEnd, point: member.completionPoint });
+          finishMember(memberCompletion(member, completionEnd));
       };
       const admitted = window.administrations.length;
       for (let memberIndex = 0; memberIndex < admitted; memberIndex++) {
@@ -6270,6 +6275,7 @@ function chronologicalRepeatedEvents(
     return true;
   };
   let explicitQuotas: Map<CycleEventQuota, number> | undefined;
+  let explicitAllowanceDelta: Map<ReturnType<typeof cycleCountAllowance>, number> | undefined;
   const emit: EmitCycleOpportunity = (iso, key, member, quota, occurrence) => {
     if (quota.explicitEventStatus && !explicitQuotas?.has(quota))
       (explicitQuotas ??= new Map()).set(quota, 0);
@@ -6422,8 +6428,11 @@ function chronologicalRepeatedEvents(
         } else event.quota.advance?.(event.at, false, conditionEligible);
       } else event.quota.advance?.(event.at, accepted, conditionEligible);
       if (accepted && event.at >= from.getTime()) {
-        if (explicitQuotas?.has(event.quota))
-          explicitQuotas.set(event.quota, explicitQuotas.get(event.quota)! + 1);
+        if (explicitQuotas) {
+          const allowance = cycleCountAllowance(event.quota);
+          const deltas = explicitAllowanceDelta ??= new Map();
+          deltas.set(allowance, (deltas.get(allowance) ?? 0) + 1);
+        }
         results.push(event);
         if (results.length >= resultLimit) return;
       }
@@ -6482,17 +6491,23 @@ function chronologicalRepeatedEvents(
   if (results.length < resultLimit) drain(until?.getTime() ?? Number.POSITIVE_INFINITY);
   const selected = accept.finish(results, from.getTime());
   if (explicitQuotas) {
-    for (const event of selected) if (explicitQuotas.has(event.quota))
-      explicitQuotas.set(event.quota, explicitQuotas.get(event.quota)! - 1);
+    for (const event of selected) {
+      const allowance = cycleCountAllowance(event.quota);
+      if (explicitAllowanceDelta?.has(allowance))
+        explicitAllowanceDelta.set(allowance, explicitAllowanceDelta.get(allowance)! - 1);
+    }
     // Past/recorded use is already spent. Replace only provisional future
     // admissions with the final range plan before deciding if a slot remains.
-    for (const [quota, difference] of explicitQuotas)
+    for (const quota of explicitQuotas.keys()) {
+      const allowance = cycleCountAllowance(quota);
+      const difference = explicitAllowanceDelta?.get(allowance) ?? 0;
       if (quota.explicitEventStatus?.possible &&
-          (cycleCountAllowance(quota).remaining === undefined || cycleCountAllowance(quota).remaining! + difference > 0)) {
+          (allowance.remaining === undefined || allowance.remaining + difference > 0)) {
         // Supply measures the located events first, then judges the untimed visit.
         recordPartialSupply(quota.explicitEventStatus.unlocatedVisitDate,
           (options as PhaseCountOptions).shortfall);
       }
+    }
   }
   return selected;
 }

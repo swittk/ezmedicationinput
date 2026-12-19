@@ -1632,6 +1632,8 @@ function expandSelectedAdjustments(
             retainTreatmentDays(schedule, selected.state);
             schedule.when = [selected.event];
             const donor = selected.state.primaryClause.schedule!;
+            replacement.regimenChoiceSource = selected.state.regimenChoiceSource ??
+              outputSegments[prior.members[previous.indexOf(selected.state)]].start;
             if (schedule.frequency === undefined && schedule.frequencyMax === undefined && schedule.period === undefined &&
                 schedule.periodMax === undefined && schedule.periodUnit === undefined && donor.period === 1 && donor.periodUnit === "d" &&
                 donor.frequency === donor.when?.length && donor.frequency && !donor.frequencyMax && !donor.periodMax)

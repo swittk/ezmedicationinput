@@ -2943,8 +2943,9 @@ function realizeAction(
   // material/site valence. Never infer a temporal relation from display text.
   let complete = localCadence ? joinLocalizedTokens(locale, [realized, localCadence]) : realized;
   if (negated && input.time && !input.timeWasRendered) {
-    const timeInput = warningCoversTimeLabel && timeArg
-      ? { ...input, time: "", selectedTime: { ...timeArg, text: "", i18n: undefined } } : input;
+    const strippedTime = warningCoversTimeLabel && timeArg ? { ...timeArg, text: "", i18n: undefined } : undefined;
+    const timeInput = strippedTime
+      ? { ...input, time: argumentText(strippedTime), selectedTime: strippedTime } : input;
     complete = joinLocalizedTokens(locale, [complete, realizeTimeArgument(timeInput)]);
   }
   if (coverage && clause) coverage.singleScheduledEvent = Boolean(
@@ -2978,7 +2979,7 @@ function realizeAction(
       }
       const effectiveAdjunct = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time
         ? { ...adjunct, text: "", i18n: undefined } : adjunct;
-      const value = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time ? "" : argumentText(adjunct);
+      const value = argumentText(effectiveAdjunct);
       const temporalPhrase = (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
@@ -3373,7 +3374,7 @@ function primaryConditionOwnsRelation(
   if (!relation.text && !relation.span && selected && !("operator" in selected) && selected.measurement &&
       samePrimaryConditionOccurrence(condition, selected, negative, true)) return true;
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
-  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireSelectedMeasurement, Boolean(relation.span)));
+  return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireSelectedMeasurement, false));
 }
 
 function conditionBodyHasAspect(text: string, aspect: "persists" | "worsens", locale: string): boolean {

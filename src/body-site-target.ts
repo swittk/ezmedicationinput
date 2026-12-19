@@ -507,7 +507,18 @@ export function siteLabelKeepingSource(
   const prefix = side.prefix;
   const words = language === "en" ? [prefix] : side.localeSuffixes[language];
   if (words?.length) {
-    if (words.some(word => short.indexOf(word) >= 0)) return label;
+    const hasWord = (word: string) => {
+      if (language !== "en") return short.indexOf(word) >= 0;
+      let pos = short.indexOf(word);
+      while (pos >= 0) {
+        const before = pos === 0 || !/[a-z0-9]/.test(short[pos - 1]);
+        const after = pos + word.length === short.length || !/[a-z0-9]/.test(short[pos + word.length]);
+        if (before && after) return true;
+        pos = short.indexOf(word, pos + 1);
+      }
+      return false;
+    };
+    if (words.some(hasWord)) return label;
   } else {
     // A registered provider can add its side; silence does not prove coverage.
     const sided = wording?.bodySiteLaterality?.(label, prefix);

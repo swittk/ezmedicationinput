@@ -954,7 +954,7 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
             };
             return state.wording?.coding?.system === candidate.system && state.wording.coding.code === candidate.code ||
               Boolean(state.wording?.codings?.some(item => item.system === candidate.system && item.code === candidate.code)) ||
-              sameFinding(state.name) && sameFinding(stateName);
+              sameFinding(state.name) && (sameFinding(stateName) || !resolveSymptomDefinition(stateName));
           };
           const matched = detailFindings.find(matchesFinding);
           // An absent optional label does not contradict the logic's wording.

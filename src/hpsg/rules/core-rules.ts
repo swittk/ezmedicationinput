@@ -1118,7 +1118,8 @@ function explicitScalarDoseLexicalEnd(
   }
   if (fraction || numeratorValue !== undefined && numeratorValue > 0 && numeratorValue < 1)
     cursor = doseUnitIndexAfter({ tokens, options, limit }, cursor) ?? cursor;
-  if (cursor < limit && tokens[cursor].productStrength === "attributive") cursor++;
+  const strengthEnd = attributiveStrengthAfter({ tokens, options, limit }, cursor);
+  if (strengthEnd < limit && tokens[strengthEnd].productStrength === "attributive") cursor = strengthEnd + 1;
   return directDoseUnitAfter({ tokens, options, limit }, cursor)?.end;
 }
 

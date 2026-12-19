@@ -2275,12 +2275,13 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       ? "Take by mouth" : undefined;
     const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold ??
       (oralDouble(input) && !input.selectedObject && !input.theme ? "Double the dose by mouth" : undefined);
-    return label ? { ...input, label } : input;
+    const oralTheme = oralDouble(input) && input.theme ? `${input.theme} by mouth` : undefined;
+    return label || oralTheme ? { ...input, ...(label ? { label } : {}), ...(oralTheme ? { theme: oralTheme } : {}) } : input;
   },
   render(realizer, c) {
     const text = renderEnglish(realizer, c);
     // A supplied object is the dose being doubled; the route follows it.
-    return text && (c.selectedObject || c.theme) && oralDouble(c) ? text + " by mouth" : text;
+    return text && !c.theme && c.selectedObject && oralDouble(c) ? text + " by mouth" : text;
   },
   renderNegated(c: InstructionActionRealizationInput & SelectedTimeInput, completeAction) {
     let object = c.site ?? c.theme ?? c.substance ?? c.material;

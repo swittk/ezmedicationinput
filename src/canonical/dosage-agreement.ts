@@ -581,8 +581,6 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         if ((a.wording?.measurement || b.wording?.measurement) &&
             !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
               comparisonPath(state, path, "wording.measurement"))) return false;
-        if (qualifierUncertain && state)
-          return uncertain(state, path, a.wording, b.wording, "uncompared-modifier");
         let first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : a.wording?.codings?.find(entry => entry.code));
         let second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : b.wording?.codings?.find(entry => entry.code));
         if (a.wording?.codings?.length || b.wording?.codings?.length ||
@@ -611,8 +609,9 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
                 new Set(before.length ? before : after).size !== 1)
               return !state || state.policy.unknownContent === "exact"
                 ? false : uncertain(state, path, a, b, "uncompared-modifier");
-          } else if (!a.finding && !b.finding && before.length)
-            return sameSelectedStateWording(a, b, state, path);
+          } else if (!a.finding && !b.finding && before.length) {
+            if (!qualifierUncertain) return sameSelectedStateWording(a, b, state, path);
+          }
           // Within equal sets an explicit representation can correspond to
           // any of the other side's codings, independent of array order.
           if (a.finding?.code && !b.finding && (!second || codedIdentity(second) !== codedIdentity(a.finding))) {
@@ -631,14 +630,19 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
             if (!state || state.policy.unknownContent === "exact") return false;
             const left = resolveWholePrnSymptom(a.wording?.text ?? a.text ?? a.name);
             const right = left?.coding && resolveWholePrnSymptom(b.wording?.text ?? b.text ?? b.name);
+            const codingWithMeta = code as FhirCoding;
+            const translatedDisplays = getPrimitiveTranslations(codingWithMeta._display, codingWithMeta.i18n);
+            const qualifiedTranslation = Boolean(translatedDisplays && left &&
+              Object.keys(translatedDisplays).some(key => resolveWholePrnSymptom(translatedDisplays[key].trim())?.text !== left.text));
             if (!left?.coding || !right?.coding || left.text !== right.text ||
                 codedIdentity(code) !== codedIdentity(left.coding) ||
                 codedIdentity(code) !== codedIdentity(right.coding) ||
-                // A display may carry a qualifier the peer never states.
-                code.display && resolveWholePrnSymptom(code.display.trim())?.text !== left.text)
+                // A display or display translation may carry a qualifier the peer never states.
+                code.display && resolveWholePrnSymptom(code.display.trim())?.text !== left.text ||
+                qualifiedTranslation)
               return uncertain(state, path, a, b, "uncompared-modifier");
           }
-          return sameSelectedStateWording(a, b, state, path);
+          if (!qualifierUncertain) return sameSelectedStateWording(a, b, state, path);
         }
         const findingsAgree = first || second
           ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))
@@ -679,6 +683,8 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
               x?.restrictions?.length || y?.restrictions?.length)
             return !!state && uncertain(state, path, a, b, "uncompared-modifier");
         }
+        if (qualifierUncertain && state)
+          return uncertain(state, path, a.wording, b.wording, "uncompared-modifier");
         return sameSelectedStateWording(a, b, state, path);
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));

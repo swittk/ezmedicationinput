@@ -1297,9 +1297,14 @@ export function independentAmountRoleText(role: CanonicalAmount["role"], coding:
     return lower === coding.code || (stockName !== undefined && lower === stockName);
   };
   const roleText = role?.text?.trim();
-  const text = selected === undefined ? roleText || coding.display?.trim() : selected.trim();
-  if (text && !isStock(text)) return text;
-  if (selected === undefined && role?.coding) {
+  if (selected !== undefined) {
+    const text = selected.trim();
+    return text && !isStock(text) ? text : undefined;
+  }
+  if (roleText && !isStock(roleText)) return roleText;
+  const codingDisplay = coding.display?.trim();
+  if (codingDisplay && !isStock(codingDisplay)) return codingDisplay;
+  if (role?.coding) {
     for (const item of role.coding) {
       const display = item.display?.trim();
       if (!display || standardAmountRoleCode(item) || isStock(display)) continue;
@@ -1749,8 +1754,10 @@ function formatCanonicalBaseNative(
   const durationTiming = displayClause[displayTimingKey];
   if (durationTiming && (durationTiming.duration !== undefined || durationTiming.durationMax !== undefined)) {
     const bounds = sourceTiming?.recurrence;
-    const lower = measureUnitTranslation(bounds?.courseLength ?? bounds?.courseLengthRange?.low, env.locale);
-    const upper = measureUnitTranslation(bounds?.courseLengthRange?.high, env.locale);
+    const length = bounds?.courseLength ?? a.anchoredLength?.quantity;
+    const range = bounds?.courseLengthRange ?? a.anchoredLength?.range;
+    const lower = measureUnitTranslation(length ?? range?.low, env.locale);
+    const upper = measureUnitTranslation(range?.high, env.locale);
     if (lower || upper) displayClause = { ...displayClause, [displayTimingKey]: {
       ...durationTiming,
       ...(lower ? { durationUnit: undefined, durationUnitLabel: lower } : {}),

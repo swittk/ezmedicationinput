@@ -3,7 +3,7 @@ import { lexInput } from "../src/lexer/lex";
 import { describe, expect, it } from "vitest";
 import { attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition } from "../src/instruction-graph";
 import {
-  AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
+  AdviceArgumentRole, AdviceForce, RouteCode, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
   calculateTotalUnits, evaluateMedicationCondition, formatSigBatch, formatSig, hasUntranslatedText, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages, toDosageDetails,
   getBodySiteAdministrationTargetCount, getAdviceLocaleAdapter, registerAdviceLocaleAdapter,
@@ -16,7 +16,8 @@ import {
 import { buildConditionExtension, isModeledConditionExtension, buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { canonicalChoiceSelected } from "../src/canonical/course";
 import { collectiveDoseWarning } from "../src/instruction-action-locale-adapter";
-import { bodySiteTextWithInheritedLaterality } from "../src/body-site-target";
+import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource } from "../src/body-site-target";
+import { explicitDoseLexicalEnd } from "../src/hpsg/rules/core-rules";
 import { canonicalFromFhir, canonicalToFhir, parserStateFromFhir } from "../src/fhir";
 import { frameWithCanonicalPrimaryContext } from "../src/instruction-graph-ownership";
 
@@ -6368,108 +6369,151 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
     })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   });
 
-  it("keeps feasible upper rounds for an independent member when another member upper plan fails", () => {
+  it("keeps feasible upper rounds for an independent member when a capped rinse rejects its upper plan", () => {
+    const sourceText = "Rinse 10 mL before 8 am";
+    const graph: CanonicalInstructionGraph = {
+      sourceText, sourceLocale: "en", primaryOwnership: { administrationActionIndex: 0 },
+      actions: [{
+        force: AdviceForce.Sequence, predicate: { lemma: "rinse", display: "Rinse" },
+        sourceText, span: { start: 0, end: sourceText.length },
+        args: [{ role: AdviceArgumentRole.Time, text: "8 am", normalized: "08:00", relation: AdviceRelation.Before }]
+      }]
+    };
+    const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day as const };
+    const base = importCanonicalCourse({
+      extension: [buildInstructionGraphExtension(graph)!],
+      doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }],
+      timing: { repeat: { ...daily, frequencyMax: 2, boundsDuration: { value: 2, unit: "d" } } }
+    });
+    const rinse = base.stages[0].administrations[0];
+    const independentMember = {
+      kind: "administration" as const,
+      amounts: [{ quantity: { value: 10, unit: "mL" } }],
+      schedule: {
+        recurrence: {
+          ...daily, frequencyMax: 2,
+          courseLength: { value: 2, unit: "d" }
+        }
+      }
+    };
     const course: CanonicalCourse = {
-      kind: "course",
+      ...base,
+      cycleInterval: { value: 1, unit: "d" },
+      cycleCount: 2,
       stages: [{
+        ...base.stages[0],
         administrations: [
-          {
-            kind: "administration",
-            amounts: [{ quantity: { value: 10, unit: "mL" } }],
-            limits: [{ scope: "period", amount: { value: 10, unit: "mL" }, period: { value: 1, unit: "d" } }],
-            schedule: {
-              recurrence: {
-                frequency: 1, frequencyMax: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
-                clocks: ["08:00:00"],
-                clockOptions: [{ time: "08:00:00" }, { time: "20:00:00" }]
-              }
-            }
-          },
-          {
-            kind: "administration",
-            amounts: [{ quantity: { value: 10, unit: "mL" } }],
-            schedule: {
-              recurrence: {
-                frequency: 1, frequencyMax: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
-                clocks: ["09:00:00"],
-                clockOptions: [{ time: "09:00:00" }, { time: "21:00:00" }]
-              }
-            }
-          }
+          { ...rinse, limits: [{ scope: "period", amount: { value: 100, unit: "mL" }, period: { value: 24, unit: "h" } }] },
+          independentMember
         ]
       }]
     };
     const result = calculateTotalUnits({
       dosage: course,
-      orderedAt: "2027-01-02T00:00:00Z",
-      from: "2027-01-02T00:00:00Z",
+      orderedAt: "2027-01-01T00:00:00Z",
+      from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC",
       durationValue: 1,
       durationUnit: FhirPeriodUnit.Day,
-      timeZone: "UTC"
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["07:00"], "freq:2/d": ["08:00", "20:00"] } }
     });
     expect(result.totalUnits).toBe(30);
+    expect(result.explanation).toContain("Scheduled subtotal only.");
   });
 
-  it("retains typed clock bounds in collective dose warnings without duplicating the daypart label", () => {
-    const sourceText = "Do not take more than 2 tablets in the morning";
-    const graph: CanonicalInstructionGraph = {
-      sourceText,
-      sourceLocale: "en",
-      actions: [{
-        predicate: { lemma: "take", display: "take", semanticClass: "administer" },
-        polarity: AdvicePolarity.Negative,
-        force: AdviceForce.Instruction,
-        sourceText,
-        span: { start: 0, end: sourceText.length },
-        args: [
-          { role: AdviceArgumentRole.Amount, text: "more than 2 tablets", normalized: "more than 2 tablets" },
-          {
-            role: AdviceArgumentRole.Time,
-            text: "in the morning",
-            normalized: "in the morning",
-            clockAlternatives: [{ relation: AdviceRelation.Before, time: "08:00:00" }]
-          }
-        ]
-      }]
-    };
-    const text = realizeInstructionGraph(graph, "en", { preferSourceText: false }) ?? "";
-    expect(text).toContain("in the morning");
-    expect(text).toContain("08:00");
-    expect(text.match(/in the morning/gi)?.length).toBe(1);
-  });
-
-  it("does not let an uncoded state guard hide a separately supplied measured condition relation", () => {
-    const graph: CanonicalInstructionGraph = {
-      sourceText: "Apply 1 g",
-      sourceLocale: "en",
-      actions: [{
-        predicate: { lemma: "apply", display: "Apply", semanticClass: "administer" },
-        force: AdviceForce.Instruction,
-        span: { start: 0, end: 9 },
-        sourceText: "Apply 1 g",
-        args: [{ role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } }]
-      }],
-      relations: [{
-        kind: AdviceRelation.If,
-        toActionIndex: 0,
-        text: "If low blood pressure",
-        condition: {
-          role: AdviceArgumentRole.Condition,
-          text: "low blood pressure",
-          measurement: { kind: "measurement", name: "systolic blood pressure", operation: "<", value: 90, unit: "mmHg", text: "SBP < 90 mmHg" }
+  it("retains typed clock bounds in collective dose warnings for both first-Time and adjunct-Time without duplicating daypart", () => {
+    const source = "Do not instill more than 2 drops total across both eyes in the morning";
+    for (const asAdjunct of [false, true]) {
+      const graph = fresh(parseSig("Do not instill 2 drops in each eye before 08:00.")
+        .meta.canonical.clauses[0].instructionGraph!);
+      const frame = graph.actions[0];
+      graph.sourceText = frame.sourceText = source;
+      frame.span.end = source.length;
+      for (const argument of frame.args) {
+        delete argument.span;
+        if (argument.role === AdviceArgumentRole.Site) argument.text = "both eyes";
+        if (argument.role === AdviceArgumentRole.Time) {
+          argument.text = "in the morning";
+          argument.normalized = "in the morning";
+          argument.clockAlternatives = [{ relation: AdviceRelation.Before, time: "08:00:00" }];
         }
-      }]
-    };
-    const primaryConditions: InstructionGraphPrimaryCondition[] = [];
-    realizeInstructionGraph(graph, "en", {
-      omitRenderedAction: graph.actions[0],
-      omitCanonicalAdministration: {
-        ...parseSig("Apply 1 g").meta.canonical.clauses[0],
-        clinicalAdjuncts: { condition: { kind: "state", text: "low blood pressure", expected: true } }
-      },
-      primaryConditions
-    });
-    expect(primaryConditions).toHaveLength(1);
+      }
+      if (asAdjunct) {
+        const timeIdx = frame.args.findIndex(a => a.role === AdviceArgumentRole.Time);
+        frame.args.splice(timeIdx, 0, {
+          role: AdviceArgumentRole.Time,
+          text: "daily",
+          normalized: "daily"
+        });
+      }
+      const row = { extension: [buildInstructionGraphExtension(graph)!] };
+      const text = formatSig([row], "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("total across both eyes");
+      expect(text).toContain("in the morning");
+      expect(text).toMatch(/0?8:00/u);
+      expect(text.match(/in the morning/gi)?.length).toBe(1);
+    }
+  });
+
+  it("does not let an uncoded state guard hide a separately supplied measured cutoff for spanned or spanless relations", () => {
+    for (const withSpan of [false, true]) {
+      const sourceText = "Apply 1 g if low blood pressure";
+      const graph: CanonicalInstructionGraph = {
+        sourceText,
+        sourceLocale: "en",
+        actions: [{
+          predicate: { lemma: "apply", display: "Apply", semanticClass: "administer" },
+          force: AdviceForce.Instruction,
+          span: { start: 0, end: 9 },
+          sourceText: "Apply 1 g",
+          args: [{ role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } }]
+        }],
+        relations: [{
+          kind: AdviceRelation.If,
+          toActionIndex: 0,
+          text: "If low blood pressure",
+          ...(withSpan ? { span: { start: 10, end: sourceText.length } } : {}),
+          condition: {
+            role: AdviceArgumentRole.Condition,
+            text: "low blood pressure",
+            measurement: {
+              kind: "measurement", name: "systolic blood pressure",
+              operation: "lt", value: 90, unit: "mmHg", text: "SBP < 90 mmHg"
+            }
+          }
+        }]
+      };
+      const primaryConditions: InstructionGraphPrimaryCondition[] = [];
+      realizeInstructionGraph(graph, "en", {
+        omitRenderedAction: graph.actions[0],
+        omitCanonicalAdministration: {
+          ...parseSig("Apply 1 g").meta.canonical.clauses[0],
+          clinicalAdjuncts: {
+            condition: { kind: "state", name: "low blood pressure", text: "low blood pressure", expected: true }
+          }
+        },
+        primaryConditions
+      });
+      expect(primaryConditions).toHaveLength(1);
+      expect(primaryConditions[0].text).toMatch(/90\s*mmHg/i);
+
+      // Control: an equivalent numeric guard renders once (graph skips duplicate)
+      const deduped: InstructionGraphPrimaryCondition[] = [];
+      realizeInstructionGraph(graph, "en", {
+        omitRenderedAction: graph.actions[0],
+        omitCanonicalAdministration: {
+          ...parseSig("Apply 1 g").meta.canonical.clauses[0],
+          clinicalAdjuncts: {
+            condition: {
+              kind: "measurement", name: "systolic blood pressure",
+              operation: "lt", value: 90, unit: "mmHg", text: "low blood pressure"
+            }
+          }
+        },
+        primaryConditions: deduped
+      });
+      expect(deduped).toHaveLength(0);
+    }
   });
 
   it("divides biweekly clock split frequencies across rows", () => {
@@ -6601,5 +6645,277 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
     });
     expect(early.totalUnits).toBe(2);
     expect(early.incomplete).toBeFalsy();
+  });
+
+  it("matches English laterality as a whole word in siteLabelKeepingSource", () => {
+    expect(siteLabelKeepingSource("right heel", "heel (keep foot upright)", "en"))
+      .toBe("heel (keep foot upright) (right heel)");
+    expect(siteLabelKeepingSource("right heel", "right heel (keep foot elevated)", "en"))
+      .toBe("right heel (keep foot elevated)");
+  });
+
+  it("checks known site mismatch before returning qualifier uncertainty in dosage agreement", () => {
+    const base = parseSig("Take 1 tablet as needed for itching").meta.canonical.course!;
+    const make = (name: string, label: string): CanonicalCourse => {
+      const copy = fresh(base);
+      const admin = copy.stages[0].administrations[0];
+      admin.condition = {
+        kind: "state",
+        name,
+        text: name,
+        expected: true,
+        wording: {
+          role: AdviceArgumentRole.Condition,
+          text: name,
+          components: [{
+            role: "qualifier",
+            text: label,
+            coding: { system: "http://snomed.info/sct", code: "72696002", display: "Knee region structure" }
+          }]
+        }
+      };
+      return copy;
+    };
+    const cmp = compareDosages(
+      make("itching on skin at left knee", "left knee"),
+      make("itching on skin at right knee", "right knee")
+    );
+    expect(cmp.status).toBe("different");
+  });
+
+  it("checks translated displays on a one-sided state Coding in dosage agreement", () => {
+    const base = parseSig("Take 1 tablet as needed for itching").meta.canonical.course!;
+    const left = fresh(base);
+    const right = fresh(base);
+    left.stages[0].administrations[0].condition = {
+      kind: "state", name: "itching", text: "itching", expected: true
+    };
+    right.stages[0].administrations[0].condition = {
+      kind: "state", name: "itching", text: "itching", expected: true,
+      wording: {
+        role: AdviceArgumentRole.Condition,
+        text: "itching",
+        coding: {
+          system: "http://snomed.info/sct",
+          code: "418290006",
+          display: "itching",
+          i18n: { th: "คันที่แผล" }
+        }
+      }
+    };
+    const cmp = compareDosages(left, right);
+    expect(cmp.status).not.toBe("equivalent");
+  });
+
+  it("retains loading-dose qualification on a standard ordered amount Coding display", () => {
+    const r6 = {
+      step: [{
+        component: [{
+          doseAndRate: [{
+            type: {
+              text: "Ordered",
+              coding: [{
+                system: "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+                code: "ordered",
+                display: "Ordered for the loading dose only"
+              }]
+            },
+            doseQuantity: { value: 2, unit: "tablet" }
+          }]
+        }]
+      }]
+    };
+    const preview = formatSig(r6, "long", { locale: "en" });
+    expect(preview).toContain("for the loading dose only");
+  });
+
+  it("uses anchoredLength unit translations when projecting displayed duration wording", () => {
+    const course: CanonicalCourse = {
+      kind: "course",
+      stages: [{
+        administrations: [{
+          kind: "administration",
+          amounts: [{ quantity: { value: 1, unit: "tablet" } }],
+          anchoredLength: {
+            quantity: {
+              value: 5, unit: "d",
+              _unit: withPrimitiveTranslation(undefined, "en", "calendar days")
+            } as unknown as { value: number; unit: string }
+          },
+          schedule: {
+            recurrence: {
+              frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+              anchors: [EventTiming.Breakfast]
+            }
+          }
+        }]
+      }]
+    };
+    const preview = formatSig(course, "long", { locale: "en" });
+    expect(preview).toContain("calendar days");
+  });
+
+  it("keeps native SNOMED finding when logic predicate name resolves and clinic display does not", () => {
+    const course = importCanonicalCourse({
+      step: [{
+        component: [{
+          timing: { repeat: { frequency: 1, period: 1, periodUnit: "d" } },
+          doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+          condition: [{
+            code: { coding: [{ system: "http://hl7.org/fhir/CodeSystem/dosage-condition-code", code: "problem-presents" }] },
+            operation: "eq",
+            valueBoolean: true,
+            details: {
+              coding: [
+                { system: "http://example.org/clinic", code: "derm-rash", display: "Dermatology rash finding" },
+                { system: "http://snomed.info/sct", code: "271807003", display: "Rash" }
+              ]
+            },
+            extension: [{
+              url: c37Logic,
+              extension: [{
+                url: "predicate",
+                extension: [
+                  { url: "kind", valueCode: "state" },
+                  { url: "name", valueString: "rash" },
+                  { url: "text", valueString: "rash" },
+                  { url: "expected", valueBoolean: true }
+                ]
+              }]
+            }]
+          }]
+        }]
+      }]
+    });
+    const cond = course.stages[0].administrations[0].predicate;
+    expect(cond?.kind).toBe("state");
+    if (cond?.kind === "state") {
+      expect(cond.finding?.code).toBe("271807003");
+    }
+  });
+
+  it("keeps an authored calendar end usable as a NEXT anchor without orderedAt", () => {
+    const course: CanonicalCourse = {
+      kind: "course",
+      stages: [
+        {
+          administrations: [{
+            kind: "administration",
+            amounts: [{ quantity: { value: 1, unit: "tablet" } }],
+            schedule: {
+              recurrence: {
+                frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+                clocks: ["08:00:00"],
+                calendarWindow: { end: "2027-01-05T23:59:59Z" }
+              }
+            }
+          }]
+        },
+        {
+          start: { anchor: "previous-phase-end", offset: { value: 1, unit: "d" } },
+          administrations: [{
+            kind: "administration",
+            amounts: [{ quantity: { value: 2, unit: "tablet" } }],
+            schedule: {
+              recurrence: {
+                frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+                clocks: ["08:00:00"]
+              }
+            }
+          }]
+        }
+      ]
+    };
+    const dues = nextDueDoses(course, { from: "2027-01-06T00:00:00Z", timeZone: "UTC", limit: 1 });
+    expect(dues).toHaveLength(1);
+    expect(dues[0]).toBe("2027-01-06T08:00:00+00:00");
+  });
+
+  it("does not flag companion-only en-GB left eye siteReference as untranslated in en-US", () => {
+    const r6 = {
+      step: [{
+        component: [{
+          doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+          site: {
+            reference: {
+              _display: withPrimitiveTranslation(undefined, "en-GB", "left eye")
+            }
+          }
+        }]
+      }]
+    };
+    expect(hasUntranslatedText(r6, "en-US")).toBe(false);
+  });
+
+  it("audits _unit companion label on an unspecified dose limit maximum", () => {
+    const r6 = {
+      step: [{
+        component: [{
+          doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }]
+        }],
+        safety: {
+          doseLimit: [{
+            scope: "period" as const,
+            valueQuantity: { _unit: withPrimitiveTranslation(undefined, "en", "milliliters") },
+            period: { value: 1, unit: "d" }
+          }]
+        }
+      }]
+    };
+    expect(hasUntranslatedText(r6, "th")).toBe(true);
+  });
+
+  it("returns the complete dose boundary for a mixed count with attributive product strength", () => {
+    const tokens = lexInput("1 and a half of the 5 mg tablets");
+    expect(explicitDoseLexicalEnd(tokens, 0)).toBe(tokens.length);
+  });
+
+  it("includes leading Thai bilateral markers in the selected site source range", () => {
+    const input = "พ่นจมูกทั้งสองข้าง ข้างละ 1 สเปรย์ วันละครั้ง";
+    const parsed = parseSig(input);
+    const site = parsed.meta.canonical.clauses[0].site;
+    expect(site?.range).toBeDefined();
+    expect(input.slice(site!.range!.start, site!.range!.end)).toContain("ทั้งสองข้าง");
+  });
+
+  it("preserves oral wording on a fresh default Double action with an Object", () => {
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "Double the morning dose",
+      sourceLocale: "en",
+      actions: [{
+        predicate: {
+          lemma: "double",
+          display: "Double",
+          semanticComponents: [{
+            role: "technique",
+            coding: { system: "http://snomed.info/sct", code: RouteCode["Oral route"], display: "Oral route" }
+          }]
+        },
+        force: AdviceForce.Instruction,
+        sourceText: "Double the morning dose",
+        span: { start: 0, end: 23 },
+        args: [{ role: AdviceArgumentRole.Object, text: "the morning dose", normalized: "the morning dose" }]
+      }]
+    };
+    const text = realizeInstructionGraph(graph, "en", { preferSourceText: false }) ?? "";
+    expect(text).toBe("Double the morning dose by mouth");
+  });
+
+  it("keeps frame-level After when a surviving unmarked clock inherited it", () => {
+    const frame: AdviceFrame = {
+      predicate: { lemma: "take", display: "Take", semanticClass: "administration" },
+      force: AdviceForce.Instruction,
+      relation: AdviceRelation.After,
+      sourceText: "Take after breakfast and 08:00",
+      span: { start: 0, end: 30 },
+      args: [
+        { role: AdviceArgumentRole.Time, text: "breakfast", normalized: "CM", quantity: { value: 15, unit: "min" } },
+        { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00" }
+      ]
+    };
+    const clause = parseSig("Take 1 tablet 15 minutes after breakfast").meta.canonical.clauses[0];
+    const updated = frameWithCanonicalPrimaryContext(frame, clause);
+    expect(updated.relation).toBe(AdviceRelation.After);
+    expect(updated.args.some(a => a.normalized === "08:00")).toBe(true);
   });
 });

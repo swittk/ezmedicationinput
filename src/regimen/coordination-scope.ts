@@ -135,15 +135,16 @@ function inheritEllipticEventAnchor(
 /** The target already matched exactly one position. A dose change can
  * inherit that share only if it did not state its own recurrence. */
 function inheritReplacementShare(
-  target: CanonicalScheduleExpr, clock: boolean, remainingShare?: number
+  target: CanonicalScheduleExpr, clock: boolean, remainingShare?: number, donor?: CanonicalScheduleExpr
 ): void {
   if (SCHEDULE_FEATURE_GROUPS.recurrence.some(field =>
         !(clock && field === 'timeOfDay') && hasSemanticValue(target[field])) ||
       target.calendarEvents?.length || target.cycleDayConstraint || target.repeatCycle ||
       target.timingReference || target.activityTiming?.length) return;
-  target.frequency = 1;
-  target.period = 1;
-  target.periodUnit = FhirPeriodUnit.Day;
+  const weeklyDays = donor?.periodUnit === FhirPeriodUnit.Week ? dailyShareDays(donor) : undefined;
+  target.frequency = weeklyDays ?? 1;
+  target.period = weeklyDays ? donor!.period! : 1;
+  target.periodUnit = weeklyDays ? donor!.periodUnit! : FhirPeriodUnit.Day;
   // A whole vacated option transfers its timing-code mask to the replacement.
   if (remainingShare === 0) target.timingCode = undefined;
 }
@@ -203,9 +204,9 @@ export function eventAlternativeScheduleProjections(
         for (const state of replacement.projected) {
           const target = state.primaryClause.schedule;
           const index = state.eventAlternativeProjection?.alternativeIndex;
-          if (target) inheritReplacementShare(target, false, index === undefined ? undefined : shares[index + alternativeStart]);
+          if (target) inheritReplacementShare(target, false, index === undefined ? undefined : shares[index + alternativeStart], schedule);
         }
-      } else inheritReplacementShare(replacement.target, !replacement.events && !!replacement.target.timeOfDay?.length);
+      } else inheritReplacementShare(replacement.target, !replacement.events && !!replacement.target.timeOfDay?.length, undefined, schedule);
     }
   }
   if (shares) for (let index = 0; index < projections.length; index++) {
