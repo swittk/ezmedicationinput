@@ -94,7 +94,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
 import { markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
-import type { HpsgClauseContext } from "./rule-context";
+import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
 import type { HpsgMotherAcceptance, HpsgActiveConstraint, HpsgInstructionFeature, HpsgInstructionWithholdingDaughter, HpsgRestrictedProduction, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
@@ -2787,10 +2787,18 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           pending.role === AdviceArgumentRole.Activity && pending.span &&
           (pending.relation === AdviceRelation.Before || pending.relation === AdviceRelation.After) &&
           mealRelationFromToken(normalizeTokenLower(context.tokens[sign.span.end])) === pending.relation &&
-          context.tokens[sign.span.end + 1]?.sourceStart === pending.span.start &&
-          !pending.conceptId && !pending.coding?.code && !pending.codings?.length) {
+          context.tokens[sign.span.end + 1]?.sourceStart === pending.span.start) {
         const last = exactSourceTokenIndex(context.tokens, "ends", pending.span.end);
-        if (last > sign.span.end &&
+        // A registered Activity closes at the nominated lexical boundary. Let its
+        // original Event bind the measured Method even if another adjunct follows.
+        if ((pending.coding?.code || pending.codings?.length) && last > sign.span.end && pending.span.end === action.span.end) {
+          const selected = activityEventNominalAt(context, sign.span.end + 1);
+          const coding = selected?.activity?.coding;
+          if (selected?.end === last + 1 && coding?.code && (pending.coding?.code === coding.code &&
+              pending.coding.system === coding.system || pending.codings?.some(value =>
+                value.code === coding.code && value.system === coding.system))) continue;
+        }
+        if (!pending.conceptId && !pending.coding?.code && !pending.codings?.length && last > sign.span.end &&
             boundedAuthoredActivity(context, pending.relation, sign.span.end + 1, last + 1)) {
           pendingActivity = { start: context.tokens[sign.span.end].sourceStart, end: pending.span.end };
           continue;

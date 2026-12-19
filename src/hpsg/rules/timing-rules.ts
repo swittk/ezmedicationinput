@@ -2219,7 +2219,7 @@ function maximumRangeAt<T extends QuantityLexicalContext>(
   };
   const occurrenceScope = count && FREQUENCY_TIMES_WORDS.has(compact?.unitSurface ?? surface)
     ? "generic" as const : undefined;
-  return { tokens, headStart, comparative, bound, occurrenceScope };
+  return { tokens, headStart, comparative, bound, occurrenceScope, period };
 }
 
 /** A measured administration's temporal argument closes before a
@@ -2266,7 +2266,7 @@ export function boundedAuthoredActivity(context: HpsgClauseContext,
       if (!MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(token))) continue;
       const head = maximumCountLeadAt(context, at);
       if (!head?.comparative || head.headStart !== at) continue;
-      const bound = maximumOccurrenceAt(context, at, head);
+      const bound = maximumOccurrenceAt(context, at, head) ?? maximumRangeAt(context, head);
       if (bound?.occurrenceScope === "generic" && !bound.period) indexed.set(at + bound.tokens.length, at);
     }
     authoredActivityEpisodeEnds.set(context, endpoints = indexed);
