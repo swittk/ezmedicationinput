@@ -664,7 +664,9 @@ export interface HpsgClinicalAdjunctFeature {
   evidence: Array<{
     rule: string;
     kind: NonNullable<CanonicalEvidence["clinicalKind"]>;
-    /** First range owns the selected clinical extent; subsequent ranges retain ancillary source. */
+    /** Typed source inside an otherwise wider proof. Opaque operands remain in ranges for rendering. */
+    ownedRanges?: TextRange[];
+    /** First range is the clinical daughter; subsequent ranges retain ancillary source. */
     ranges: TextRange[];
   }>;
 }

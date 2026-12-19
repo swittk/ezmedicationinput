@@ -12,7 +12,7 @@ import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint, Procedure
 import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import { procedureSequenceSource, joinDisjointProcedureSequenceSources, materializeProcedureSequenceSource,
   type ProcedureSequenceSource, type MaterializedProcedureSequence } from "./procedure-sequence-source";
-import { recordConditionInput, recordConditionSource } from "./condition-source";
+import { conditionEvidenceSource, recordConditionInput, recordConditionSource } from "./condition-source";
 import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
@@ -3776,7 +3776,8 @@ export function scopeInstructionCondition(
     const adjunct: HpsgClinicalAdjunctFeature = {
       withholding: { antecedent, frames: condition.frames },
       ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: predicateDaughter.calendarDayCondition } : {}),
-      localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition", ranges: [range] }]
+      localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition",
+        ...conditionEvidenceSource(range, predicateDaughter.predicate) }]
     };
     const combined = mergeClinicalAdjunct(conditionSign.synsem.cont.clinicalAdjunct, adjunct);
     if (!combined) return undefined;
@@ -3915,7 +3916,8 @@ export function scopeInstructionCondition(
         condition: value, withholding: { antecedent, frames: selected.map(member => member.frame) },
         conditionTarget: selected.length === 1 ? selected[0].target : { members: selected.map(member => member.target) },
         ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: value } : {}),
-        localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition", ranges: [range] }]
+        localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition",
+          ...conditionEvidenceSource(range, predicateDaughter.predicate) }]
       };
       const combined = mergeClinicalAdjunct(conditionSign.synsem.cont.clinicalAdjunct, adjunct);
       if (!combined) return undefined;

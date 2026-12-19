@@ -1,10 +1,52 @@
+import { hasAdviceArgumentFacts } from "../advice";
 import { selectedActionOrigin } from "../action-origin";
-import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
+import { AdviceArgumentRole, type CanonicalInstructionCondition, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
 import type { HpsgSign } from "./signature";
 import type { HpsgConditionInput } from "./condition-input";
 import type { NativePayloadSource } from "./unification";
 import { nativeSourceIdentity, SourceCursor, type SourceVector } from "./source-history";
+
+export function collectPredicateRanges(
+  value: CanonicalInstructionCondition, ranges: TextRange[],
+  start: number, end: number
+): void {
+  if (!("operator" in value)) {
+    // A predicate marker and its overt syntax survive an unknown
+    // complement. Its untyped interior cannot cover clinical facts.
+    const span = value.span;
+    if (value.measurement || value.aspect || hasAdviceArgumentFacts(value) ||
+        !span || span.start < start || span.end > end) ranges.push({ start, end });
+    else {
+      if (start < span.start) ranges.push({ start, end: span.start });
+      if (span.end < end) ranges.push({ start: span.end, end });
+    }
+    return;
+  }
+  let cursor = start;
+  for (const operand of value.operands) {
+    const span = operand.span;
+    if (!span || span.start < cursor || span.end > end) {
+      ranges.push({ start, end });
+      return;
+    }
+    if (cursor < span.start) ranges.push({ start: cursor, end: span.start });
+    collectPredicateRanges(operand, ranges, span.start, span.end);
+    cursor = span.end;
+  }
+  if (cursor < end) ranges.push({ start: cursor, end });
+}
+
+/** A proof retains its authored extent for display. Only actual typed
+ * operands own clinical source inside that extent when roots compete. */
+export function conditionEvidenceSource(range: TextRange, predicate: CanonicalInstructionCondition | undefined) {
+  const ranges = [range];
+  if (!predicate) return { ranges };
+  const ownedRanges: TextRange[] = [];
+  collectPredicateRanges(predicate, ownedRanges, range.start, range.end);
+  return ownedRanges.length === 1 && ownedRanges[0].start === range.start && ownedRanges[0].end === range.end
+    ? { ranges } : { ranges, ownedRanges };
+}
 
 /** An occurrence or measured medication limit can take an indication even
  * before an administration amount is supplied. A bare Time cannot. */

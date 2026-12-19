@@ -13,8 +13,8 @@ import { compareAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrd
 import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions, type ForestOrdinaryRequest, type ForestSourceReader } from "./constraint-forest";
 import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { codingEquivalent } from "../instruction-graph-ownership";
-import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstructionCondition } from "../types";
-import { hasAdviceArgumentFacts } from "../advice";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation } from "../types";
+import { collectPredicateRanges } from "./condition-source";
 import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose, ownsDeclaredAccompaniment, independentApplicationChoice, provisionalAmountObject, selectedSpatialApplication } from "./action-binding";
@@ -323,36 +323,6 @@ function tokenSpanLength(sign: HpsgSign): number {
 /** Predicate syntax owns its markers, but an opaque operand has not
  * established a typed clinical extent inside them. Credit its coded or
  * measured siblings independently. No predicate candidate is discarded. */
-function collectPredicateRanges(
-  value: CanonicalInstructionCondition, ranges: Array<{ start: number; end: number }>,
-  start: number, end: number
-): void {
-  if (!("operator" in value)) {
-    // A predicate marker and its overt syntax survive an unknown
-    // complement. Its untyped interior cannot cover clinical facts.
-    const span = value.span;
-    if (value.measurement || value.aspect || hasAdviceArgumentFacts(value) ||
-        !span || span.start < start || span.end > end) ranges.push({ start, end });
-    else {
-      if (start < span.start) ranges.push({ start, end: span.start });
-      if (span.end < end) ranges.push({ start: span.end, end });
-    }
-    return;
-  }
-  let cursor = start;
-  for (const operand of value.operands) {
-    const span = operand.span;
-    if (!span || span.start < cursor || span.end > end) {
-      ranges.push({ start, end });
-      return;
-    }
-    if (cursor < span.start) ranges.push({ start: cursor, end: span.start });
-    collectPredicateRanges(operand, ranges, span.start, span.end);
-    cursor = span.end;
-  }
-  if (cursor < end) ranges.push({ start: cursor, end });
-}
-
 /** A separately scoped withholding predicate restricts its own
  * position without taking the prepared Amount from the application.
  * A bound guard or an explicit calendar selector has its own scope. */
@@ -657,7 +627,9 @@ export function ownedClinicalSourceRanges(
             (adjunct.excludedDates?.length || adjunct.excludedWeekdays?.length || adjunct.conditionTarget);
         // The first range is the actual clinical daughter; later ranges retain
         // ancillary source and do not supply another semantic extent.
-        if (selected && evidence.ranges[0]) ranges.push(evidence.ranges[0]);
+        if (!selected) continue;
+        if (evidence.ownedRanges) for (const range of evidence.ownedRanges) ranges.push(range);
+        else if (evidence.ranges[0]) ranges.push(evidence.ranges[0]);
       }
     };
     addClinical(clinical);
