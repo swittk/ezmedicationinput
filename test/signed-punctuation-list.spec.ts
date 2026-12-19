@@ -45,7 +45,7 @@ it.each([
       expect(rows.flatMap(row => row.amounts?.flatMap(amount => amount.quantity ? [amount.quantity.value] : []) ?? []))
         .toEqual(source === warning ? [] : [1]);
       const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
-      expect(en.toLowerCase()).toContain("do not " + opaqueText.split(" ").at(-1));
+      expect(en.toLowerCase()).toContain("do not " + opaqueText.slice(opaqueText.lastIndexOf(" ") + 1));
     }
   }
 });

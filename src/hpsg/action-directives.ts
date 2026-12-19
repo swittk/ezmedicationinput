@@ -1496,7 +1496,7 @@ export function selectedOpaqueActionEnd(valence: HpsgSynsem["valence"], directiv
   if (tail?.closed && row && !row.frames?.length && !row.coding &&
       tail.sourceRange.start >= directive.frame.span.end && tail.sourceRange.end === end &&
       tail.argument.span?.end === end && tail.argument.span.start >= tail.sourceRange.start &&
-      valence.instructions?.includes(row)) return tail;
+      (valence.instructions?.indexOf(row) ?? -1) >= 0) return tail;
 }
 type OpaqueActionEnd = NonNullable<ReturnType<typeof selectedOpaqueActionEnd>>;
 
