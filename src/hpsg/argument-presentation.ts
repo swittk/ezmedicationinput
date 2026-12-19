@@ -10,6 +10,7 @@ export type ArgumentPresentation = {
   sourceLocale: string;
   restriction: BodySiteRestriction;
 } | { kind: "english-object"; parts: BodySiteObjectWording }
+  | { kind: "material-qualifier"; noun: Readonly<Record<string, string>>; modifier: Readonly<Record<string, string>>; sourceLocale: string; source: string }
   | { kind: "condition-resolution"; labels: Readonly<Record<string, string>>; sourceLocale: string; sourceWording?: string }
   | { kind: "incorporated-site"; baseI18n: Readonly<Record<string, string>> }
   | { kind: "coordinated-nominal"; daughters: readonly { argument: AdviceArgument; connector: string }[] };

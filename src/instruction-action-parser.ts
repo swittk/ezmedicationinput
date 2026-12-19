@@ -55,7 +55,7 @@ import {
 } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
-import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
+import { baseLanguageTag, composeLocalizedRecords, localeKeys, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { weekdayListLabels } from "./weekday-wording";
 import { quantityOnlyInstructionArgument } from "./action-complements";
@@ -5116,11 +5116,19 @@ function modifiedMaterial(
     resolveAdviceNominalArgument(key(head), head.original);
   if (!nominal || nominal.role !== AdviceArgumentRole.Substance && !nativeDeclaredMaterial(nominal)) return undefined;
   const labels = { en: modifier.display, ...modifier.i18n };
-  const i18n = composeLocalizedRecords([nominal.i18n, labels], ([noun, adjective], target) =>
-    getInstructionActionLocaleAdapter(target).materialQualifier?.compose(noun, adjective));
-  if (!i18n) return undefined;
-  i18n[locale] = text;
-  return { ...nominal, text, normalized: i18n.en ?? text, i18n };
+  if (!nominal.i18n) return undefined;
+  // The registered modifier and typed medium license the construction.
+  // A locale's rendering result is not a new grammatical constraint.
+  let materialLocale = false;
+  for (const target of localeKeys(nominal.i18n, labels)) {
+    if (localizedValue(nominal.i18n, target) !== undefined && localizedValue(labels, target) !== undefined &&
+        getInstructionActionLocaleAdapter(target).materialQualifier) { materialLocale = true; break; }
+  }
+  if (!materialLocale) return undefined;
+  const material: PresentationArgument = { ...nominal, text, normalized: text, i18n: { [locale]: text },
+    [argumentPresentation]: { kind: "material-qualifier", noun: nominal.i18n, modifier: labels,
+      sourceLocale: locale, source: text } };
+  return material;
 }
 
 /** Only a complete registered Amount marker may intervene between
