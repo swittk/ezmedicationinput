@@ -11602,34 +11602,42 @@ function selectedTerminalQualifiers(context: HpsgClauseContext, starts: LexicalB
 }
 
 const terminalQualifierRanks = new WeakMap<HpsgClauseContext, (left: HpsgSign, right: HpsgSign) => number>();
-const extensionProductionProof = new WeakMap<HpsgGrammar<HpsgClauseContext>, boolean>();
-function nativeProductions(grammar: HpsgGrammar<HpsgClauseContext>): boolean {
-  if (grammar.phraseRules === PHRASE_RULES || grammar.phraseRules === ELAPSED_GRAMMAR.phraseRules ||
-      grammar.phraseRules === DURATION_GRAMMAR.phraseRules) return true;
-  const proven = extensionProductionProof.get(grammar);
-  if (proven !== undefined) return proven;
-  const result = nativeProductionExtension(grammar);
-  extensionProductionProof.set(grammar, result);
+interface NativeProductionPrefix {
+  grammar: HpsgGrammar<HpsgClauseContext>;
+  exclusive: boolean;
+}
+const installedPrefixes = new WeakMap<HpsgGrammar<HpsgClauseContext>, NativeProductionPrefix | null>();
+function installedNativePrefix(grammar: HpsgGrammar<HpsgClauseContext>): NativeProductionPrefix | null {
+  const cached = installedPrefixes.get(grammar);
+  if (cached !== undefined) return cached;
+  const result = identifyNativePrefix(grammar);
+  installedPrefixes.set(grammar, result);
   return result;
 }
 
-function nativeProductionExtension(grammar: HpsgGrammar<HpsgClauseContext>): boolean {
-  if (grammar.observedFeatureStructure) return false;
+function identifyNativePrefix(grammar: HpsgGrammar<HpsgClauseContext>): NativeProductionPrefix | null {
+  if (grammar.observedFeatureStructure) return null;
   const lexical = nativeLexicalFamilies.get(grammar.lexicalRules), phrase = grammar.phraseRules;
-  if (!lexical || lexical.length !== grammar.lexicalRules.length) return false;
-  for (let i = 0; i < lexical.length; i++) if (lexical[i] !== grammar.lexicalRules[i]) return false;
+  if (!lexical || lexical.length !== grammar.lexicalRules.length) return null;
+  for (let i = 0; i < lexical.length; i++) if (lexical[i] !== grammar.lexicalRules[i]) return null;
   for (const schema of [PHRASE_RULES, ELAPSED_GRAMMAR.phraseRules, DURATION_GRAMMAR.phraseRules]) {
     if (schema.length > phrase.length) continue;
     let i = 0;
     while (i < schema.length && schema[i] === phrase[i]) i++;
     if (i !== schema.length) continue;
-    // No appended rule can be the first to introduce a new nominal.
-    // Reachable or open custom productions still require full competition.
+    // An added rule can only be the first to introduce a new nominal if
+    // neither required daughter already depends on an extension.
     for (; i < phrase.length; i++)
       if (!requiresExtensionType(phrase[i].left) && !requiresExtensionType(phrase[i].right)) break;
-    if (i === phrase.length) return true;
+    return { grammar: { ...grammar, phraseRules: schema }, exclusive: i === phrase.length };
   }
-  return false;
+  return null;
+}
+
+function nativeProductions(grammar: HpsgGrammar<HpsgClauseContext>): boolean {
+  if (grammar.phraseRules === PHRASE_RULES || grammar.phraseRules === ELAPSED_GRAMMAR.phraseRules ||
+      grammar.phraseRules === DURATION_GRAMMAR.phraseRules) return true;
+  return installedNativePrefix(grammar)?.exclusive === true;
 }
 
 function nativePhraseGrammar(context: HpsgClauseContext, grammar: HpsgGrammar<HpsgClauseContext>): boolean {
@@ -14536,6 +14544,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     for (const { sign } of entries) if (sign && (sign.type !== "connector-sign" ||
         sign.synsem.cont.coordinationMarker?.implicit || !hasOpenConstituentValence(sign))) return true;
     return false;
+  },
+  competingGrammar(context, grammar) {
+    if (nativeProductions(grammar) || !canPlanNativeUnification(context.deps)) return;
+    return installedNativePrefix(grammar)?.grammar;
   },
   retainsDeductions: nativePhraseGrammar,
   adjacentSpans: nativePhraseGrammar,

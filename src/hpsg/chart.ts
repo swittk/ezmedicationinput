@@ -245,6 +245,9 @@ export interface HpsgLexicalClosure<TContext> {
   /** Independent lexical dependencies that must also hold across a member boundary. */
   incidentDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
     scope?: "staged"): LocalChartDomains | undefined;
+  /** An unchanged grammar prefix may still publish its original built
+   * signs, but cannot close an agenda containing other reachable rules. */
+  competingGrammar?(context: TContext, grammar: HpsgGrammar<TContext>): HpsgGrammar<TContext> | undefined;
   /** A gap does not release the arguments of an independent member.
    * Only a domain that can certify their coverage may close a fragment. */
   independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
@@ -4125,6 +4128,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       for (let i = 1; i < limit; i++) inventory.rows[i] ??= [];
     }
   }
+  const competingGrammar = options.bestOnly && projectRootRanks ? lexicalClosure?.competingGrammar?.(context, grammar) : undefined;
   let connected: LocalChartDomains | undefined;
   for (let index = 0; index < limit; index++) {
     const existing = connected ? inventory?.rows[index] : inventory?.read(index);
@@ -4134,7 +4138,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       for (const rule of grammar.lexicalRules)
         for (const sign of rule.match(context, index)) admitLexeme(sign);
     }
-    if (!index && inventory && lexicalClosure?.connectedLexicon && byStart[0]?.[0].sign) {
+    if (!index && !competingGrammar && inventory && lexicalClosure?.connectedLexicon && byStart[0]?.[0].sign) {
       const first = byStart[0][0].sign;
       connected = lexicalClosure.connectedLexicon(context, first, () => {
         const origins = byStart[0]!;
@@ -4176,9 +4180,21 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
   const contiguousSource = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size;
-  const prepared = options.bestOnly && projectRootRanks && lexicalClosure?.resolve
+  const proposal = options.bestOnly && projectRootRanks && lexicalClosure?.resolve
     ? connected ?? (contiguousSource && argumentsBound?.domains?.closedReadings ? argumentsBound.domains :
-        lexicalClosure.independentMembers?.(context, byStart, grammar, !contiguousSource)) : undefined;
+        lexicalClosure.independentMembers?.(context, byStart, competingGrammar ?? grammar, !contiguousSource)) : undefined;
+  const prepared = competingGrammar ? undefined : proposal;
+  if (competingGrammar && proposal) {
+    // Positive native deductions remain candidates, not proof of a winner
+    // against added productions. Keep every ordinary daughter in play.
+    if ("span" in proposal) {
+      if (closedRoot(proposal, limit)) enqueue(proposal);
+    } else if (!("observed" in proposal)) {
+      const readings = proposal.provisional?.independentReadings ?? proposal.closedReadings;
+      if (readings) for (const sign of readings)
+        if (closedRoot(sign, limit) && proposal.owns(sign)) enqueue(sign);
+    }
+  }
   if (prepared && "span" in prepared && closedRoot(prepared, limit)) return { best: prepared };
   // Unrecognized exterior tokens cannot supply a daughter. When the
   // ordinary closed production exhausts all lexical positions, retain
@@ -4206,7 +4222,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // verifies its signed Method and Amount. Its first position alone
   // cannot substitute for that shared measured argument.
   const rankedPartition = prepared && "rankedPartition" in prepared && prepared.rankedPartition;
-  const factors = !rankedPartition && options.bestOnly && projectRootRanks ? lexicalClosure?.daughterFactors?.(context, factorView(byStart),
+  // A native root cannot settle the daughter requests of another reachable
+  // production. It may only hide source rows under the registered grammar
+  // whose full dependency inventory its closure proves.
+  const retainsDeductions = options.bestOnly && projectRootRanks
+    ? lexicalClosure?.retainsDeductions?.(context, grammar) : undefined;
+  const factors = !rankedPartition && options.bestOnly && projectRootRanks && retainsDeductions !== false ? lexicalClosure?.daughterFactors?.(context, factorView(byStart),
     prepared && "partition" in prepared ? prepared.partition : undefined) : undefined;
   // The native grammar may already have joined these exact daughters.
   // Keep their local domain and its ownership check instead of requesting
@@ -4239,7 +4260,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // complement, let the ordinary agenda validate both before widening.
   // A staged consumer retains its forest unless the grammar proves
   // a shared argument requiring ordinary daughter selection.
-  const nativeDomains = !scopedDemand && contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
+  const nativeDomains = !scopedDemand && contiguousSource && lexicalClosure?.resolve && retainsDeductions;
   const stagedArguments = nativeDomains && rankedStaging && !independent;
   let incident = stagedArguments
     ? lexicalClosure?.incidentDomains?.(context, byStart, stagedScope ? "staged" : undefined) : undefined;
