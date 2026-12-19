@@ -1333,11 +1333,13 @@ const GUARD_NEGATED_PREDICATE: HpsgNominatedRule<GuardConstituentContext> = {
 
 /** A marked second indication contributes its own selected lexical
  * predicate and scope. The administration still needs to select the pair. */
-export function indicationMother(left: HpsgSign, right: HpsgSign,
-  prn: NonNullable<HpsgSynsem["valence"]["prn"]>, operator: "all" | "any") {
+export function indicationMotherSynsem(
+  left: Pick<HpsgSign, "synsem">, right: Pick<HpsgSign, "synsem">,
+  prn: NonNullable<HpsgSynsem["valence"]["prn"]>, operator: "all" | "any"
+): HpsgSynsem | undefined {
   const a = left.synsem.valence.instructionCondition, b = right.synsem.valence.instructionCondition;
-  if (!a && !b && !prn.conditional) return guardMother(left, right, "coordination-phrase",
-    { head: {}, valence: { prn }, cont: { clauseKind: "administration" } }, "hpsg.cx.prn.coordination");
+  if (!a && !b && !prn.conditional)
+    return { head: {}, valence: { prn }, cont: { clauseKind: "administration" } };
   if (!prn.conditional || !prn.lookupRequest?.range || !a?.predicate || !b?.predicate || a.clinicalGuard || b.clinicalGuard ||
       a.restrictive || b.restrictive || a.alternative || b.alternative || a.predicateTiming || b.predicateTiming ||
       a.relation !== b.relation || a.relation === AdviceRelation.Unless || !a.prnExpression || !b.prnExpression ||
@@ -1358,8 +1360,13 @@ export function indicationMother(left: HpsgSign, right: HpsgSign,
     prnExpression: { kind: "coordination", operator, parts: [a.prnExpression, b.prnExpression] },
     prnReading: prn
   };
-  return guardMother(left, right, "coordination-phrase",
-    { head: {}, valence: { instructionCondition }, cont: {} }, "hpsg.cx.prn.coordination");
+  return { head: {}, valence: { instructionCondition }, cont: {} };
+}
+
+export function indicationMother(left: HpsgSign, right: HpsgSign,
+  prn: NonNullable<HpsgSynsem["valence"]["prn"]>, operator: "all" | "any") {
+  const synsem = indicationMotherSynsem(left, right, prn, operator);
+  return synsem && guardMother(left, right, "coordination-phrase", synsem, "hpsg.cx.prn.coordination");
 }
 
 // A selected condition can also be the final need of an earlier

@@ -35,7 +35,7 @@ import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
-import { pendingRepeatIndication, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
+import { closesCoordinatedIndication, pendingRepeatIndication, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
@@ -4668,6 +4668,7 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly features: 0;
   readonly owned: number;
   readonly leadingDelimiter?: true;
+  readonly indicationCoordination?: "marked" | "coordinated";
 }
 
 /** This scalar result retains actual closed antecedents in D. Guard count,
@@ -4976,6 +4977,7 @@ export function composeScopePredicateConstraint(
   const predicate = left.kind === "scope-predicate" ? left : right;
   const target = left.kind === "scope-predicate" ? right : left;
   if (predicate.kind !== "scope-predicate" || target.kind === "scope-predicate" ||
+      predicate.indicationCoordination === "marked" ||
       predicate.leadingDelimiter && (leftPredicate || !target.members || !(target.traits & SIGN_TRAIT_BITS.dose) ||
         target.directiveScope || target.signedNegative)) return;
   const roles = scalarScopeReceivingRoles(target);
@@ -6228,10 +6230,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
-      if (state.kind === "scope-predicate")
+      if (state.kind === "scope-predicate") {
+        if (state.indicationCoordination === "marked") return { left: 0, right: scalar };
         return { left: scalar | RepeatPredicateRole | (!state.marked ? PredicateBoundaryRole : 0),
           right: state.leadingDelimiter ? scalar | RepeatModifier : state.marked ? 0 : scalar | RepeatModifier |
-            (!state.clinical ? PredicateBoundaryRole | PreparedNeedRole : 0) };
+            (!state.clinical ? PredicateBoundaryRole | PreparedNeedRole |
+              (!state.indicationCoordination ? DirectiveMarkerFromRight : 0) : 0) };
+      }
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
         if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole,
@@ -6539,6 +6544,24 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { ...b, type: selected.motherType, traits, marked: true, leadingDelimiter: true,
           sourceWidth, owned, key, countFreeKey: key };
       }
+      if (a.kind === "conjunction-marker" && a.scalar && b.kind === "scope-predicate" && !b.marked &&
+          !b.clinical && !b.leadingDelimiter && !b.indicationCoordination) {
+        const selected = selectSchema(a.scalar.traits, b.traits, undefined, undefined, false);
+        if (selected?.construction.kind !== "head-marker" || selected.construction.headSide !== "right") return;
+        const traits = b.traits | SIGN_TRAIT_BITS.marked, owned = a.owned + b.owned;
+        const sourceWidth = a.sourceWidth + b.sourceWidth;
+        const key = "marked-indication-predicate:" + b.key + ":" + owned;
+        return { ...b, type: selected.motherType, traits, marked: true, indicationCoordination: "marked",
+          sourceWidth, owned, key, countFreeKey: key };
+      }
+      if (a.kind === "scope-predicate" && !a.marked && !a.clinical && !a.leadingDelimiter && !a.indicationCoordination &&
+          b.kind === "scope-predicate" && b.indicationCoordination === "marked" &&
+          closesCoordinatedIndication(context, start, end)) {
+        const owned = a.owned + b.owned, sourceWidth = a.sourceWidth + b.sourceWidth;
+        const key = "coordinated-indication-predicate:" + a.key + ":" + sourceWidth + ":" + owned;
+        return { ...a, type: "coordination-phrase", indicationCoordination: "coordinated",
+          sourceWidth, owned, key, countFreeKey: key };
+      }
       // A selected local consequent delimiter can close either predicate
       // reading, without converting an indication into a restrictive guard.
       if (a.kind === "scope-predicate" && !a.marked && b.kind === "predicate-boundary" &&
@@ -6681,6 +6704,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             rightScalar.traits & SIGN_TRAIT_BITS.dose && !rightScalar.preparationBinding &&
             scalarCrossesMeasuredGuard(context, start, _split, end))
           return;
+        if (leftScalar.kind === "scalar-unification" && leftScalar.type === "prn-sign" && leftScalar.prn &&
+            !leftScalar.members && !(leftScalar.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.marker)) &&
+            rightScalar.kind === "scalar-unification" && rightScalar.type === "head-marker-phrase" && rightScalar.prn &&
+            !rightScalar.members && !(rightScalar.traits & SIGN_TRAIT_BITS.dose) && !!(rightScalar.traits & SIGN_TRAIT_BITS.marked) &&
+            closesCoordinatedIndication(context, start, end)) {
+          return scalarConstraint("coordination-phrase", leftScalar.traits, false, false, true, false,
+            leftScalar.clause, 0, leftScalar.owned + rightScalar.owned, false,
+            leftScalar.sourceWidth + rightScalar.sourceWidth, false);
+        }
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&

@@ -19,7 +19,7 @@ import { conditionNegationPrefixLength, negatesConditionLead, medicationConditio
   normalizeMedicationConditionStateText } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
 import { guardHasMeasurement, instructionConditionDaughter, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt,
-  selectedNeedOperand, indicationMother } from "../constructions";
+  selectedNeedOperand, indicationMother, indicationMotherSynsem } from "../constructions";
 import { combineSignFeatureStructures } from "../feature-structure";
 import {
   normalizeSymptomKey,
@@ -107,7 +107,7 @@ import {
   isMedicationGuardMarker,
   tokensAvailable
 } from "../rule-context";
-import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
+import { HpsgLexicalRule, HpsgSign, HpsgSynsem, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
 import { measuredCourseAt, weekdayNominalAt, weekdayRangeAt, singleOccurrencePhraseAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule, measuredActionEventEnd } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { selectedAnchoredSites } from "./site-rules";
@@ -1675,6 +1675,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         const lead = normalizeTokenLower(candidate);
         if (!EVENT_TIMING_TOKENS[lead] && !CLOCK_LEAD_TOKENS.has(lead) &&
             !MEAL_RELATION_BY_TOKEN.has(lead) && !EVENT_PREPOSITIONS.has(lead) &&
+            !PRN_REASON_COORDINATORS.has(lead) &&
             !weekdayRangeAt(context, cursor) && !countedCadenceAt(context, cursor, lead, !reasonTokens.length) && !WORD_FREQUENCIES[lead] && !mapFrequencyAdverb(lead) && !mapIntervalUnit(lead) &&
             !EVERY_INTERVAL_TOKENS.has(lead)) break;
         selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor, true) ??
@@ -2045,14 +2046,22 @@ export function indicationMember(sign: HpsgConditionInput & Pick<HpsgSign, "cons
 /** A repeated PRN head owns a separate nominal. A conjunction requires
  * both findings, while a disjunction licenses either one. The ordinary
  * disjunction rule already handles unconditional alternatives. */
-export function coordinatedIndication(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign) {
-  if (left.span.end !== right.span.start) return;
+export function closesCoordinatedIndication(context: HpsgClauseContext, start: number, end: number): boolean {
+  return start > 0 &&
+    coordinationConnectorKind(normalizeTokenLower(context.tokens[start - 1])) === "unknown" &&
+    (indicationEnd(context, end) || terminalIndicationModifier(context, end));
+}
+
+function coordinatedIndicationSpec(
+  context: HpsgClauseContext,
+  left: HpsgConditionInput & Pick<HpsgSign, "construction" | "warnings">,
+  right: HpsgConditionInput & Pick<HpsgSign, "construction" | "warnings">
+): { prn: NonNullable<HpsgSynsem["valence"]["prn"]>; operator: "all" | "any" } | undefined {
+  if (left.span.end !== right.span.start || !closesCoordinatedIndication(context, left.span.start, right.span.end)) return;
   const a = indicationMember(left), b = indicationMember(right);
-  if (!a || a.marked || !b?.marked || a.key !== b.key ||
-      coordinationConnectorKind(normalizeTokenLower(context.tokens[left.span.start - 1])) !== "unknown") return;
+  if (!a || a.marked || !b?.marked || a.key !== b.key) return;
   const all = b.all, end = right.span.end;
   const terminal = indicationEnd(context, end);
-  if (!terminal && !terminalIndicationModifier(context, end)) return;
   // A shared modifier closes the pair before either marker can
   // introduce a competing dose. Otherwise a bare OR needs two
   // registered indications, since either can license a dose alone.
@@ -2060,13 +2069,35 @@ export function coordinatedIndication(context: HpsgClauseContext, left: HpsgSign
       (!isKnownPrnReasonText(context, a.text) || !isKnownPrnReasonText(context, b.text))) return;
   const from = a.range.start, to = b.range.end;
   const text = context.state.input.slice(from, to);
-  const tokens = left.tokens.filter(t => t.sourceStart >= from).concat(right.tokens);
+  const tokens: Token[] = [];
+  for (let i = 0; i < left.tokens.length; i++) {
+    const token = conditionInputToken(left.tokens, i)!;
+    if (token.sourceStart >= from) tokens.push(token);
+  }
+  for (let i = 0; i < right.tokens.length; i++) tokens.push(conditionInputToken(right.tokens, i)!);
   const joint = createPrnReasonRequest(context, text, tokens).request;
-  return indicationMother(left, right, {
-    enabled: true, sourceRange: { start: a.source.start, end: to }, conditional: a.conditional, reasonText: text,
-    reasons: all ? [{ text, lookupRequest: joint, conjuncts: [a.request, b.request] }] : [a.reason, b.reason],
-    lookupRequest: joint, lookupRequests: all ? [joint] : [a.request, b.request],
-    instructionArguments: a.instructionArguments && b.instructionArguments
-      ? [...a.instructionArguments, ...b.instructionArguments] : undefined
-  }, all ? "all" : "any");
+  return {
+    prn: {
+      enabled: true, sourceRange: { start: a.source.start, end: to }, conditional: a.conditional, reasonText: text,
+      reasons: all ? [{ text, lookupRequest: joint, conjuncts: [a.request, b.request] }] : [a.reason, b.reason],
+      lookupRequest: joint, lookupRequests: all ? [joint] : [a.request, b.request],
+      instructionArguments: a.instructionArguments && b.instructionArguments
+        ? [...a.instructionArguments, ...b.instructionArguments] : undefined
+    },
+    operator: all ? "all" : "any"
+  };
+}
+
+export function coordinatedIndicationSynsem(
+  context: HpsgClauseContext,
+  left: HpsgConditionInput & Pick<HpsgSign, "construction" | "warnings">,
+  right: HpsgConditionInput & Pick<HpsgSign, "construction" | "warnings">
+): HpsgSynsem | undefined {
+  const spec = coordinatedIndicationSpec(context, left, right);
+  return spec && indicationMotherSynsem(left, right, spec.prn, spec.operator);
+}
+
+export function coordinatedIndication(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign) {
+  const spec = coordinatedIndicationSpec(context, left, right);
+  return spec && indicationMother(left, right, spec.prn, spec.operator);
 }

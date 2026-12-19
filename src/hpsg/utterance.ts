@@ -27038,8 +27038,11 @@ function selectedMeasuredMember(context: HpsgClauseContext, start: number, split
   const read = body.receiving;
   if (read?.kind !== "scalar-administration") return false;
   if (read.bound) {
+    const preposedIndication = !!read.guarded && !!body.source.prn && !body.source.measuredClinicalScope &&
+      !!read.boundPrn && !!read.doseRange && read.boundPrn.end <= read.doseRange.start;
     if (body.source.members !== 1 || body.source.directiveScope || body.source.signedNegative ||
-        body.source.preparationBinding || !read.doseRange || read.incoming || read.outgoing || read.guarded) return false;
+        body.source.preparationBinding || !read.doseRange || read.incoming || read.outgoing ||
+        read.guarded && !preposedIndication) return false;
   } else {
     // An independently timed Amount can await its Method on the original
     // coordination. A Site requires its own recipient binding, which
@@ -30343,6 +30346,27 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
  * Source transport and the subsequent receiving operation are different
  * stages of this same query; a source observation cannot certify a later
  * scope or Amount refinement. */
+function carriedScopePredicateObservation<T extends UtteranceCurrent | UtteranceCurrentConstraint>(
+  predicate: ScopePredicateConstraint,
+  left: T,
+  right: T
+): Extract<T, { stage: "scope-predicate" }> | undefined {
+  if (predicate.kind !== "scope-predicate") return undefined;
+  if (predicate.leadingDelimiter && right.stage === "scope-predicate" &&
+      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
+       left.stage === "conjunction-marker" && left.receiving?.marker.implicit))
+    return right as Extract<T, { stage: "scope-predicate" }>;
+  if (predicate.marked && left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
+    return left as Extract<T, { stage: "scope-predicate" }>;
+  if (predicate.indicationCoordination === "marked" &&
+      left.stage === "conjunction-marker" && right.stage === "scope-predicate")
+    return right as Extract<T, { stage: "scope-predicate" }>;
+  if (predicate.indicationCoordination === "coordinated" &&
+      left.stage === "scope-predicate" && right.stage === "scope-predicate")
+    return left as Extract<T, { stage: "scope-predicate" }>;
+  return undefined;
+}
+
 export function utteranceCurrentQuery(
   independentActions: HpsgRestrictedProduction<HpsgClauseContext>,
   utteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>,
@@ -30953,17 +30977,10 @@ export function utteranceCurrentQuery(
       if (repeatPeer) return scalarSourceQuery(repeatPeer, 0);
       const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active);
       if (program) return program;
-      const predicate = active as ScopePredicateConstraint;
-      if (predicate.kind === "scope-predicate" && predicate.leadingDelimiter &&
-          right.stage === "scope-predicate" &&
-          (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
-           left.stage === "conjunction-marker" && left.receiving?.marker.implicit))
-        return { ...right, source: predicate,
-          key: "utterance-current-scope-predicate:" + predicate.key + ":" + right.receiving.key };
-      if (predicate.kind === "scope-predicate" && predicate.marked &&
-          left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
-        return { ...left, source: predicate,
-          key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
+      const carriedPredicate = carriedScopePredicateObservation(active as ScopePredicateConstraint, left, right);
+      if (carriedPredicate)
+        return { ...carriedPredicate, source: active as ScopePredicateConstraint,
+          key: "utterance-current-scope-predicate:" + (active as ScopePredicateConstraint).key + ":" + carriedPredicate.receiving.key };
       if (amountUnitCannotOwnSite(context, active, left, right, start, split)) return undefined;
       if (cannotCollapseLocalNeedChoice(left, right)) return undefined;
       const scalar = scalarProcedureSource(active) ?? markedDirectivePeerSource(active, left, right) ?? guardedStandaloneNeedSource(active, left, right);
@@ -31202,15 +31219,9 @@ export function utteranceCurrentQuery(
       if (repeatPeer) return { stage: "scalar-source", source: repeatPeer, memberRead: { fields: 0 } };
       const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) ?? procedureMaterialObservation(active) : undefined;
       if (program) return program;
-      const predicate = active as ScopePredicateConstraint;
-      if (producer === independentActions && predicate.kind === "scope-predicate" && predicate.leadingDelimiter &&
-          right.stage === "scope-predicate" &&
-          (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
-           left.stage === "conjunction-marker" && left.receiving?.marker.implicit))
-        return { ...right, source: predicate };
-      if (producer === independentActions && predicate.kind === "scope-predicate" && predicate.marked &&
-          left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
-        return { ...left, source: predicate };
+      const carriedPredicate = producer === independentActions
+        ? carriedScopePredicateObservation(active as ScopePredicateConstraint, left, right) : undefined;
+      if (carriedPredicate) return { ...carriedPredicate, source: active as ScopePredicateConstraint };
       if (producer === independentActions && isOpenPreparedTransferObservation(active, left, right)) return undefined;
       const anchor = producer === independentActions ? materialActivityAnchor(active) : undefined;
       if (anchor) return { stage: "scalar-source", source: anchor,
@@ -31300,6 +31311,9 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && query.stage === "instruction-text" &&
           query.courseEnd && scalarProcedureSource(active)?.courseResult)
         // A lexical stopping result has no independent Utterance role.
+        return undefined;
+      if (producer === independentActions && query.stage === "scope-predicate" &&
+          query.source.indicationCoordination && query.source.key === active.key)
         return undefined;
       if (producer === independentActions && query.stage === "scope-predicate" &&
           query.source.marked && query.source.key === active.key)

@@ -10,7 +10,7 @@ import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./
 import { procedureSequencePayload, type ProcedureSequenceOperand, type NativeProcedureSequenceSource,
   procedureMethodPayload, procedureEventPayload, nativePreparedTransferSource, markedPreparedTransferSource,
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
-  nativeScalarSource, composeNativeScalarSource, composeNativeConditionScope, materializeNativeScalarSource,
+  nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
@@ -99,7 +99,7 @@ import {
   markedCountNominalAt,
   timingLexicalRule
 } from "./rules/timing-rules";
-import { coordinatedIndication, prnLexicalRule, purposeBeforeAmount, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
+import { coordinatedIndication, coordinatedIndicationSynsem, prnLexicalRule, purposeBeforeAmount, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
 import {
   completeIndicatedCadence,
   instructionLexicalRule,
@@ -19317,6 +19317,12 @@ function independentActionBoundPayload(context: HpsgClauseContext,
           ? { ...rightInput, type: repeatIndication, construction: undefined,
               fs: { ...(rightInput as HpsgSign).fs, type: repeatIndication } }
           : rightInput;
+        if (scalar.type === "coordination-phrase" && selectedRightInput.type === "head-marker-phrase" &&
+            (leftInput.type === "prn-sign" || leftInput.type === "medication-guard-phrase")) {
+          const semantic = coordinatedIndicationSynsem(context, leftInput, selectedRightInput);
+          if (!semantic) return;
+          return composeNativeCoordinatedIndication(scalar, left, right, leftInput, selectedRightInput, semantic, accept);
+        }
         return combineAdjacentNativeOperands(context, left, right, accept,
           (completeSourceLimit, temporal, projectClosedProgram) => {
             const leftPredicate = (left.producing as ScalarScopeConstraint).kind === "scope-predicate";
