@@ -28,7 +28,7 @@ import { RepeatFields, directCourseResultRange, closedLiteralActionObject, close
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { selectedMaterialAdvice, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -2057,26 +2057,9 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
   return true;
 }
 
-/** A complete selected participant belongs to its own Action, not to the
- * medication's Amount. A selected local Time qualifies the same material
- * Action; time alone, an open nominal or a reference is not this proof. */
-function ownsGroundedMaterial(action: AdviceFrame): boolean {
-  let material = false;
-  for (const arg of action.args) {
-    if (!arg.span || arg.span.start < action.span.start || action.span.end < arg.span.end ||
-        arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
-    if (arg.role === AdviceArgumentRole.Time &&
-        (argumentEventTiming(arg) || isClockTimeArgument(arg) || isCadenceArgument(arg))) continue;
-    if (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material ||
-        !(arg.conceptId || arg.coding || arg.codings?.length)) return false;
-    material = true;
-  }
-  return material;
-}
-
 /** A non-dosing follow-up or complete local instruction stays on its own
  * Action when attached as advice to an existing medication. */
-function closedRecipientAdvice(sign: HpsgSign, offset = 0): boolean {
+function closedRecipientAdvice(sign: HpsgSign, offset = 0, allowFollowUp = true): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
@@ -2084,8 +2067,7 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0): boolean {
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
   const action = actions[0];
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    (isFollowUpAction(action) || ownsGroundedMaterial(action) && !!valence.instructions?.some(row =>
-      row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action)) &&
+    (allowFollowUp && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
@@ -2095,8 +2077,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const implicit = slot !== AdjunctSlot.Conjunction;
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
-  if (slot === AdjunctSlot.Independent && adjacent && right.type !== "utterance-adjunct-phrase" &&
-      closedRecipientAdvice(right))
+  if (adjacent && implicit && right.type !== "utterance-adjunct-phrase" &&
+      closedRecipientAdvice(right, 0, !coordination))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
   if (!implicit && !overtAdjunctOperand(right)) return;

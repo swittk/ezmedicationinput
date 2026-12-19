@@ -29,6 +29,31 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 
+/** A complete selected participant belongs to its own Action, not to the
+ * medication's Amount. A selected local Time qualifies the same material
+ * Action; time alone, an open nominal or a reference is not this proof. */
+export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame): boolean {
+  let owned = false;
+  for (const row of source.valence.instructions ?? []) {
+    if (row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action) {
+      owned = true;
+      break;
+    }
+  }
+  if (!owned) return false;
+  let material = false;
+  for (const arg of action.args) {
+    if (!arg.span || arg.span.start < action.span.start || action.span.end < arg.span.end ||
+        arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
+    if (arg.role === AdviceArgumentRole.Time &&
+        (argumentEventTiming(arg) || isClockTimeArgument(arg) || isCadenceArgument(arg))) continue;
+    if (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material ||
+        !(arg.conceptId || arg.coding || arg.codings?.length)) return false;
+    material = true;
+  }
+  return material;
+}
+
 type RetainedClinicalSource = IndependentActionSource | NativeProcedureSequenceSource;
 
 /** An immutable numeric lookup row. Branches retain actual values; growing

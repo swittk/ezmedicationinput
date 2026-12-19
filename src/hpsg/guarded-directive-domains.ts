@@ -22,7 +22,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type TextRange } from "../types";
-import { inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -3777,7 +3777,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // Its registered medication effect stays unavailable absent its actual
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const independent = !!(sequence && !followUp &&
-    frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect);
+    (frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect || selectedMaterialAdvice(sign.synsem, frame)));
   // The registered warning directive may select an authored predicate
   // without offering any executable medication target.
   const warning = !!(directive?.safetyScopeTarget && directive.explicit &&
@@ -3939,13 +3939,39 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     (value === marked ? SIGN_TRAIT_BITS["marked-action"] : 0);
   const schema = selectSchema(traits(first), traits(second), undefined, undefined, false);
   if (schema?.construction.operation !== "coordinate-actions") return;
+  // An independently commanded conjunct stays positive even when its
+  // sibling is signed. Its presence does not make that sibling independent.
+  const hasIndependentAdvice = independent || marked.directiveCoordination === "marked-ancillary" &&
+    !!marked.independentAdvice && signedConjunct(plain);
   return retainDeclaredSafetyScope(retainIndependentAdvice(retainRegisteredFollowUp(withPositionedWithhold(withDirectiveCoordination(scalarConstraint(schema.motherType,
     (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
     target.route, target.schedule, false, false, target.clause, first.members + second.members,
     first.owned + second.owned, !independent, first.sourceWidth + second.sourceWidth, false,
     undefined, undefined, independent ? undefined : "target", target.signedNegative),
-  "coordinated"), !independent && !!target.positionedWithholdTarget), !!(first.followUp || second.followUp)), independent),
+  "coordinated"), !independent && !!target.positionedWithholdTarget), !!(first.followUp || second.followUp)), hasIndependentAdvice),
     !!(first.declaredSafetyScope || second.declaredSafetyScope));
+}
+
+/** The selected ancillary Action (or signed group containing it) stays
+ * outside medication quantity and cadence. The original construction
+ * attaches the whole program, including its actual polarity and owners. */
+function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: IndependentActionInput):
+  ScalarUnificationConstraint | undefined {
+  if (a.kind === "scalar-unification" && independentMeasuredRecipient(a) && b.kind === "scalar-unification" &&
+      b.independentAdvice && (b.members === 1 && (b.directiveCoordination === "ancillary" ||
+          b.directiveCoordination === "marked-ancillary") ||
+        b.directiveCoordination === "coordinated" && signedConjunct(b) && !b.measuredProhibition &&
+          !b.schedule && !b.positionedWithholdTarget && !b.preparationBinding)) {
+    const marked = b.directiveCoordination === "marked-ancillary", schema = selectSchema(a.traits,
+      b.traits | (marked ? SIGN_TRAIT_BITS["marked-action"] : 0), undefined, undefined, false);
+    if (schema && (marked ? schema.construction.operation === "coordinate-actions" :
+        schema.construction.kind === "procedure-sequence" && schema.construction.operation === "unify")) {
+      const result = scalarConstraint(schema.motherType, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+        a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members, a.owned + b.owned,
+        true, a.sourceWidth + b.sourceWidth, false);
+      return marked ? withDirectiveCoordination(result, "coordinated") : result;
+    }
+  }
 }
 
 function governedActivityReceiver(value: ScalarConstraintFields): boolean {
@@ -5827,12 +5853,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const temporalHead = state.kind === "scalar-unification" && state.schedule && !state.members &&
           !state.directiveScope && state.type === "schedule-sign" &&
           !(state.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked));
+        // A marked independent Action admits a scalar host on its left;
+        // a measured host already advertises ordinary scalar unification.
+        const markedAdvice = state.directiveCoordination === "marked-ancillary" && state.independentAdvice;
         return { left: (temporalHead ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (closedSignedConsequent(state) ? HoldRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+          right: (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) ? HoldRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             state.measuredProhibition !== "time") ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
@@ -6102,6 +6131,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "scalar-unification" && b.kind === "scalar-unification" &&
           (a.signedAlternative === "connector" && (b.signedAlternative === "action" || b.signedAlternative === "peer") ||
            b.signedAlternative === "connector" && (a.signedAlternative === "action" || a.signedAlternative === "peer"))) return;
+      const advised = measuredActionWithIndependentAdvice(a, b);
+      if (advised) return advised;
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
