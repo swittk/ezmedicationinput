@@ -680,6 +680,37 @@ describe("hasUntranslatedText", () => {
         expect(hasUntranslatedText(input, "en")).toBe(false);
     });
 
+    it("realizes and reprojects a legacy measurement translation after dropping raw wire metadata", () => {
+      const body = "SBP > 38 mmHg";
+      const source = { ...tablet(), extension: [buildInstructionGraphExtension({
+        sourceText: "", actions: parseInstructionActions("Contact the clinic"), relations: [{
+          kind: AdviceRelation.If, toActionIndex: 0,
+          condition: { role: AdviceArgumentRole.Condition, text: body,
+            measurement: { kind: "measurement", name: "sbp", operation: "gt", value: 38, unit: "mmHg", text: body } }
+        }]
+      })!] };
+      const relation = source.extension![0].extension!.find(field => field.url === "graphRelation")!;
+      const leaf = relation.extension!.find(field => field.url === "condition")!;
+      const observed = leaf.extension!.find(field => field.url === "measurement")!;
+      const text = observed.extension!.find(field => field.url === "text")!;
+      const label = "Clinic pressure > 38 mmHg";
+      text._valueString = withPrimitiveTranslation(undefined, "en", label);
+      const course = importCanonicalCourse(source);
+      const condition = course.stages[0].administrations[0].syntax!.instructionGraph!.relations![0].condition!;
+      if ("operator" in condition) throw new Error("Expected one measured predicate");
+      expect(condition.measurementLabels).toEqual({ en: label });
+      const before = fresh(course);
+      expect(projectCanonicalCourse(course).fhir[0].extension).toContainEqual(source.extension![0]);
+      expect(course).toEqual(before);
+      condition.sourceExtensions = undefined;
+      const projected = projectCanonicalCourse(course);
+      for (const input of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+        const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        expect(realizeInstructionGraph(graph, "en-US")).toContain(label);
+        expect(hasUntranslatedText(input, "en-US")).toBe(false);
+      }
+    });
+
     it("keeps same-source measurement wording covered without guessing unknown source language", () => {
       for (const input of wireInputs(measurement("ชื่อเฉพาะ", "หน่วยเฉพาะ", undefined, "th"))) {
         expect(hasUntranslatedText(input, "th-TH")).toBe(false);

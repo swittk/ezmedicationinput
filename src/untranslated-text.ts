@@ -1,4 +1,4 @@
-import { measurementTextTranslation } from "./instruction-graph-fhir";
+import { measurementTextTranslation } from "./measurement-labels";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement, retainedMedicationMeasurementWording, usesNativeMeasurementComparison } from "./instruction-action-locale-adapter";
 import { inferMedicationLocale } from "./locale-detection";
 import { inheritedFrameTimeRelation, instructionSourceRange, translatedProductMethod } from "./instruction-graph-ownership";

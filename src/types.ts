@@ -2262,7 +2262,9 @@ export interface CanonicalAdditionalInstructionExpr {
 export type CanonicalInstructionCondition =
   | (AdviceArgument & { aspect?: "persists" | "worsens";
       /** The selected predicate's live observation fields, independent of wording. */
-      measurement?: Extract<MedicationCondition, { kind: "measurement" }> })
+      measurement?: Extract<MedicationCondition, { kind: "measurement" }>;
+      /** Localized labels for the selected measurement, not the whole predicate. */
+      measurementLabels?: Record<string, string> })
   | { operator: "all" | "any"; operands: CanonicalInstructionCondition[];
       /** Complete source selected by the compound predicate mother. */
       text?: string; span?: TextRange; sourceExtensions?: FhirExtension[] }

@@ -30,9 +30,10 @@ import {
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { measurementConditionWordingCovered, retainedCompoundWording } from "../instruction-graph";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "../instruction-graph-fhir";
+import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { measurementTextTranslation } from "../measurement-labels";
 import { getBodySiteText } from "../body-site-lookup";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
@@ -882,9 +883,7 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
   // observation. Check only the wording the instruction can select,
   // after comparing the definite facts (including the cutoff).
   if (left.measurement && right.measurement && state?.policy.unknownContent !== "ignore") {
-    const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
-      field.url === "measurement")?.extension?.find(field => field.url === "text")?._valueString);
-    const first = labels(left), second = labels(right);
+    const first = left.measurementLabels, second = right.measurementLabels;
     for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {})])) {
       const selected = (node: typeof left) => measurementConditionWordingCovered(node, locale)
         ? localizedValue(node.i18n, locale) : measurementTextTranslation(node, locale);

@@ -3,7 +3,7 @@ import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./timing-period";
 import { isCadenceArgument } from "./timing-coding";
 import { isClockTimeArgument } from "./action-complements";
 import { completeClockWindowWording, hasRetainedClockOptions } from "./clock-option";
-import { measurementTextTranslation } from "./instruction-graph-fhir";
+import { measurementTextTranslation } from "./measurement-labels";
 import { objectValues } from "./utils/object";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
@@ -3309,7 +3309,7 @@ export function measurementConditionWordingCovered(
   // the entire comparison. Compare the chosen label, not the source scalar.
   // Reuse the exact displayed suffix even for a translated, qualified name
   // outside the observation lexicon. This never determines a cutoff.
-  if (!("operator" in condition) && condition.measurement && condition.sourceExtensions &&
+  if (!("operator" in condition) && condition.measurement &&
       measurementTextTranslation(condition, locale)) {
     const label = displayedWording ?? localizedValue(condition.i18n, locale);
     if (!label) return false;
