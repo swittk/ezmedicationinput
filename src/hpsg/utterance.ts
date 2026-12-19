@@ -18755,6 +18755,31 @@ function extendCore(
     deferredPosition = true;
   }
   const position = conditionalTargets?.length === 1 ? conditionalTargets[0] : undefined;
+  // The weekday belongs to the guard, not the daily recipient. Bind its
+  // exact measured Clock to the selected occurrence before applying the Day
+  // predicate; an adjacent sibling with the same Amount is not its owner.
+  if (!choice && position && measuredWeekdayPoint(position) && !value.pending &&
+      measuredOwner === undefined && allocationOwner === undefined && headSide === "left" &&
+      singleAction && domainEnd > domainStart) {
+    let owner: number | undefined;
+    for (let i = domainStart; i <= domainEnd; i++) {
+      const row = value.members[i], dose = row.synsem.head.dose, time = row.synsem.head.schedule;
+      const clocks = time?.timeOfDay;
+      if (row.phase !== phase || row.choice || row.allowance || !dose || !time || clocks?.length !== 1 ||
+          clocks[0] !== position.timeOfDay![0] || sameScalarTargetDose(position.dose!, dose) !== true ||
+          !measuredAdministrationOwner(row.synsem) ||
+          !row.synsem.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration" &&
+            clock.values.indexOf(clocks[0]) >= 0 && clock.arguments?.some(argument =>
+              argument.role === AdviceArgumentRole.Time && argument.normalized === clocks[0])) ||
+          time.dayOfWeek?.length && !time.dayOfWeek.some(day => position.excludedWeekdays!.indexOf(day) >= 0)) continue;
+      if (owner !== undefined) { owner = undefined; break; }
+      owner = i;
+    }
+    if (owner !== undefined) {
+      measuredOwner = owner;
+      deferredPosition = true;
+    }
+  }
   if (!choice && position && !value.pending && measuredOwner === undefined &&
       headSide === "left" && singleAction &&
       simpleNamedPosition(position) && memberCount > 1 &&
@@ -26689,7 +26714,8 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
   if (left.stage === "pending-time" && right.stage === "scalar-source" &&
       (right.source.calendarHold === "selected" || right.source.calendarHold === "dated" ||
        right.source.calendarHold === "conditioned") &&
-      left.body.receiving?.kind === "scalar-modifier" && left.body.receiving.position?.day &&
+      left.body.receiving?.kind === "scalar-modifier" &&
+      (left.body.receiving.position?.day || left.body.receiving.timeFrontier?.clock) &&
       retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
   if (right.stage === "pending-time" &&
       (left.stage === "scalar-source" || left.stage === "unmeasured-time" && !left.instruction)) {
@@ -30002,7 +30028,7 @@ export function utteranceCurrentQuery(
         // Bound the complete span, including that Action, without tracking
         // histories or counting alternative derivations.
         return { ...active, featureBound: query.anatomicalCalendar || query.body.receiving?.kind === "scalar-modifier" &&
-          query.body.receiving.position?.day
+          (query.body.receiving.position?.day || query.body.receiving.timeFrontier?.clock)
           ? 2 * (end - start + context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart)
           : query.body.source.features + Number(!!query.localSite) * 4 };
       if (producer === utteranceProduction && isConstructedUtterance(active)) {

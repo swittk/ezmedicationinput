@@ -25,7 +25,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, selectedWarningWording } from "../advice";
-import { isClockTimeArgument } from "./action-complements";
+import { isClockTimeArgument, isWeekdayTimeArgument } from "./action-complements";
 import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
@@ -9794,10 +9794,26 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   const { instructionActions: actions, instructionWithholding: holds } = sign.synsem.valence;
   if (actions?.length !== 1 || holds?.length !== 1) return false;
   const action = actions[0], hold = holds[0], target = hold.target, amount = target.dose;
-  const measured = amount && amount.value !== undefined && amount.unit && !amount.range &&
-    !amount.comparator && !amount.defaulted && Object.keys(target).length === 1;
+  const measuredAmount = amount && amount.value !== undefined && amount.unit && !amount.range &&
+    !amount.comparator && !amount.defaulted;
+  const measured = measuredAmount && Object.keys(target).length === 1;
   const end = conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd;
-  const [object, local] = action.args;
+  const [object, local, following] = action.args;
+  // Both Time arguments are supplied by the same closed calendar daughter,
+  // not by two independent directives or by selecting a clock at runtime.
+  if (measuredAmount && target.timeOfDay?.length === 1 && Object.keys(target).length === 2 &&
+      sign.type === "head-complement-phrase" && action.args.length === 3 &&
+      object.role === AdviceArgumentRole.Object && object.span?.end === end &&
+      !hold.adviceOnly && !hold.requiresNegation && !action.modality && !action.polarity &&
+      action.force === AdviceForce.Sequence && selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&
+      local?.span && following?.span && end <= local.span.start && local.span.end <= following.span.start &&
+      following.span.end === action.span.end) {
+    const clock = isClockTimeArgument(local) ? local : isClockTimeArgument(following) ? following : undefined;
+    const day = clock === local ? following : local;
+    if (clock && clock.normalized === target.timeOfDay[0] && clock.relation === AdviceRelation.On &&
+        isWeekdayTimeArgument(day) && day.relation === AdviceRelation.On && !day.quantity && !day.coding)
+      return true;
+  }
   // A named or unit-only reference is not a measured Amount. Its
   // already covered anatomical argument may still leave exactly one
   // authored Calendar slot on this withholding Action.

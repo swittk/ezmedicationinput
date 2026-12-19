@@ -1,4 +1,4 @@
-import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type AdviceRelation, type TextRange } from "../types";
+import { AdviceArgumentRole, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type AdviceRelation, type TextRange } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 
 /** The governor and its selected nominal are one typed complement.
@@ -32,4 +32,15 @@ export function frameRelationNamesTemporalArgument(frame: AdviceFrame, argument:
 export function isClockTimeArgument(arg: AdviceArgument): arg is AdviceArgument & { normalized: string } {
   return arg.role === AdviceArgumentRole.Time && !!arg.normalized &&
     /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
+}
+
+
+const FHIR_DAYS_OF_WEEK = new Set<string>([
+  FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday,
+  FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday, FhirDayOfWeek.Sunday
+]);
+
+/** The normalized argument is a registered weekday, not another Time kind. */
+export function isWeekdayTimeArgument(arg: AdviceArgument): boolean {
+  return arg.role === AdviceArgumentRole.Time && !!arg.normalized && FHIR_DAYS_OF_WEEK.has(arg.normalized);
 }

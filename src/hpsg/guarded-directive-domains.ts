@@ -1,3 +1,4 @@
+import { isWeekdayTimeArgument } from "./action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
@@ -18,13 +19,10 @@ import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstrain
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
-import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
+import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument } from "./action-binding";
 
-const FHIR_DAYS_OF_WEEK = new Set<string>([
-  FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday,
-  FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday, FhirDayOfWeek.Sunday
-]);
+
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
 import { administrationMeasure, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -2165,7 +2163,7 @@ export function localCalendarExclusion(calendar: HpsgSynsem["cont"]["clinicalAdj
  * not a comma-separated encoding on the public AdviceArgument. */
 function pendingRegisteredWeekday(argument: AdviceFrame["args"][number], context?: HpsgClauseContext): boolean {
   if (argument.role !== AdviceArgumentRole.Time) return false;
-  if (argument.normalized) return FHIR_DAYS_OF_WEEK.has(argument.normalized);
+  if (argument.normalized) return isWeekdayTimeArgument(argument);
   if (!context || argument.relation !== AdviceRelation.On || !argument.span) return false;
   const { start, end } = argument.span, tokens = context.tokens;
   let low = 0, high = context.limit;
