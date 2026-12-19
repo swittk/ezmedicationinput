@@ -35,3 +35,18 @@ it.each([
     expect(rows.flatMap(r=>r.amounts?.map(a=>a.quantity?.value)??[])).toEqual(expected);
   }
 });
+
+it.each([
+  "Take 4 tablets daily. Do not take 1 tablet, give 2 mL or take 3 tablets. Take 5 tablets daily.",
+  "Take 4 tablets daily. Do not take 1 tablet, give 2 mL, or take 3 tablets. Take 5 tablets daily.",
+])("keeps the two independent administrations outside the intervening signed list: %s", text => {
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const f of [p.meta.canonical.course!,p.fhir,toFhirR5Dosages(p.fhir,p.course),p.fhirNext]) {
+    const w=JSON.parse(JSON.stringify(f)), rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+    expect(rows.flatMap(r=>r.amounts?.map(a=>a.quantity?.value)??[])).toEqual([4,5]);
+    expect(rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).map(a=>
+      [a.predicate.lemma,a.polarity,a.args.find(x=>x.role==="amount")?.quantity?.value]))
+      .toEqual([["take","negate",1],["give","negate",2],["take","negate",3]]);
+  }
+});

@@ -18061,11 +18061,22 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
     const after = link.span.end;
     const fronted = signedStart && !signedHeadAt(after);
     if (!fronted && (after === limit || !signedHeadAt(after))) continue;
-    const origin = fronted ? 0 : after, end = fronted ? at : limit;
+    const origin = fronted ? 0 : after;
+    let end = fronted ? at : limit, exterior = after;
+    if (!fronted) for (let i = origin + 1; i < limit; i++) {
+      const tail = soleSequenceLink(starts[i]);
+      if (!tail?.synsem.cont.instructionRelationMarkers?.[0]?.implicit || tail.span.end >= limit) continue;
+      if (!groundedSentenceRegion(context, starts, tail.span.end, limit, true, true, false, true)) return;
+      end = i;
+      exterior = tail.span.end;
+      break;
+    }
     if (after < limit && !groundedSentenceRegion(context, starts, fronted ? after : 0, fronted ? limit : at, true, true, false, true)) return;
     // No external selected sign can cross the independent boundary.
     for (let i = 0; i < after; i++) for (const { sign } of starts[i] ?? [])
       if (sign && sign.span.end > after) return;
+    if (exterior !== after) for (let i = origin; i < exterior; i++) for (const { sign } of starts[i] ?? [])
+      if (sign && sign.span.end > exterior) return;
     const opaque = new Map<HpsgSign, number>();
     for (let i = origin; i < end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
@@ -18078,7 +18089,7 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
         membership.directiveBody || membership.scope) return;
     // The new fronted region is evidence for licensed implicit edges;
     // the original chart still decides which exterior reading survives.
-    if (fronted) membership.continuationOnly = true;
+    if (end !== limit) membership.continuationOnly = true;
     return membership;
   }
 }
