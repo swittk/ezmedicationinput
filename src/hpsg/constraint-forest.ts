@@ -2989,7 +2989,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const ownership = selectableOwnership(clauses);
     if (!ownership) return;
     let witness: Operand | undefined, selector: NativeIncidenceSelector | undefined;
-    function current(): NativeIncidenceSelector {
+    const current = (): NativeIncidenceSelector => {
       const actual = fixed.witness ?? fixed;
       stats.requestOwnershipProbes++;
       if (witness !== actual) {
@@ -2997,7 +2997,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         selector = ownership.selector(incidence!, !onLeft, incidencePosting(clauses, actual, !onLeft).id);
       }
       return selector!;
-    }
+    };
     let selected: NativeIncidenceSelector = {
       classify(support) { return current().classify(support); },
       contains(id) { return current().contains(id); }
