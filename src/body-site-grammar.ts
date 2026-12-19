@@ -107,6 +107,8 @@ export type BodySiteFeatureStructure =
   | BodySitePartitiveFeatures
   | BodySiteLocativeFeatures;
 
+export type BodySiteObjectWording = readonly (string | BodySiteRestriction)[];
+
 export interface ResolvedBodySitePhrase {
   lookupCanonical: string;
   resolutionCanonical: string;
@@ -117,6 +119,7 @@ export interface ResolvedBodySitePhrase {
   definition?: BodySiteDefinition;
   features: BodySiteFeatureStructure;
   englishObjectText: string;
+  englishObjectWording?: BodySiteObjectWording;
   /** Composed localization of clinical qualifier + known nominal head.
    * It deliberately grants no code to a qualified site merely because its
    * unqualified anatomy is coded. */
@@ -1209,12 +1212,13 @@ export function realizeBodySiteRestriction(restriction: BodySiteRestriction, loc
 
 function resolveQualifiedBodySite(
   lookupCanonical: string,
-  customSiteMap?: Record<string, BodySiteDefinition>,
-  context?: BodySitePhraseContext
+  customSiteMap: Record<string, BodySiteDefinition> | undefined,
+  context: BodySitePhraseContext | undefined,
+  deferred: boolean
 ): ResolvedBodySitePhrase | undefined {
   const match = matchBodySiteQualifier(lookupCanonical);
   if (!match) return undefined;
-  const base = resolveBodySitePhrase(lookupCanonical.slice(0, match.start), customSiteMap, context);
+  const base = bodySitePhrase(lookupCanonical.slice(0, match.start), customSiteMap, context, deferred);
   if (!base) return undefined;
   const targetText = lookupCanonical.slice(match.end);
   const realization = getBodySiteRelationRealization(match.relation, "en");
@@ -1228,7 +1232,7 @@ function resolveQualifiedBodySite(
     const symptom = predicate.lemma ? resolveSymptomDefinition(predicate.lemma) : undefined;
     const lexical = predicate.lemma ? SITE_RESTRICTION_PREDICATES_BY_LEMMA.get(predicate.lemma) : undefined;
     const restriction = formBodySiteRestriction(predicate, undefined, lookupCanonical.slice(match.start + 1));
-    const relative = realizeBodySiteRestriction(restriction, "en") ?? restriction.sourceText;
+    const relative = deferred ? restriction.sourceText : realizeBodySiteRestriction(restriction, "en") ?? restriction.sourceText;
     // Existing qualifier consumers receive a view of the shared predicate,
     // not a second recognizer or a competing clinical interpretation.
     const qualifier: BodySiteQualifierFeatures = {
@@ -1245,11 +1249,12 @@ function resolveQualifiedBodySite(
       displayText: `${base.displayText} ${relative}`,
       features: withBodySiteQualifier(base.features, qualifier),
       restrictions: [...(base.restrictions ?? []), restriction],
-      englishObjectText: `${base.englishObjectText} ${relative}`
+      englishObjectText: `${base.englishObjectText} ${relative}`,
+      ...(deferred ? { englishObjectWording: [...(base.englishObjectWording ?? [base.englishObjectText]), restriction] } : {})
     };
   }
 
-  const target = resolveBodySitePhrase(targetText, customSiteMap, context);
+  const target = bodySitePhrase(targetText, customSiteMap, context, deferred);
   if (!target) return undefined;
   if (base.resolutionCanonical === target.resolutionCanonical) return base;
   if (!(base.coding || base.definition || base.spatialRelation)) return undefined;
@@ -1266,21 +1271,37 @@ function resolveQualifiedBodySite(
     canonical: `${base.canonical} ${match.relation} ${target.canonical}`,
     displayText: `${base.displayText} ${realization.surface} ${target.displayText}`,
     features: withBodySiteQualifier(base.features, qualifier),
-    englishObjectText: `${base.englishObjectText} ${realization.surface} ${target.englishObjectText}`
+    englishObjectText: `${base.englishObjectText} ${realization.surface} ${target.englishObjectText}`,
+    ...(deferred && (base.englishObjectWording || target.englishObjectWording) ? { englishObjectWording: [
+      ...(base.englishObjectWording ?? [base.englishObjectText]), realization.surface,
+      ...(target.englishObjectWording ?? [target.englishObjectText])
+    ] } : {})
   };
 }
 
 export function resolveBodySitePhrase(
-  text: string,
-  customSiteMap?: Record<string, BodySiteDefinition>,
-  context?: BodySitePhraseContext
+  text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext
+): ResolvedBodySitePhrase | undefined {
+  return bodySitePhrase(text, customSiteMap, context, false);
+}
+
+/** The native chart receives the same typed anatomy without provider wording. */
+export function resolveBodySitePhraseMeaning(
+  text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext
+): ResolvedBodySitePhrase | undefined {
+  return bodySitePhrase(text, customSiteMap, context, true);
+}
+
+function bodySitePhrase(
+  text: string, customSiteMap: Record<string, BodySiteDefinition> | undefined,
+  context: BodySitePhraseContext | undefined, deferred: boolean
 ): ResolvedBodySitePhrase | undefined {
   const trimmed = text.trim().replace(/\s+/g, " ");
   if (!trimmed) {
     return undefined;
   }
   const lookupCanonical = normalizeBodySiteKey(trimmed);
-  const qualified = resolveQualifiedBodySite(lookupCanonical, customSiteMap, context);
+  const qualified = resolveQualifiedBodySite(lookupCanonical, customSiteMap, context, deferred);
   if (qualified) return qualified;
   return resolveBodySiteLexeme(trimmed, customSiteMap, context);
 }

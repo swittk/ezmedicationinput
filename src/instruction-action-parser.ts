@@ -1,3 +1,4 @@
+import { siteArgumentPresentation, type SitePresentationArgument } from "./hpsg/site-argument-presentation";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
 } from "./timing-period";
@@ -15,9 +16,8 @@ import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgum
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
-  realizeBodySiteRestriction,
   registeredBodySiteSuffix,
-  resolveBodySitePhrase,
+  resolveBodySitePhraseMeaning,
   resolveBodySiteRestrictionPredicate
 } from "./body-site-grammar";
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
@@ -59,7 +59,7 @@ import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./loca
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { weekdayListLabels } from "./weekday-wording";
 import { quantityOnlyInstructionArgument } from "./action-complements";
-import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
+import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, occurrenceCountLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
@@ -584,14 +584,14 @@ function resolveInstructionSite(text: string, options?: ParseOptions, allowSiteD
   const key = stripped !== text ? normalizeBodySiteKey(text) : undefined;
   const lookupText = key && (lookupBodySiteDefinition(options?.siteCodeMap, key) ||
     DEFAULT_BODY_SITE_SNOMED[key]) ? text : stripped || text;
-  return resolveBodySitePhrase(lookupText, options?.siteCodeMap, {
+  return resolveBodySitePhraseMeaning(lookupText, options?.siteCodeMap, {
     bodySiteContext: options?.context?.bodySiteContext,
     allowSiteDeterminer, allowTerminalModifierInheritance: true
   });
 }
 
 function argumentFromResolvedSite(
-  resolved: ReturnType<typeof resolveBodySitePhrase>, text: string, incorporatedSite?: string
+  resolved: ReturnType<typeof resolveBodySitePhraseMeaning>, text: string, incorporatedSite?: string
 ): AdviceArgument | undefined {
   if (!resolved || (!resolved.coding && !resolved.definition && !resolved.siteI18n)) return undefined;
   // Stock entries without an explicit display text let the site grammar
@@ -616,8 +616,13 @@ function argumentFromResolvedSite(
         labels[locale] = adapter.matchedSiteObject(text, label);
     }
   }
-  return siteArgument(text, resolved.canonical, definition, resolved.coding,
-    withMedicationSourceI18n(text, labels), simple);
+  const localized = withMedicationSourceI18n(text, labels);
+  const result: SitePresentationArgument = siteArgument(text, resolved.canonical, definition, resolved.coding, localized, simple);
+  if (resolved.englishObjectWording && localized?.en === resolved.englishObjectText &&
+      !resolved.siteI18n?.en && !definition?.i18n?.en) {
+    result[siteArgumentPresentation] = { kind: "english-object", parts: resolved.englishObjectWording };
+  }
+  return result;
 }
 
 function siteArgument(
@@ -919,17 +924,12 @@ function qualifiedSiteArgumentFromParts(
       } };
     }
 
-    const i18n: Record<string, string> = {};
     const sourceLocale = baseLanguageTag(inferMedicationLocale(base.text, "en")) ?? "en";
-    for (const adapter of registeredInstructionActionLocaleAdapters()) {
-      const locale = adapter.locale;
-      const relative = realizeBodySiteRestriction(restriction, locale);
-      const baseText = localizedValue(base.i18n, locale) ?? (locale === sourceLocale ? base.text : undefined);
-      if (relative && baseText) i18n[locale] = joinLocalizedTokens(locale, [baseText, relative]);
-    }
-    return { start: baseStart, argument: {
-      role: AdviceArgumentRole.Site, text, normalized: i18n.en ?? text, i18n
-    } };
+    const argument: SitePresentationArgument = {
+      role: AdviceArgumentRole.Site, text, normalized: text,
+      [siteArgumentPresentation]: { kind: "localized-relative", baseText: base.text, baseI18n: base.i18n, sourceLocale, restriction }
+    };
+    return { start: baseStart, argument };
   }
   return undefined;
 }
@@ -1687,7 +1687,7 @@ function instructionQuantityHasResolvedSiteContext(
 ): boolean {
   const contextualSite = options?.context?.bodySiteContext?.trim();
   if (contextualSite) {
-    const resolvedContext = resolveBodySitePhrase(contextualSite, options?.siteCodeMap, {
+    const resolvedContext = resolveBodySitePhraseMeaning(contextualSite, options?.siteCodeMap, {
       bodySiteContext: contextualSite,
       allowTerminalModifierInheritance: true
     });
@@ -1706,7 +1706,7 @@ function instructionQuantityHasResolvedSiteContext(
         .join(" ")
         .trim();
       if (!siteText) continue;
-      const resolved = resolveBodySitePhrase(siteText, options?.siteCodeMap, {
+      const resolved = resolveBodySitePhraseMeaning(siteText, options?.siteCodeMap, {
         bodySiteContext: options?.context?.bodySiteContext,
         allowTerminalModifierInheritance: true
       });
@@ -7852,7 +7852,7 @@ function actionHasResolvedSiteBefore(
       .join(" ")
       .trim();
     if (!siteText) continue;
-    const resolved = resolveBodySitePhrase(siteText, options?.siteCodeMap, {
+    const resolved = resolveBodySitePhraseMeaning(siteText, options?.siteCodeMap, {
       bodySiteContext: options?.context?.bodySiteContext,
       allowTerminalModifierInheritance: true
     });

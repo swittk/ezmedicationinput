@@ -1,3 +1,4 @@
+import { selectedSiteArgumentPresenter } from "./selected-site-argument-wording";
 import type { InstructionActionProgram } from "./instruction-action-parser";
 import { withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
@@ -289,6 +290,12 @@ function finalizeClause(
       clocks: state.temporalValence?.clocks
     }
   );
+  const siteWording = selectedSiteArgumentPresenter();
+  const graph = clause.instructionGraph;
+  if (graph) graph.actions = siteWording.frames(graph.actions);
+  for (const instruction of clause.additionalInstructions ?? []) {
+    if (instruction.frames?.length) instruction.frames = siteWording.frames(instruction.frames);
+  }
 }
 
 export function findUnparsedTokenGroups(
@@ -445,9 +452,10 @@ export function projectInstructionActions(sign: HpsgSign, input: string, baseOff
     if (end > frame.span.end) (projected ??= actions.slice())[edge.leftActionIndex] = { ...frame,
       sourceText: input.slice(frame.span.start, end), span: { start: frame.span.start, end } };
   }
+  const siteWording = selectedSiteArgumentPresenter();
   return (projected ?? actions).map((frame, sequenceIndex) => ({
     ...frame, sequenceIndex, span: { start: frame.span.start + baseOffset, end: frame.span.end + baseOffset },
-    args: frame.args.map(argument => ({ ...argument,
+    args: frame.args.map(argument => ({ ...siteWording.argument(argument),
       ...(argument.span ? { span: { start: argument.span.start + baseOffset, end: argument.span.end + baseOffset } } : {}),
       ...(argument.quantity ? { quantity: { ...argument.quantity,
         ...(argument.quantity.range ? { range: { ...argument.quantity.range } } : {}) } } : {}),

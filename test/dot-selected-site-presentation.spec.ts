@@ -1,0 +1,44 @@
+import { expect, it } from "vitest";
+import { getInstructionActionLocaleAdapter, parseSig, registerInstructionActionLocaleAdapter } from "../src/index";
+import { parseClauseSign, parseInstructionActions } from "../src/parser";
+
+it("does not ask a wording provider to render a speculative qualified site", () => {
+  const source = "Apply 1 g to skin where itchy";
+  const adapter = getInstructionActionLocaleAdapter("en");
+  let calls = 0;
+  registerInstructionActionLocaleAdapter({ ...adapter, bodySiteRestriction() {
+    calls++;
+    return "where itching persists";
+  } });
+  try {
+    expect(parseClauseSign(source)).toBeDefined();
+    expect(calls).toBe(0);
+    const selected = parseInstructionActions(source);
+    expect(selected[0].args).toContainEqual(expect.objectContaining({
+      role: "site", text: "skin where itchy", normalized: "the skin where itching persists"
+    }));
+    expect(calls).toBe(1);
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses[0].dose?.value).toBe(1);
+    expect(parsed.longText).toContain("where itching persists");
+  } finally { registerInstructionActionLocaleAdapter(adapter); }
+});
+
+it("keeps the qualified restriction on its selected coordinated site wording", () => {
+  const source = "Apply to arm or leg where itchy";
+  const adapter = getInstructionActionLocaleAdapter("en");
+  let calls = 0;
+  registerInstructionActionLocaleAdapter({ ...adapter, bodySiteRestriction() {
+    calls++;
+    return "where itching persists";
+  } });
+  try {
+    expect(parseClauseSign(source)).toBeDefined();
+    expect(calls).toBe(0);
+    expect(parseInstructionActions(source).flatMap(frame => frame.args)).toContainEqual(expect.objectContaining({
+      role: "site", text: "arm or leg where itchy",
+      i18n: expect.objectContaining({ en: "the arm or the leg where itching persists" })
+    }));
+    expect(calls).toBe(1);
+  } finally { registerInstructionActionLocaleAdapter(adapter); }
+});
