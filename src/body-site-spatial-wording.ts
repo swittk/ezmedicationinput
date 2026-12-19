@@ -4,7 +4,9 @@ import { getInstructionActionLocaleAdapter } from "./instruction-locale-provider
 
 /** A grammatical locative retains its actual selected anatomical complement.
  * The registered wording is consulted only when that relation leaves the chart. */
-export const spatialTargetPresentation = Symbol("selected spatial target");
+// An indexed field, not hidden symbol metadata: two grammar alternatives can
+// project different selected labels even with otherwise identical spatial values.
+export const spatialTargetPresentation = "nativeSpatialTarget" as const;
 
 export interface NativeSpatialRelation extends BodySiteSpatialRelation {
   [spatialTargetPresentation]?: BodySiteLocativeFeatures["target"];
