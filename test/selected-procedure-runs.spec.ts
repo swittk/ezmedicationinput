@@ -571,3 +571,63 @@ it("retains the initial Manner and measured transfer through a final timed PRN p
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each([
+  ["Clean the wound before application and wash hands before application then apply 1 g to the left knee.", "left knee", ["the wound", "hands"]],
+  ["Wash hands before application and clean the wound before application then apply 1 g.", "wound", ["hands", "the wound"]],
+  ["Clean the wound before application and wash hands before application then apply 1 g.", undefined, ["the wound", "hands"]]
+] as const)("retains both procedure Sites and the later independently measured recipient in %s", (source, site, sites) => {
+  const parsed = parseSig(source);
+  const restored = fromFhir(JSON.parse(JSON.stringify(parsed.fhirNext)));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+  for (const clause of [parsed.meta.canonical.clauses[0], restored.meta.canonical.clauses[0]]) {
+    expect(clause.dose).toMatchObject({ value: 1 });
+    expect(clause.site?.text).toBe(site);
+  }
+  for (const graph of [parsed.meta.canonical.clauses[0].instructionGraph!,
+    parseInstructionGraphExtension(parsed.fhir[0].extension)!, restored.meta.canonical.clauses[0].instructionGraph!])
+    expect(graph.actions.map(action => action.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text)).toEqual(sites);
+});
+
+it("respects newly registered anatomical and Activity terms across independent selected owners", () => {
+  const parsed = parseSig("Wash target A before underflow and wash target B after applying the cream.", {
+    siteCodeMap: { "target A": { coding: { system: "urn:clinic", code: "site-a" } },
+      "target B": { coding: { system: "urn:clinic", code: "site-b" } } },
+    instructionConceptMap: { underflow: { role: AdviceArgumentRole.Activity, code: "named", display: "underflow" } }
+  });
+  const restored = fromFhir(JSON.parse(JSON.stringify(parsed.fhirNext)));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const graph of [parsed.meta.canonical.clauses[0].instructionGraph!,
+    parseInstructionGraphExtension(parsed.fhir[0].extension)!, restored.meta.canonical.clauses[0].instructionGraph!]) {
+    expect(graph.actions.map(frame => frame.args.find(arg => arg.role === AdviceArgumentRole.Site)?.coding?.code))
+      .toEqual(["site-a", "site-b"]);
+    expect(graph.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({ conceptId: "named", relation: "before" });
+    expect(graph.actions[1].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({ text: "applying the cream", relation: "after" });
+  }
+});
+
+it.each([
+  ["Clean the wound before gargle with salt water then take 1 tablet daily", "clean", "the wound", "before", "gargle with salt water"],
+  ["Wash hands before open the bottle then take 1 tablet daily", "wash", "hands", "before", "open the bottle"],
+  ["ล้างแผลก่อนบ้วนปากด้วยน้ำสะอาดแล้วกินยา 1 เม็ดวันละครั้ง", "wash", "แผล", "before", "บ้วนปากด้วยน้ำสะอาด"]
+])("keeps the whole selected Action under its temporal governor: %s", (text, lemma, site, relation, activity) => {
+  const parsed = parseSig(text);
+  const wires = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires) {
+    const administrations = importCanonicalCourse(wire).stages[0].administrations;
+    expect(administrations).toHaveLength(1);
+    const row = administrations[0];
+    expect(row.amounts?.[0].quantity?.value).toBe(1);
+    expect(row.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(row.site).toBeUndefined();
+    const actions = row.syntax?.instructionGraph?.actions;
+    expect(actions).toHaveLength(1);
+    expect(actions![0].predicate.lemma).toBe(lemma);
+    expect(actions![0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "site", text: site }),
+      expect.objectContaining({ role: "activity", text: activity, relation })
+    ]));
+  }
+});

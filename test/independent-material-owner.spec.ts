@@ -52,3 +52,23 @@ it("keeps a negative material Action signed, and a selected medication reference
       .toEqual(["2027-01-04T08:00:00+00:00"]);
   }
 });
+
+it("leaves a custom material and its bedtime on the independent conjunct, not the dose", () => {
+  const source = "Take 3 tablets every morning and drink Qberry at bedtime";
+  const from = "2027-01-04T00:00:00Z";
+  for (const input of representations(source, {
+    instructionConceptMap: { qberry: { role: AdviceArgumentRole.Substance, code: "clinic-berry", display: "Clinic berry" } }
+  })) {
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 3, unit: "tab" });
+    const drinks = members[0].syntax?.instructionGraph?.actions.filter(frame => frame.predicate.lemma === "drink");
+    expect(drinks).toHaveLength(1);
+    expect(drinks![0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: AdviceArgumentRole.Substance, coding: expect.objectContaining({ code: "clinic-berry" }) }),
+      expect.objectContaining({ role: AdviceArgumentRole.Time })
+    ]));
+    expect(nextDueDoses(input, { orderedAt: from, from, timeZone: "UTC", limit: 2, eventClock: { MORN: "08:00", HS: "21:00" } }))
+      .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+  }
+});

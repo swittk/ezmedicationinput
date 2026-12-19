@@ -143,9 +143,14 @@ it("never rejects a valid original guarded two-Site combination", () => {
       sign.synsem.cont.coordinationMarker?.coordination === (link === "and " ? "conjunction" : "disjunction"));
     if (link) right = required(UNIFY_ADJACENT.combine(context, required(marker), right));
     const incompatible = incompatibleProcedureSites(left, right);
-    expect(incompatible).toBe(!guard && link !== "then ");
+    expect(incompatible).toBe(!guard && (link === "" || link === "or "));
     const combined = UNIFY_ADJACENT.combine(context, left, right);
     if (incompatible) expect(combined).toBeUndefined();
+    if (!guard && link === "and ") {
+      const actions = required(combined).synsem.valence.instructionActions!;
+      expect(actions.map(action => action.args.find(arg => arg.role === "site")?.text)).toEqual(["hands", "skin"]);
+      expect(combined!.synsem.valence.site?.actionOwner).toBe(actions[1]);
+    }
     if (combined) {
       expect(incompatible).toBe(false);
       const byStart: { sign: HpsgSign }[][] = [];
@@ -161,4 +166,23 @@ it("never rejects a valid original guarded two-Site combination", () => {
     // These registered guard constructions must actually remain reachable.
     if (guard && (link === "" || link === "and ")) expect(combined).toBeDefined();
   }
+});
+
+it("retains two original selected Sites in the packed and ordinary coordination equations", () => {
+  const fixture = nativeIndependentOwnerReadings();
+  const left = fixture.bodies[0].located;
+  const right = required(UNIFY_ADJACENT.combine(fixture.context, fixture.connectors[0], fixture.bodies[1].located));
+  const ordinary = required(UNIFY_ADJACENT.combine(fixture.context, left, right));
+  const rule = required(UNIFY_ADJACENT.restricted);
+  const fact = required(rule.compose(fixture.context,
+    required(independentActionConstraint(left)), required(independentActionConstraint(right)),
+    left.span.start, right.span.start, right.span.end));
+  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+  const packed = factory.compose(fact, required(factory.native(left)), required(factory.native(right)),
+    left.span.start, right.span.start, right.span.end);
+  const actual = factory.materialize(packed);
+  expect(actual.synsem.valence.instructionActions).toEqual(ordinary.synsem.valence.instructionActions);
+  expect(actual.synsem.valence.site).toEqual(ordinary.synsem.valence.site);
+  expect(actual.siteTokenIndices).toEqual(ordinary.siteTokenIndices);
+  expect(packed.site?.actionOwner).toBe(right.synsem.valence.site?.actionOwner);
 });
