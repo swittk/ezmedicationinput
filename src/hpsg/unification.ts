@@ -9802,7 +9802,11 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   // Both Time arguments are supplied by the same closed calendar daughter.
   // The selector has its own measured argument; a translated negative or
   // avoidance reading uses the same ports as an implicit withholding head.
-  if (measuredAmount && target.timeOfDay?.length === 1 && Object.keys(target).length === 2 &&
+  const point = target.timeOfDay?.length === 1 ? target.timeOfDay[0] : undefined;
+  const limit = target.clockLimit;
+  const selectedClock = point ?? (limit && !limit.quantity ? limit.time : undefined);
+  const clockRelation = point ? AdviceRelation.On : limit?.relation === "before" ? AdviceRelation.Before : AdviceRelation.After;
+  if (measuredAmount && selectedClock !== undefined && Object.keys(target).length === 2 &&
       (sign.type === "head-complement-phrase" || sign.type === "instruction-sign") &&
       action.args.length === 3 && !hold.adviceOnly && !action.modality &&
       (!hold.requiresNegation || action.polarity === AdvicePolarity.Negate) &&
@@ -9818,7 +9822,7 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
           argument.role === AdviceArgumentRole.Amount && argument.quantity?.value === amount.value &&
           argument.quantity?.unit === amount.unit)) measuredObject = argument;
       else if (!clock && end <= argument.span.start && isClockTimeArgument(argument) &&
-          argument.relation === AdviceRelation.On && argument.normalized === target.timeOfDay[0]) clock = argument;
+          argument.relation === clockRelation && argument.normalized === selectedClock && !argument.quantity) clock = argument;
       else if (!day && end <= argument.span.start && isWeekdayTimeArgument(argument) &&
           argument.relation === AdviceRelation.On && !argument.quantity && !argument.coding) day = argument;
     }

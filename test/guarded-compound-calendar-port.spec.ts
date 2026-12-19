@@ -58,3 +58,31 @@ it("retains an incompatible measured share for explicit review", () => {
       .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
   }
 });
+
+it.each([
+  ["Hold 5 mL on Friday before 9 pm if dizzy.", "before", "21:00:00", "08:00:00"],
+  ["Hold 5 mL before 9 pm on Friday if dizzy.", "before", "21:00:00", "08:00:00"],
+  ["Withhold 5 mL after 8 am on Friday if dizzy.", "after", "08:00:00", "21:00:00"],
+  ["Avoid 5 mL on Friday before 9 pm if dizzy.", "before", "21:00:00", "08:00:00"],
+  ["Do not take 5 mL on Friday before 9 pm if dizzy.", "before", "21:00:00", "08:00:00"]
+] as const)("preserves the owned directional clock in %s", (source, relation, boundary, held) => {
+  const p = parseSig(standing + source);
+  expect(p.meta.leftoverText?.trim() ?? "").toBe("");
+  for (const dosage of [p.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course))),
+    JSON.parse(JSON.stringify(p.fhirNext))]) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    const target = rows.find(row => row.conditionTarget)?.conditionTarget;
+    expect(target).toMatchObject({ excludedWeekdays: ["fri"], clockLimit: { relation, time: boundary },
+      dose: { value: 5, unit: "mL" }, condition: { kind: "not" } });
+    expect(target?.timeOfDay).toBeUndefined();
+    const seen: string[] = [];
+    expect(calculateTotalUnits({ ...query, dosage, evaluateCondition: (_, at) => {
+      seen.push(at); return true;
+    } }).totalUnits).toBe(70);
+    expect(seen).toEqual(["2027-01-01T" + held + "+00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage, evaluateCondition: () => false }).totalUnits).toBe(65);
+    expect(nextDueDoses(dosage, { ...query, evaluateCondition: () => false })).toContain("2027-01-01T" + boundary + "+00:00");
+    expect(() => calculateTotalUnits({ ...query, dosage }))
+      .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+  }
+});

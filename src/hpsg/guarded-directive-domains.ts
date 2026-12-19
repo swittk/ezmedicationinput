@@ -3104,11 +3104,12 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     !hold.adviceOnly && hold.frame.predicate.semanticClass === "withhold-administration" &&
     !Object.keys(hold.target).length;
   const typedCalendar = selectsHoldCalendar(sign);
-  const compoundCalendar = typedCalendar && !!dose && !!hold.target.timeOfDay?.length;
+  const compoundCalendar = typedCalendar && !!dose && (!!hold.target.timeOfDay?.length || !!hold.target.clockLimit);
   const time = action.args[bare ? 0 : typedCalendar ? action.args.length - 1 : 1];
   const pendingCalendar = compoundCalendar
     ? action.args.find(argument => argument.role === AdviceArgumentRole.Time &&
-        argument.span?.end === action.span.end && argument.relation === AdviceRelation.On)
+        argument.span?.end === action.span.end && (argument.relation === AdviceRelation.On ||
+          argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After))
     : time;
   const targeted = bare || (!dose || !!sign.span.start || compoundCalendar) && typedCalendar;
   // A local Clock on an explicitly measured restriction is still an
@@ -3117,13 +3118,14 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const clockTarget = !!dose && !hold.adviceOnly && !!hold.target.timeOfDay?.length;
 
   const directed = action.force === AdviceForce.Sequence && !action.polarity ||
-    clockTarget && action.force === AdviceForce.Warning &&
+    (clockTarget || compoundCalendar) && action.force === AdviceForce.Warning &&
       (!action.polarity || action.polarity === AdvicePolarity.Negate);
   if ((dose && !sign.span.start || clockTarget || targeted) && directed && !action.modality &&
       (bare || typedCalendar || sign.type === "head-complement-phrase" && action.args.length === 2 &&
         action.args[0].role === AdviceArgumentRole.Object &&
         action.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) &&
-      pendingCalendar?.role === AdviceArgumentRole.Time && pendingCalendar.relation === AdviceRelation.On &&
+      pendingCalendar?.role === AdviceArgumentRole.Time &&
+      (compoundCalendar || pendingCalendar.relation === AdviceRelation.On) &&
       pendingCalendar.span && pendingCalendar.span.start >= sign.tokens[sign.tokens.length - 1].sourceEnd &&
       pendingCalendar.span.end === action.span.end &&
       selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&
