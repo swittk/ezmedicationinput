@@ -1984,7 +1984,7 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
 }
 /** Care steps that follow a dose. Course, cessation and preparation steps
  * keep their own receivers. */
-const FOLLOWING_STEP_CLASSES = new Set(["ingest", "position", "course-completion", "apply", "administration_pattern"]);
+const FOLLOWING_STEP_CLASSES = new Set(["wait", "ingest", "position", "course-completion", "apply", "administration_pattern"]);
 
 /** One complete affirmative step that is not itself an administration. */
 function standaloneStep(sign: HpsgSign): boolean {
@@ -1998,7 +1998,9 @@ function standaloneStep(sign: HpsgSign): boolean {
     FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
     // A measured, clocked or meal-relative step has its own schedule receiver.
     !owner.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
-      arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.MealState) &&
+      arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.MealState ||
+      // A wait that names a food is waiting relative to that meal.
+      owner.predicate.semanticClass === "wait" && arg.role === AdviceArgumentRole.Substance) &&
     owner.span.start === sign.tokens[0].sourceStart &&
     owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
     closed(sign) && selectedDirectiveClosure(sign).closed;

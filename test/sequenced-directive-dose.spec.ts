@@ -90,3 +90,11 @@ describe("a closing course or application step after the dose", () => {
     expect(result.meta.leftoverText).toBeUndefined();
   });
 });
+
+describe("a closing wait after the dose", () => {
+  it.each(["Take 1 tablet and wait 30 minutes", "Take 1 tablet. Wait 30 minutes"])("keeps the dose: %s", (input) => {
+    const result = parseSig(input);
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1]);
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
+});
