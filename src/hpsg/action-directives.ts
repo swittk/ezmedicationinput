@@ -2198,11 +2198,21 @@ export function completeDirectiveArguments(left: HpsgConditionInput, right: Hpsg
     const measured = directive.activityForm === "nonfinite" &&
       to.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity) &&
       !from.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity);
+    // A clock already selected by this measured sister is not a common
+    // argument of the coordination. Shared negation changes its polarity,
+    // not the owner of a clock selected inside the positive daughter.
+    const binding = right.synsem.head.dose?.actionBinding;
+    const localClocks = binding && !binding.preparation && occurrence(binding.administration ?? binding.frame) === toSource
+      ? right.synsem.valence.temporal?.clocks : undefined;
     const qualification: AdviceArgument[] = [];
     for (let j = 0; j < to.args.length; j++) {
       const argument = to.args[j];
       if (!ownsSpan(argument.span) || directive.head.end > argument.span!.start || !temporalArgument(argument, to)) continue;
       if (measured && isCadenceArgument(argument)) continue;
+      if (localClocks && argument.role === AdviceArgumentRole.Time &&
+          localClocks.some(clock => clock.owner && occurrence(clock.owner) === toSource &&
+            clock.arguments?.some(a => a === argument || a.role === argument.role && a.normalized === argument.normalized &&
+              !!a.span && a.span.start === argument.span!.start && a.span.end === argument.span!.end))) continue;
       // A recipient's own urgency stays local even when the
       // coordinated commands share a prohibition.
       if (directive.directObjectCategory === "recipient" &&

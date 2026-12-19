@@ -4,7 +4,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner } from "./procedural-context";
-import { closedAdviceAmount, implicitCoordinationDelimiter } from "./action-scope";
+import { closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -1453,6 +1453,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureScopeTarget?: true;
   readonly warningPredicateTarget?: true;
   readonly localMeasuredAdviceTarget?: true;
+  /** One selected unsigned peer may discharge its own Time, then receive the shared directive. */
+  readonly measuredPeerTime?: true;
   readonly calendarExclusion?: true;
   readonly courseQualifier?: true;
   readonly boundedRecurrence?: true;
@@ -2760,10 +2762,28 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const key = result.key + "|closed-procedure-scope-target";
     result = { ...result, localProcedureScopeTarget: true, key, countFreeKey: key };
   }
+  // A measured sister may already own a still-unconsumed clock. Keep the
+  // exact lexical extent; no other outstanding argument can be discharged here.
+  if (!guarded && action && pendingStart === undefined && pendingEnd !== undefined && ownsAdviceDose(sign.synsem, action)) {
+    let amount = false, time = false, compatible = true;
+    for (const arg of action.args) {
+      const span = arg.span;
+      if (!span) { compatible = false; break; }
+      if (span.end <= previousEnd) {
+        if (arg.role === AdviceArgumentRole.Amount && arg.quantity) amount = true;
+      } else if (arg.role === AdviceArgumentRole.Time && span.start >= previousEnd && span.end === pendingEnd) time = true;
+      else { compatible = false; break; }
+    }
+    if (compatible && amount && time && signedPeerAdmission(sign, action, context)) {
+      const key = result.key + "|measured-peer-time";
+      result = { ...result, key, countFreeKey: key, measuredPeerTime: true };
+    }
+  }
   if (!guarded && action && pendingStart === undefined && pendingEnd === undefined &&
       closedAdviceAmount(sign.synsem, action)) {
-    const key = result.key + "|closed-advice-amount";
-    result = { ...result, localMeasuredAdviceTarget: true, key, countFreeKey: key };
+    const measuredPeerTime = signedPeerAdmission(sign, action, context) ? true : undefined;
+    const key = result.key + (measuredPeerTime ? "|closed-advice-amount:peer" : "|closed-advice-amount");
+    result = { ...result, localMeasuredAdviceTarget: true, measuredPeerTime, key, countFreeKey: key };
   }
   if (site?.locativeGovernor && !action && !head.method && !head.dose && !site.coordination &&
       site.coding?.code && !site.locationOnly && site.range?.end === lastSource &&
@@ -3258,7 +3278,11 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   if (!dose) return withPositionedWithhold(target, pendingEnd === undefined &&
     !hold.adviceOnly && !hold.requiresNegation && !action.modality &&
     !!(hold.target.when?.length || hold.target.timeOfDay?.length));
-  if (pendingEnd !== undefined) return;
+  if (pendingEnd !== undefined) {
+    if (!target.signedNegative || !hold.target.timeOfDay?.length) return;
+    const key = target.key + "|withholding-clock";
+    return { ...target, calendarHold: "open", pendingWithholdClock: true, key, countFreeKey: key };
+  }
   if (hold.frame.predicate.semanticClass === "withhold-administration" && !hold.adviceOnly && !action.polarity) {
     const key = target.key + "|measured-withhold-target";
     return { ...target, key, countFreeKey: key, measuredWithholdTarget: true, measuredProhibition: "bare" };
@@ -3318,18 +3342,25 @@ function acceptsInheritedNegation(frame: AdviceFrame): boolean {
     !frame.polarity && !frame.modality;
 }
 
-/** An unmeasured Action can receive the same signed coordination as a
- * measured Action. It retains all its own selected Arguments. */
-function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+/** A peer is selected by the original negative governor and coordinator. */
+function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgClauseContext) {
   const prior = context?.tokens[sign.span.start - 1];
-  const frame = sign.synsem.valence.instructionActions?.[0];
   const list = selectedSignedActionContinuations(context?.deps);
-  const certified = !!frame && list?.peers.has(selectedActionOrigin(frame));
+  const certified = list?.peers.has(selectedActionOrigin(frame));
   if (!context || !certified && (!prior || coordinationConnectorKind(normalizeTokenLower(prior)) !== "disjunction")) return;
   const previous = context.tokens[sign.span.start - 2];
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
     frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit === true);
   if (!certified && !directlyGoverned && !context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start)) return;
+  return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnd };
+}
+
+/** An unmeasured Action can receive the same signed coordination as a
+ * measured Action. It retains all its own selected Arguments. */
+function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  const frame = sign.synsem.valence.instructionActions?.[0];
+  const admission = frame && signedPeerAdmission(sign, frame, context);
+  if (!admission) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frames = valence.instructionActions, heads = valence.instructionDirectives;
   if (frames?.length !== 1 || heads?.length !== 1 || heads[0].explicit || heads[0].dependent ||
@@ -3340,12 +3371,12 @@ function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext):
       !selectedDirectiveClosure(sign).closed) return;
   const owned = scalarSourceOwned(sign), selectedFrame = frames[0];
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  const tail = list?.opaqueEnd;
+  const { tail, certified } = admission;
   if (owned === undefined || selectedFrame.span.start !== sign.tokens[0].sourceStart ||
       selectedFrame.span.end !== end && (!certified || !tail ||
         !equalStructuredValues(selectedOpaqueActionEnd(valence, heads[0], end), tail))) return;
   return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-    cont.clauseKind, 1, owned, false, sign.tokens.length, false), directlyGoverned ? "action" : "peer");
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), admission.role);
 }
 
 function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
@@ -3354,7 +3385,7 @@ function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
 }
 function signedAlternativeGovernor(value: ScalarUnificationConstraint): boolean {
   return value.signedAlternative === "governor" || value.signedAlternative === "closed-action" ||
-    value.measuredProhibition === "bare" && !!value.signedNegative && value.members === 1 && value.pendingEnd === undefined;
+    (value.measuredProhibition === "bare" || value.measuredProhibition === "time") && !!value.signedNegative && value.members === 1 && value.pendingEnd === undefined;
 }
 function composeSignedAlternative(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
   if (a.kind !== "scalar-unification" || b.kind !== "scalar-unification") return;
@@ -3663,7 +3694,7 @@ function composeScalarConstraintFields(
       // clinical exclusion until an administration selects this target.
       const selected = scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
         1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
-        undefined, undefined, "target");
+        undefined, undefined, "target", left.signedNegative);
       const key = selected.key + "|selected-withhold-clock";
       return { ...selected, measuredWithholdTarget: true, measuredProhibition: "time",
         positionedWithholdTarget: true, key, countFreeKey: key };
@@ -3808,6 +3839,10 @@ function composeScalarConstraintFields(
   let result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  if (left.measuredPeerTime && (left.pendingEnd === undefined || left.pendingEnd === sourceEnd) &&
+      right.schedule && !right.members && !right.cycle && !right.prn && !left.schedule && !left.prn &&
+      selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" &&
+      pendingEnd === undefined && pendingStart === undefined) result = signedAlternativeScope(result, "peer");
   if (right.closedInstructionAdjunct) {
     const key = result.key + "|attached-instruction-adjunct";
     return { ...result, attachedInstructionAdjunct: true, key, countFreeKey: key };
