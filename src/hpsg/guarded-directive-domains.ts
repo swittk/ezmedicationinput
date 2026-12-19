@@ -21,7 +21,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
-import { inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument } from "./action-binding";
+import { inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1519,6 +1519,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Overt conjunction available to the registered scalar Site rule. */
   readonly siteConjunction?: true;
   readonly siteOperation?: "form-site-relative" | "restrict-site";
+  /** The compatible source-backed relative must cover the complete selected Site. */
+  readonly restrictedSiteDemand?: true;
+  readonly restrictedSiteStart?: number;
   readonly immediate?: true;
   readonly repeatAlternative?: true;
   readonly repeatModifier?: number;
@@ -3117,11 +3120,12 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
       !action.args.length || action.args[0].role !== AdviceArgumentRole.Site ||
-      !action.args[0].coding?.code || !action.args[0].span ||
+      !action.args[0].span ||
       !intrinsicActionDirective(action) || hasDirectiveGovernor(valence.instructionActions)) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined || action.span.start !== sign.tokens[0].sourceStart) return;
-  const range = action.args[0].span, site = valence.site, origin = selectedActionOrigin(action);
+  const range = action.args[0].span, targetCoding = action.args[0].coding, site = valence.site, origin = selectedActionOrigin(action);
+  const restricted = !targetCoding?.code;
   const technique = independentActionTechnique(sign.synsem);
   if (!technique || technique.value) return;
   const boundary: ProcedureSequenceBoundary = {
@@ -3156,23 +3160,27 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
         range.end <= high || directive.head.start !== action.span.start) return;
     let value = procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, range.start, range.end), "pending", boundary);
+    if (restricted) {
+      const suffix = "|restricted-site-demand";
+      value = { ...value, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix, restrictedSiteDemand: true };
+    }
     if (pendingClock) value = withLocalClockIdentity(value, pendingClock);
     const governor = action.args[0].relation;
     if (!governor) return procedureAdjunctExtent(value, pendingAdjunct);
-    if (!context || sign.span.end >= context.limit ||
+    if (!targetCoding?.code || !context || sign.span.end >= context.limit ||
         resolveActionRelationSurface(normalizeTokenLower(context.tokens[sign.span.end])) !== governor) return;
-    const localSiteGovernor = { relation: governor, system: action.args[0].coding!.system, code: action.args[0].coding!.code };
+    const localSiteGovernor = { relation: governor, system: targetCoding.system, code: targetCoding.code };
     const key = value.key + "|site-governor:" + [governor, localSiteGovernor.system, localSiteGovernor.code].join("|");
     return procedureAdjunctExtent({ ...value, key, countFreeKey: key, localSiteGovernor }, pendingAdjunct);
   }
   if (sign.type !== "clause-sign" || site.attachmentClass !== "procedure" ||
-      site.locativeGovernor !== action.args[0].relation || site.coordination || site.preparationHeads?.length || site.destination || site.restrictions?.length ||
+      site.locativeGovernor !== action.args[0].relation || site.coordination || site.preparationHeads?.length || site.destination || restricted !== Boolean(site.restrictions?.length) ||
       site.administrationOwner || site.treatmentLocus || site.distributive || site.administrationTargetCount ||
       site.lateralComplement || site.lateralComplementRequired ||
       !site.actionOwner || selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
-      site.coding?.system !== action.args[0].coding.system || site.coding?.code !== action.args[0].coding.code ||
-      !site.range || site.range.end !== high || range.end !== high ||
-      (site.nominalRange ?? site.range).start !== range.start || !selectedDirectiveClosure(sign).closed) return;
+      !site.range || range.end !== high || (restricted ? !selectsCompleteSite(action, site) :
+        site.coding?.system !== targetCoding?.system || site.coding?.code !== targetCoding?.code ||
+        site.range.end !== high || (site.nominalRange ?? site.range).start !== range.start) || !selectedDirectiveClosure(sign).closed) return;
   return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, true, sign.tokens.length, false), "closed", boundary);
 }
@@ -3774,7 +3782,9 @@ function composeScalarConstraintFields(
   if (left.selectedProcedureSite || right.selectedProcedureSite) {
     if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
         right.members || !(right.traits & SIGN_TRAIT_BITS.site) || right.route || right.schedule ||
-        (right.type !== "site-sign" && right.type !== "head-marker-phrase") || left.pendingEnd !== sourceEnd ||
+        (left.restrictedSiteDemand
+          ? right.type !== "restricted-site-phrase" || right.siteOperation !== "restrict-site" || left.pendingStart !== right.restrictedSiteStart
+          : right.type !== "site-sign" && right.type !== "head-marker-phrase") || left.pendingEnd !== sourceEnd ||
         !left.siteBoundary || left.localSiteGovernor?.relation !== right.localSiteGovernor?.relation ||
         left.localSiteGovernor?.system !== right.localSiteGovernor?.system ||
         left.localSiteGovernor?.code !== right.localSiteGovernor?.code) return;
@@ -3917,7 +3927,9 @@ function composeScalarConstraintFields(
     const body = scalarConstraint(selected.motherType, left.traits & ~SIGN_TRAIT_BITS["site-location"],
       left.route, left.schedule, left.prn, left.cycle, left.clause, 0, left.owned + right.owned,
       left.scopeOwner, left.sourceWidth + right.sourceWidth, false);
-    return { ...body, siteOperation: operation };
+    const suffix = "|restricted-site-onset:" + sourceStart;
+    return { ...body, key: body.key + suffix, countFreeKey: body.countFreeKey + suffix,
+      restrictedSiteStart: sourceStart, siteOperation: operation };
   }
   if (left.localProcedureActivity === "bound" && right.type === "connector-sign" &&
       operation === "unify" && selected.construction.kind === "head-marker" && selected.construction.headSide === "left") {
