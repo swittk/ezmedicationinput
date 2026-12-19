@@ -277,11 +277,8 @@ export const DEFAULT_ROUTE_SYNONYMS: Record<string, RouteSynonym> = (() => {
  * collapsing whitespace. Custom site maps should normalize their keys with the
  * same logic to ensure consistent lookups.
  */
-// Thai writes "both sides" with the numeral as often as with the word.
-const THAI_NUMERIC_BOTH_SIDES = /\s*ทั้ง\s*(?:2|๒|สอง)\s*ข้าง/g;
-
 export function normalizeBodySiteKey(value: string): string {
-  return normalizeLoosePhraseKey(value).replace(THAI_NUMERIC_BOTH_SIDES, "ทั้งสองข้าง");
+  return normalizeLoosePhraseKey(value);
 }
 
 type BodySiteSnomedSourceEntry = {
@@ -466,6 +463,16 @@ function buildLateralizedDigitBodySiteEntries(): BodySiteSnomedSourceEntry[] {
   return entries;
 }
 
+function thaiBilateralSiteNames(organ: string): string[] {
+  const names: string[] = [];
+  for (const prefix of [organ + "ทั้ง", organ + " ทั้ง"]) {
+    for (const count of ["สอง", "2", "๒"]) {
+      names.push(prefix + count + "ข้าง", prefix + " " + count + " ข้าง");
+    }
+  }
+  return names;
+}
+
 export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["eye", "eyes", "one eye", "ตา", "ตาข้างเดียว", "ตา 1 ข้าง", "ตา1ข้าง",
@@ -496,7 +503,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["both eyes", "bilateral eyes", "each eye", "ตาทั้งสองข้าง", "ตาสองข้าง", "สองตา",
+      names: ["both eyes", "bilateral eyes", "each eye", ...thaiBilateralSiteNames("ตา"), "ตาสองข้าง", "สองตา",
         "ตา 2 ข้าง", "ตา2ข้าง", "ตา สอง ข้าง", "ตา ๒ ข้าง", "ตา๒ข้าง", "ตาข้างละ"],
       definition: {
         coding: { code: "40638003", display: "Structure of both eyes" },
@@ -524,7 +531,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "bilateral ears",
         "each ear",
         "inside ears",
-        "หูทั้งสองข้าง",
+        ...thaiBilateralSiteNames("หู"),
         "หูสองข้าง",
         "หูข้างละ"
       ],
@@ -631,8 +638,8 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "each nostril",
         "nares",
         "anterior nares",
-        "รูจมูกทั้งสองข้าง",
-        "จมูกทั้งสองข้าง",
+        ...thaiBilateralSiteNames("รูจมูก"),
+        ...thaiBilateralSiteNames("จมูก"),
         "จมูกข้างละ",
         "รูจมูกข้างละ"
       ],
@@ -778,7 +785,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["both arms", "bilateral arms", "แขนทั้งสองข้าง", "แขนสองข้าง"],
+      names: ["both arms", "bilateral arms", ...thaiBilateralSiteNames("แขน"), "แขนสองข้าง"],
       definition: { coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("53120007", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both upper limbs" },
         text: "both arms", i18n: { th: "แขนทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
     },

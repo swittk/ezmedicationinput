@@ -18,11 +18,10 @@ import {
   resolveBodySiteLexemeMeaning, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
   registeredBodySiteSuffix,
-  resolveBodySiteLexeme,
   resolveBodySitePhraseMeaning,
   resolveBodySiteRestrictionPredicate
 } from "./body-site-grammar";
-import { lateralizesBodySite } from "./body-site-target";
+import { lateralizesBodySite } from "./body-site-selection";
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { dottedDoseUnitAt, lexInput, tokenBoundaryAtOrAfter } from "./lexer/lex";
 import { LexKind } from "./lexer/token-types";
@@ -6830,7 +6829,7 @@ function siteCodingAt(parts: readonly Lexeme[], start: number, end: number, opti
   let text = "";
   for (let index = start; index < end; index++)
     text += (index > start && parts[index].sourceStart > parts[index - 1].sourceEnd ? " " : "") + parts[index].original;
-  return resolveBodySiteLexeme(text, options?.siteCodeMap, undefined, true)?.definition?.coding;
+  return resolveBodySiteLexemeMeaning(text, options?.siteCodeMap, undefined, true)?.definition?.coding;
 }
 
 function buildActionFrame(
