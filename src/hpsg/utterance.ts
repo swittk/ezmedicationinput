@@ -26441,7 +26441,9 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
         // Action. A different outstanding role cannot close as that Time.
         const boundary = sign.tokens[sign.tokens.length - 1].sourceEnd;
         let time: TextRange | undefined;
-        for (const arg of original.frame.args) {
+        // Repeat already owns its Time argument. A meal on that Action
+        // must not become a second schedule on the measured recipient.
+        if (original.frame.predicate.semanticClass !== "repeat") for (const arg of original.frame.args) {
           const span = arg.span;
           if (!span || span.end <= boundary) continue;
           if (time || arg.role !== AdviceArgumentRole.Time || span.start < boundary || span.end !== scalar.pendingEnd) {

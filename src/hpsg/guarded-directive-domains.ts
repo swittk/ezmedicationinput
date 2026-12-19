@@ -5724,7 +5724,11 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const fields = b.repeatModifier ?? RepeatFields.Timing;
   // A limit and cadence together close the repeat. Do not admit a
   // partial schedule ahead of an unbound continuation.
-  const bareModifier = !!a.repeatSlots && (boundedRepeatSchedule(fields) || fields === RepeatFields.Cadence ||
+  // With an explicit measured Object the interval belongs to the Repeat,
+  // while the count can still limit the originating dose. Keep the two
+  // attachments distinct instead of consuming the entire phrase as bare.
+  const bareModifier = !!a.repeatSlots && (fields === RepeatFields.Cadence ||
+    !(a.repeatSlots & RepeatFields.MeasuredObject) && boundedRepeatSchedule(fields) ||
     (fields === RepeatFields.Count || fields === RepeatFields.Course || fields === RepeatFields.PeriodLimit) && !(a.repeatSlots & repeatLimits) &&
     (!!(a.repeatSlots & RepeatFields.Cadence) || !terminal));
   // A selected Object may observe a local cadence without becoming an
