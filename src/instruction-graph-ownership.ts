@@ -15,7 +15,7 @@ import {
   preservesAdviceCodings,
   preservesAdviceComponents
 } from "./advice";
-import { EVENT_TIMING_TOKENS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "./maps";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
@@ -52,7 +52,6 @@ import {
   TextRange
 } from "./types";
 import { type ActionDefinition, definitionCanRepresentPrimaryAdministration, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
-import { resolveBodySitePhrase } from "./body-site-grammar";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
@@ -1457,9 +1456,11 @@ export function injectionSiteConveysRoute(clause: CanonicalSigClause, compartmen
   const site = clause.site;
   const text = site?.text ?? site?.coding?.display;
   if (!text || site?.spatialRelation) return false;
-  const resolved = resolveBodySitePhrase(text);
-  if (resolved?.spatialRelation || resolved?.features.kind !== "nominal" ||
-      resolved.coding?.code !== compartmentCode) return false;
+  // The producer already coded the site; text-only input gets a terminology
+  // lookup. Site grammar stays with the producer.
+  const code = site?.coding?.code ??
+    DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding?.code;
+  if (code !== compartmentCode) return false;
   const relation = instructionGraphPrimarySiteRelation(clause);
   if (relation && relation !== AdviceRelation.Into) return false;
   return !clause.method || resolveMedicationInstructionActionForMethod(clause.method)?.code === "inject";
