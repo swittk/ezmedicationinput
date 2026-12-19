@@ -9096,8 +9096,15 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
  * Action. Its closed target, not the delimiter, selects a recipient. */
 function hasSelectedCalendarRecipient(sign: HpsgSign): boolean {
   const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
-  return !!(target && (anatomicalCalendarTargets(sign) || eventCalendarTargets(sign) &&
-    selectedMedicationCalendarTarget(target, sign.synsem)));
+  if (!target) return false;
+  if (anatomicalCalendarTargets(sign)) return true;
+  const targets = eventCalendarTargets(sign);
+  if (!targets) return false;
+  // A measured weekday Clock selects a position of the Dose. A bare
+  // medication target instead selects the entire administration.
+  const actions = sign.synsem.valence.instructionActions;
+  return selectedMedicationCalendarTarget(target, sign.synsem) ||
+    measuredWeekdayPoint(target) && actions?.length === 1 && ownsCalendarTargets(sign.synsem, actions[0], targets);
 }
 
 function markedRecipientCalendar(sign: HpsgSign): boolean {
@@ -9181,6 +9188,10 @@ function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
         occurrences.current(daughters[0].frame) !== action) return false;
     return Boolean(selectedActionWeekdayTime(action, s.valence.temporal?.constraints, occurrences));
   }
+  return ownsCalendarTargets(s, action, targets);
+}
+
+function ownsCalendarTargets(s: HpsgSynsem, action: AdviceFrame, targets: readonly SelectedCalendarTarget[]): boolean {
   return Boolean(s.valence.instructionWithholding?.some(daughter =>
     !daughter.adviceOnly && selectedActionOrigin(daughter.frame) === selectedActionOrigin(action))) &&
     targets.every(target => target.sourceActionRanges?.some(source =>
