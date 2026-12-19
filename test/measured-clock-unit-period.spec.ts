@@ -519,6 +519,22 @@ it("retains an unresolved measured clock target before an indicated amount", () 
 });
 
 it.each([
+  ["", 60, 12],
+  [". If dizzy, take 2 mL at 10 pm", 74, 19]
+] as const)("keeps a configured weekday target separate from its following command (%s)", (suffix, total, count) => {
+  for (const dosage of forms(en + "Hold 5 lune on Friday" + suffix, { unitMap: { lune: "mL" } })) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual(suffix ? [5, 2] : [5]);
+    expect(rows[0].asNeeded).toBeFalsy();
+    if (suffix) expect(rows[1].syntax?.prn?.reasons?.map(item => item.text)).toEqual(["dizziness"]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
+    const due = nextDueDoses(dosage, { ...query, limit: 40 }).filter(t => t < "2027-01-11");
+    expect(due).toHaveLength(count);
+    expect(due.filter(t => t.startsWith("2027-01-08"))).toEqual(suffix ? ["2027-01-08T22:00:00+00:00"] : []);
+  }
+});
+
+it.each([
   [en + "Hold 5 mL on Friday if dizzy take 2 mL at 10 pm", "dizziness", 74, 19],
   [th + "งด 5 มล วันศุกร์ ถ้าเวียนศีรษะ 2 มล เวลา 22:00", "เวียนศีรษะ", 74, 19],
   [th + "งด 5 มล ก่อนเวลา 21:00 น. วันศุกร์ ถ้าเวียนศีรษะ กิน 2 มล เวลา 22:00", "เวียนศีรษะ", 79, 20],

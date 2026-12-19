@@ -1757,6 +1757,11 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       const { cont, valence, nonlocal } = sign.synsem;
       if (cont.guard || valence.instructionCondition || valence.instructionReferences?.length ||
           nonlocal?.scopeRequirements?.length) return;
+      // A measured target is an outstanding dependency on another
+      // administration, even when its Action already spans a local Time.
+      // It does not certify an independently closed directive.
+      if (valence.instructionWithholding?.some(w => w.target.dose && !w.adviceOnly &&
+          !w.requiresNegation && !w.calendarAdviceOnly && selectedActionOrigin(w.frame) === origin)) return;
       // A generic preposed modifier cannot reuse the preceding
       // head's terminal argument. Preserve a second actual license.
       if (localProcedure && sign.type === "instruction-sign" && !sign.warnings?.length &&
