@@ -1,4 +1,5 @@
 import { LexKind } from "../lexer/token-types";
+import { ProhibitionSlot } from "./signature";
 import { literalPortKey } from "./port-key";
 import { selectedActionOrigin } from "../action-origin";
 import { isWeekdayTimeArgument } from "../action-complements";
@@ -1571,7 +1572,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly calendarSiteReference?: true;
   readonly calendarNominalStart?: number;
   readonly governedCalendar?: true;
-  readonly measuredProhibition?: "bare" | "time" | "need" | "both";
+  readonly measuredProhibition?: ProhibitionSlot;
   readonly relativeTime?: true;
   readonly lexicalSiteTarget?: string;
   readonly selectedProcedureSite?: "pending" | "closed";
@@ -3539,7 +3540,7 @@ function completeMeasuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseCont
 
 function closedSignedCalendar(held: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = held.key + "|selected-signed-day";
-  return { ...held, calendarHold: "closed", measuredProhibition: "time", key, countFreeKey: key };
+  return { ...held, calendarHold: "closed", measuredProhibition: ProhibitionSlot.Head | ProhibitionSlot.Time, key, countFreeKey: key };
 }
 
 /** A complete signed target carries its own governed Calendar, even when no
@@ -3691,7 +3692,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   if (pendingEnd !== undefined) {
     if (pendingSignedDay) {
       const key = target.key + "|pending-signed-day";
-      return { ...target, calendarHold: "open", measuredProhibition: "bare", key, countFreeKey: key };
+      return { ...target, calendarHold: "open", measuredProhibition: ProhibitionSlot.Head, key, countFreeKey: key };
     }
     if (!target.signedNegative || !hold.target.timeOfDay?.length) return;
     const key = target.key + "|withholding-clock";
@@ -3699,10 +3700,10 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   }
   if (hold.frame.predicate.semanticClass === "withhold-administration" && !hold.adviceOnly && !action.polarity) {
     const key = target.key + "|measured-withhold-target";
-    return { ...target, key, countFreeKey: key, measuredWithholdTarget: true, measuredProhibition: "bare" };
+    return { ...target, key, countFreeKey: key, measuredWithholdTarget: true, measuredProhibition: ProhibitionSlot.Head };
   }
   const key = target.key + "|measured-prohibition";
-  return { ...target, key, countFreeKey: key, measuredProhibition: "bare" };
+  return { ...target, key, countFreeKey: key, measuredProhibition: ProhibitionSlot.Head };
 }
 
 /** A closed ancillary command has an original Action and Directive,
@@ -3827,7 +3828,7 @@ function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
 }
 function signedAlternativeGovernor(value: ScalarUnificationConstraint): boolean {
   return value.signedAlternative === "governor" || value.signedAlternative === "closed-action" ||
-    (value.measuredProhibition === "bare" || value.measuredProhibition === "time") && !!value.signedNegative && value.members === 1 && value.pendingEnd === undefined;
+    !!value.measuredProhibition && !(value.measuredProhibition & ProhibitionSlot.Need) && !!value.signedNegative && value.members === 1 && value.pendingEnd === undefined;
 }
 function composeSignedAlternative(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
   if (a.kind !== "scalar-unification" || b.kind !== "scalar-unification") return;
@@ -3869,7 +3870,7 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   if (cadencedPeer) return procedureCadenceState(result, "bound");
   if (b.localMeasuredAdviceTarget) {
     const key = result.key + "|measured-prohibition:bare";
-    return { ...result, key, countFreeKey: key, measuredProhibition: "bare" };
+    return { ...result, key, countFreeKey: key, measuredProhibition: ProhibitionSlot.Head };
   }
   return result;
 }
@@ -3977,14 +3978,14 @@ function receivesSharedSignedClock(value: ScalarConstraintFields): boolean {
 }
 function receivesProhibitionModifier(value: ScalarConstraintFields): boolean {
   return value.directiveScope === "target" && !!value.signedNegative && value.pendingEnd === undefined &&
-    !!value.measuredProhibition && value.measuredProhibition !== "both";
+    !!value.measuredProhibition;
 }
 
 /** A modifier belongs to the measured signed Action in either order; the
  * native construction still has to select that owner, never a positive dose. */
 function prohibitedModifier(left: ScalarConstraintFields, right: ScalarConstraintFields,
-  target: ScalarConstraintFields, slot: "time" | "need"): ScalarUnificationConstraint | undefined {
-  if (target.measuredProhibition === slot) return;
+  target: ScalarConstraintFields, slot: ProhibitionSlot): ScalarUnificationConstraint | undefined {
+  if ((target.measuredProhibition ?? 0) & slot) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
   if (selected?.construction.operation !== "unify" || selected.motherType !== "clause-sign") return;
   const result = scalarConstraint(selected, target.traits, false, false, false, false,
@@ -3992,7 +3993,7 @@ function prohibitedModifier(left: ScalarConstraintFields, right: ScalarConstrain
     false, undefined, undefined, "target", true);
   if (receivesSharedSignedClock(target)) return clockSourceRole(signedAlternativeScope(result, "closed-action"), "signed-argument");
   if (target.displacedClock === "signed-recipient") return clockSourceRole(result, "signed-argument");
-  const measuredProhibition = target.measuredProhibition === "bare" ? slot : "both";
+  const measuredProhibition = (target.measuredProhibition ?? ProhibitionSlot.Head) | slot;
   const key = result.key + "|measured-prohibition:" + measuredProhibition;
   return { ...result, measuredProhibition, key, countFreeKey: key };
 }
@@ -4233,10 +4234,10 @@ function composeScalarConstraintFields(
         1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
         undefined, undefined, "target", left.signedNegative);
       const key = selected.key + "|selected-withhold-clock";
-      return { ...selected, measuredWithholdTarget: true, measuredProhibition: "time",
+      return { ...selected, measuredWithholdTarget: true, measuredProhibition: ProhibitionSlot.Head | ProhibitionSlot.Time,
         positionedWithholdTarget: true, key, countFreeKey: key };
     }
-    if (left.signedNegative && left.measuredProhibition === "bare") {
+    if (left.signedNegative && left.measuredProhibition === ProhibitionSlot.Head) {
       if (!right.governedCalendar) return;
       const held = scalarConstraint(schema, traits | SIGN_TRAIT_BITS["clinical-adjunct"],
         false, false, false, false, left.clause, 1, left.owned + right.owned, true,
@@ -4264,19 +4265,29 @@ function composeScalarConstraintFields(
       if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
           schema.construction.headSide !== "left") return;
       const traits = weekday || paired ? left.traits | SIGN_TRAIT_BITS["clinical-adjunct"] : left.traits;
-      const scoped = scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
+      const scoped = scalarConstraint(schema, traits, false, false, false, false, left.clause,
         left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
         undefined, undefined, "target", true);
       const nextMeasuredQualifier = first && !paired && !right.clockChoiceOperand ? (weekday ? "interval" : "weekday") : undefined;
       const suffix = "|measured-prohibition:time" + (nextMeasuredQualifier ? "|next:" + nextMeasuredQualifier : "");
-      return signedAlternativeScope({ ...scoped, measuredProhibition: "time", nextMeasuredQualifier,
+      return signedAlternativeScope({ ...scoped, measuredProhibition: ProhibitionSlot.Head | ProhibitionSlot.Time, nextMeasuredQualifier,
         key: scoped.key + suffix, countFreeKey: scoped.countFreeKey + suffix }, "closed-action");
     }
   }
-  if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle &&
-      (right.schedule && !right.prn && right.type === "schedule-sign" ||
-       right.prn && !right.schedule && right.type === "prn-sign"))
-    return prohibitedModifier(left, right, left, right.prn ? "need" : "time");
+  if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle) {
+    if (right.prn && !right.schedule && right.type === "prn-sign")
+      return prohibitedModifier(left, right, left, ProhibitionSlot.Need);
+    if (right.schedule && !right.prn && (right.type === "schedule-sign" || right.governedCalendar &&
+        (right.type === "head-marker-phrase" || right.type === "clause-sign"))) {
+      // An independently selected cadence does not fill a weekday or a
+      // clock. A single governed weekday+clock daughter occupies both.
+      const slots = (right.governedCalendar ? ProhibitionSlot.Day : 0) |
+        (right.positionedTime ? ProhibitionSlot.Time : 0) |
+        (right.courseQualifier ? ProhibitionSlot.Course : 0) |
+        (right.traits & SIGN_TRAIT_BITS["local-cadence-indication"] ? ProhibitionSlot.Cadence : 0);
+      return prohibitedModifier(left, right, left, slots || ProhibitionSlot.Time);
+    }
+  }
   if (left.directiveScope === "target" && left.pendingEnd === sourceEnd &&
       !right.directiveScope && !right.members && !right.route && !right.prn && !right.cycle &&
       (right.schedule || right.relativeTime) && right.traits & SIGN_TRAIT_BITS["event-adjunct"]) {
@@ -6041,7 +6052,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime || state.procedureCadence === "owner" ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? HoldRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
-            state.measuredProhibition !== "time") ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
+            !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
@@ -6115,7 +6126,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
         return procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(
-          scalarConstraint(schema.motherType, a.traits, false, false, false, false, a.clause, 1,
+          scalarConstraint(schema, a.traits, false, false, false, false, a.clause, 1,
             a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), "ancillary"), !!a.independentAdvice), "bound");
       }
       const measureDelimiter = a.kind === "procedure-sequence-marker" ? a :
@@ -6197,7 +6208,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (before?.kind === LexKind.Separator && /^[;.!?]$/u.test(before.original)) {
           const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
           if (selected?.construction.kind === "head-marker" && selected.construction.headSide === "left") {
-            const marked = scalarConstraint(selected.motherType, a.traits | SIGN_TRAIT_BITS.marked,
+            const marked = scalarConstraint(selected, a.traits | SIGN_TRAIT_BITS.marked,
               false, false, true, false, a.clause, 0, a.owned + b.owned, true,
               a.sourceWidth + b.spanEnd - b.spanStart, false);
             const key = marked.key + "|indicated-consequent";
@@ -6347,11 +6358,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // consume the marked Clock; it never becomes a scheduling point.
       if (a.kind === "scalar-unification" && a.displacedClock === "point" &&
           b.kind === "scalar-unification" && (receivesProhibitionModifier(b) || b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
-        return prohibitedModifier(a, b, b, "time");
+        return prohibitedModifier(a, b, b, ProhibitionSlot.Time);
       if (a.kind === "scalar-unification" && (a.displacedClock === "delimited" || a.displacedClock === "delimited-point")) {
         if (b.kind !== "scalar-unification" || (b.members !== 1 && !receivesSharedSignedClock(b)) || !b.scopeOwner) return;
         if (receivesProhibitionModifier(b) || a.displacedClock === "delimited-point" && (b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
-          return prohibitedModifier(a, b, b, "time");
+          return prohibitedModifier(a, b, b, ProhibitionSlot.Time);
         if (a.displacedClock === "delimited-point" || b.directiveScope || !(b.traits & SIGN_TRAIT_BITS["administration-head"])) return;
       }
       if (a.kind === "scalar-unification" && (a.displacedClock === "argument" || a.displacedClock === "point") && b.kind === "predicate-boundary") {

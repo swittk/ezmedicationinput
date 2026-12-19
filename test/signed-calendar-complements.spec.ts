@@ -1203,3 +1203,42 @@ it.each([
     expect(calculateTotalUnits({ ...week, ...query, dosage: data }).totalUnits).toBe(7);
   }
 });
+
+it.each([
+  ["Do not take 1 tablet every week on Mondays at 8 am", ["every week", "Mondays", "8 am"]],
+  ["Do not drink 10 mL once daily at 9 pm", ["once daily", "9 pm"]],
+  ["ห้ามรับประทาน 1 เม็ด วันละครั้ง เวลา 08:00", ["วันละครั้ง", "08:00"]]
+] as const)("keeps cadence and separately governed positions on the original prohibition: %s", (source, selected) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of views(parsed)) {
+    const copy = JSON.parse(JSON.stringify(input));
+    const actions = onlyWarnings(copy).actions;
+    expect(actions).toHaveLength(1);
+    expect(actions[0].polarity).toBe("negate");
+    const times = actions[0].args.filter(a => a.role === "time");
+    expect(times).toHaveLength(selected.length);
+    for (const text of selected) expect(times).toContainEqual(expect.objectContaining({ text }));
+  }
+});
+
+it("does not let a signed weekday clock change a separate dose in either order", () => {
+  const warning = "Do not take 1 tablet daily on Mondays at 8 am for 2 weeks", dose = "Take 2 tablets at 20:00";
+  for (const source of [warning + "; " + dose, dose + "; " + warning]) {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of views(parsed)) {
+      const copy = JSON.parse(JSON.stringify(input));
+      const members = importCanonicalCourse(copy).stages[0].administrations;
+      expect(members.flatMap(m => m.amounts?.map(a => a.quantity?.value) ?? [])).toEqual([2]);
+      const actions = members.flatMap(m => m.syntax?.instructionGraph?.actions ?? []);
+      expect(actions).toContainEqual(expect.objectContaining({ polarity: "negate", args: expect.arrayContaining([
+        expect.objectContaining({ role: "amount", quantity: expect.objectContaining({ value: 1 }) }),
+        expect.objectContaining({ role: "time", text: "daily" }), expect.objectContaining({ role: "time", text: "Mondays" }),
+        expect.objectContaining({ role: "time", text: "8 am" }),
+        expect.objectContaining({ role: "duration", quantity: expect.objectContaining({ value: 2 }) })
+      ]) }));
+      expect(nextDueDoses(copy, query).map(t => t.slice(11, 16))).toEqual(["20:00", "20:00"]);
+    }
+  }
+});

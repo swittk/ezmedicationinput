@@ -4998,9 +4998,20 @@ function selectedActionCalendarDaughters(
     // A separately complete For phrase can bound that same cadence.
     // A recurrence or a course from another daughter cannot fill the slot.
     const courseBound = temporal?.durations?.[0];
-    const course = duration && owner && courseBound?.relation === AdviceRelation.For &&
+    // An explicit measured prohibition and a shared negative select the
+    // same For complement. For an explicit head require its own directive
+    // and the identical quantity in the selected withholding argument.
+    const explicit = !owner && duration && targetSign.span.end === calendarSign.span.start &&
+      target.valence.instructionActions?.length === 1 ? target.valence.instructionActions[0] : undefined;
+    const explicitAmount = explicit?.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity;
+    const courseOwner = owner ?? (explicit && explicitAmount && explicit.span.end === last.sourceEnd &&
+      explicit.polarity === AdvicePolarity.Negate && !explicit.modality && explicit.args.some(isCadenceArgument) &&
+      target.valence.instructionDirectives?.some(d => d.frame === explicit && d.explicit && !d.dependent) &&
+      target.valence.instructionWithholding?.some(w => w.frame === explicit && !w.requiresNegation &&
+        w.target.dose === explicitAmount) ? explicit : undefined);
+    const course = duration && courseOwner && courseBound?.relation === AdviceRelation.For &&
       !courseBound.followsCourse && !courseBound.phaseOrigin && !courseBound.treatmentOrigin &&
-      !owner.args.some(arg => arg.role === AdviceArgumentRole.Duration) &&
+      !courseOwner.args.some(arg => arg.role === AdviceArgumentRole.Duration) &&
       !constraints?.length && !calendar.cont.coordinationMarker && schedule?.sourceRanges?.length === 1 &&
       schedule.sourceRanges[0].start === duration.start && schedule.sourceRanges[0].end === duration.end &&
       conditionInputToken(calendarSign.tokens, 0)!.sourceStart === duration.start &&
@@ -5063,7 +5074,7 @@ function selectedActionCalendarDaughters(
       ? pending : undefined;
     const relative = !schedule && !constraints?.length && temporal?.clocks?.length === 1 &&
       temporal.clocks[0].arguments?.length === 1 && temporal.clocks[0].arguments[0].quantity;
-    const edge = incomplete ? pendingOwner : window ? intervalOwner : course ? owner : preposed ? head : relative || schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
+    const edge = incomplete ? pendingOwner : window ? intervalOwner : course ? courseOwner : preposed ? head : relative || schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
       schedule.calendarEvents?.length || temporal?.clocks?.length || eventPoint) ? target.valence.instructionActions?.find(frame =>
       frame.polarity === AdvicePolarity.Negate
         ? (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
@@ -7492,6 +7503,14 @@ function bindPrnRepeatCadence(left: HpsgSynsem, right: HpsgSynsem, result: HpsgS
     cont: { ...result.cont, scopedAdministrations: [selected] } };
 }
 
+/** A selected period may repeat once per Event; an explicitly counted
+ * daily schedule must instead retain its own authored cardinality. */
+export function dailyCountFromPositions(schedule: HpsgScheduleFeature,
+  temporal: HpsgSynsem["valence"]["temporal"]): boolean {
+  return schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day &&
+    !!(temporal?.dailyFrequencyDefault || temporal?.countCadences?.length && !schedule.timingCode);
+}
+
 /** Bare daily cadences repeat the selected positions. A stated count
  * owns its cardinality. An implicit delimiter does not introduce a
  * separate position, nor does a clock qualifying one Event. */
@@ -7499,8 +7518,7 @@ export function selectedDailyCadence(
   schedule: HpsgScheduleFeature, temporal: NonNullable<HpsgSynsem["valence"]["temporal"]>,
   selections: HpsgSynsem["cont"]["eventSelections"]
 ): HpsgScheduleFeature {
-  if (schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
-      !(temporal.dailyFrequencyDefault || temporal.countCadences?.length && !schedule.timingCode)) return schedule;
+  if (!dailyCountFromPositions(schedule, temporal)) return schedule;
   return selectedPositionCadence(schedule, temporal, selections);
 }
 

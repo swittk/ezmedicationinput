@@ -3,7 +3,7 @@ import { unboundConjunctiveClockPositions } from "./action-scope";
 import type { ForestSpanAdmission } from "./constraint-forest";
 import type { PredicateBoundaryConstraint, PreparedConjunctionConstraint, ScalarUnificationConstraint } from "./guarded-directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgActiveConstraint, HpsgDaughterJoin, HpsgRestrictedProduction, HpsgSign } from "./signature";
+import { ProhibitionSlot, type HpsgActiveConstraint, type HpsgDaughterJoin, type HpsgRestrictedProduction, type HpsgSign } from "./signature";
 
 type Rows = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -159,6 +159,6 @@ export function witnessedPositionArgument(context: HpsgClauseContext, starts: Ro
   }
   const result = receiving && production.compose(context, run, receiving, 0, at, target.span.end, true) as ScalarUnificationConstraint | undefined;
   if (result?.kind !== "scalar-unification" || !result.signedNegative || !result.scopeOwner ||
-      (result.measuredProhibition !== "time" && result.measuredProhibition !== "both")) return;
+      !((result.measuredProhibition ?? 0) & ProhibitionSlot.Time)) return;
   return associativeArgumentFrontiers(stops, context.limit);
 }
