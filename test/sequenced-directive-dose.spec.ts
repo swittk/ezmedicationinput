@@ -131,3 +131,14 @@ it("attaches a closing position instruction only to the final measured phase", (
     { predicate: { lemma: "lie-down" } }
   ]);
 });
+
+describe("a several-dose regimen before a closing direction", () => {
+  const regimen = "Take 1 tablet in the morning and 2 tablets at bedtime";
+  it.each([
+    "then lie down", "then wait 30 minutes", "then remove after 1 hour",
+    "then avoid alcohol", "then avoid food for 30 minutes"
+  ])("returns a partial result without throwing: %s", (tail) => {
+    const result = parseSig(`${regimen}, ${tail}`);
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toContain(2);
+  });
+});

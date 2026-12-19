@@ -2013,6 +2013,7 @@ interface MarkedAdjunctSelection {
   /** An affirmative step closes the direction after one authored Amount. A
    * several-Amount regimen has no receiver for it. */
   closingStep?: boolean;
+  affirmativeWarning?: boolean;
 }
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
 
@@ -2030,6 +2031,9 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
       intrinsicConditionMarkerAt(context, right.span.end)) return;
   if (selected.closingStep && context && (context.clinicalCache.lexicalAmountEnd?.size !== 1 ||
       context.tokens.slice(right.span.end, context.limit).some(token => !/^[.;,!]$/.test(token.original)))) return;
+  // Nor can a several-Amount regimen receive a sequenced affirmative warning.
+  if (selected.affirmativeWarning && context && (context.clinicalCache.lexicalAmountEnd?.size ?? 0) > 1 &&
+      adjunctLink(left)?.kind === "sequence") return;
   if (selected.clauseFinal && context && right.span.end < context.limit &&
       !/^[.;,!]$/.test(context.tokens[right.span.end].original)) return;
   // The shared decision may nominate a boundary, but the actual edge
@@ -2292,7 +2296,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
     ? "head-marker-phrase" : "utterance-adjunct-phrase";
   // A standalone warning closes the earlier clauses as a prohibition does.
-  return { type, closingStep: ownStep, clauseFinal: ownStep || !implicit && !overtAdjunctOperand(right),
+  return { type, closingStep: ownStep, affirmativeWarning: independentWarningAdvice(right), clauseFinal: ownStep || !implicit && !overtAdjunctOperand(right),
     boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
