@@ -1,7 +1,6 @@
 import { selectedActionOrigin } from "../action-origin";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
 import { hasRegisteredInstructionActionSourcePreference, hasRegisteredInstructionActionWording } from "../instruction-locale-providers";
-import { realizeSelectedInstructionAction } from "../instruction-graph";
 import { hasRegisteredMedicationLocaleDetector } from "../locale-detection";
 import { NativePortIndex, type NativePortClass } from "./native-relation-admission";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation } from "../types";
@@ -148,14 +147,8 @@ export function procedureMethodConstraint(context: HpsgClauseContext, sign: Hpsg
   // Their supplied states stay open before requesting any extra realization.
   if (hasRegisteredAdviceWording("en") || hasRegisteredInstructionActionWording("en", false) ||
       hasRegisteredInstructionActionSourcePreference("en") || hasRegisteredMedicationLocaleDetector()) return;
-  // Original provisional-row completion uses this selected-action realizer.
-  // Stock English has no authored-source preference; for this positive
-  // site-relation shape it reads the same predicate and argument values on
-  // the owner and local view, independently of their sourceText and span.
-  // Different wording therefore excludes promotion to a whole-Action row
-  // and its different coding-row partition, even for a licensed nominal.
-  const rendered = realizeSelectedInstructionAction(action, "en");
-  if (!rendered || rendered.toLowerCase() === action.sourceText.toLowerCase()) return;
+  // The Method and its selected material establish the opening domain.
+  // Rendered equality with the authored source is not a grammatical witness.
   const value = argumentValue(context, argument);
   const nonfinite = directive.activityForm === "nonfinite", cleansing = action.predicate.semanticClass === "cleanse";
   // The original finite Method/material operation remains admitted above.
