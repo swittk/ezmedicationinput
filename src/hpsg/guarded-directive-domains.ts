@@ -4,7 +4,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner } from "./procedural-context";
-import { closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter } from "./action-scope";
+import { closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter, unboundClockPositions } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -2394,9 +2394,22 @@ function clockSourceRole(source: ScalarUnificationConstraint, role: NonNullable<
 function observedClockPoint(sign: HpsgSign): "point" | "argument" | undefined {
   const { head, valence, cont } = sign.synsem;
   const clocks = valence.temporal?.clocks, schedule = head.schedule;
-  if (!schedule || schedule.timeOfDay?.length !== 1 || !onlyProcedureFields(schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
-      !valence.temporal || !onlyProcedureFields(valence.temporal, ["clocks"]) || clocks?.length !== 1 || cont.coordinationMarker ||
-      head.dose || head.method || valence.site || valence.prn || valence.instructionActions?.length) return;
+  const temporal = valence.temporal;
+  if (!schedule?.timeOfDay?.length || !onlyProcedureFields(schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
+      !temporal || !clocks?.length || cont.coordinationMarker || head.dose || head.method ||
+      valence.site || valence.prn || valence.instructionActions?.length) return;
+  if (schedule.timeOfDay.length > 1) {
+    // A registered lexical list is one source operand, not distinct
+    // scheduling offers. Only its original, wholly conjunctive times qualify.
+    const joins = temporal.coordinationRanges;
+    if (!joins?.length || !onlyProcedureFields(temporal, ["clocks", "coordinationRanges"])) return;
+    for (const join of joins) if (join.coordination !== "conjunction") return;
+    const positions = unboundClockPositions(sign.synsem);
+    if (positions?.[0].sourceRange.start === sign.tokens[0].sourceStart &&
+        positions[positions.length - 1].sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return "point";
+    return;
+  }
+  if (!onlyProcedureFields(temporal, ["clocks"]) || clocks.length !== 1) return;
   const clock = clocks[0], arg = clock.arguments?.[0];
   if (clock.owner || clock.selectedScope === "procedure" || clock.values.length !== 1 || clock.values[0] !== schedule.timeOfDay[0] ||
       clock.sourceRange.start !== sign.tokens[0].sourceStart || clock.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
