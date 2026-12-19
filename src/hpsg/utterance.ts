@@ -42,6 +42,7 @@ import { equalStructuredValues, hashStructuredValue } from "../stable-structure"
 import { scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
+import { readDefaultSymptomDefinition } from "../symptom-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument } from "../instruction-graph-ownership";
@@ -31085,7 +31086,16 @@ export function postposedNeed(starts: GuardLexicon, at: number, parallel = false
           syntax.text === reason) continue;
       if (sign.type === "event-nominal-sign" && syntax?.kind === "nominal" && syntax.nominal.kind === "opaque" &&
           !syntax.nominal.event && syntax.nominal.argument?.role === AdviceArgumentRole.Object &&
-          syntax.nominal.argument.text === reason && equalStructuredValues(syntax.nominal.argument.coding, coding)) continue;
+          syntax.nominal.argument.text === reason) {
+        const lexical = syntax.nominal.argument;
+        if (codingEquivalent(lexical.coding, coding)) continue;
+        // The exact provider PRN lookup is the selected authority for this
+        // reason. Its built-in lexical view is not another independent
+        // predicate, but a different custom concept must stay in competition.
+        const sourceCoding = readDefaultSymptomDefinition(reason)?.coding;
+        if (sourceCoding?.code === lexical.conceptId && prn.lookupRequest?.sourceText === reason &&
+            codingEquivalent(sourceCoding, lexical.coding)) continue;
+      }
       return;
     }
     if (!predicate || "operands" in predicate || !guard.prnReading?.reasonText ||
