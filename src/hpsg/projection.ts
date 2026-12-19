@@ -20,6 +20,7 @@ import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
+import { exactPointSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
 import { instructionOccurrenceSpan } from "./unification";
@@ -993,7 +994,7 @@ export function projectEventAlternativeClause(
  * and anatomy must both belong to the selected Action, not a nearby dose. */
 function scheduledProcedureOwner(sign: HpsgSign, actions: readonly AdviceFrame[]): AdviceFrame | undefined {
   const { head, valence } = sign.synsem, schedule = head.schedule, site = valence.site;
-  if (schedule?.attachmentClass !== "procedure" || !schedule.timeOfDay?.length ||
+  if (schedule?.attachmentClass !== "procedure" ||
       site?.attachmentClass !== "procedure" || !site.actionOwner || head.dose ||
       head.method && head.method.headClass !== "procedure" || actions.length !== 1) return;
   const frame = actions[0], clocks = valence.temporal?.clocks;
@@ -1001,10 +1002,7 @@ function scheduledProcedureOwner(sign: HpsgSign, actions: readonly AdviceFrame[]
       frame.force !== AdviceForce.Sequence && frame.force !== AdviceForce.Instruction ||
       sign.synsem.cont.guard || sign.synsem.cont.condition || valence.instructionCondition ||
       valence.temporal?.coordinationRanges?.some(range => range.coordination === "disjunction")) return;
-  // This proof covers the complete point schedule, not a clock extracted
-  // from a restriction, a window or an unresolved choice.
-  for (const field in schedule) if (field !== "attachmentClass" && field !== "timeOfDay" && field !== "sourceRanges" &&
-      schedule[field as keyof HpsgScheduleFeature] !== undefined) return;
+  if (!exactPointSchedule(schedule)) return;
   const owner = selectedActionOrigin(frame), points = new Set<string>();
   if (selectedActionOrigin(site.actionOwner) !== owner) return;
   for (const clock of clocks) {

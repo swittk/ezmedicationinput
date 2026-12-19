@@ -200,20 +200,7 @@ type CompleteDoseActionBindingFields = AssertNoMissingFields<
   Exclude<keyof NonNullable<HpsgDoseFeature["actionBinding"]>,
     "frame" | "argument" | "nominal" | "preparation" | "administration">
 >;
-type CompleteScheduleFeatureFields = AssertNoMissingFields<
-  Exclude<keyof HpsgScheduleFeature,
-    "eventAlternatives" | "cycleDayConstraint" | "repeatCycle" | "repeatCount" | "unresolvedClock" | "unresolvedCalendar" | "clockWindow" |
-    "weekdayOrdinal" | "timingReference" | "treatmentStartOffsetDays" | "phaseStartReference" |
-    "attachmentClass" | "sourceRanges" | "timingCode" | "count" | "countMax" | "duration" |
-    "durationMax" | "durationUnit" | "durationMaxUnit" | "durationComparator" |
-    "administrationDuration" | "administrationDurationMax" | "administrationDurationComparator" |
-    "administrationDurationRange" | "administrationDurationUnit" | "administrationOffsetMinutes" |
-    "relativeAdministrationInterval" | "boundsStart" | "openEndedStart" | "boundsEnd" |
-    "frequency" | "frequencyWithinDay" | "frequencyMax" | "period" | "periodMax" | "periodUnit" |
-    "offset" | "offsetMin" | "offsetMax" | "when" | "dayOfWeek" | "dayOfMonth" | "timeOfDay" |
-    "calendarEvents" | "activityTiming" | "eventWindow" | "occurrenceCap" |
-    "maxDosePerPeriod" | "maxDosePerAdministration">
->;
+// Exact point-vs-other schedule features are exhaustively declared in schedule-recurrence.
 type CompleteSiteTargetFields = AssertNoMissingFields<
   Exclude<keyof HpsgAdministrationTargetFeature,
     "routeHint" | "treatmentLocus" | "distributive" | "attachmentClass" | "text" | "i18n" | "source" | "coding" |

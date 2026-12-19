@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { exactPointSchedule } from "../src/hpsg/schedule-recurrence";
 import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2 };
@@ -34,4 +35,14 @@ it("keeps the preparation's appointment out of the later medication's schedule a
     expect(nextDueDoses(input, query)).toEqual(["2026-12-01T11:15:00+00:00", "2026-12-02T11:15:00+00:00"]);
     expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" })).toMatchObject({totalUnits: 1, unit: "g"});
   }
+});
+
+
+it("separates annotations on a clock point from restrictions on its execution", () => {
+  const clock = { timeOfDay: ["08:00:00"], sourceRanges: [{ start: 4, end: 9 }],
+    clinicAnnotation: { display: "Morning round", locale: "en" } };
+  expect(exactPointSchedule(clock)).toBe(true);
+  expect(exactPointSchedule({ ...clock, unresolvedClock: { start: 16, end: 21 } })).toBe(false);
+  expect(exactPointSchedule({ ...clock, countMax: 1 })).toBe(false);
+  expect(exactPointSchedule({ ...clock, clockWindow: { start: "08:00:00", end: "10:00:00", endInclusive: true } })).toBe(false);
 });
