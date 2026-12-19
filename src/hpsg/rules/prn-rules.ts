@@ -1074,6 +1074,10 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
     const primary = atoms[0];
     if (!primary) return [];
     const request: PrnReasonLookupRequest = { ...primary.request, triggerPhase: "onset" };
+    const conditional = relationHasGrammarFeature(
+      resolveActionRelationSurface(normalizeTokenLower(match.tokens[0])),
+      "conditionalTail"
+    );
     const sign = lexicalSign({
       type: "prn-sign",
       rule: "hpsg.lex.prn.symptomOnset",
@@ -1083,7 +1087,8 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
         valence: {
           prn: {
             enabled: true,
-            sourceRange: rangeFromTokens(match.tokens), conditional: true,
+            sourceRange: rangeFromTokens(match.tokens),
+            ...(conditional ? { conditional: true as const } : {}),
             reasonText: primary.text || match.reasonText,
             triggerPhase: "onset",
             lookupRequest: request,

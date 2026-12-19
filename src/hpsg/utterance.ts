@@ -30191,6 +30191,9 @@ export function utteranceCurrentQuery(
           (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
           right.stage === "scalar-source" && right.source.administrationMeasure === "local")
         return scalarSourceQuery(scalar, right.memberFields, right.receiving);
+      if (scalar?.kind === "scalar-unification" && scalar.indicatedConsequent &&
+          left.stage === "scalar-source" && right.stage === "sequence-marker")
+        return scalarSourceQuery(scalar, left.memberFields, left.receiving);
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
         // its resulting Dose presence does not execute that producer again.
@@ -30439,6 +30442,9 @@ export function utteranceCurrentQuery(
           (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
           right.stage === "scalar-source" && right.source.administrationMeasure === "local")
         return { ...right, source: scalar };
+      if (scalar?.kind === "scalar-unification" && scalar.indicatedConsequent &&
+          left.stage === "scalar-source" && right.stage === "sequence-marker")
+        return { ...left, source: scalar };
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar,
           (left.stage === "scalar-source" ? left.memberRead.fields : 0) |
@@ -30490,7 +30496,8 @@ export function utteranceCurrentQuery(
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
         if (source.type === "site-relative-clause" || source.administrationMeasure === "marked" ||
-            source.signedAlternative === "marked") return undefined;
+            source.signedAlternative === "marked" ||
+            source.kind === "scalar-unification" && source.indicatedConsequent) return undefined;
         if (source.pendingProcedureAdjunctEnd !== undefined || source.amountOwner ||
             source.elapsedDemand || source.elapsedPoint || source.frontedElapsed) return undefined;
         if (!query.receiving && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&

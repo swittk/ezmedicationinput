@@ -1,7 +1,7 @@
 import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { INSTRUCTION_NOMINAL_ARTICLES, EVENT_ARTICLE_TOKENS,
   ACTION_DIRECTIVE_PREFIXES, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
-  MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, PRN_STANDALONE_REASON_LEADS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
+  MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, PRN_STANDALONE_REASON_LEADS, SYMPTOM_ONSET_PREFIX_PATTERNS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
   DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_QUANTIFIERS,
   MEAL_TIMING_BY_RELATION, eventTimingForRelation, resolveEventTimingExpression, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
@@ -156,8 +156,21 @@ export function isExplicitPrnClauseLead(
         !relationHasSemanticClass(resolveAdviceRelationSurface(word), "purpose")) return true;
   // The registered PRN construction composes these two-token lead phrases.
   const next = tokens[index + 1];
-  return Boolean(next && next.kind === LexKind.Word && !consumed?.has(next.index) &&
-    AS_NEEDED_LEAD_PHRASES.has(word + " " + normalizeTokenLower(next)));
+  if (next && next.kind === LexKind.Word && !consumed?.has(next.index) &&
+      AS_NEEDED_LEAD_PHRASES.has(word + " " + normalizeTokenLower(next))) return true;
+  for (const pattern of SYMPTOM_ONSET_PREFIX_PATTERNS) {
+    if (pattern[0] !== word || index + pattern.length > tokens.length) continue;
+    let matched = true;
+    for (let i = 1; i < pattern.length; i++) {
+      const part = tokens[index + i];
+      if (!part || part.kind !== LexKind.Word || consumed?.has(part.index) || normalizeTokenLower(part) !== pattern[i]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
 }
 
 /** Registered independent clauses end an accompaniment nominal. Reuse this
