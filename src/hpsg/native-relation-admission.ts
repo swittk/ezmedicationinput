@@ -115,7 +115,7 @@ type CompleteTemporalFields = AssertNoMissingFields<
 type CompleteEventSelectionFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventSelection,
     "kind" | "start" | "end" | "source" | "sourceText" | "daughters" | "immediateBase" | "alternativeDaughters" | "coordination" |
-    "arguments" | "timing" | "instruction" | "owner" | "condition" | "representation" |
+    "arguments" | "timing" | "instruction" | "materialPublication" | "owner" | "condition" | "representation" |
     "administration" | "inheritedAdministration" | "initialActivity">
 >;
 type CompleteUtteranceFields = AssertNoMissingFields<
@@ -1152,6 +1152,9 @@ function equalEventSelection(
   left: HpsgSynsem["valence"], right: HpsgSynsem["valence"], at: number
 ): boolean {
   if (a === b) return true;
+  const ap = a?.materialPublication, bp = b?.materialPublication;
+  if (ap !== bp && (!ap || !bp || ap.ownerText !== bp.ownerText || !equalAdviceFrame(ap.owner, bp.owner) ||
+      !equalAdviceFrame(ap.complement, bp.complement) || !equalCanonicalEvidence(ap.evidence, bp.evidence))) return false;
   if (a.kind !== b.kind || a.start !== b.start || a.end !== b.end ||
       a.source.start !== b.source.start || a.source.end !== b.source.end || a.sourceText !== b.sourceText ||
       a.coordination !== b.coordination || a.representation !== b.representation ||
@@ -2693,6 +2696,12 @@ export class NativeRelationAdmissionHash {
         let tc = 3;
         if (tm.anchors !== undefined) { th = (th + Math.imul(K_ANCHORS ^ this.hashEventAnchorList(tm.anchors), 0x01000193)) >>> 0; tc++; }
         h = (h + Math.imul(K_TIMING ^ (Math.imul(th ^ tc, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+      }
+      if (e.materialPublication) {
+        const proof = e.materialPublication;
+        const content = Math.imul(this.hashAdviceFrame(proof.owner) ^ this.hashAdviceFrame(proof.complement), 0x01000193)
+          ^ hashStr(proof.ownerText) ^ this.hashCanonicalEvidenceList([proof.evidence]);
+        h = (h + Math.imul(hashKey("materialPublication") ^ content, 0x01000193)) >>> 0; cnt++;
       }
       if (e.instruction !== undefined) { h = (h + Math.imul(K_INSTRUCTION ^ this.hashInstructionExpr(e.instruction), 0x01000193)) >>> 0; cnt++; }
       if (e.owner !== undefined) { h = (h + Math.imul(K_OWNER ^ this.hashAdviceFrame(e.owner), 0x01000193)) >>> 0; cnt++; }

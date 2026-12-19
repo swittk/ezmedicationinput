@@ -5339,8 +5339,11 @@ function bindEvent(
     const instruction: HpsgInstructionFeature = { ...ownerInstruction!, frames: [next],
       ...(evidence ? { evidence } : {}) };
     selectedEvents.push({ ...completed, owner: next, instruction });
-  } else if (evidence && row) {
-    selectedEvents.push({ ...completed, instruction: { ...row, evidence: [...(row.evidence ?? []), ...evidence] } });
+  } else if (evidence && row?.frames?.length === 1 && ownerInstruction?.text &&
+      row.wordingIntent === "selected-action-or-source") {
+    selectedEvents.push({ ...completed, materialPublication: {
+      owner: next, complement: row.frames[0], ownerText: ownerInstruction.text, evidence: evidence[0]
+    } });
   } else selectedEvents.push(completed);
   if (fact) {
     // A shared constructor must publish its final private binding. Retained

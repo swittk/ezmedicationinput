@@ -1,5 +1,6 @@
 import { selectNativeAdditionalInstruction } from "./instruction-wording";
 import type { HpsgInstructionFeature } from "./signature";
+import type { CanonicalEvidence } from "../types";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { EventEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
@@ -163,6 +164,8 @@ export interface HpsgEventSelection {
   };
   /** The selected local row travels with this actual event daughter. */
   instruction?: HpsgInstructionFeature;
+  /** Typed evidence for a local row and its complete Action at selected publication. */
+  materialPublication?: { owner: AdviceFrame; complement: AdviceFrame; ownerText: string; evidence: CanonicalEvidence };
   owner?: AdviceFrame;
   condition?: HpsgConditionFeature;
   /** An unregistered temporal noun remains open until it selects a directive. */

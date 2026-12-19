@@ -747,6 +747,67 @@ function materializeInstructionWording(
   return selected ?? rows;
 }
 
+/** An actual bound material is not a second row when the selected
+ * provider gives it the owner's wording. Keep distinct provider text. */
+function resolveMaterialPublications(
+  rows: readonly CanonicalAdditionalInstructionExpr[], synsem: HpsgSign["synsem"],
+  presentation: HpsgProjectionPresentation
+): readonly CanonicalAdditionalInstructionExpr[] {
+  const events = synsem.cont.eventSelections;
+  if (!events?.some(event => event.materialPublication)) return rows;
+  const sourceKey = (frame: AdviceFrame, text: string) => frame.span.start + "/" + text.toLowerCase();
+  const localKey = (frame: AdviceFrame, text: string) => frame.span.end + "/" + sourceKey(frame, text);
+  const owners = new Map<AdviceFrame, Map<string, number>>();
+  const rendered = new Map<AdviceFrame, string>();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], frame = row.frames?.length === 1 ? row.frames[0] : undefined;
+    if (!frame || !row.text) continue;
+    rendered.set(frame, row.text);
+    if (row.attachment !== "independent") continue;
+    const origin = selectedActionOrigin(frame);
+    let keyed = owners.get(origin);
+    if (!keyed) owners.set(origin, keyed = new Map());
+    const key = sourceKey(frame, row.text);
+    if (!keyed.has(key)) keyed.set(key, i);
+  }
+  if (!owners.size) return rows;
+  const evidence = new Map<number, CanonicalEvidence[]>();
+  const exclude = new Map<AdviceFrame, Set<string>>();
+  for (const event of events) {
+    const proof = event.materialPublication;
+    if (!proof) continue;
+    const origin = selectedActionOrigin(proof.owner);
+    const index = owners.get(origin)?.get(sourceKey(proof.owner, proof.ownerText));
+    if (index === undefined || rows[index].frames![0].span.end < proof.owner.span.end) continue;
+    let local = rendered.get(proof.complement);
+    if (local === undefined) {
+      local = presentation.renderSelectedInstruction(proof.complement);
+      rendered.set(proof.complement, local);
+    }
+    if (local.toLowerCase() !== proof.ownerText.toLowerCase()) continue;
+    const retained = evidence.get(index);
+    if (retained) {
+      if (retained.indexOf(proof.evidence) < 0) retained.push(proof.evidence);
+    } else evidence.set(index, [proof.evidence]);
+    let localRows = exclude.get(origin);
+    if (!localRows) exclude.set(origin, localRows = new Set());
+    localRows.add(localKey(proof.complement, local));
+  }
+  if (!evidence.size) return rows;
+  const resolved: CanonicalAdditionalInstructionExpr[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], kept = evidence.get(i);
+    if (kept) {
+      resolved.push({ ...row, evidence: row.evidence?.length ? row.evidence : kept });
+      continue;
+    }
+    const frame = row.frames?.length === 1 ? row.frames[0] : undefined;
+    if (!frame || !row.text || !exclude.get(selectedActionOrigin(frame))?.has(localKey(frame, row.text)))
+      resolved.push(row);
+  }
+  return resolved;
+}
+
 function projectInstructionsToState(
   instructions: readonly CanonicalAdditionalInstructionExpr[],
   state: ParserState, synsem: HpsgSign["synsem"], presentation: HpsgProjectionPresentation
@@ -964,7 +1025,7 @@ export function projectHpsgSignToState(
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
   if (instructions?.length) {
-    projectInstructionsToState(newInstructions(materializeInstructionWording(instructions, presentation), state.additionalInstructions), state, sign.synsem, presentation);
+    projectInstructionsToState(newInstructions(resolveMaterialPublications(materializeInstructionWording(instructions, presentation), sign.synsem, presentation), state.additionalInstructions), state, sign.synsem, presentation);
   }
 
   // The selected unheaded Amount has no action graph to carry a
