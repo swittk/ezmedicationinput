@@ -8,12 +8,12 @@ import { NativePortIndex, type NativeObservedPort } from "./native-relation-admi
 import { equalStructuredValues } from "../stable-structure";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { introducedAmountRange, selectedUnitPeriod } from "./quantity-lexicon";
-import { realizeSelectedInstructionAction } from "../instruction-graph";
+import { selectNativeAdditionalInstruction } from "./instruction-wording";
 import { hasRegisteredInstructionActionWording } from "../instruction-locale-providers";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
 import { getMedicationInstructionConcept, isReciprocalManner, repeatObject, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
-  isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
+  isStockAdditionalInstructionWording, registeredMedicationMaterialReference } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, coordinationConnectorKind, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
@@ -4504,7 +4504,7 @@ export function eventHeadDaughters(
       negative.push(frame);
       directives.push({ ...directive, frame, complementRelation: AdviceRelation.Without,
         complementSource: event.source });
-      instructions.push({ ...selectAdditionalInstructionFromFrames(frame.sourceText ?? "", [frame]),
+      instructions.push({ ...selectNativeAdditionalInstruction(frame.sourceText ?? "", [frame]),
         attachment: "administration" });
     }
     valence = { ...valence,
@@ -5952,8 +5952,8 @@ export function bindSelectedActionEvents(
           // Activity; retaining its preliminary nominal would duplicate advice.
           // The head's Amount and the governed Activity are not conjuncts.
           const wording = bound.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
-            arg.relation === AdviceRelation.Without) ? realizeSelectedInstructionAction(bound, "en", undefined, false) : undefined;
-          const replacement = { ...selectAdditionalInstructionFromFrames(bound.sourceText, [bound], wording),
+            arg.relation === AdviceRelation.Without) ? "selected-action-without-advice" : undefined;
+          const replacement = { ...selectNativeAdditionalInstruction(bound.sourceText, [bound], undefined, wording),
             attachment: row.attachment, evidence: row.evidence };
           (updatedRows ??= rows.slice())[r] = replacement;
         }

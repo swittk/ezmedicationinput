@@ -3082,7 +3082,7 @@ export function planAdditionalInstructionFromFrames(
   sourceText: string, frames: readonly AdviceFrame[],
   /** Stock Event callers supply their own uncoded wording. */
   uncodedText?: string
-): { instruction: ParsedAdditionalInstruction; realizeSelectedAdvice: boolean } {
+): { instruction: ParsedAdditionalInstruction; realizeSelectedAdvice: boolean; hasRegisteredRule: boolean } {
   const text = cleanFreeText(sourceText);
   const normalized = normalizeAdditionalInstructionKey(text);
   // A flat registered template cannot erase a selected relation alternative.
@@ -3101,12 +3101,12 @@ export function planAdditionalInstructionFromFrames(
     const i18n = composeLocalizedRecords([frame.predicate.i18n, style.i18n],
       (parts, locale) => joinLocalizedTokens(locale, parts));
     return { instruction: { text, i18n, coding: style.coding, frames: frames.slice() },
-      realizeSelectedAdvice: true };
+      realizeSelectedAdvice: true, hasRegisteredRule: true };
   }
   const literal = rule?.definition.text ?? (!rule ? uncodedText : undefined);
   return { instruction: { text: literal ?? text,
     coding: cloneDefinitionCoding(rule?.definition.coding, rule?.definition.i18n), frames: frames.slice() },
-    realizeSelectedAdvice: literal === undefined && frames.length === 1 };
+    realizeSelectedAdvice: literal === undefined && frames.length === 1, hasRegisteredRule: rule !== undefined };
 }
 
 export function selectAdditionalInstructionFromFrames(

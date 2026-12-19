@@ -384,7 +384,8 @@ function parseTypedClauseSign(
 export function clauseProjectionPresentation(options?: ParseOptions) {
   return {
     renderOpaqueInstructionScope,
-    renderSelectedInstruction: (frame: AdviceFrame, locale = "en") => realizeSelectedInstructionAction(frame, locale),
+    renderSelectedInstruction: (frame: AdviceFrame, locale = "en", useAdviceWording = true) =>
+      realizeSelectedInstructionAction(frame, locale, undefined, useAdviceWording),
     renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([frame], "en",
       argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel }),
     localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),

@@ -67,7 +67,7 @@ export interface HpsgProjectionDeps {
 
 export interface HpsgProjectionPresentation {
   renderOpaqueInstructionScope: typeof renderOpaqueInstructionScope;
-  renderSelectedInstruction: (frame: AdviceFrame, locale?: string) => string;
+  renderSelectedInstruction: (frame: AdviceFrame, locale?: string, useAdviceWording?: boolean) => string;
   renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => string | undefined;
   localizeSelectedSource: (text: string) => Record<string, string> | undefined;
   renderDefaultAccompaniment: (frame: AdviceFrame) => string | undefined;
@@ -741,7 +741,7 @@ function materializeInstructionWording(
     }
     const rendered = wordingIntent === "selected-advice-or-source"
       ? presentation.renderSelectedAdvice(frame) ?? row.text
-      : presentation.renderSelectedInstruction(frame);
+      : presentation.renderSelectedInstruction(frame, undefined, wordingIntent !== "selected-action-without-advice");
     selected.push({ ...rest, text: wordingIntent === "selected-action-or-source" ? rendered || row.text : rendered });
   }
   return selected ?? rows;
