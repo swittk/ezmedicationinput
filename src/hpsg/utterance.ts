@@ -24638,10 +24638,9 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | clause,
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
   }
-  if (source.directiveCoordination && source.signedAlternative !== "closed-action") {
-    // The original unscoped coordinator and closed Action are adjunct
-    // operands, not measured, independent or terminal members. The actual
-    // marker remains only in their native source until coordination C.
+  if (source.sequencedDirective || source.directiveCoordination && source.signedAlternative !== "closed-action") {
+    // The marked Action is an adjunct, not another administration. The
+    // original source retains the explicit Then or coordination marker.
     return { key: "foreign-action-adjunct:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
@@ -25146,6 +25145,14 @@ function measuredRepeatObservation(active: HpsgActiveConstraint | undefined): Me
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source?.kind !== "scalar-unification" && source?.kind !== "guarded-scalar" || !source.repeatSlots && !source.elapsedClosed) return;
   return { stage: "measured-repeat", source, key: "measured-repeat:" + source.key };
+}
+
+/** Transport the actual Then and its selected directive, not just a matching abstract key. */
+function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
+  const source = scalarProcedureSource(active);
+  return source?.sequencedDirective && left.stage === "sequence-marker" && !left.pending.implicit &&
+    right.stage === "scalar-source" && right.source.declaredSafetyScope ? source : undefined;
 }
 
 /** A local explicit coordinator selects an elapsed Action, not a new
@@ -30432,7 +30439,7 @@ export function utteranceCurrentQuery(
       const marked = markedPreparationReceiving(context, active, left, right, start, split);
       if (marked && left.stage === "scalar-source")
         return scalarSourceQuery(left.source, left.memberFields, marked);
-      const repeatPeer = markedRepeatPeerSource(active, left, right);
+      const repeatPeer = sequencedDirectiveSource(active, left, right) ?? markedRepeatPeerSource(active, left, right);
       if (repeatPeer) return scalarSourceQuery(repeatPeer, 0);
       const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active);
       if (program) return program;
@@ -30675,7 +30682,7 @@ export function utteranceCurrentQuery(
       }
       const marked = producer === independentActions && markedPreparationReceiving(context, active, left, right, start, split);
       if (marked && left.stage === "scalar-source") return { ...left, receiving: marked };
-      const repeatPeer = producer === independentActions && markedRepeatPeerSource(active, left, right);
+      const repeatPeer = producer === independentActions && (sequencedDirectiveSource(active, left, right) ?? markedRepeatPeerSource(active, left, right));
       if (repeatPeer) return { stage: "scalar-source", source: repeatPeer, memberRead: { fields: 0 } };
       const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) : undefined;
       if (program) return program;
