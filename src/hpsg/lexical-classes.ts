@@ -1385,6 +1385,13 @@ export function parseClockToken<T extends LexToken>(
   };
 }
 
+export function terminalClockStop(tokens: readonly LexToken[], range: { start: number; end: number }): boolean {
+  return tokens.some((unit, i) => unit.clockSuffixLength && unit.clockSuffixLength > 1 &&
+    range.start < unit.sourceStart && unit.sourceEnd < range.end &&
+    tokens[i + unit.clockSuffixLength - 1]?.kind === LexKind.Separator &&
+    tokens[i + unit.clockSuffixLength - 1].sourceEnd === range.end);
+}
+
 /** The existing clock grammar together with its registered unit suffix. */
 export function parseClockAt<T extends LexToken>(
   tokens: readonly T[], start: number, limit = tokens.length, consumed?: ReadonlySet<number>
