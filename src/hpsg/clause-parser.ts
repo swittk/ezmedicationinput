@@ -1361,15 +1361,48 @@ function borrowedMeasure(context: HpsgClauseContext, s: HpsgSynsem, starts: Lexi
   return false;
 }
 
+/** The selected procedural head can also project a Method at the same
+ * extent. Only its own Method and the exact bound Event argument occurrence
+ * discharge that competing head; matching surface spans are insufficient. */
+function selectedProcedureOperand(selected: HpsgSign, sibling: HpsgSign): boolean {
+  if (selected === sibling) return true;
+  const a = selected.synsem, b = sibling.synsem, method = b.head.method;
+  const event = a.cont.eventSelections?.[0], frame = event?.owner;
+  if (!frame || !method?.procedureHead || !selectedActionOwnsMethod(frame, method) ||
+      b.valence.instructionActions?.[0] !== frame || b.cont.eventSelections?.[0]?.owner !== frame ||
+      b.cont.eventSelections[0].daughters !== event.daughters || sibling.warnings?.length) return false;
+  // Besides the local Event row, the Method can carry its independent
+  // lexical owner row. Never ignore unrelated or separately authored rows.
+  const rows = a.valence.instructions;
+  if (!rows?.length || !b.valence.instructions) return false;
+  let index = 0, seenOwner = false;
+  for (const row of b.valence.instructions) {
+    if (row === rows[index]) { index++; continue; }
+    const proof = event.materialPublication;
+    if (seenOwner || !proof || row.frames?.length !== 1 || row.frames[0] !== proof.owner ||
+        !equalStructuredValues(row, { attachment: "independent", text: proof.ownerText, frames: row.frames })) return false;
+    seenOwner = true;
+  }
+  if (index !== rows.length) return false;
+  // All other valence, scope and content survive exactly. A new provider
+  // feature is a competing reading by default, not an ignored field.
+  return equalStructuredValues(a, { ...b, head: { ...b.head, method: a.head.method },
+    valence: { ...b.valence, instructions: rows } });
+}
+
 function closedProcedureAt(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
-  local?: Set<AdviceFrame>): HpsgSign | undefined {
+  local?: Set<AdviceFrame>, selected?: HpsgSign): HpsgSign | undefined {
   const entries = starts[start];
   if (!entries) return;
-  let full: HpsgSign | undefined;
-  for (const { sign } of entries) {
-    if (!sign || !closedProcedure(context, sign)) continue;
-    if (full && (full.span.end !== context.limit || sign.span.end !== context.limit)) return;
-    full = sign;
+  let full: HpsgSign | undefined = selected;
+  if (selected) {
+    if (!closedProcedure(context, selected)) return;
+  } else {
+    for (const { sign } of entries) {
+      if (!sign || !closedProcedure(context, sign)) continue;
+      if (full && (full.span.end !== context.limit || sign.span.end !== context.limit)) return;
+      full = sign;
+    }
   }
   if (!full) return;
   const end = full.span.end;
@@ -1378,8 +1411,8 @@ function closedProcedureAt(context: HpsgClauseContext, starts: LexicalBoundaries
     const body = sign.synsem.valence.instructionActions;
     if (body?.length !== 1 || body[0].span.start !== full.tokens[0].sourceStart ||
         body[0].span.end !== full.tokens[full.tokens.length - 1].sourceEnd) return;
-    if (sign.span.end === end && end === context.limit &&
-        sign.synsem.cont.eventSelections?.length) continue;
+    if (sign.span.end === end && (selected ? selectedProcedureOperand(selected, sign) :
+        end === context.limit && sign.synsem.cont.eventSelections?.length)) continue;
     if (sign.span.end >= end || selectedDirectiveClosure(sign).closed) return;
   }
   for (let i = start + 1; i < end; i++) {
@@ -6863,12 +6896,10 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     if (!sequence) return;
     for (const marker of run.links) {
       const at = marker.span.end;
-      let step = closedProcedureAt(context, starts, at, local);
+      const selected = at === run.head ? procedureInstruction(context, starts, at, run.procedure, seam) : undefined;
+      if (at === run.head && !selected) return;
+      const step = closedProcedureAt(context, starts, at, local, selected);
       if (!step) return;
-      if (at === run.head) {
-        step = procedureInstruction(context, starts, at, run.procedure, seam);
-        if (!step) return;
-      }
       const next = a(marker, step);
       sequence = next && a(sequence, next);
       if (!sequence) return;

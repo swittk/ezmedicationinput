@@ -5355,10 +5355,8 @@ function bindEvent(
     ? [{ rule: "hpsg.cx.action.material-complement", lexicalCategory: "instruction" as const,
         spans: [{ ...frame.span, text: frame.sourceText }] }]
     : undefined;
-  const sharedStockWording = evidence && row?.wordingIntent === "selected-action-or-source" &&
-    !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en");
-  if (selectedOperand && (sharedStockWording || row?.text && ownerInstruction?.text &&
-      row.text.toLowerCase() === ownerInstruction.text.toLowerCase())) {
+  if (selectedOperand && row?.text && ownerInstruction?.text &&
+      row.text.toLowerCase() === ownerInstruction.text.toLowerCase()) {
     const instruction: HpsgInstructionFeature = { ...ownerInstruction!, frames: [next],
       ...(evidence ? { evidence } : {}) };
     selectedEvents.push({ ...completed, owner: next, instruction });
