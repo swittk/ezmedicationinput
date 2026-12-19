@@ -3,6 +3,8 @@ import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../
 
 it.each([
   ["Wash left elbow where affected.", "wash", "left elbow where affected", "ล้างข้อศอกซ้ายที่ได้รับผลกระทบ."],
+  ["Wash the left elbow where affected.", "wash", "the left elbow where affected", "ล้างข้อศอกซ้ายที่ได้รับผลกระทบ."],
+  ["Rinse the face where tender.", "rinse", "the face where tender", undefined],
   ["Wash left elbow where tender.", "wash", "left elbow where tender", undefined],
   ["Clean skin where there is rash.", "clean", "skin where there is rash", undefined],
 ] as const)("retains the procedure that selected the complete restricted Site in %s", (text, verb, site, thai) => {

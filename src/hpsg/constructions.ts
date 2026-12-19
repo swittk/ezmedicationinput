@@ -141,7 +141,11 @@ export function signTraits(sign: HpsgConstructionInput, selectedCondition = fals
   if (head.route || head.dose || site) traits |= SIGN_TRAIT_BITS["complement"];
   if (head.dose) traits |= SIGN_TRAIT_BITS["dose"];
   if (site) traits |= SIGN_TRAIT_BITS["site"];
-  if (sign.type === "site-sign" || sign.type === "restricted-site-phrase") {
+  // The nominal article widens the Site's grammatical constituent, not
+  // its anatomical range. The whole selected nominal still heads a relative.
+  const completeSiteNominal = sign.type === "head-marker-phrase" && site?.nominalRange &&
+    site.nominalRange.start === first.sourceStart && site.nominalRange.end === last.sourceEnd;
+  if (sign.type === "site-sign" || sign.type === "restricted-site-phrase" || completeSiteNominal) {
     traits |= SIGN_TRAIT_BITS["site-head"];
     if (sign.type === "site-sign" &&
         (site?.locativeGovernor || site?.spatialRelation) &&
