@@ -22528,7 +22528,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
         closedLocalProcedure: command || undefined, postposedMaterialAdjunct: command || undefined },
       nativeRoles: { left: UtteranceRole.BeforePhrase | fronted | (command ? UtteranceRole.Terminal : 0) |
         (start === 0 && program.members === 1 ? UtteranceRole.Pending : 0),
-        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | accepts } };
+        right: UtteranceRole.AfterPhrase | (command ? UtteranceRole.Following : 0) | accepts } };
   }
   if (program.kind === "procedure-sequence" && program.method.kind === "absent-method" &&
       !program.rows && !program.events) {
@@ -22595,7 +22595,10 @@ function independentActionsObservation(
     nativeRoles: {
       left: UtteranceRole.BeforePhrase | frontedPendingRight |
         (single && start === 0 ? UtteranceRole.Pending : 0) | (terminalBody ? UtteranceRole.Terminal : 0),
-      right: UtteranceRole.AfterPhrase | UtteranceRole.Following | acceptsMarker
+      // Only a leading sequence with an owned Site selects a preceding
+      // measure. A plain Action/Event has no following calendar role.
+      right: UtteranceRole.AfterPhrase | acceptsMarker |
+        (active.kind === "marked-independent-actions" && active.site && active.amountFree ? UtteranceRole.Pending : 0)
     }
   };
 }
@@ -31071,7 +31074,8 @@ export function utteranceCurrentQuery(
           left.stage !== "independent-source" || right.stage !== "independent-source") return null;
       // With ordered independent Actions, a right-owned Site remains on the
       // active outgoing frontier. The earlier Site stays on its own Action.
-      return independentSourceQuery(source, right.source.site && right.ownerAtTail, left.memberFields | right.memberFields);
+      return independentSourceQuery(source, right.source.site && right.ownerAtTail,
+        right.source.site ? right.memberFields : left.memberFields);
     },
     transfer(producer, active, left, right, start, split, end) {
 
@@ -31323,7 +31327,7 @@ export function utteranceCurrentQuery(
           left.stage !== "independent-source" || right.stage !== "independent-source") return null;
       return {
         stage: "independent-source", source: active as IndependentActionConstraint,
-        memberRead: { fields: left.memberRead.fields | right.memberRead.fields },
+        memberRead: right.source.site ? right.memberRead : left.memberRead,
         owner: appendIndependentSiteOwnerViews(left.owner, right.owner)
       };
     },
