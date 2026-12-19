@@ -17815,10 +17815,12 @@ function independentPreparationWarning(sign: HpsgSign): boolean {
 /** A completed postposed condition belongs to its measured warning.
  * An explicit sequence can introduce another measured command after it.
  * The existing target agreement still decides which dose the warning names. */
-function completedMeasuredWarning(sign: HpsgSign): boolean {
+function completedMeasuredWarning(sign: HpsgSign, context: HpsgClauseContext): boolean {
   const { cont, valence } = sign.synsem;
   const local = cont.clinicalAdjunct, guards = valence.instructionConditionAntecedents;
-  if (!sign.span.start && !local && !guards?.length && !valence.instructionCondition &&
+  // An independent sentence boundary opens a new directive domain. A comma
+  // after a condition does not release its measured consequent.
+  if (beginsIndependentDirective(context, sign.span.start) && !local && !guards?.length && !valence.instructionCondition &&
       independentInstructionHead(sign, true)) {
     const owner = valence.instructionActions![0];
     // A qualified Object can complete the warning without supplying
@@ -17859,10 +17861,10 @@ function closedFrontedProcedure(sign: HpsgSign, context: HpsgClauseContext): boo
   return closedTerminalInstruction(sign) || !!closedProcedureActionObservation(sign, "closed-arguments", context);
 }
 
-function allowsFrontedPendingAdjunct(pending: NonNullable<HpsgUtterance["pending"]>, adjunct: HpsgSign): boolean {
+function allowsFrontedPendingAdjunct(pending: NonNullable<HpsgUtterance["pending"]>, adjunct: HpsgSign, context: HpsgClauseContext): boolean {
   const slots = pendingSlots(pending);
   return !!(slots & (UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination)) ||
-    !!(slots & UtteranceRole.BeforeSequence) && completedMeasuredWarning(adjunct) ||
+    !!(slots & UtteranceRole.BeforeSequence) && completedMeasuredWarning(adjunct, context) ||
     !!(slots & UtteranceRole.BeforeCalendar) && frontedPendingCalendar(adjunct) ||
     !!(slots & UtteranceRole.BeforeConjunction) && independentPreparationWarning(adjunct);
 }
@@ -17871,7 +17873,7 @@ function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext, cadence: boolean, guarded: boolean
 ): HpsgUtterance | undefined {
   const pending = value.pending!, s = adjunct.synsem;
-  if (!guarded && !allowsFrontedPendingAdjunct(pending, adjunct)) return undefined;
+  if (!guarded && !allowsFrontedPendingAdjunct(pending, adjunct, context)) return undefined;
   const measuredRecipient = value.members[0].synsem.head.dose;
   const frontedInstruction = pending.implicit === true &&
     (pending.kind === "coordination" &&
@@ -17885,7 +17887,7 @@ function applyExtendPendingRight(
   const frontedHold = pending.kind === "independent" && pending.implicit &&
     frontedWithholdingDirective(adjunct);
   const calendarWarning = frontedPendingCalendar(adjunct);
-  const measuredWarning = pending.kind === "sequence" && !calendarWarning && completedMeasuredWarning(adjunct);
+  const measuredWarning = pending.kind === "sequence" && !calendarWarning && completedMeasuredWarning(adjunct, context);
   if (measuredWarning) {
     const { head } = value.members[0].synsem, recipient = head.dose?.actionBinding?.frame;
     if (head.method?.headClass !== "administration" || !recipient || head.dose?.defaulted ||
@@ -19220,7 +19222,7 @@ function extendCore(
         head.dose.divisionCount === undefined && head.dose.value !== undefined &&
         !target.allocationUnresolved && !target.incompleteClockWindow &&
         selectedActionOwnsMethod(head.dose.actionBinding.frame, head.method) &&
-        completedMeasuredWarning(adjunct))) {
+        completedMeasuredWarning(adjunct, context))) {
       const match = sameScalarTargetDose(target.dose, head.dose);
       // Only an already bound weekday target licenses the established
       // distinct-number reading within the same presentation.
@@ -20107,7 +20109,7 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
       terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign) || closedFrontedProcedure(sign, context))
     slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
-  if (completedMeasuredWarning(sign)) slots |= UtteranceRole.BeforeSequence;
+  if (completedMeasuredWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;
   if (frontedPendingCalendar(sign))
     slots |= UtteranceRole.BeforeCalendar | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
   if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
@@ -20193,6 +20195,10 @@ function postposedTextCandidate(sign: HpsgSign): boolean {
     !!separatedInstructionText(sign);
 }
 const closedAuthoredSource = new WeakMap<HpsgClauseContext, WeakSet<HpsgSign>>();
+const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Set<number>>();
+function beginsIndependentDirective(context: HpsgClauseContext, start: number): boolean {
+  return start === 0 || independentDirectiveStarts.get(context)?.has(start) === true;
+}
 
 /** A raw row has no declared dependencies of its own. That does not prove
  * that its text has no typed owner, or even that it spans the whole sentence.
@@ -20201,11 +20207,22 @@ export function certifyAuthoredText(
   context: HpsgClauseContext, starts: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]
 ): void {
   let sawCandidate = false;
-  for (let i = 0; i < context.limit && !sawCandidate; i++) {
-    if (!isSentenceBoundaryChar(context.tokens[i].original, 0)) continue;
-    for (const { sign } of starts[i] ?? [])
-      if (sign && postposedTextCandidate(sign)) { sawCandidate = true; break; }
+  let independent: Set<number> | undefined;
+  for (let i = 0; i < context.limit; i++) {
+    const token = context.tokens[i];
+    if (!isSentenceBoundaryChar(token.original, 0)) continue;
+    for (const { sign } of starts[i] ?? []) {
+      if (!sign) continue;
+      if (!sawCandidate && postposedTextCandidate(sign)) sawCandidate = true;
+      if (sign.span.end === i + 1 && utteranceLink(sign)?.kind === "independent" &&
+          isSentenceBoundaryChar(context.state.input, token.sourceStart)) {
+        independent ??= new Set();
+        independent.add(sign.span.end);
+      }
+    }
   }
+  if (independent) independentDirectiveStarts.set(context, independent);
+  else independentDirectiveStarts.delete(context);
   if (!sawCandidate) { closedAuthoredSource.delete(context); return; }
   const certified = new WeakSet<HpsgSign>();
   closedAuthoredSource.set(context, certified);
@@ -22166,7 +22183,7 @@ function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScal
   return !!source.elapsedClosed || slots === RepeatFields.Scheduled || !!(slots && slots & RepeatFields.ClosedInterval);
 }
 
-function projectIndependentActions(input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
+function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
@@ -22180,7 +22197,7 @@ function projectIndependentActions(input: HpsgActiveConstraint, start: number): 
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker ? UtteranceRole.Juxtaposition : 0) } };
   }
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.signedAlternative === "closed-action")
-    return projectScalarReceiving(scalar, undefined, start);
+    return projectScalarReceiving(context, scalar, undefined, start);
   const program = input as ProcedureSequenceConstraint | ProcedureAtomConstraint;
   if (program.kind === "procedure-atom" ||
       program.kind === "procedure-sequence" && program.method.kind !== "absent-method" &&
@@ -24447,9 +24464,9 @@ function measuredAdministrationObservation(
       right: 8 | UtteranceRole.Warning } };
 }
 
-function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
+function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
-  if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(source, start);
+  if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(context, source, start);
   if (source.precedingProcedure && source.type === "head-marker-phrase")
     return { key: "foreign-marked-procedure-administration:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
@@ -24578,15 +24595,17 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
         nativeRoles: { left: UtteranceRole.BeforePhrase | slots | UtteranceRole.Terminal | UtteranceRole.Warning | UtteranceRole.Pending,
           right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
     }
-    if (source.measuredProhibition)
+    if (source.measuredProhibition) {
+      const initial = beginsIndependentDirective(context, start);
       return { key: "foreign-prohibition:" + start + ":" + source.key, members: 1, rankMode: 12,
         actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
         hasExternalRange: false,
         nativeConstraints: { measuredProhibition: !start, administration: false, juxtaposition: false, terminalBody: true,
-          adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: UtteranceRole.BeforeIndependent | (!start ? UtteranceRole.BeforeSequence : 0) },
-        nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent | (!start ? UtteranceRole.BeforeSequence : 0) |
-          UtteranceRole.Terminal | UtteranceRole.Following | UtteranceRole.Warning | (!start ? UtteranceRole.Pending : 0),
+          adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: UtteranceRole.BeforeIndependent | (initial ? UtteranceRole.BeforeSequence : 0) },
+        nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent | (initial ? UtteranceRole.BeforeSequence : 0) |
+          UtteranceRole.Terminal | UtteranceRole.Following | UtteranceRole.Warning | (initial ? UtteranceRole.Pending : 0),
           right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
+    }
     const frontedPendingRight = UtteranceRole.BeforeIndependent |
       (target ? UtteranceRole.BeforeImplicitCoordination :
         source.directiveScope === "fronted" && !source.signedNegative ? UtteranceRole.BeforeConjunction : 0);
@@ -30484,7 +30503,7 @@ export function utteranceCurrentQuery(
           query.stage === "scalar-source" && query.source.preparationBinding && query.source.members === 1 &&
           query.receiving?.kind === "marked-bound-modifier") {
         const source = { ...query.source, key: prepared.key, features: prepared.features, owned: prepared.owned };
-        return projectScalarReceiving(source, query.receiving, start);
+        return projectScalarReceiving(context, source, query.receiving, start);
       }
       if (producer === independentActions && query.stage === "scalar-source" && query.source.key === active.key) {
         const source = query.source;
@@ -30516,13 +30535,13 @@ export function utteranceCurrentQuery(
           // The selected Action owns source outside this operand. Keep
           // its pending inputs in the original unification production.
           return undefined;
-        const received = projectScalarReceiving(source, query.receiving, start);
+        const received = projectScalarReceiving(context, source, query.receiving, start);
         // Without a receiving read, a scalar that projects no standalone
         // operand has no role at this incidence; that is a proved exclusion.
         return received === null && !query.receiving ? undefined : received;
       }
       if (producer === independentActions && (query.stage === "procedure-program-observation" || query.stage === "measured-repeat") && query.source.key === active.key)
-        return projectIndependentActions(active, start);
+        return projectIndependentActions(context, active, start);
       if (producer === utteranceProduction && query.stage === "pending-time" && isConstructedUtterance(active))
         // A pending day can already carry the selected withholding Action.
         // Bound the complete span, including that Action, without tracking
@@ -30867,7 +30886,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // pending utterance has no outer conditional or calendar adjunct; its
     // only remaining route is that same fronted-adjunct construction.
     if (ac && rightComposed && right.pending && (!(adjunctConstraints.frontedPendingRight & pendingSlots(right.pending)) ||
-        a && !allowsFrontedPendingAdjunct(right.pending, a) &&
+        a && !allowsFrontedPendingAdjunct(right.pending, a, context) &&
         !(right.pending.kind === "coordination" && !right.pending.implicit && !right.pending.condition &&
           guardedInstruction(a)) && canPlanNativeUnification(context.deps)))
       return undefined;
@@ -31170,7 +31189,7 @@ export function utterancePhraseRule(
       }
       // The actual grammar binds its producer once. Unknown producers carry
       // no receiving license; they are never treated as a typed exclusion.
-      return independentActions && producer === independentActions ? projectIndependentActions(active, start) : null;
+      return independentActions && producer === independentActions ? projectIndependentActions(context, active, start) : null;
     }
   },
   daughterRelation(context) {
