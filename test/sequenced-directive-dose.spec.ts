@@ -78,3 +78,15 @@ describe("a closing drinking or positioning step after the dose", () => {
     expect(result.meta.leftoverText).toBeUndefined();
   });
 });
+
+describe("a closing course or application step after the dose", () => {
+  it.each([
+    ["Take 1 tablet and finish the course", 1],
+    ["Apply 1 g and rub in well", 1],
+    ["Inject 10 units and rotate sites", 10]
+  ] as const)("keeps the dose and reads the step: %s", (input, dose) => {
+    const result = parseSig(input);
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([dose]);
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
+});
