@@ -12,7 +12,6 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { completeClockOptions } from "../instruction-graph-fhir";
 import { inheritedFrameTimeRelation } from "../instruction-graph-ownership";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { isCadenceArgument } from "../timing-coding";
@@ -87,8 +86,13 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
   let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
-    const options = completeClockOptions(arg);
-    if (options) (choices ??= []).push(options);
+    // The producer or decoder already classified the clinical constraints.
+    // Raw wire metadata cannot supply or invalidate an execution limit.
+    if (arg.clockAlternatives) {
+      const complete: NonNullable<AdviceArgument["clockAlternatives"]> = [];
+      for (const option of arg.clockAlternatives) if (!option.incomplete) complete.push(option);
+      (choices ??= []).push(complete);
+    }
     if (!arg.normalized ||
         !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
     const relation = arg.relation ?? inheritedFrameTimeRelation(action);

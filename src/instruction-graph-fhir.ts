@@ -1,4 +1,3 @@
-import { completeClockWindow, hasRetainedClockOptions } from "./clock-option";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { argumentEventTiming } from "./instruction-graph-ownership";
 import { equalStructuredValues } from "./stable-structure";
@@ -628,17 +627,6 @@ function quantityFieldMetadata(field: FhirExtension | undefined, valueKey: "valu
   return metadata;
 }
 
-/** Retained clock primitives without usable values still constrain a round.
- * An empty list means that no supplied option is complete. An absent list
- * means the argument did not specify clock alternatives. */
-export function completeClockOptions(argument: AdviceArgument): AdviceArgument["clockAlternatives"] {
-  if (argument.clockAlternatives?.length) {
-    return argument.clockAlternatives.filter(completeClockWindow);
-  }
-  if (hasRetainedClockOptions(argument)) return [];
-  return undefined;
-}
-
 function parseClockLimit(entry: FhirExtension): AdviceClockLimit | undefined {
   if (typeof entry.valueTime !== "string" || entry.url !== "beforeClockOption" && entry.url !== "afterClockOption") return undefined;
   const relation = entry.url === "beforeClockOption" ? AdviceRelation.Before : AdviceRelation.After;
@@ -790,6 +778,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
       let option: NonNullable<AdviceArgument["clockAlternatives"]>[number] | undefined;
       if (entry.url === "clockWindowOption") {
         let sources: FhirExtension[] | undefined;
+        let incomplete = false;
         let selected: AdviceClockLimit | undefined;
         for (const part of entry.extension ?? []) {
           if (selected && part.url === "quantity") {
@@ -804,7 +793,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
           // A new clock owns its own slot even if its value cannot be decoded.
           const limit = parseClockLimit(part);
           if (!limit) {
-            if (part.url === "beforeClockOption" || part.url === "afterClockOption") selected = undefined;
+            if (part.url === "beforeClockOption" || part.url === "afterClockOption") {
+              selected = undefined;
+              incomplete = true;
+            }
             (sources ??= []).push(part);
             continue;
           }
@@ -814,8 +806,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
         }
         if (option && entry.id) option.windowId = entry.id;
         if (option && sources) option.windowExtensions = sources;
+        if (option && incomplete) option.incomplete = true;
       } else option = parseClockLimit(entry);
-      if (option) (clockAlternatives ??= []).push(option);
+      clockAlternatives ??= [];
+      if (option) clockAlternatives.push(option);
       else (sourceExtensions ??= []).push(entry);
       break;
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit, buildInstructionGraphExtension,
-  compareDosages, formatSig, importCanonicalCourse, parseInstructionGraphExtension, projectCanonicalCourse,
+  compareDosages, formatSig, importCanonicalCourse, nextDueDoses, parseInstructionGraphExtension, projectCanonicalCourse,
   type AdviceArgument, type CanonicalInstructionGraph, type FhirExtension
 } from "../src";
 
@@ -68,6 +68,24 @@ describe("supplied clock alternatives on a procedure", () => {
     }
   });
 
+  it("does not derive round eligibility from retained wire metadata at execution time", () => {
+    const missing: FhirExtension = { url: "beforeClockOption", _valueTime: {
+      extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }]
+    } };
+    const after = { relation: AdviceRelation.After, time: "06:00:00" };
+    const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 1, frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
+    for (const incomplete of [false, true]) {
+      const course = importCanonicalCourse(daily("", [incomplete ? { ...after, windowExtensions: [missing] } : after]));
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      graph.primaryOwnership = { ...graph.primaryOwnership, administrationActionIndex: 0 };
+      const alternate = graph.actions[0].args[1].clockAlternatives![0];
+      if (incomplete) delete alternate.windowExtensions;
+      else alternate.windowExtensions = [missing];
+      if (incomplete) expect(() => nextDueDoses(course, options)).toThrow(/round/i);
+      else expect(nextDueDoses(course, options)).toEqual(["2027-01-01T09:00:00+00:00"]);
+    }
+  });
   it("ignores a measured lead ID for wording while keeping every clinical limit visible", () => {
     const label = "15 minutes before 08:00 or after 17:00";
     for (const value of [15, 30]) {

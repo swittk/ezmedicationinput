@@ -12,8 +12,7 @@ export function hasRetainedClockOptions(arg: AdviceArgument): boolean {
 
 /** A retained limit with no clock cannot be treated as an open endpoint. */
 export function completeClockWindow(option: NonNullable<AdviceArgument["clockAlternatives"]>[number]): boolean {
-  return !option.windowExtensions?.some(field =>
-    field.url === "beforeClockOption" || field.url === "afterClockOption");
+  return option.incomplete !== true;
 }
 
 /** A present offset without a numeric bound still needs review in the label.

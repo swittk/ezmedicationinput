@@ -1249,9 +1249,11 @@ export interface AdviceArgument {
   /** This Manner carries its own Action's PRN, independent of the dose. */
   asNeeded?: true;
   text: string;
-  /** Each option is a window. All limits in that option must hold together. */
+  /** Each option is a window. An empty list records alternatives with no usable clocks. */
   clockAlternatives?: Array<AdviceClockLimit & {
     and?: AdviceClockLimit[];
+    /** The source asserts another limit without supplying its clock. */
+    incomplete?: true;
     windowId?: string;
     windowExtensions?: FhirExtension[];
   }>;
