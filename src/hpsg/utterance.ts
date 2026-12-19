@@ -24758,7 +24758,7 @@ interface UtteranceScalarSourceCurrent {
   readonly memberRead: ProcedureMemberRead;
   readonly receiving?: ScalarReceivingRead;
   readonly localAlternateDirective?: true;
-  readonly pendingPreparationAmount?: TextRange;
+  readonly pendingPreparation?: { readonly amount: TextRange; readonly time?: TextRange };
 }
 
 interface UtteranceBoundAmountCurrent {
@@ -25666,7 +25666,7 @@ interface UtteranceScalarSourceQuery extends HpsgActiveConstraint {
   readonly memberFields: number;
   readonly receiving?: ScalarReceivingRead;
   readonly localAlternateDirective?: true;
-  readonly pendingPreparationAmount?: TextRange;
+  readonly pendingPreparation?: { readonly amount: TextRange; readonly time?: TextRange };
 }
 
 interface UtteranceBoundAmountQuery extends HpsgActiveConstraint {
@@ -25803,14 +25803,18 @@ function measuredMaterialReceiving(context: HpsgClauseContext, source: ScalarUni
 }
 
 function completedPreparationReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
-  amount: TextRange, role: AdviceArgumentRole | undefined, start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  amount: TextRange, role: AdviceArgumentRole | undefined, start: number, end: number,
+  time?: ScalarModifierReceivingRead): ScalarAdministrationReceivingRead | undefined {
   if (!source.preparationBinding || source.members !== 1 || source.pendingStart !== undefined ||
-      source.pendingEnd !== undefined || source.prn || source.schedule || source.route || source.cycle) return;
+      source.pendingEnd !== undefined || source.prn || source.schedule !== !!time || source.route || source.cycle) return;
   return scalarAdministrationReceiving(context, {
-    kind: "scalar-administration", key: "", bound: true, completedPreparation: role ? "participant" : "site",
+    kind: "scalar-administration", key: "", bound: true, completedPreparation: time ? undefined : role ? "participant" : "site",
     doseRange: amount, directiveClosed: true, guarded: false,
-    indicationEligible: false, timed: false, hasClock: false, dimensions: 0,
-    left: UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following,
+    ownedEventRange: time?.timeFrontier?.event, clockRange: time?.timeFrontier?.clock,
+    hasEventSelection: time?.eventFragment || undefined, indicationEligible: false,
+    timed: time?.timed ?? false, hasClock: time?.hasClock ?? false, dimensions: time?.dimensions ?? 0,
+    left: UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following |
+      (time ? UtteranceRole.TreatmentIndex : 0),
     right: 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning,
     constraints: { administration: true, juxtaposition: true, terminalBody: true, acceptsMarker: 8,
       terminal: false, adjunct: false, frontedPendingRight: role === AdviceArgumentRole.Material
@@ -25826,11 +25830,19 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   start: number, end: number): ScalarAdministrationReceivingRead | undefined {
   if (source?.materialAttachment && left.stage === "scalar-source" && left.source.materialValence &&
       right.stage === "instruction-text") return measuredMaterialReceiving(context, source, start, end);
-  if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparationAmount &&
-      right.stage === "scalar-source" && right.receiving?.kind === "scalar-recipient" &&
-      right.source.lexicalSiteTarget && right.receiving.siteRange &&
-      left.source.pendingEnd === right.receiving.siteRange.end && source.traits & SIGN_TRAIT_BITS.site)
-    return completedPreparationReceiving(context, source, left.pendingPreparationAmount, undefined, start, end);
+  if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparation && right.stage === "scalar-source") {
+    const { amount, time } = left.pendingPreparation, read = right.receiving;
+    if (read?.kind === "scalar-recipient" && right.source.lexicalSiteTarget && read.siteRange &&
+        left.source.pendingEnd === read.siteRange.end && source.traits & SIGN_TRAIT_BITS.site)
+      return completedPreparationReceiving(context, source, amount, undefined, start, end);
+    if (time && (source.type === "head-adjunct-phrase" || source.type === "clause-sign") && read?.kind === "scalar-modifier" &&
+        read.dimensions === ScalarModifierDimension.Time && !read.coordinationMarker && !read.route && !read.procedureSchedule) {
+      const observed = read.timeFrontier?.event ?? read.timeFrontier?.clock;
+      if (observed && amount.end <= observed.start && observed.start <= time.start && observed.end === time.end &&
+          observed.end === context.tokens[end - 1].sourceEnd)
+        return completedPreparationReceiving(context, source, amount, undefined, start, end, read);
+    }
+  }
   if (!source?.attachedInstructionAdjunct) return;
   const owner = left.stage === "bound-amount-owner" ? left.read :
     left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
@@ -25870,11 +25882,12 @@ function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScal
 }
 
 function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number,
-  receiving?: ScalarReceivingRead, localAlternateDirective?: true, pendingPreparationAmount?: TextRange): UtteranceScalarSourceQuery {
-  return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective, pendingPreparationAmount,
+  receiving?: ScalarReceivingRead, localAlternateDirective?: true, pendingPreparation?: UtteranceScalarSourceCurrent["pendingPreparation"]): UtteranceScalarSourceQuery {
+  return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective, pendingPreparation,
     key: "utterance-current-scalar-source:" + source.key + ":" + memberFields +
       (receiving ? ":" + receiving.key : "") + (localAlternateDirective ? ":local-withholding" : "") +
-      (pendingPreparationAmount ? ":open-preparation:" + pendingPreparationAmount.start + ":" + pendingPreparationAmount.end : "") };
+      (pendingPreparation ? ":open-preparation:" + pendingPreparation.amount.start + ":" + pendingPreparation.amount.end +
+        (pendingPreparation.time ? ":time:" + pendingPreparation.time.start + ":" + pendingPreparation.time.end : "") : "") };
 }
 
 /** An unmeasured Method and its overt outgoing linker do not fill a
@@ -25957,9 +25970,23 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
     const site = sign.synsem.valence.site;
     if (range && original?.preparation && !original.administration &&
         sign.synsem.valence.instructionActions?.length === 1) {
-      if (!site && scalar.pendingEnd !== undefined)
+      if (!site && scalar.pendingEnd !== undefined) {
+        // This Amount and any still-open Time belong to the same original
+        // Action. A different outstanding role cannot close as that Time.
+        const boundary = sign.tokens[sign.tokens.length - 1].sourceEnd;
+        let time: TextRange | undefined;
+        for (const arg of original.frame.args) {
+          const span = arg.span;
+          if (!span || span.end <= boundary) continue;
+          if (time || arg.role !== AdviceArgumentRole.Time || span.start < boundary || span.end !== scalar.pendingEnd) {
+            time = undefined;
+            break;
+          }
+          time = span;
+        }
         return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem),
-          pendingPreparationAmount: range, receiving: scalarReceivingRead(context, sign, scalar) };
+          pendingPreparation: { amount: range, time }, receiving: scalarReceivingRead(context, sign, scalar) };
+      }
       if (site?.range?.end === original.frame.span.end && range.end <= site.range.start &&
           selectedDirectiveClosure(sign).closed) {
         const completed = completedPreparationReceiving(context, scalar, range, undefined, sign.span.start, sign.span.end);
@@ -30223,7 +30250,7 @@ export function utteranceCurrentQuery(
       if (current.stage === "open-measured-phase") return openMeasuredPhaseQuery(current);
       if (current.stage === "bound-time-choice") return boundTimeChoiceQuery(current);
       if (current.stage === "closed-procedural-conjunct") return current;
-      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective, current.pendingPreparationAmount);
+      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective, current.pendingPreparation);
       if (current.stage === "bound-amount-owner") return { ...current, key: "bound-amount-owner:" + current.fields + ":" + current.read.key };
 
       if (current.stage === "scope-predicate")
