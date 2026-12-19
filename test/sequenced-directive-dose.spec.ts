@@ -137,8 +137,11 @@ describe("a several-dose regimen before a closing direction", () => {
   it.each([
     "then lie down", "then wait 30 minutes", "then remove after 1 hour",
     "then avoid alcohol", "then avoid food for 30 minutes"
-  ])("returns a partial result without throwing: %s", (tail) => {
+  ])("preserves both doses, their timing and the closing instruction: %s", (tail) => {
     const result = parseSig(`${regimen}, ${tail}`);
-    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toContain(2);
+    expect(result.items.map(({ fhir }) => [fhir.doseAndRate?.[0]?.doseQuantity?.value, fhir.timing?.repeat?.when]))
+      .toEqual([[1, ["MORN"]], [2, ["HS"]]]);
+    const last = result.items[1];
+    expect([last.fhir.text, last.meta.leftoverText].join(" ")).toContain(tail);
   });
 });
