@@ -725,8 +725,31 @@ function selectedPhaseOperatorHead(sign: HpsgSign): TextRange | undefined {
   return directive.head;
 }
 
-/** The selected lexical Action can govern an Amount even without a separately
- * coded administration Method. Its directive must cover exactly this head. */
+/** This native request exposes the selected Amount only when the same Action
+ * still has a nominal or material to compose. An already complete procedure
+ * (including a separately admitted Time) has no open Amount request here. */
+function selectedOpenPreparationSource(action: AdviceFrame): TextRange | undefined {
+  let selected: AdviceArgument | undefined;
+  for (const argument of action.args) {
+    if (argument.role !== AdviceArgumentRole.Amount || !argument.span || !argument.quantity) continue;
+    if (selected && (selected.span!.start !== argument.span.start || selected.span!.end !== argument.span.end ||
+        !equalStructuredValues(selected.quantity, argument.quantity))) return;
+    selected = argument;
+  }
+  const source = selected?.span;
+  if (!source) return;
+  for (const argument of action.args) {
+    const span = argument.span;
+    if (!span) continue;
+    if ((argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+        span.start === source.start && span.end > source.end &&
+        (!hasAdviceArgumentFacts(argument) || argument.role === AdviceArgumentRole.Theme &&
+          equalStructuredValues(argument.quantity, selected.quantity) && argument.components?.length)) return source;
+    if (argument.role === AdviceArgumentRole.Material && span.start >= source.end && span.end <= action.span.end &&
+        (argument.coding?.code || argument.conceptId)) return source;
+  }
+}
+
 function selectedAmountHead(sign: HpsgSign): TextRange | undefined {
   if (sign.type === "adjustment-sign") return selectedPhaseOperatorHead(sign);
   if (sign.synsem.head.method) return sign.type === "method-sign" || selectedDirectiveMethod(sign)
@@ -735,8 +758,9 @@ function selectedAmountHead(sign: HpsgSign): TextRange | undefined {
   if (sign.type !== "instruction-sign" || actions?.length !== 1 || directives?.length !== 1 ||
       selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(actions[0])) return;
   const head = directives[0].head;
-  if (head?.start === sign.tokens[0]?.sourceStart && head.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd)
-    return head;
+  if (head?.start !== sign.tokens[0]?.sourceStart || head.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
+  const source = selectedOpenPreparationSource(actions[0]);
+  if (source && source.start >= head.end) return head;
 }
 
 const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
@@ -786,10 +810,15 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
     const dose = daughter.synsem.head.dose, binding = dose?.actionBinding;
     const source = binding?.argument.span;
     const governor = selectedAmountGovernor(daughter);
-    // An instruction without a Method governs only its own registered
-    // preparation Amount. It cannot stand in for the Method on an
-    // independently measured administration of the same lexical Action.
-    if (!binding || !source || !governor || !owner.synsem.head.method && (!binding.preparation || binding.administration) ||
+    const openPreparation = !owner.synsem.head.method && owner.type !== "adjustment-sign" &&
+      owner.synsem.valence.instructionActions?.[0]
+      ? selectedOpenPreparationSource(owner.synsem.valence.instructionActions[0]) : undefined;
+    // The lexical request covers the exact adjacent Amount, never an interval
+    // after a separate Theme or a different selected administration.
+    if (!binding || !source || !governor || !owner.synsem.head.method &&
+        (owner.type === "adjustment-sign" ? binding.preparation || binding.administration :
+          !binding.preparation || binding.administration || owner.span.end !== daughter.span.start ||
+          openPreparation?.start !== source.start || openPreparation.end !== source.end) ||
         !doseBindingAcceptsMethod(dose, owner.synsem.head.method) ||
         owner.span.end > daughter.span.start ||
         !owner.synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === governor)) return;
