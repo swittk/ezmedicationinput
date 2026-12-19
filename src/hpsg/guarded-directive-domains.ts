@@ -4098,8 +4098,13 @@ function composeScalarConstraintFields(
   if (required) return withLocalArgumentPort(result, { ...required, mode: "attached" });
   // A native source can acquire another selected modifier without losing
   // the measured recipient it already owns after a closed preparation.
-  if (selected.construction.headSide === "right" && right.precedingProcedure && !left.members &&
-      operation === "unify") result = retainProceduralAdministration(result);
+  const headed = selected.construction.headSide === "right" ? right : left;
+  const modifier = selected.construction.headSide === "right" ? left : right;
+  if (headed.precedingProcedure && !modifier.members && result.members === headed.members &&
+      !(modifier.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"])) &&
+      (selected.construction.kind === "head-adjunct" || selected.construction.kind === "head-complement" ||
+       selected.construction.kind === "head-marker"))
+    result = retainProceduralAdministration(result);
 
   if (selected.construction.kind === "head-marker" && traits & SIGN_TRAIT_BITS.site &&
       !!left.siteConjunction !== !!right.siteConjunction) result = withSiteConjunction(result);
@@ -4434,6 +4439,9 @@ export function composeScopePredicateConstraint(
     left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth, target.preparationBinding,
     undefined, undefined, directive ? leftPredicate ? "fronted" : "postposed" : undefined,
     target.signedNegative);
+  // Scope qualifies the same measured recipient; the preceding procedure
+  // does not become a second administered amount or own the guard.
+  if (target.precedingProcedure) original = retainProceduralAdministration(original);
   // Guard attachment preserves the target's selected schedule. The
   // resulting current interface must retain the same position role.
   if (target.positionedTime) original = positionedCalendarSource(original);
@@ -4677,8 +4685,9 @@ function retainProceduralAdministration(value: ScalarUnificationConstraint): Sca
   return { ...value, precedingProcedure: true, key, countFreeKey: key };
 }
 
-function independentMeasuredRecipient(value: IndependentActionInput): value is ScalarUnificationConstraint {
-  return value.kind === "scalar-unification" && value.scopeOwner && value.members === 1 && !value.preparationBinding &&
+function independentMeasuredRecipient(value: IndependentActionInput): value is ScalarUnificationConstraint | GuardedScalarConstraint {
+  return (value.kind === "scalar-unification" || value.kind === "guarded-scalar") &&
+    value.scopeOwner && value.members === 1 && !value.preparationBinding &&
     value.pendingStart === undefined && value.pendingEnd === undefined && !value.directiveScope &&
     !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["administration-head"]);
 }
@@ -5904,12 +5913,6 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           const role = continuedClockRole(leftScalar, rightScalar, result);
           if (role) return clockSourceRole(result, role);
         }
-        if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
-            leftScalar.precedingProcedure && rightScalar.kind === "scalar-unification" && !rightScalar.members &&
-            !(rightScalar.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marker |
-              SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.condition)) && result.members === leftScalar.members &&
-            (result.type === "head-adjunct-phrase" || result.type === "head-complement-phrase"))
-          return retainProceduralAdministration(result);
         if (result?.kind === "scalar-unification" && result.selectedProcedureSite === "closed" && result.pendingProcedureAdjunctEnd === undefined && result.siteBoundary)
           return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary,
             start, end, result.owned) };

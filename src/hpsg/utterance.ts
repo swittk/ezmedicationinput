@@ -29543,8 +29543,15 @@ function closedProcedureScopeReceipt(
  * The original producing edge retains the operator and both Action owners. */
 function selectedProcedureAdministration(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
-  split: number, end: number): ScalarUnificationConstraint | undefined {
-  const source = active as ScalarUnificationConstraint | undefined;
+  split: number, end: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
+  const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
+  if (source?.kind === "guarded-scalar" && source.precedingProcedure &&
+      (left.stage === "scalar-source" && left.source.precedingProcedure &&
+        (right.stage === "scope-predicate" || right.stage === "scalar-source" && !right.source.members) ||
+       right.stage === "scalar-source" && right.source.precedingProcedure && left.stage === "scope-predicate")) return source;
+  if (source?.kind === "scalar-unification" && source.precedingProcedure && source.type === "head-marker-phrase" &&
+      left.stage === "scalar-source" && left.source.precedingProcedure &&
+      (right.stage === "alternative-marker" || right.stage === "conjunction-marker" || right.stage === "sequence-marker")) return source;
   const prior = source?.kind === "scalar-unification" ? source.nestedAdministration : undefined;
   const operand = right.stage === "scalar-source" ? right.source.nestedAdministration : undefined;
   if (source?.kind === "scalar-unification" && source.precedingProcedure &&
