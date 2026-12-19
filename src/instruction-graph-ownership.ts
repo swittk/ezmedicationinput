@@ -539,10 +539,12 @@ function argumentCoveredByCanonicalText(
 }
 
 export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefined {
-  if (arg.role !== AdviceArgumentRole.Time || !arg.normalized) return undefined;
-  if (KNOWN_EVENT_TIMINGS.has(arg.normalized)) return arg.normalized as EventTiming;
-  // The producer selects the registered concept. Wording is never re-read here.
-  return arg.conceptId ? getMedicationInstructionConcept(arg.conceptId)?.eventTiming : undefined;
+  if (arg.role !== AdviceArgumentRole.Time) return undefined;
+  if (arg.normalized && KNOWN_EVENT_TIMINGS.has(arg.normalized)) return arg.normalized as EventTiming;
+  // The selected concept, or its registered coding, owns the code. Wording is never re-read.
+  if (arg.conceptId) return getMedicationInstructionConcept(arg.conceptId)?.eventTiming;
+  const { system, code } = arg.coding ?? {};
+  return system && code ? getMedicationInstructionConcept(code, system)?.eventTiming : undefined;
 }
 
 function eventSpecifiesRelation(timing: EventTiming, relation: AdviceRelation | undefined): boolean {
