@@ -473,7 +473,7 @@ export function independentlyTimedAction(sign: HpsgSign): boolean {
 }
 function scheduledNominalAction(sign: HpsgSign): boolean {
   if (sign.synsem.head.method?.headClass === "procedure" && independentlyTimedAction(sign)) return true;
-  return !!sign.synsem.valence.temporal?.independentCadence && closedLocalSiteQualifier(sign, "clock-limit");
+  return !!sign.synsem.valence.temporal?.independentCadence && closedLocalSiteQualifier(sign);
 }
 /** A fronted condition selects the following medication limit.
  * Without a Method, Amount or Repeat it leaves the dose unknown.
@@ -20960,7 +20960,7 @@ interface NativeUtteranceConstraints {
   readonly postposedMaterialAdjunct?: true;
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
-  readonly localSiteClockLimit?: true;
+  readonly scheduledLocalSite?: true;
   readonly independentInstructionHost?: true;
   readonly closedLiteralInstruction?: true;
   measuredProhibition?: boolean;
@@ -24953,15 +24953,15 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     // the actual daughter still has to prove independent head and row closure.
     const independentInstructionHost = !start && anchoredActivity ? true : undefined;
     const mode = UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence |
-      (source.localSiteClockLimit ? UtteranceRole.BeforeConjunction | UtteranceRole.LeadingChoice : 0);
-    const accepts = 1 | 4 | UtteranceRole.ImplicitIndependent | (source.localSiteClockLimit ? 8 : 0);
+      (source.scheduledLocalSite ? UtteranceRole.BeforeConjunction | UtteranceRole.LeadingChoice : 0);
+    const accepts = 1 | 4 | UtteranceRole.ImplicitIndependent | (source.scheduledLocalSite ? 8 : 0);
     return { key: "foreign-procedure-activity:" + (independentInstructionHost ? "initial:" : "") + source.key,
       members: 1, rankMode: 12,
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
         adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: mode, closedLocalProcedure: true,
-        localSiteClockLimit: source.localSiteClockLimit, independentInstructionHost },
+        scheduledLocalSite: source.scheduledLocalSite, independentInstructionHost },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode |
         (independentInstructionHost ? UtteranceRole.Following : 0),
         right: UtteranceRole.AfterPhrase | accepts } };
@@ -31674,7 +31674,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const rightAdministration = bc ? bc.administration : !right.pending;
     const localProcedure = ac?.closedLocalProcedure && right.pending && !right.pending.condition &&
       (right.pending.kind === "independent" && right.pending.implicit || right.pending.kind === "sequence" ||
-       ac.localSiteClockLimit && !right.pending.implicit && (right.pending.kind === "coordination" || right.pending.kind === "alternative"));
+       ac.scheduledLocalSite && (right.pending.kind === "coordination" || right.pending.kind === "alternative" && !right.pending.implicit));
     if (rightComposed && right.pending &&
         (leftAdministration || localProcedure || ac?.closedLiteralInstruction && !right.pending.condition ||
           a && (leadingProcedureOperand(a, right.pending, context) ||
@@ -32011,7 +32011,7 @@ export function utterancePhraseRule(
         left: closedDirectivePorts.possible | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination |
           UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following |
           UtteranceRole.TreatmentIndex | UtteranceRole.Warning | UtteranceRole.BeforeSequence | UtteranceRole.BeforeCalendar |
-          ((state as ScalarUnificationConstraint | undefined)?.localSiteClockLimit ? UtteranceRole.BeforeConjunction | UtteranceRole.LeadingChoice : 0),
+          ((state as ScalarUnificationConstraint | undefined)?.scheduledLocalSite ? UtteranceRole.BeforeConjunction | UtteranceRole.LeadingChoice : 0),
         right: administrationTimePorts.possible | UtteranceRole.AfterPhrase | UtteranceRole.Following | UtteranceRole.ImplicitIndependent | 4 | 8 | 1 | 2 | UtteranceRole.Juxtaposition |
           UtteranceRole.Warning
       };

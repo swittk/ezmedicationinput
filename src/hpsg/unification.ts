@@ -13758,8 +13758,7 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   if (!selected) return;
   const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
-  if ("kind" in leftSource && leftSource.kind === "scalar-unification" &&
-      leftSource.producing.kind === "scalar-unification" && leftSource.producing.displacedClock === "delimited") {
+  if (producing.kind !== "scope-predicate" && producing.displacedClock === "selected") {
     // A lexical head beside the boundary is only a candidate. The actual
     // native Clock must survive on that selected Action and consume its own
     // punctuation, not become a free schedule or migrate to another member.

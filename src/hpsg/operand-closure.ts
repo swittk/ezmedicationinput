@@ -101,7 +101,7 @@ function ownsLocalClockLimits(sign: HpsgSign, owner: AdviceFrame): boolean {
 
 /** A complete selected anatomical Action keeps its own local
  * cadence/indication across an independent utterance boundary. */
-export function closedLocalSiteQualifier(sign: HpsgSign, qualifier?: "clock-limit"): boolean {
+export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, site = valence.site;
   const actions = valence.instructionActions, owner = site?.actionOwner;
   if (!owner || actions?.length !== 1 || actions[0] !== owner || !site ||
@@ -120,7 +120,6 @@ export function closedLocalSiteQualifier(sign: HpsgSign, qualifier?: "clock-limi
       (site.nominalRange ?? site.range)?.start !== siteArgument.span.start || site.range?.end !== siteArgument.span.end) return false;
   if (head.schedule && valence.temporal?.independentCadence && valence.temporal.recurrenceRanges?.length &&
       owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && ownsLocalClockLimits(sign, owner)) return true;
-  if (qualifier === "clock-limit") return false;
   // These qualifiers were discharged into the Action itself, not into the
   // independent medication schedule. An unresolved complement cannot close.
   if (!head.schedule && !valence.prn && owner.args.length > 1 && owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {

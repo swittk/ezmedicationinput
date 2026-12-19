@@ -41,6 +41,27 @@ function choice(course: CanonicalCourse) {
 describe("procedure clocks without a measured dose", () => {
   const daily = (clock: string) => ({ from: start, orderedAt: start, timeZone: "UTC", limit: 1,
     frequencyDefaults: { byCode: { QD: [clock] }, byFrequency: { "freq:1/d": [clock] } } });
+  it.each([
+    ["Wash the wound once daily, before 08:00 or after 17:00 take 1 tablet", "the wound"],
+    ["ล้างแผลวันละครั้ง, ก่อน08:00น. หรือหลัง17:00น. กินยา 1 เม็ด", "แผล"]
+  ])("does not take the following dose's fronted limits for an independently scheduled procedure: %s", (source, site) => {
+    for (const input of views(source)) {
+      const rows = importCanonicalCourse(input).stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      const [procedure, dose] = rows;
+      expect(procedure.syntax?.instructionGraph?.actions[0].args).toMatchObject([{ role: AdviceArgumentRole.Site, text: site }]);
+      expect(procedure.amounts?.length ?? 0).toBe(0);
+      expect(procedure.schedule?.recurrence?.frequency).toBe(1);
+      expect(dose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(dose.schedule?.recurrence?.frequency).toBeUndefined();
+      const action = dose.syntax?.instructionGraph?.actions[0];
+      expect(action?.predicate.lemma).toBe("take");
+      expect(action?.args.find(arg => arg.role === AdviceArgumentRole.Time)?.clockAlternatives).toMatchObject([
+        { relation: AdviceRelation.Before, time: "08:00:00" }, { relation: AdviceRelation.After, time: "17:00:00" }
+      ]);
+    }
+  });
+
   it.each(["or", "and"])("keeps a provider's unmeasured clock limit on its own side of %s", join => {
     const options: ParseOptions = { instructionActionMap: { lavage: {
       code: "clinic-lavage", display: "Lavage", semanticClass: "procedure", procedural: true,

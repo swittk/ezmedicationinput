@@ -1535,7 +1535,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly datedClockOperand?: true;
   /** Orthogonal local Time facet still selectable on this measured prohibition. */
   readonly nextMeasuredQualifier?: "weekday" | "interval";
-  readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
+  readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "prefixed-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time argument occurrence and value: the receiving Clock must match both. */
@@ -1585,7 +1585,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly relativeTime?: true;
   readonly lexicalSiteTarget?: string;
   readonly selectedProcedureSite?: "pending" | "closed";
-  readonly localSiteClockLimit?: true;
+  readonly scheduledLocalSite?: true;
   readonly localSiteCoordination?: "closed" | "marked-conjunct" | "marked-successor";
   /** Each member independently closed its local procedural Activity. The
    * conjunction's marker does not reopen any of those internal arguments. */
@@ -4312,10 +4312,12 @@ function composeScalarConstraintFields(
     !!left.localClockIdentity && left.localClockIdentity === right.localClockIdentity && right.positionedTime;
   // A relative Time restrains an existing cadence; it cannot create one.
   // Its selected Point and coordination stay on the original daughter.
-  const clockArgument = left.schedule && right.displacedClock === "argument" && right.schedule;
+  const markedClock = right.displacedClock === "prefixed-argument";
+  const clockArgument = left.schedule && (right.displacedClock === "argument" || markedClock) && right.schedule;
   if (left.selectedProcedureSite === "closed" && left.siteBoundary && (!left.pendingProcedureAdjunctEnd || localClock) &&
       (!!(right.traits & SIGN_TRAIT_BITS["local-cadence-indication"]) || localClock || clockArgument) && !right.selectedProcedureSite && !right.members && !right.route && !right.cycle &&
-      !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked)) &&
+      !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker)) &&
+      (!(right.traits & SIGN_TRAIT_BITS.marked) || markedClock) &&
       (clockArgument || right.type === "schedule-sign" && right.schedule && !left.schedule && !right.prn ||
        right.type === "prn-sign" && right.prn && !left.prn && !right.schedule)) {
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
@@ -4326,9 +4328,10 @@ function composeScalarConstraintFields(
     const value = scalarConstraint(schema, traits, false, left.schedule || right.schedule, left.prn || right.prn,
       false, left.clause, 1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
     const closed = procedureSiteScalar(value, "closed", left.siteBoundary);
-    if (!clockArgument) return closed;
-    const key = closed.key + "|cadence-clock-limit";
-    return { ...closed, localSiteClockLimit: true, key, countFreeKey: key };
+    if (!left.scheduledLocalSite && !clockArgument &&
+        !(right.schedule && right.traits & SIGN_TRAIT_BITS["local-cadence-indication"])) return closed;
+    const key = closed.key + "|scheduled-local-site";
+    return { ...closed, scheduledLocalSite: true, key, countFreeKey: key };
   }
   if (left.selectedProcedureSite || right.selectedProcedureSite) {
     if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
@@ -6638,6 +6641,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return clockSourceRole(closed, a.displacedClock === "point" ? "delimited-point" : "delimited");
       }
 
+      if (a.kind === "predicate-boundary" && a.localDelimiter && a.scalar?.kind === "scalar-unification" &&
+          b.kind === "scalar-unification" && b.displacedClock === "argument") {
+        const marked = composeScalarUnificationConstraint(a.scalar, b, context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
+        if (marked?.type === "head-marker-phrase") return clockSourceRole(marked, "prefixed-argument");
+      }
       if (a.kind === "predicate-boundary" &&
           !(b.kind === "scalar-unification" && b.schedule && b.members === 0 &&
             !(b.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked)) &&
@@ -6688,7 +6696,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             rightScalar.type === "schedule-sign" && !rightScalar.members && rightScalar.repeatModifier)
           return withRepeatModifier(result, rightScalar.repeatModifier);
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
-            leftScalar.displacedClock === "delimited") {
+            (leftScalar.displacedClock === "delimited" || leftScalar.displacedClock === "argument" &&
+             rightScalar.kind === "scalar-unification" && rightScalar.members === 1 && rightScalar.scopeOwner &&
+             (rightScalar.traits & SIGN_TRAIT_BITS.dose) && (rightScalar.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+             !rightScalar.directiveScope && !rightScalar.preparationBinding && !rightScalar.signedAlternative &&
+             result.type === "head-adjunct-phrase")) {
           return clockSourceRole(result, "selected");
         }
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification" &&
