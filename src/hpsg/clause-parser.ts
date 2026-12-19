@@ -1,4 +1,4 @@
-import { witnessedPositionArgument } from "./associative-operand-domains";
+import { associativeArgumentFrontiers, witnessedPositionArgument } from "./associative-operand-domains";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -13728,6 +13728,88 @@ function groundedLocalInteriors(context: HpsgClauseContext, starts: LexicalBound
   } });
 }
 
+/** Independent terms of an explicit disjunction can share associations only
+ * if the original Action, Amount and local qualifiers survive the native
+ * join untouched. A shared suffix stays outside the witnessed argument. */
+function witnessedMeasuredChoice(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { tokens, limit } = context;
+  if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration")) return;
+  const marks: HpsgSign[] = [];
+  for (let at = 1; at < limit; at++) for (const { sign } of starts[at] ?? []) {
+    const marker = sign?.synsem.cont.coordinationMarker;
+    if (!marker && !sign?.synsem.cont.instructionRelationMarkers?.length) continue;
+    // A second lexical reading is an actual competing governor, not another
+    // spelling of this outer choice. Leave its chart entirely unrestricted.
+    if (!sign || starts[at]!.length !== 1 || sign.type !== "connector-sign" ||
+        marker?.coordination !== "disjunction" || marker.implicit ||
+        sign.synsem.cont.instructionRelationMarkers?.length || sign.synsem.valence.instructionCondition) return;
+    marks.push(sign);
+  }
+  if (marks.length < 2) return;
+
+  const owners = new Set<AdviceFrame>(), stops = [0];
+  let start = 0, prior: HpsgSign | undefined, earlier: HpsgSign | undefined, priorPair: HpsgSign | undefined;
+  const join = (left: HpsgSign, edge: HpsgSign, right: HpsgSign) => {
+    const pending = registeredNativeDaughter(UTTERANCE_RULE, context, edge, right);
+    return pending && registeredNativeDaughter(UTTERANCE_RULE, context, left, pending);
+  };
+  for (let i = 0; i <= marks.length; i++) {
+    const end = marks[i]?.span.start ?? limit;
+    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true)) return;
+    // This is the original ranked single-recipient production, not a new
+    // recognizer. It rejects competing local needs and unlike rooted terms.
+    const local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start);
+    const term = local?.product, b = term?.synsem.head.dose?.actionBinding;
+    const owner = b && selectedActionOrigin(b.administration ?? b.frame);
+    if (!term || local?.openLocalNeeds || term.span.start !== start || term.span.end !== end ||
+        term.consumedTokenIndices.length !== end - start || term.warnings?.length || !owner || owners.has(owner) ||
+        owner.polarity || owner.modality || b?.preparation || !b?.argument.span ||
+        owner.span.start !== tokens[start].sourceStart || owner.span.end !== tokens[end - 1].sourceEnd ||
+        term.synsem.cont.utterance || term.synsem.nonlocal?.scopeRequirements?.length) return;
+    // The selected product is a witness, not permission to discard a
+    // competing registered Action or another Amount argument on this port.
+    for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+      if (!sign) return;
+      const other = sign.synsem.head.dose?.actionBinding;
+      if (other && (selectedActionOrigin(other.administration ?? other.frame) !== owner ||
+          other.argument !== b.argument)) return;
+      for (const action of sign.synsem.valence.instructionActions ?? [])
+        if (selectedActionOrigin(action) !== owner) return;
+    }
+    if (prior) {
+      const edge = marks[i - 1], pair = join(prior, edge, term), value = pair?.synsem.cont.utterance;
+      if (!pair || pair.warnings?.length || !value || value.pending || value.kind !== "alternative" ||
+          value.adjuncts?.length || value.links.length !== 1 || value.members.length !== 2 ||
+          !value.members[0].choice || !value.members[1].choice || value.members[0].choice.nested || value.members[1].choice.nested ||
+          value.members[0].choice.groupId !== value.members[1].choice.groupId ||
+          value.members[0].choice.branchId === value.members[1].choice.branchId) return;
+      const localPair = equalStructuredValues(value.members[0].synsem, prior.synsem) &&
+        equalStructuredValues(value.members[1].synsem, term.synsem);
+      if (earlier && priorPair) {
+        const a = join(priorPair, edge, term), b = join(earlier, marks[i - 2], pair);
+        if (!a || !b || a.type !== b.type || a.score !== b.score || evidenceLength(a) !== evidenceLength(b) ||
+            a.warnings?.length || b.warnings?.length || !equalStructuredValues(a.synsem, b.synsem)) return;
+      }
+      // A source from the final distinct owner can qualify an earlier
+      // branch. The whole receiving operand and every crossing of it stay
+      // outside the cut. An internal transfer does not prove a closed run.
+      if (!localPair) {
+        if (i !== marks.length) return;
+        break;
+      }
+      priorPair = pair;
+      stops.push(edge.span.end);
+    }
+    owners.add(owner);
+    stops.push(end);
+    earlier = prior;
+    prior = term;
+    start = marks[i]?.span.end ?? end;
+  }
+  // Before three proved operands there is no internal association to share.
+  return owners.size >= 3 ? associativeArgumentFrontiers(stops, limit) : undefined;
+}
+
 /** A registered Then crossing a hard delimiter joins an already authored
  * phase to its predecessor. When all phase bodies prove the same native
  * source closure used by sentence partitioning, no other cross-boundary
@@ -13813,7 +13895,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??
         groundedOrderedCoverage(context, starts) ?? groundedSentenceCoverage(context, starts) ??
-        groundedLocalInteriors(context, starts) ?? witnessedPositionArgument(context, starts, UNIFY_ADJACENT.restricted!);
+        groundedLocalInteriors(context, starts) ?? witnessedPositionArgument(context, starts, UNIFY_ADJACENT.restricted!) ??
+        witnessedMeasuredChoice(context, starts);
     }
   },
 

@@ -61,11 +61,13 @@ it("executes each required successor after its own sentence's course, not the ot
 });
 
 it.each([
-  "Take 1 mL at 06:00 or Take 2 mL at 07:00 or Take 3 mL at 08:00 for 3 days",
-  "กิน 1 มล เวลา 06:00 หรือ กิน 2 มล เวลา 07:00 หรือ กิน 3 มล เวลา 08:00 เป็นเวลา 3 วัน",
-  "Take 1 mL at 06:00 or 2 mL at 07:00 or 3 mL at 08:00 for 3 days"
-])("retains every measured option and executes only the chosen one: %s", source => {
-  const parsed = parseSig(source);
+  ["Take 1 mL at 06:00 or Take 2 mL at 07:00 or Take 3 mL at 08:00 for 3 days", 3],
+  ["กิน 1 มล เวลา 06:00 หรือ กิน 2 มล เวลา 07:00 หรือ กิน 3 มล เวลา 08:00 เป็นเวลา 3 วัน", 3],
+  ["Take 1 mL at 06:00 or 2 mL at 07:00 or 3 mL at 08:00 for 3 days", 3],
+  [Array.from({ length: 6 }, (_, i) =>
+    "Take " + (i + 1) + " wardcup at " + String(6 + i).padStart(2, "0") + ":00").join(" or ") + " for 3 days", 6]
+] as const)("retains every measured option and executes only the chosen one: %s", (source, count) => {
+  const parsed = parseSig(source, { unitMap: { wardcup: "mL" } });
   expect(parsed.meta.leftoverText).toBeUndefined();
   const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 7 };
   for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
@@ -73,12 +75,13 @@ it.each([
     const stages = importCanonicalCourse(dosage).stages;
     expect(stages).toHaveLength(1);
     const members = stages[0].administrations;
-    expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 3]);
+    expect(members).toHaveLength(count);
+    for (const [i, member] of members.entries()) expect(member.amounts?.[0]?.quantity).toMatchObject({ value: i + 1, unit: "mL" });
     expect(new Set(members.map(member => member.choice?.groupId)).size).toBe(1);
-    expect(new Set(members.map(member => member.choice?.branchId)).size).toBe(3);
+    expect(new Set(members.map(member => member.choice?.branchId)).size).toBe(count);
     expect(() => nextDueDoses(dosage, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
     for (const [i, member] of members.entries()) {
-      const choice = member.choice!, clock = ["06", "07", "08"][i] + ":00:00";
+      const choice = member.choice!, clock = String(i + 6).padStart(2, "0") + ":00:00";
       const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
       expect(nextDueDoses(dosage, options)).toEqual(["04", "05", "06"].map(day =>
         "2027-01-" + day + "T" + clock + "+00:00"));

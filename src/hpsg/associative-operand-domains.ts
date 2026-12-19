@@ -11,7 +11,7 @@ type Rows = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
  * three or more cells does not have an exterior receiver on either side:
  * its original ordered inputs can enter the same prefix/suffix directly.
  * No span or split crossing the argument boundary is restricted. */
-function associativeArgumentFrontiers(stops: number[], limit: number): ForestSpanAdmission {
+export function associativeArgumentFrontiers(stops: number[], limit: number): ForestSpanAdmission {
   const last = stops[stops.length - 1];
   const local = new Int32Array(last);
   const closing: number[][] = [], opening: number[][] = [];
