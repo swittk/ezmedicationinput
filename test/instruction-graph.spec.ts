@@ -6631,6 +6631,12 @@ it("round74 retains distinct saved Time quantities with the same normalized unit
 });
 
 
+// HS names the selected bedtime event. Its English display may name sleep
+// or bedtime, but the governing relation, event count and word order matter.
+function oralEventWording(text: string, locale: string): string {
+  return locale === "en" ? text.replace(/\bbefore bedtime\b/g, "before sleep") : text;
+}
+
 describe("round74 event daughters beside an oral procedure duration", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   it.each([
@@ -6658,13 +6664,16 @@ describe("round74 event daughters beside an oral procedure duration", () => {
       const options = { locale, realizationMode: "normalized" as const };
       for (const text of [formatCanonicalCourse(native, "long", options),
         ...[rows, fresh(parsed.fhirNext), r6, saved].map(input => formatSig(input, "long", options))]) {
-        expect(text).toBe(locale === "en"
+        expect(oralEventWording(text, locale)).toBe(locale === "en"
           ? "Rinse mouth 15 mL for 30 seconds " + english + "."
           : "บ้วนปาก 15 มิลลิลิตร นาน 30 วินาที" + thai + ".");
       }
     }
     expect(formatSig(parsed.fhir, "long", { locale: sourceLocale, realizationMode: "roundtrip" })).toBe(source);
-    expect(parseInstructionGraphExtension(saved[0].extension)?.sourceText).toBe(source);
+    const reopened = parseInstructionGraphExtension(saved[0].extension)!;
+    expect(reopened.sourceText).toBe(source);
+    expect(reopened.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Time)
+      .map(arg => [arg.normalized, arg.relation])).toEqual([[event, relation]]);
     expect(saved[0].extension).toContainEqual(note);
     expect(JSON.stringify(rows)).toBe(before);
     const changed = fresh(saved);
@@ -6673,7 +6682,7 @@ describe("round74 event daughters beside an oral procedure duration", () => {
       for (const locale of ["en", "th"]) {
         const current = formatSig(input, "long", { locale, realizationMode: "normalized" })
           .split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
-        expect(current).toContain(locale === "en" ? "10 mL for 30 seconds " + english : "10 มิลลิลิตร นาน 30 วินาที" + thai);
+        expect(oralEventWording(current, locale)).toContain(locale === "en" ? "10 mL for 30 seconds " + english : "10 มิลลิลิตร นาน 30 วินาที" + thai);
         expect(current).not.toContain(locale === "en" ? "15 mL" : "15 มิลลิลิตร");
       }
   });
@@ -6733,7 +6742,7 @@ describe("round75 coordinated Time daughters", () => {
         const current = formatSig(input, "long", { locale, realizationMode: "normalized" })
           .split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
         for (const [, , english, thai] of expected)
-          expect(current.split(locale === "en" ? english : thai), current).toHaveLength(2);
+          expect(oralEventWording(current, locale).split(locale === "en" ? english : thai), current).toHaveLength(2);
         if (expected[0][0] === "08:00:00")
           expect(current).toBe(locale === "en"
             ? "Rinse mouth 15 mL for 30 seconds at 8:00 am, 8:00 pm."
