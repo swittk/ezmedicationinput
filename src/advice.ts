@@ -3014,19 +3014,23 @@ function localizedContainerWarning(frame: AdviceFrame, definition: AdditionalIns
   return composeLocalizedRecords([definition.i18n, object.i18n], (parts, locale) => joinLocalizedTokens(locale, parts));
 }
 
-/** Registered codings annotate exact selected occurrences. The same operation
- * serves a native instruction construction and independently supplied graphs.
- * A code never claims uncovered siblings or reconstructs meaning from wording. */
-export function partitionSelectedAdviceInstruction(
+type AdvicePartition = {
+  instruction: CanonicalAdditionalInstructionExpr;
+  wording: "retained" | "registered" | { frame: AdviceFrame };
+};
+
+/** Select the exact supporting occurrences without asking how they display.
+ * Neither a coded body nor a rendered phrase can claim an uncovered sibling. */
+export function selectAdviceInstructionPartitions(
   selected: CanonicalAdditionalInstructionExpr, sourceLocale = "en",
-  scopedFrames: readonly AdviceFrame[] | undefined = selected.frames,
-  realize: (frame: AdviceFrame) => string = frame => realizeAdviceFramesText([frame], "en") ?? frame.sourceText
-): CanonicalAdditionalInstructionExpr[] {
-  if (selected.coding?.code || !selected.frames?.length || !scopedFrames?.length) return [selected];
+  scopedFrames: readonly AdviceFrame[] | undefined = selected.frames
+): AdvicePartition[] {
+  const retain = (): AdvicePartition[] => [{ instruction: selected, wording: "retained" }];
+  if (selected.coding?.code || !selected.frames?.length || !scopedFrames?.length) return retain();
   const supportingOccurrences: AdviceFrame[][] = [];
   const definitions = matchComposedAdviceCodings(scopedFrames, sourceLocale, supportingOccurrences);
-  if (!definitions.length) return [selected];
-  const coded: CanonicalAdditionalInstructionExpr[] = [];
+  if (!definitions.length) return retain();
+  const coded: AdvicePartition[] = [];
   const covered = new Set<AdviceFrame>();
   for (let definitionIndex = 0; definitionIndex < definitions.length; definitionIndex++) {
     const definition = definitions[definitionIndex];
@@ -3037,28 +3041,41 @@ export function partitionSelectedAdviceInstruction(
     if (!frames.length) continue;
     const retainSelectedWording = frames.length === selected.frames.length &&
       adviceTemplateRepresentedActions(frames, definition.coding, sourceLocale).length !== frames.length;
-    // A head code can annotate one member of a directive group without
-    // naming that member's Container. Only its own frame supplies the noun.
     const completeMember = frames.length === 1 && selected.frames.length > 1 &&
       frames[0].args.some(arg => arg.role === AdviceArgumentRole.Container && !arg.relation) &&
       !adviceTemplateRepresentedActions(frames, definition.coding, sourceLocale).length;
     const labels = completeMember ? localizedContainerWarning(frames[0], definition)
       : !retainSelectedWording ? definition.i18n : undefined;
-    coded.push({ ...selected, frames,
-      text: completeMember ? realize(frames[0]) : retainSelectedWording ? selected.text : definition.text ?? selected.text,
-      i18n: labels ? completeMember ? { ...labels, ...selected.i18n } : { ...selected.i18n, ...labels } : selected.i18n,
-      coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined } });
+    const registered = !completeMember && !retainSelectedWording ? definition.text : undefined;
+    coded.push({
+      instruction: { ...selected, frames,
+        text: completeMember ? frames[0].sourceText : registered ?? selected.text,
+        i18n: labels ? completeMember ? { ...labels, ...selected.i18n } : { ...selected.i18n, ...labels } : selected.i18n,
+        coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined } },
+      wording: completeMember ? { frame: frames[0] } : registered !== undefined ? "registered" : "retained"
+    });
     for (const frame of frames) covered.add(frame);
   }
-  if (!coded.length) return [selected];
+  if (!coded.length) return retain();
   if (coded.length === 1 && covered.size === selected.frames.length) return coded;
-  const result: CanonicalAdditionalInstructionExpr[] = [];
+  const result: AdvicePartition[] = [];
   for (const frame of selected.frames) {
     if (covered.has(frame)) {
-      for (const instruction of coded) if (instruction.frames![0] === frame) result.push(instruction);
-    } else result.push({ ...selected, coding: undefined, text: realize(frame), frames: [frame] });
+      for (const row of coded) if (row.instruction.frames![0] === frame) result.push(row);
+    } else result.push({ instruction: { ...selected, coding: undefined, text: frame.sourceText, frames: [frame] },
+      wording: { frame } });
   }
   return result;
+}
+
+/** Materialize the authored or generated labels for a selected output. */
+export function partitionSelectedAdviceInstruction(
+  selected: CanonicalAdditionalInstructionExpr, sourceLocale = "en",
+  scopedFrames: readonly AdviceFrame[] | undefined = selected.frames,
+  realize: (frame: AdviceFrame) => string = frame => realizeAdviceFramesText([frame], "en") ?? frame.sourceText
+): CanonicalAdditionalInstructionExpr[] {
+  return selectAdviceInstructionPartitions(selected, sourceLocale, scopedFrames).map(({ instruction, wording }) =>
+    typeof wording === "string" ? instruction : { ...instruction, text: realize(wording.frame) });
 }
 
 export function selectAdditionalInstructionFromFrames(

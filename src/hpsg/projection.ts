@@ -66,6 +66,7 @@ export interface HpsgProjectionDeps {
 
 export interface HpsgProjectionPresentation {
   renderSelectedInstruction: (frame: AdviceFrame) => string;
+  renderSelectedAdvice: (frame: AdviceFrame) => string | undefined;
   renderUnresolvedCycle: (reason: string) => string;
 }
 
@@ -692,7 +693,10 @@ function materializeInstructionWording(
     }
     if (!selected) selected = rows.slice(0, index);
     const { wordingIntent, ...rest } = row;
-    const rendered = presentation.renderSelectedInstruction(row.frames[0]);
+    const frame = row.frames[0];
+    const rendered = wordingIntent === "selected-advice-or-source"
+      ? presentation.renderSelectedAdvice(frame) ?? row.text
+      : presentation.renderSelectedInstruction(frame);
     selected.push({ ...rest, text: wordingIntent === "selected-action-or-source" ? rendered || row.text : rendered });
   }
   return selected ?? rows;

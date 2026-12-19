@@ -8,7 +8,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { selectsWithholdingTime } from "./withholding-source";
 import { internalPreparationCadence, isCadenceArgument } from "./cadence-argument";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
+import { composedAdviceCodingDefinition, selectAdviceInstructionPartitions, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings } from "../advice";
 import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
@@ -18,8 +18,8 @@ import { refineSelectedAction, intrinsicActionDirective, originPosition, selecte
 import { coordinationConnectorKind } from "./lexical-classes";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-locale-providers";
 import { localizedValue } from "../localization";
-import { realizeSelectedInstructionAction, realizeSelectedOpaqueDirective } from "../instruction-graph";
-import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
+import { realizeSelectedOpaqueDirective } from "../instruction-graph";
+import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionFeature, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
 
 /** Only the completed native tail's scope owner supplies its force. Keep its
  * raw row/source and unknown operand intact; locale wording carries that same
@@ -1123,9 +1123,11 @@ function scopeDirectiveSynsem(
           }
         }
       }
-      scopedRows[i] = dropCoding
-        ? Object.assign({}, row, { frames, coding: undefined, i18n: undefined, text: realizeAdviceFramesText(frames) ?? row.text })
-        : Object.assign({}, row, { frames });
+      if (dropCoding) {
+        const { wordingIntent, ...retained } = row;
+        scopedRows[i] = { ...retained, frames, coding: undefined, i18n: undefined,
+          ...(frames.length === 1 ? { wordingIntent: "selected-advice-or-source" as const } : {}) };
+      } else scopedRows[i] = { ...row, frames };
     }
   }
   const head = scopeDirectiveHead(synsem.head, selected, localDirectiveHead, negativeMethod);
@@ -1962,6 +1964,23 @@ function selectedRecipientNominal(
 /** A preparation can close through two local Event views. Neither alone is
  * the complete instruction. Offer their actual shared Action to the existing
  * scoped matcher, retaining the local Event daughters as source evidence. */
+function nativeAdvicePartitions(
+  selected: HpsgInstructionFeature, locale: string | undefined,
+  scoped: readonly AdviceFrame[], containersUseAction: boolean
+): HpsgInstructionFeature[] {
+  const rows: HpsgInstructionFeature[] = [];
+  for (const { instruction, wording } of selectAdviceInstructionPartitions(selected, locale, scoped)) {
+    if (wording === "retained") { rows.push(instruction); continue; }
+    // A replacement label must not inherit the previous row's presentation.
+    const { wordingIntent, ...rest } = instruction as HpsgInstructionFeature;
+    if (wording === "registered") { rows.push(rest); continue; }
+    rows.push({ ...rest, wordingIntent: containersUseAction &&
+      wording.frame.args.some(arg => arg.role === AdviceArgumentRole.Container && !arg.relation)
+      ? "selected-action" : "selected-advice-or-source" });
+  }
+  return rows;
+}
+
 function completedPreparationRows(
   selected: HpsgSynsem, actions: readonly AdviceFrame[], rows: CanonicalAdditionalInstructionExpr[], locale?: string
 ): CanonicalAdditionalInstructionExpr[] {
@@ -2012,7 +2031,7 @@ function completedPreparationRows(
     const complete = { ...event.instruction, text: owner.sourceText, frames };
     if (material.instruction?.evidence)
       complete.evidence = material.instruction.evidence.concat(complete.evidence ?? []);
-    const [coded] = partitionSelectedAdviceInstruction(complete, locale, scoped);
+    const [coded] = nativeAdvicePartitions(complete, locale, scoped, false);
     if (!coded?.coding?.code) continue;
     const first = material.instruction ?? event.instruction;
     const next: CanonicalAdditionalInstructionExpr[] = [];
@@ -2057,9 +2076,7 @@ function completeSelectedDirectiveRows(
     if (!current) { if (result) result.push(row); continue; }
     const scoped = selectedAdviceCodingFrames(frames, selected);
     if (!scoped) { if (result) result.push(row); continue; }
-    const next = partitionSelectedAdviceInstruction(row, locale, scoped, frame =>
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Container && !arg.relation)
-        ? realizeSelectedInstructionAction(frame) : realizeAdviceFramesText([frame]) ?? frame.sourceText);
+    const next = nativeAdvicePartitions(row, locale, scoped, true);
     if (!result && (next.length !== 1 || next[0] !== row)) result = rows.slice(0, index);
     if (result) for (const value of next) result.push(value);
   }

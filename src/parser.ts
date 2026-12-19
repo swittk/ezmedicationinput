@@ -1,3 +1,4 @@
+import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { nativeUnificationContext } from "./hpsg/native-unification-context";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
@@ -380,6 +381,7 @@ function parseTypedClauseSign(
 export function clauseProjectionPresentation(options?: ParseOptions) {
   return {
     renderSelectedInstruction: (frame: AdviceFrame) => realizeSelectedInstructionAction(frame, "en"),
+    renderSelectedAdvice: (frame: AdviceFrame) => realizeAdviceFramesText([frame], "en"),
     renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
       resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
   };
