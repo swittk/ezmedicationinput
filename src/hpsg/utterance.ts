@@ -30671,10 +30671,15 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       // There are no exclusions, offsets, Sites or other ellipsis licenses
       // in this family. A missing local Day or Time cannot be inherited.
       if (right.position && (!right.position.day || !right.position.time)) return undefined;
+      // Joining two closed recipient scopes through their own independent
+      // delimiter consumes the right link, not either recipient assignment.
+      const separateScopes = left.selectedCalendarScope && right.selectedCalendarScope && !left.pending &&
+        right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition &&
+        right.pending.sourceRange.start === context.tokens[_split].sourceStart;
       return make(undefined, undefined, right.pendingDirectiveAlternative ? left.members : left.members + right.members,
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
-        Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position);
+        Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position, undefined, separateScopes ? true : undefined);
     }
     if (leftAdministration && (rightAdministration || b && bc?.juxtaposition &&
         (context.clinicalCache.explicitConjunction && proceduralOperand(b) ||

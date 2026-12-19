@@ -662,3 +662,17 @@ it("preserves an incomplete per-dose marker without inventing a quantity", () =>
   expect(rows[0].amounts).toBeUndefined();
   expect(() => calculateTotalUnits({ ...query, dosage: parsed.fhir })).toThrow(expect.objectContaining({ code: "missing-dose" }));
 });
+
+it("keeps each completed recipient's own weekday when a third scoped administration joins", () => {
+  const source = "Take 1 mL at 8 am. Hold 1 mL on Tuesday. Take 2 mL at 9 am. Hold 2 mL on Thursday. Take 3 mL at 10 am. Hold 3 mL on Friday";
+  for (const dosage of forms(source)) {
+    const quantities = importCanonicalCourse(dosage).stages.flatMap(stage =>
+      stage.administrations.map(row => row.amounts?.[0]?.quantity?.value));
+    expect(quantities).toEqual([1, 2, 3]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(36);
+    const due = nextDueDoses(dosage, { ...query, limit: 40 }).filter(t => t < "2027-01-11");
+    expect(due).toHaveLength(18);
+    for (const excluded of ["2027-01-05T08:", "2027-01-07T09:", "2027-01-08T10:"])
+      expect(due.some(t => t.startsWith(excluded))).toBe(false);
+  }
+});
