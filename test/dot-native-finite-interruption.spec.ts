@@ -74,3 +74,15 @@ it("uses the actual measured administration as the predecessor even without an o
     expect(calculateTotalUnits({ ...query, dosage: wire })).toMatchObject({ totalUnits: 7, unit: "tab" });
   }
 });
+
+it.each(["Take 1 tablet", "1 tablet"])("preserves the original comma-selected Stop beside %s", predecessor => {
+  const p = parseSig(predecessor + " daily for 3 days, stop for 2 days, then take 2 tablets daily for 2 days.");
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const form of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const wire = fresh(form);
+    expect(nextDueDosesDetailed(wire, query).map(row => [
+      Number(row.time.slice(8, 10)), row.administration.amounts?.[0]?.quantity?.value
+    ])).toEqual([[1, 1], [2, 1], [3, 1], [6, 2], [7, 2]]);
+    expect(calculateTotalUnits({ ...query, dosage: wire })).toMatchObject({ totalUnits: 7, unit: "tab" });
+  }
+});

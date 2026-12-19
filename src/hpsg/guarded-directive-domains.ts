@@ -1532,7 +1532,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly outgoingScopedProcedureLink?: TextRange;
   /** Overt conjunction available to the registered scalar Site rule. */
   readonly siteConjunction?: true;
-  readonly siteOperation?: "form-site-relative" | "restrict-site";
+  /** Non-default construction bound by this deduction, not its daughters. */
+  readonly sourceOperation?: "coordinate-actions" | "form-site-relative" | "restrict-site";
   /** The compatible source-backed relative must cover the complete selected Site. */
   readonly restrictedSiteDemand?: true;
   readonly restrictedSiteStart?: number;
@@ -1544,7 +1545,6 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly elapsedDemand?: AdviceFrame["args"][number];
   readonly elapsedClosed?: true;
   readonly repeatSlots?: number;
-  readonly repeatCoordination?: true;
   readonly courseResult?: TextRange;
   readonly directCourseResult?: true;
   readonly directiveScope?: DirectiveScope;
@@ -1555,7 +1555,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingWithholdClock?: true;
   readonly unboundWithholdTarget?: true;
   readonly activityDay?: "operand" | "selected";
-  readonly treatmentInterruption?: { state: "local" | "marked" | "bound"; range: TextRange };
+  readonly treatmentInterruption?: { state: "local" | "marked" | "coordinated" | "bound"; range: TextRange };
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
@@ -3225,10 +3225,11 @@ function localTreatmentInterruption(sign: HpsgSign, context: HpsgClauseContext |
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), "local", original);
 }
 
-function interruptedCourse(value: ScalarUnificationConstraint, state: "local" | "marked" | "bound",
-  range: TextRange): ScalarUnificationConstraint {
+function interruptedCourse(value: ScalarUnificationConstraint, state: NonNullable<ScalarUnificationConstraint["treatmentInterruption"]>["state"],
+  range: TextRange, operation?: "unify" | "coordinate-actions"): ScalarUnificationConstraint {
   const key = value.key + "|interruption:" + state + ":" + range.start + ":" + range.end;
-  return { ...value, treatmentInterruption: { state, range }, key, countFreeKey: key };
+  return { ...value, treatmentInterruption: { state, range }, key, countFreeKey: key,
+    sourceOperation: operation === "coordinate-actions" ? operation : undefined };
 }
 
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -3824,7 +3825,8 @@ function retainRegisteredFollowUp<T extends ScalarUnificationConstraint>(value: 
 function withDirectiveCoordination(value: ScalarUnificationConstraint,
   role: NonNullable<ScalarUnificationConstraint["directiveCoordination"]>): ScalarUnificationConstraint {
   const key = value.key + "|" + role;
-  return { ...value, key, countFreeKey: key, directiveCoordination: role };
+  return { ...value, key, countFreeKey: key, directiveCoordination: role,
+    sourceOperation: role === "coordinated" ? "coordinate-actions" : value.sourceOperation };
 }
 
 function signedConjunct(value: Pick<ScalarUnificationConstraint, "directiveScope" | "pendingEnd">): boolean {
@@ -4055,7 +4057,7 @@ function composeScalarConstraintFields(
     if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
         right.members || !(right.traits & SIGN_TRAIT_BITS.site) || right.route || right.schedule ||
         (left.restrictedSiteDemand
-          ? right.type !== "restricted-site-phrase" || right.siteOperation !== "restrict-site" || left.pendingStart !== right.restrictedSiteStart
+          ? right.type !== "restricted-site-phrase" || right.sourceOperation !== "restrict-site" || left.pendingStart !== right.restrictedSiteStart
           : right.type !== "site-sign" && right.type !== "head-marker-phrase") || left.pendingEnd !== sourceEnd ||
         !left.siteBoundary || left.lexicalSiteTarget !== right.lexicalSiteTarget || left.localSiteGovernor?.relation !== right.localSiteGovernor?.relation ||
         left.localSiteGovernor?.system !== right.localSiteGovernor?.system ||
@@ -4180,7 +4182,7 @@ function composeScalarConstraintFields(
       const body = scalarConstraint(selected.motherType, SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["site-relative"],
         false, false, false, false, undefined, 0, left.owned + right.owned, true,
         left.sourceWidth + right.sourceWidth, false);
-      return { ...body, siteOperation: operation };
+      return { ...body, sourceOperation: operation };
     }
     if (operation !== "restrict-site" || selected.construction.headSide !== "left" || members) return;
     const body = scalarConstraint(selected.motherType, left.traits & ~SIGN_TRAIT_BITS["site-location"],
@@ -4188,7 +4190,7 @@ function composeScalarConstraintFields(
       left.scopeOwner, left.sourceWidth + right.sourceWidth, false);
     const suffix = "|restricted-site-onset:" + sourceStart;
     return { ...body, key: body.key + suffix, countFreeKey: body.countFreeKey + suffix,
-      restrictedSiteStart: sourceStart, siteOperation: operation };
+      restrictedSiteStart: sourceStart, sourceOperation: operation };
   }
   if (left.localProcedureActivity === "bound" && right.type === "connector-sign" &&
       operation === "unify" && selected.construction.kind === "head-marker" && selected.construction.headSide === "left") {
@@ -4768,7 +4770,8 @@ function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNull
   const calendarSiteReference = calendarNominalStart === undefined ? undefined : true;
   const key = value.key + "|calendar:" + calendarHold + (calendarSequence ? ":sequence" : "") +
     (calendarSiteReference ? ":site-reference:" + calendarNominalStart : "");
-  return { ...value, calendarHold, calendarSequence, calendarSiteReference, calendarNominalStart, key, countFreeKey: key };
+  return { ...value, calendarHold, calendarSequence, calendarSiteReference, calendarNominalStart, key, countFreeKey: key,
+    sourceOperation: calendarHold === "attached" && !calendarSequence ? "coordinate-actions" : value.sourceOperation };
 }
 const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
@@ -4851,7 +4854,8 @@ function independentMeasuredRecipient(value: IndependentActionInput): value is S
 
 function localSiteCoordination(value: ScalarUnificationConstraint, phase: NonNullable<ScalarUnificationConstraint["localSiteCoordination"]>) {
   const key = value.key + "|local-site-coordination:" + phase;
-  return { ...value, key, countFreeKey: key, localSiteCoordination: phase };
+  return { ...value, key, countFreeKey: key, localSiteCoordination: phase,
+    sourceOperation: phase === "closed" ? "coordinate-actions" : value.sourceOperation };
 }
 
 function unlocatedCleansingSequence(value: ProcedureSequenceInputConstraint | undefined): value is ProcedureSequenceConstraint {
@@ -5093,7 +5097,7 @@ function repeatState(value: ScalarUnificationConstraint, repeatSlots: number): S
   const coordinate = repeatSlots & RepeatFields.Attached
     ? !(repeatSlots & RepeatFields.Sequence) && value.members > peers
     : peers === 2 && !(repeatSlots & RepeatFields.Marked);
-  return { ...value, repeatSlots, repeatCoordination: coordinate ? true : undefined, key, countFreeKey: key };
+  return { ...value, repeatSlots, sourceOperation: coordinate ? "coordinate-actions" : value.sourceOperation, key, countFreeKey: key };
 }
 
 function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -5792,7 +5796,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.kind === "guarded-scalar" && state.localProcedureScope)
           return { left: scalar | DirectiveConjunctLeft, right: scalar | DirectiveMarkerFromLeft };
         if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
-          state.treatmentInterruption.state === "marked" ? HoldRecipient : 0 };
+          state.treatmentInterruption.state !== "bound" ? HoldRecipient : 0 };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
         if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
@@ -5897,28 +5901,36 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         a.kind === "implicit-then-marker" || a.kind === "predicate-boundary" ? a.sequence : undefined;
       const pause = b.kind === "scalar-unification" ? b.treatmentInterruption : undefined;
       if (pause && b.kind === "scalar-unification") {
-        if (pause.state === "local" && measureDelimiter?.relation === AdviceRelation.Then && !measureDelimiter.implicit &&
+        if (pause.state === "local" && measureDelimiter?.relation === AdviceRelation.Then &&
             measureDelimiter.sourceEnd <= pause.range.start) {
           const schema = selectSchema(measureDelimiter.traits, b.traits, undefined, undefined, false);
           if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "right") return;
           let owned = b.owned;
           for (let i = start; i < _split; i++) owned += context.tokens[i].sourceEnd - context.tokens[i].sourceStart;
           return interruptedCourse(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
-            false, false, false, false, b.clause, 1, owned, false, end - start, false), "marked", pause.range);
+            false, false, false, false, b.clause, 1, owned, false, end - start, false),
+            measureDelimiter.coordinates ? "coordinated" : "marked", pause.range);
         }
-        if (pause.state === "marked" && a.kind === "scalar-unification" && !a.treatmentInterruption &&
+        if ((pause.state === "marked" || pause.state === "coordinated") && a.kind === "scalar-unification" && !a.treatmentInterruption &&
             a.scopeOwner && a.schedule && !a.preparationBinding && !a.signedNegative &&
             a.pendingEnd === undefined && (a.traits & SIGN_TRAIT_BITS.dose)) {
           // An overt Method contributes one Action; a measured but verbless
           // administration instead supplies the original Then source directly.
           const method = !!(a.traits & SIGN_TRAIT_BITS["administration-head"]);
           if (method ? a.members !== 1 : a.members !== 0) return;
-          const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
-          if (schema?.construction.operation !== "unify" ||
-              schema.construction.kind !== (method ? "procedure-sequence" : "generic")) return;
-          return interruptedCourse(scalarConstraint(schema.motherType, a.traits | (b.traits & ~SIGN_TRAIT_BITS.marked),
+          const coordinated = pause.state === "coordinated";
+          // Scalar keys omit the marked-Action bit; this actual paired
+          // coordination marker makes it observable for the original rule.
+          const traits = coordinated ? b.traits | SIGN_TRAIT_BITS["marked-action"] : b.traits;
+          const schema = selectSchema(a.traits, traits, undefined, undefined, false);
+          const construction = method ? (coordinated ? "coordination" : "procedure-sequence") : "generic";
+          if (schema?.construction.kind !== construction ||
+              schema.construction.operation !== (construction === "coordination" ? "coordinate-actions" : "unify")) return;
+          const consumed = SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"];
+          return interruptedCourse(scalarConstraint(schema.motherType, a.traits | (b.traits & ~consumed),
             a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members, a.owned + b.owned,
-            true, end - start, false), "bound", pause.range);
+            true, end - start, false), "bound", pause.range,
+            schema.construction.operation === "coordinate-actions" ? "coordinate-actions" : "unify");
         }
         return;
       }

@@ -30500,7 +30500,8 @@ export function utteranceCurrentQuery(
           courseResultModifier(context, scalar, left, right, start, end);
         if (course) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), course);
       }
-      if (scalar?.treatmentInterruption?.state === "marked" && left.stage === "sequence-marker" && right.stage === "scalar-source")
+      if ((scalar?.treatmentInterruption?.state === "marked" || scalar?.treatmentInterruption?.state === "coordinated") && right.stage === "scalar-source" &&
+          (left.stage === "sequence-marker" || left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker"))
         return scalarSourceQuery(scalar, right.memberFields);
       if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return scalarSourceQuery(scalar, 0);
@@ -30750,7 +30751,8 @@ export function utteranceCurrentQuery(
         if (course) return { stage: "scalar-source", source: scalar,
           memberRead: { fields: scalarProcedureFields(scalar, 0) }, receiving: course };
       }
-      if (scalar?.treatmentInterruption?.state === "marked" && left.stage === "sequence-marker" && right.stage === "scalar-source")
+      if ((scalar?.treatmentInterruption?.state === "marked" || scalar?.treatmentInterruption?.state === "coordinated") && right.stage === "scalar-source" &&
+          (left.stage === "sequence-marker" || left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker"))
         return { stage: "scalar-source", source: scalar, memberRead: right.memberRead };
       if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };

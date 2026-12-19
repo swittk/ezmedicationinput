@@ -13617,11 +13617,9 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ): NativeScalarUnificationSource<TProducing> | undefined {
-  const operation = producing.kind !== "scope-predicate" && producing.siteOperation ||
-    (producing.kind !== "scope-predicate" &&
-      (producing.directiveCoordination === "coordinated" || producing.localSiteCoordination === "closed" ||
-        producing.calendarHold === "attached" && !producing.calendarSequence || producing.repeatCoordination)
-      ? "coordinate-actions" : "unify");
+  // The bounded producer owns the selected construction. Re-inferring it
+  // here from clinical family names loses new, otherwise licensed joins.
+  const operation = producing.kind === "scope-predicate" ? "unify" : producing.sourceOperation ?? "unify";
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
     const selection = selectUnification(leftInput, rightInput, context, requiredHead);
     if (!selection || selection.selectedConstruction.construction.operation !== operation) return selection;

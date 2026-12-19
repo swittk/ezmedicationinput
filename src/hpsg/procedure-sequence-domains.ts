@@ -2959,6 +2959,8 @@ export interface ProcedureSequenceMarkerConstraint extends HpsgActiveConstraint 
   readonly owned: 0;
   readonly relation: AdviceRelation.Before | AdviceRelation.After | AdviceRelation.Then;
   readonly implicit?: true;
+  /** The same marker also marks an original action conjunct. */
+  readonly coordinates?: true;
   readonly spanStart: number;
   readonly spanEnd: number;
   readonly sourceStart: number;
@@ -3145,11 +3147,11 @@ export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequ
       source.start >= source.end) return;
   const traits = signTraits(sign);
   if (traits !== (SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker)) return;
-  const key = ["procedure-sequence-marker", traits, marker.kind, Number(!!marker.implicit),
+  const key = ["procedure-sequence-marker", traits, marker.kind, Number(!!marker.implicit), Number(!!conjunction),
     sign.span.start, sign.span.end, source.start, source.end].join("|");
   return { kind: "procedure-sequence-marker", type: "connector-sign", traits,
     members: 0, rows: 0, features: 0, owned: 0, relation, implicit: marker.implicit ? true : undefined,
-    spanStart: sign.span.start, spanEnd: sign.span.end, sourceStart: source.start, sourceEnd: source.end,
+    coordinates: conjunction ? true : undefined, spanStart: sign.span.start, spanEnd: sign.span.end, sourceStart: source.start, sourceEnd: source.end,
     key, countFreeKey: key };
 }
 
