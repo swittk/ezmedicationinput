@@ -1,9 +1,11 @@
+import type { HpsgSiteCoordinationWording } from "./hpsg/signature";
+import { ACTION_COORDINATION_CONNECTOR_I18N } from "./hpsg/lexical-classes";
 import { composeNominalLabels } from "./hpsg/nominal-coordination";
 import type { AdviceArgument, AdviceFrame } from "./types";
 import { preserveSelectedActionOrigin } from "./action-origin";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
-import { localizedValue } from "./localization";
+import { composeLocalizedRecords, localizedValue } from "./localization";
 import { joinLocalizedTokens } from "./locale-realization";
 import { siteArgumentPresentation, type SitePresentationArgument } from "./hpsg/site-argument-presentation";
 
@@ -62,4 +64,37 @@ export function selectedSiteArgumentPresenter() {
     return rendered ?? values;
   }
   return { argument, frames };
+}
+
+
+/** Fold only a selected Site coordination. Native combinations carry the
+ * connective and actual nominal owners, never speculative display labels. */
+export function selectedSiteCoordinationLabels(wording: HpsgSiteCoordinationWording): Record<string, string> | undefined {
+  if (wording.kind !== "coordination") return wording.i18n;
+  const values = new Map<HpsgSiteCoordinationWording, Record<string, string> | undefined>();
+  const stack: Array<Extract<HpsgSiteCoordinationWording, { kind: "coordination" }>> = [wording];
+  const operand = (node: HpsgSiteCoordinationWording, connector: Record<string, string>): Record<string, string> | undefined => {
+    if (node.kind === "coordination") return values.get(node);
+    const display: Record<string, string> = node.grouped ? { ...node.i18n } : { en: node.text ?? "", ...node.i18n };
+    for (const locale of Object.keys(connector)) {
+      if (!display[locale] && !node.grouped) display[locale] = node.text ?? "";
+      for (const restriction of node.restrictions ?? []) {
+        const local = restriction.predicate.lemma && node.canRenderRestriction
+          ? realizeBodySiteRestriction(restriction, locale) : undefined;
+        if (!local) { delete display[locale]; break; }
+        display[locale] = joinLocalizedTokens(locale, [display[locale], local]);
+      }
+    }
+    return display;
+  };
+  while (stack.length) {
+    const node = stack[stack.length - 1];
+    if (node.left.kind === "coordination" && !values.has(node.left)) { stack.push(node.left); continue; }
+    if (node.right.kind === "coordination" && !values.has(node.right)) { stack.push(node.right); continue; }
+    const connector = { en: node.connector, ...ACTION_COORDINATION_CONNECTOR_I18N[node.connector] };
+    values.set(node, composeLocalizedRecords([operand(node.left, connector), connector, operand(node.right, connector)],
+      (members, locale) => joinLocalizedTokens(locale, members)));
+    stack.pop();
+  }
+  return values.get(wording);
 }

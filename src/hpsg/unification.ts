@@ -1,3 +1,4 @@
+import type { HpsgSiteCoordinationWording } from "./signature";
 import {
   preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
 } from "../action-origin";
@@ -54,7 +55,7 @@ import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preserve
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
-import { formBodySiteRestriction, realizeBodySiteRestriction, resolveBodySiteLexeme } from "../body-site-grammar";
+import { formBodySiteRestriction, resolveBodySiteLexeme } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { cadenceArgumentLabels, joinLocalizedTokens, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
 import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
@@ -421,41 +422,18 @@ function coordinatedSite(
       sourceText += target.text;
     }
   }
-  const connectorKey = marker === "disjunction" ? "or" : "and";
-  const connector = { en: connectorKey, ...ACTION_COORDINATION_CONNECTOR_I18N[connectorKey] };
-  const memberDisplay = (site: HpsgSiteFeature): Record<string, string> => {
-    const display: Record<string, string> = site.coordination
-      ? { ...site.i18n } : { en: site.text ?? "", ...site.i18n };
-    for (const locale of Object.keys(connector)) {
-      // An untranslated custom site keeps its own name inside the localized
-      // coordination instead of forcing the whole phrase back to its source.
-      if (!display[locale] && !site.coordination) display[locale] = site.text ?? "";
-      // A choice keeps one Site label. Each relative clause belongs
-      // inside its selected daughter, never to the group as a whole.
-      if (site.restrictions) for (const restriction of site.restrictions) {
-        const local = restriction.predicate.lemma && canPlanNativeUnification(context)
-          ? realizeBodySiteRestriction(restriction, locale) : undefined;
-        // A verbatim predicate is not evidence of a translated label.
-        if (!local) {
-          delete display[locale];
-          break;
-        }
-        display[locale] = joinLocalizedTokens(locale, [display[locale], local]);
-      }
-    }
-    return display;
+  const operand = (site: HpsgSiteFeature): HpsgSiteCoordinationWording => site.coordination?.wording ?? {
+    kind: "site", text: site.text, i18n: site.i18n, grouped: Boolean(site.coordination),
+    restrictions: site.restrictions, canRenderRestriction: canPlanNativeUnification(context)
   };
-  const i18n = composeLocalizedRecords(
-    [memberDisplay(left), connector, memberDisplay(right)],
-    (members, locale) => joinLocalizedTokens(locale, members)
-  );
+  const wording: HpsgSiteCoordinationWording = { kind: "coordination",
+    connector: marker === "disjunction" ? "or" : "and", left: operand(left), right: operand(right) };
   return {
     attachmentClass: attachmentClass(left.attachmentClass),
-    text: i18n?.en ?? sourceText,
-    i18n,
+    text: sourceText,
     source: "text",
     range,
-    coordination: { coordination, sourceText, range, targets },
+    coordination: { coordination, sourceText, range, targets, wording },
     actionOwner: left.actionOwner ?? right.actionOwner,
     administrationOwner: left.administrationOwner ?? right.administrationOwner,
     treatmentLocus: left.treatmentLocus && right.treatmentLocus ? true : undefined,

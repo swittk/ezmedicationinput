@@ -1,3 +1,4 @@
+import { selectedSiteCoordinationLabels } from "../selected-site-argument-wording";
 import { localeKeys } from "../localization";
 import type { renderOpaqueInstructionScope } from "../opaque-directive-wording";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
@@ -413,12 +414,10 @@ function applyClinicalAdjunct(
 }
 
 function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["site"]>, state: ParserState): void {
-  if (site.text !== undefined) {
-    state.siteText = site.text;
-  }
-  if (site.i18n !== undefined) {
-    state.siteI18n = site.i18n;
-  }
+  const labels = site.coordination?.wording ? selectedSiteCoordinationLabels(site.coordination.wording) : site.i18n;
+  const text = site.coordination?.wording ? labels?.en ?? site.text : site.text;
+  if (text !== undefined) state.siteText = text;
+  if (labels !== undefined) state.siteI18n = labels;
   if (site.source !== undefined) {
     state.siteSource = site.source;
   }
@@ -480,7 +479,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     };
     // A scoped recipient keeps its own label beside the complete source
     // conjunction. Overwriting it would expand that recipient a second time.
-    if (!site.i18n?.en && selectedAdministrationTargetIndex(state.primaryClause) === undefined) {
+    if (!labels?.en && selectedAdministrationTargetIndex(state.primaryClause) === undefined) {
       state.siteText = sourceText;
     }
   }

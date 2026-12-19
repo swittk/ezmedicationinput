@@ -294,11 +294,17 @@ export interface HpsgAdministrationTargetFeature {
   range?: TextRange;
 }
 
+export type HpsgSiteCoordinationWording =
+  | { kind: "site"; text?: string; i18n?: Record<string, string>; grouped: boolean;
+      restrictions?: BodySiteRestriction[]; canRenderRestriction: boolean }
+  | { kind: "coordination"; connector: "and" | "or"; left: HpsgSiteCoordinationWording; right: HpsgSiteCoordinationWording };
+
 export interface HpsgSiteCoordinationFeature {
   coordination: AdministrationTargetCoordinationKind;
   sourceText: string;
   range: TextRange;
   targets: HpsgAdministrationTargetFeature[];
+  wording?: HpsgSiteCoordinationWording;
 }
 
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
