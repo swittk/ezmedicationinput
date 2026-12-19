@@ -30264,7 +30264,7 @@ export function utteranceCurrentQuery(
         // Site construction. It has no independent utterance role.
         if (source.type === "site-relative-clause" || source.administrationMeasure === "marked" ||
             source.signedAlternative === "marked") return undefined;
-        if (source.pendingProcedureActivityEnd !== undefined || source.amountOwner ||
+        if (source.pendingProcedureAdjunctEnd !== undefined || source.amountOwner ||
             source.elapsedDemand || source.elapsedPoint || source.frontedElapsed) return undefined;
         if (!query.receiving && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&
             (source.type === "head-marker-phrase" || source.type === "clause-sign")) {
