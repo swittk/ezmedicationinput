@@ -42,3 +42,30 @@ it("keeps different locally signed durations across the terminal delimiter", () 
       from: "2027-01-01T00:00:00Z", durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(7);
   }
 });
+
+it.each([
+  ["Do not take 1 tablet twice daily for 2 weeks", 1, "twice daily", 2],
+  ["ห้ามรับประทาน 1 เม็ด วันละ 2 ครั้ง เป็นเวลา 2 สัปดาห์", 1, "วันละ 2 ครั้ง", 2],
+  ["Do not drink 10 mL three times daily for 5 days", 10, "three times daily", 5],
+  ["Do not apply 1 g twice daily for 2 weeks", 1, "twice daily", 2],
+  ["Do not take 1 tablet twice daily as needed for 2 weeks", 1, "twice daily", 2],
+  ["Do not take 1 tablet twice daily for 2 weeks as needed", 1, "twice daily", 2]
+] as const)("retains distinct selected cadence and duration on the signed head in %s", (source, amount, cadence, duration) => {
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const view of [result.meta.canonical.course, result.fhir, result.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members.flatMap(m => m.amounts ?? [])).toEqual([]);
+    const actions = members.flatMap(m => m.syntax?.instructionGraph?.actions ?? []);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+    expect(actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: expect.objectContaining({ value: amount }) }),
+      expect.objectContaining({ role: AdviceArgumentRole.Time, text: cadence }),
+      expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: duration }) })
+    ]));
+    if (source.includes("as needed"))
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, text: "as needed" }));
+  }
+});

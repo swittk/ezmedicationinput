@@ -46,6 +46,10 @@ import { Token, type ParserState } from "../parser-state";
 import { signFeatureStructure } from "./feature-structure";
 import type { HpsgFeatureNode } from "./type-system";
 
+/** Occupied valences of the same signed measured head. A Count or Clock
+ * does not occupy its independent Course slot. */
+export const enum ProhibitionSlot { Head = 1, Time = 2, Need = 4, Course = 8 }
+
 export type HpsgType =
   | "sign"
   | "word-sign"

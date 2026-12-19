@@ -19,7 +19,7 @@ import { nativeCombinationStrategies } from "./native-combination-registry";
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { hardConditionDelimiter } from "./condition-source";
-import type { HpsgInstructionRelationMarker } from "./signature";
+import { ProhibitionSlot, type HpsgInstructionRelationMarker } from "./signature";
 import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
@@ -27792,7 +27792,7 @@ function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstrain
     const source = value.source;
     if (!source.directiveScope || source.pendingEnd !== undefined) return;
     if (source.signedNegative && source.measuredProhibition ||
-        source.positionedWithholdTarget && source.measuredWithholdTarget && source.measuredProhibition === "time" ||
+        source.positionedWithholdTarget && source.measuredWithholdTarget && ((source.measuredProhibition ?? 0) & ProhibitionSlot.Time) ||
         source.kind === "guarded-scalar" &&
           (source.signedNegative || source.measuredWithholdTarget || source.positionedWithholdTarget))
       return source.features;
