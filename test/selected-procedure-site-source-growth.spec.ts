@@ -20,3 +20,24 @@ it.each([3, 4, 5, 6])("keeps all %d ordered Sites and the distinct measured reci
     }
   }
 });
+
+it("keeps the provider-coded recipient independent of repeated preparation sites", () => {
+  const input = Array(8).fill("clean skin").concat("apply 1 g to clinic port daily").join(" then ");
+  const parsed = parseSig(input, { locale: "en", siteCodeMap: {
+    "clinic port": { text: "clinic port", coding: { system: "urn:clinic:site", code: "port", display: "Clinic port" } }
+  } });
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const member = rows[0], actions = member.syntax!.instructionGraph!.actions;
+    expect(member.target?.coding?.[0]?.code).toBe("port");
+    expect(member.amounts?.[0]?.quantity?.value).toBe(1);
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(actions).toHaveLength(8);
+    for (const action of actions) {
+      expect(action.predicate.lemma).toBe("clean");
+      const site = action.args[0];
+      expect(input.slice(site.span!.start, site.span!.end)).toBe("skin");
+    }
+  }
+});

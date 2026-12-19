@@ -29279,7 +29279,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // bound; it cannot select a different Action, Site or connective.
     const x = bound(left), y = bound(right);
     if (x !== undefined && y !== undefined) {
-      const value = terminalDirectiveBound(x + y + 4);
+      // Both daughters cover nonempty disjoint token spans. Charge the
+      // same four-feature join allowance against the original boundaries,
+      // independent of association: W(a) + W(b) + 4 = W(a+b).
+      // A larger observed daughter bound is never narrowed.
+      const joinAllowance = 4;
+      const boundaryAllowance = (end - start - 1) * joinAllowance;
+      const value = terminalDirectiveBound(Math.max(boundaryAllowance, x + y + joinAllowance));
       if (!state.pending && left.stage === "terminal-directive-observation" && left.positiveProcedure &&
           right.stage === "terminal-directive-observation" && right.positiveProcedure) {
         return { ...value, positiveProcedure: true, key: value.key + ":procedure" };
