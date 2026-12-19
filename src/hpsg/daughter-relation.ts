@@ -306,6 +306,22 @@ export function compileDaughterPlan<TContext>(
 
 type Binding = (Term | null)[];
 
+/** One positive role declaration serves concrete daughter admission and
+ * pre-source indexing. The latter can include a bit before its evidence
+ * exists, but cannot exclude any bit that the concrete operand can emit. */
+export function daughterRoleMask<T>(fixed: number, ...slots: readonly (readonly [number, (source: T) => boolean])[]) {
+  let possible = fixed;
+  for (const slot of slots) possible |= slot[0];
+  return {
+    possible,
+    read(source: T): number {
+      let result = fixed;
+      for (const slot of slots) if (slot[1](source)) result |= slot[0];
+      return result;
+    }
+  };
+}
+
 export function overlapKeys(term: Term, _left: boolean, emit: (key: Term) => void): void {
   let bits = term as number;
   while (bits) {

@@ -10,7 +10,7 @@ import { conditionAffixEnd } from "../condition-morphology";
 import { EvidenceHistory, evidenceHistory } from "./evidence-history";
 import { guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
-import { medicationLimit, conditionCanCloseMarker, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
+import { medicationLimit, plainScopeTarget, conditionCanCloseMarker, markerPrecedesPredicate, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
 import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "../action-complements";
@@ -813,9 +813,8 @@ export function constructionDaughterJoin(
     // Already selected scope, Activity predicates and a rate whose
     // consequent can be reified are different observed operand plans.
     const intrinsicCondition = !!(predicate && !cont.condition && !cont.eventSyntax);
-    const unownedBoundary = separated && !predicate && !cont.condition && !cont.eventSyntax &&
-      sign.synsem.head.dose?.clinicalQuantity?.representation !== "rate-quantity" &&
-      nonlocalConditionTarget(sign);
+    const plainTarget = plainScopeTarget(sign.synsem);
+    const unownedBoundary = separated && plainTarget && nonlocalConditionTarget(sign);
     // The ordinary guard cannot discharge a different source connector.
     // A licensed measured/cadence daughter may: its constructor keeps the
     // existing open dependency instead of observing an unchanged marker.
@@ -823,8 +822,7 @@ export function constructionDaughterJoin(
       !sign.synsem.head.schedule && !valence.relativeInterval && predicate!.sourceStart >= 0
       ? predicate!.sourceStart : undefined;
     const indicationPredicate = plainPredicateStart !== undefined && !!predicate?.prnReading;
-    const pendingMarkerEnd = !predicate && !cont.condition && !cont.eventSyntax &&
-      sign.synsem.head.dose?.clinicalQuantity?.representation !== "rate-quantity" && cont.coordinationMarker
+    const pendingMarkerEnd = plainTarget && cont.coordinationMarker
       ? cont.coordinationMarker.sourceRange?.end ?? null : undefined;
     return intern(traits, condition, indication, marked, adjustment, postfix, excludesPostfix, intrinsicCondition, unownedBoundary,
       plainPredicateStart, indicationPredicate, pendingMarkerEnd);
@@ -885,9 +883,9 @@ export function constructionDaughterJoin(
       const scope = !(left.intrinsicCondition && right.unownedBoundary ||
         right.intrinsicCondition && left.unownedBoundary) &&
         (left.plainPredicateStart === undefined ||
-          conditionCanCloseMarker(left.plainPredicateStart, left.indicationPredicate, right.pendingMarkerEnd)) &&
+          conditionCanCloseMarker(left.indicationPredicate, markerPrecedesPredicate(right.pendingMarkerEnd, left.plainPredicateStart))) &&
         (right.plainPredicateStart === undefined ||
-          conditionCanCloseMarker(right.plainPredicateStart, right.indicationPredicate, left.pendingMarkerEnd));
+          conditionCanCloseMarker(right.indicationPredicate, markerPrecedesPredicate(left.pendingMarkerEnd, right.plainPredicateStart)));
       if (!right.adjustment || !hasTrait(left.traits, "dose")) {
         if (selectSchema(left.traits, right.traits, undefined, undefined, scope) ||
             right.condition !== right.traits && selectSchema(left.traits, right.condition, undefined, undefined, scope)) return true;

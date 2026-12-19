@@ -4,7 +4,7 @@ import type { HpsgUnificationContext, NativeUnificationSource } from "./unificat
 import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList } from "./source-history";
 import type { ProcedureSequenceSource } from "./procedure-sequence-source";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
-import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
+import { medicationLimit, conditionCanCloseMarker, markerPrecedesPredicate, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
 export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
@@ -3169,7 +3169,7 @@ export function selectedInstructionCondition(
   // both indications with the same administration.
   if (marker) {
     const range = marker.sourceRange;
-    if (!conditionCanCloseMarker(daughter.sourceStart, !!daughter.prnReading, range?.end ?? null) ||
+    if (!conditionCanCloseMarker(!!daughter.prnReading, markerPrecedesPredicate(range?.end ?? null, daughter.sourceStart)) ||
         !range || last.sourceEnd !== range.end) return undefined;
     const partner = marker.coordination === "conjunction"
       ? targetSign.synsem.head.schedule?.sourceRanges?.some(r =>
