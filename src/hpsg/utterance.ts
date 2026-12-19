@@ -2388,8 +2388,15 @@ export function markedAdjunctRule(
           if (candidate?.clinicalCondition && !candidate.prnReading) { absent = false; break; }
         }
       }
-      if (absent && !prepareInstructionCandidates(context).actions.some(({ frame }) =>
-        frame.polarity === AdvicePolarity.Negate)) return;
+      if (absent) {
+        let signedOrLocal = false;
+        for (const { frame } of prepareInstructionCandidates(context).actions)
+          if (frame.polarity === AdvicePolarity.Negate || independentProcedureNominal(frame, context.options, true)) {
+            signedOrLocal = true;
+            break;
+          }
+        if (!signedOrLocal) return;
+      }
     }
     const query = utteranceCurrentQuery(independentActions, utteranceProduction, context);
     return { ...query, project(producer, active, input, start, end) {
@@ -2401,7 +2408,7 @@ export function markedAdjunctRule(
         source.directiveScope === "target" && !source.pendingEnd;
       const governedSigned = source.governedActivity?.stage === "selected" && source.signedNegative &&
         source.directiveScope === "target" && source.pendingEnd === undefined;
-      if (!guarded && !sharedSigned && !governedSigned) return undefined;
+      if (!guarded && !sharedSigned && !governedSigned && source.procedureCadence !== "bound") return undefined;
       return query.project(producer, active, body, start, end);
     } };
   },
@@ -19846,13 +19853,13 @@ function terminalInstruction(sign: HpsgSign): boolean {
 
 /** Withhold is an affirmative directive. Its selected Target and Time
  * belong to that same Action even when no administration precedes it. */
-function localWithholdingDirective(sign: HpsgSign, selectedSense = false): boolean {
+function localWithholdingDirective(sign: HpsgSign, selectedSense = false, headOffset = 0): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   if (head.method || head.dose || valence.site || valence.prn || cont.utterance ||
       cont.condition || cont.guard || actions?.length !== 1)
     return false;
   const action = actions[0], origin = selectedActionOrigin(action);
-  if (action.span.start !== sign.tokens[0].sourceStart ||
+  if (action.span.start !== sign.tokens[headOffset]?.sourceStart ||
       action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       !valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === origin))
     return false;
@@ -25360,6 +25367,14 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
     return { ...bound, independentAdvice: true, key: bound.key + ":advice" };
   }
+  // The native marker wraps the selected withholding head even when its
+  // lexical Object is not a medication target. Its count and local Time
+  // remain on the original Action; they are not slots of the earlier dose.
+  if (!valence.instructionWithholding?.length && !valence.instructionCondition &&
+      !valence.instructionConditionAntecedents?.length && !head.schedule &&
+      !cont.clinicalAdjunct && !cont.scopeClosed &&
+      valence.instructionActions?.[0]?.args[0]?.role === AdviceArgumentRole.Object && localWithholdingDirective(sign, false, 1))
+    return markedDirectiveBound(2 * sign.tokens.length + 4);
   const authoredScope = closedAuthoredAdministrationAdjunct(sign);
   if (authoredScope) {
     const read = markedDirectiveBound(2 * sign.tokens.length + 4);

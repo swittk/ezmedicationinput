@@ -208,3 +208,36 @@ it("keeps a registered governed object and its label when the same noun is a con
     expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 70, unit: "mL" });
   }
 });
+
+it.each([
+  ["Skip 7 peaches every 12 hours.", "7 peaches", "every 12 hours", undefined],
+  ["งดยา 3 แอปเปิ้ล ทุกวัน", "3 แอปเปิ้ล", "ทุกวัน", undefined],
+  ["Withhold 4 cavo twice daily.", "4 cavo", "twice daily", "custom-snack"]
+] as const)("keeps the selected Object and its recurrence on the same advice: %s", (source, object, time, code) => {
+  const options = code ? { unitMap: { cavo: "mL" }, instructionConceptMap: {
+    "4 cavo": { role: AdviceArgumentRole.Object, code, display: "local food" }
+  } } : undefined;
+  for (const dosage of forms("Take 5 mL at 8 am and 9 pm. " + source, options)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const owner = rows[0].syntax?.instructionGraph?.actions;
+    expect(owner).toHaveLength(1);
+    expect(owner?.[0].args).toMatchObject([
+      { role: AdviceArgumentRole.Object, text: object, ...(code && { conceptId: code }) },
+      { role: AdviceArgumentRole.Time, text: time }
+    ]);
+    expect(rows[0].conditionTarget).toBeUndefined();
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(70);
+    expect(nextDueDoses(dosage, query)).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-01T21:00:00+00:00",
+      "2027-01-02T08:00:00+00:00", "2027-01-02T21:00:00+00:00"
+    ]);
+  }
+});
+
+it("still excludes the matching medication quantity on the authored weekday", () => {
+  for (const dosage of forms("Take 5 mL at 8 am and 9 pm. Withhold 5 mL on Friday.")) {
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(60);
+    expect(nextDueDoses(dosage, query)[0]).toBe("2027-01-02T08:00:00+00:00");
+  }
+});

@@ -4323,7 +4323,7 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
       frame.args.some(arg => arg.role === AdviceArgumentRole.Manner));
 }
 
-function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
+export function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
   const { instructionActions, instructions, site } = value.valence;
   if (value.head.dose || value.head.schedule || instructionActions?.length !== 1 ||
       value.head.route && value.head.route.attachmentClass !== "procedure") return;
@@ -4547,7 +4547,7 @@ function boundedProcedureCourse(calendar: HpsgSynsem): boolean {
 
 /** An independent recurrence and its optional course must account
  * for the entire temporal constituent before a procedure can take it. */
-function procedureRecurrence(
+export function procedureRecurrence(
   calendar: HpsgSynsem, duration?: TextRange, relative = false, owner?: AdviceFrame
 ): TextRange | undefined {
   const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
