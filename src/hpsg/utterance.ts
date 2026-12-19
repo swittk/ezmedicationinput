@@ -20492,6 +20492,7 @@ interface NativeUtteranceConstraints {
   readonly postposedMaterialAdjunct?: true;
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
+  readonly independentInstructionHost?: true;
   readonly closedLiteralInstruction?: true;
   measuredProhibition?: boolean;
   localAlternateDirective?: true;
@@ -24276,16 +24277,23 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
   }
-  if (source.localProcedureActivity === "bound" && source.localProcedureAnchor ||
-      source.selectedProcedureSite === "closed" && (source.schedule || source.prn)) {
+  const anchoredActivity = source.localProcedureActivity === "bound" && source.localProcedureAnchor;
+  if (anchoredActivity || source.selectedProcedureSite === "closed" && (source.schedule || source.prn)) {
+    // A bound local Activity consumes the elected procedure's final port.
+    // At the initial boundary it can receive a separately marked warning;
+    // the actual daughter still has to prove independent head and row closure.
+    const independentInstructionHost = !start && anchoredActivity ? true : undefined;
     const mode = UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
     const accepts = 1 | 4 | UtteranceRole.ImplicitIndependent;
-    return { key: "foreign-procedure-activity:" + source.key, members: 1, rankMode: 12,
+    return { key: "foreign-procedure-activity:" + (independentInstructionHost ? "initial:" : "") + source.key,
+      members: 1, rankMode: 12,
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
-        adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: mode, closedLocalProcedure: true },
-      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode,
+        adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: mode, closedLocalProcedure: true,
+        independentInstructionHost },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode |
+        (independentInstructionHost ? UtteranceRole.Following : 0),
         right: UtteranceRole.AfterPhrase | accepts } };
   }
   if (source.selectedProcedureSite === "closed" || source.localProcedureActivity === "bound") {
@@ -30569,7 +30577,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return make(undefined, undefined, left.members + right.members);
     const adjunctInput = (leftComposed || ac?.administration && (bc?.conditionedCalendar || bc?.anatomicalCalendar)) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
-        markedInstructionWarning(b) && (a ? independentInstructionBody(a, b) : ac?.measuredProhibition)) &&
+        markedInstructionWarning(b) && (a ? independentInstructionBody(a, b) :
+          ac?.measuredProhibition || ac?.independentInstructionHost)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b) ||
         bc?.postposedText) ? right :
       a && b && rightAdministration && frontedCalendarWarning(a) ? left : undefined;
