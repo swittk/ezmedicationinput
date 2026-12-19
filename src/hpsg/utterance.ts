@@ -30580,6 +30580,29 @@ export function utteranceCurrentQuery(
           // The selected Action owns source outside this operand. Keep
           // its pending inputs in the original unification production.
           return undefined;
+        const observed = query.receiving;
+        const measured = observed?.kind === "marked-bound-modifier" ? observed.body :
+          observed?.kind === "scalar-administration" ? observed : undefined;
+        const open = measured?.incoming;
+        if (source.kind === "scalar-unification" && source.members === 1 && source.scopeOwner &&
+            !source.preparationBinding && !source.directiveScope && measured?.bound && !measured.guarded &&
+            measured.doseRange && open?.sourceRange && !open.implicit &&
+            open.sourceRange.start >= context.tokens[start].sourceStart &&
+            open.sourceRange.end <= measured.doseRange.start && canPlanNativeUnification(context.deps)) {
+          // Ordinary unification has one unresolved coordination slot. Two
+          // different occurrences cannot survive as one positive scalar.
+          if (observed?.kind === "marked-bound-modifier" && observed.marker.sourceRange &&
+              measured.doseRange.end <= observed.marker.sourceRange.start) return undefined;
+          // The original bound Amount still carries its unconsumed coordinator:
+          // closedScope/administration reject it. Keep its actual adjunct ports.
+          if (observed?.kind === "scalar-administration" && !observed.outgoing && !observed.followUp)
+            return { key: "foreign-marked-amount:" + source.key + ":" + observed.key,
+              members: 1, rankMode: 12, actionCount: source.members, featureBound: source.features,
+              ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
+              nativeConstraints: { administration: false, juxtaposition: observed.constraints.juxtaposition,
+                terminalBody: false, acceptsMarker: 0, adjunct: true, terminal: false, frontedPendingRight: 0 },
+              nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
+        }
         const received = projectScalarReceiving(context, source, query.receiving, start);
         // Without a receiving read, a scalar that projects no standalone
         // operand has no role at this incidence; that is a proved exclusion.
