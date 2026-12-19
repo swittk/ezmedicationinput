@@ -2,9 +2,7 @@ import type { ParseOptions } from "../types";
 import type { ParserState } from "../parser-state";
 import { parseClauseState } from "../parser";
 import type { HpsgSigSegment } from "../hpsg/segmenter";
-import type { BoundaryPlan, PlannerOptions, StructuralClaim } from "../hpsg/signature";
-import { frameActionDefinition } from "../instruction-graph-ownership";
-import { hasAdviceArgumentFacts } from "../advice";
+import type { BoundaryPlan, PlannerOptions } from "../hpsg/signature";
 
 const selectedStates = new WeakMap<BoundaryPlan, ParserState>();
 
@@ -18,29 +16,20 @@ export function takeBoundaryParsedState(
   return state;
 }
 
-/** A source view of one selected HPSG utterance, with no independent boundary grammar. */
+/**
+ * A source view of one selected HPSG utterance, with no independent boundary
+ * grammar. Orchestration owns the single parse per input: it calls the parser
+ * once here, hands that same state on, and does not interpret its frames.
+ */
 export function planBoundaries(
   input: string, options?: ParseOptions, _experiment: PlannerOptions = {}
 ): BoundaryPlan {
   const state = parseClauseState(input, options);
-  const claims: StructuralClaim[] = [];
-  // The selected native Action already owns these argument extents. This
-  // source view neither discovers boundaries nor interprets their contents.
-  for (const frame of state.selectedHpsgSign?.synsem.valence.instructionActions ?? []) {
-    if (!frameActionDefinition(frame, options)?.procedural) continue;
-    for (const argument of frame.args) {
-      const span = argument.span;
-      if (!span || span.start < frame.span.start || span.end > frame.span.end) continue;
-      claims.push({ ...span, id: "hpsg.procedural-argument:" + frame.span.start + ":" + span.start + ":" + span.end,
-        kind: "procedural-argument", policy: "no-external-split",
-        producer: "hpsg.selected.action-argument", resolved: hasAdviceArgumentFacts(argument) });
-    }
-  }
   const plan: BoundaryPlan = {
     experimental: true,
     selectedHpsgSign: state.selectedHpsgSign,
     segments: input.trim() ? [{ text: input, start: 0, end: input.length }] : [],
-    claims,
+    claims: [],
     decisions: [],
     relations: [],
     metrics: {
