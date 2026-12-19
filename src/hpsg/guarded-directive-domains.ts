@@ -4439,7 +4439,9 @@ export function composeScopePredicateConstraint(
     const key = original.key + "|measured-withhold-target";
     original = { ...original, key, countFreeKey: key, measuredWithholdTarget: true };
   }
-  if (directive && !leftPredicate && target.measuredProhibition) {
+  // Scoping a measured prohibition keeps its signed Amount in either order.
+  // The clinical predicate and directive remain the selected daughters.
+  if (directive && target.measuredProhibition) {
     const key = original.key + "|measured-prohibition:" + target.measuredProhibition;
     return guardedScalarDescriptor(retainRegisteredFollowUp(
       { ...original, key, countFreeKey: key, measuredProhibition: target.measuredProhibition }, !!target.followUp));

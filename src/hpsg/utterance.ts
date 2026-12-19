@@ -17837,6 +17837,10 @@ function completedMeasuredWarning(sign: HpsgSign, context: HpsgClauseContext): b
   if (!cont.scopeClosed || !local?.withholding || !local.conditionTarget?.dose ||
       guards?.length !== 1 || valence.instructionActions?.length !== 1) return false;
   const guard = guards[0], owner = valence.instructionActions[0];
+  // Fronted conditions have already selected the complete warning as their
+  // consequent. They do not govern a separately measured action after Then.
+  if (owner.polarity === AdvicePolarity.Negate && owner.force === AdviceForce.Warning &&
+      guardedInstruction(sign)) return true;
   return !guard.alternative && guard.frames.length === 1 && !!selectedConditionPredicateSign(guard) &&
     owner.polarity === AdvicePolarity.Negate && owner.force === AdviceForce.Warning &&
     owner.span.start === guard.targetStart && owner.span.end === guard.targetEnd &&
