@@ -5316,26 +5316,31 @@ function bindEvent(
     frame.polarity === AdvicePolarity.Negate);
   const completed = completeBoundEvent(next, event, actionEvent, incorporated ? undefined : ownerInstruction, context);
   const row = completed.instruction;
-  if (incorporated && row?.attachment === "administration" && row.text && ownerInstruction.text &&
-      row.text.toLowerCase() === ownerInstruction.text.toLowerCase() &&
-      frame.sourceText === next.sourceText && frame.span.start === next.span.start &&
-      frame.span.end === next.span.end && event.arguments?.length === 1 &&
-      next.args.indexOf(event.arguments[0]) >= 0) {
-    const instruction: CanonicalAdditionalInstructionExpr = { ...ownerInstruction, frames: [next] };
-    // The direct Action and the Method projection select the same lexical
-    // material. Certify the complete occurrence at their shared construction,
-    // before any subsequent Activity can extend the frame.
-    const nominal = event.daughters.length === 1 ? event.daughters[0].nominal.argument : undefined;
-    if (nominal && !instruction.evidence && !instruction.coding && !instruction.i18n &&
-        !frame.polarity && !frame.modality && frame.force === AdviceForce.Sequence &&
-        frame.args.length === 1 && frame.args[0] === nominal && next.args.length === 1 &&
-        nominal.relation === AdviceRelation.With && event.arguments[0].relation === nominal.relation &&
-        (nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
-        nominal.span?.end === frame.span.end && event.source.end === frame.span.end && frame.sourceText) {
-      instruction.evidence = [{ rule: "hpsg.cx.action.material-complement", lexicalCategory: "instruction",
-        spans: [{ ...frame.span, text: frame.sourceText }] }];
-    }
+  const selectedOperand = incorporated && row?.attachment === "administration" &&
+    frame.sourceText === next.sourceText && frame.span.start === next.span.start &&
+    frame.span.end === next.span.end && event.arguments?.length === 1 &&
+    next.args.indexOf(event.arguments[0]) >= 0;
+  const nominal = selectedOperand && event.daughters.length === 1 ? event.daughters[0].nominal.argument : undefined;
+  // The exact material occurrence licenses its source evidence independent
+  // of whether the Action and adjunct later receive the same display label.
+  const evidence = nominal && ownerInstruction && !ownerInstruction.evidence && !ownerInstruction.coding && !ownerInstruction.i18n &&
+    !frame.polarity && !frame.modality && frame.force === AdviceForce.Sequence &&
+    frame.args.length === 1 && frame.args[0] === nominal && next.args.length === 1 &&
+    nominal.relation === AdviceRelation.With && event.arguments![0].relation === nominal.relation &&
+    (nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
+    nominal.span?.end === frame.span.end && event.source.end === frame.span.end && frame.sourceText
+    ? [{ rule: "hpsg.cx.action.material-complement", lexicalCategory: "instruction" as const,
+        spans: [{ ...frame.span, text: frame.sourceText }] }]
+    : undefined;
+  const sharedStockWording = evidence && row?.wordingIntent === "selected-action-or-source" &&
+    !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en");
+  if (selectedOperand && (sharedStockWording || row?.text && ownerInstruction?.text &&
+      row.text.toLowerCase() === ownerInstruction.text.toLowerCase())) {
+    const instruction: HpsgInstructionFeature = { ...ownerInstruction!, frames: [next],
+      ...(evidence ? { evidence } : {}) };
     selectedEvents.push({ ...completed, owner: next, instruction });
+  } else if (evidence && row) {
+    selectedEvents.push({ ...completed, instruction: { ...row, evidence: [...(row.evidence ?? []), ...evidence] } });
   } else selectedEvents.push(completed);
   if (fact) {
     // A shared constructor must publish its final private binding. Retained
