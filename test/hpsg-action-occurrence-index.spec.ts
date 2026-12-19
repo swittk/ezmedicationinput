@@ -1,5 +1,6 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
-import { appendIndependentSiteOwnerViews, orderedActionMembers, preserveSelectedActionOrigin, selectActionArguments, selectedActionOccurrences, selectedActionOwnsMethod, selectedSiteOwnerView } from "../src/hpsg/action-binding";
+import { appendIndependentSiteOwnerViews, orderedActionMembers, selectActionArguments, selectedActionOccurrences, selectedActionOwnsMethod, selectedSiteOwnerView } from "../src/hpsg/action-binding";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 import type { HpsgSiteFeature } from "../src/hpsg/signature";
 

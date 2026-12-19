@@ -1,3 +1,6 @@
+import {
+  selectedActionPredecessor, preserveSelectedActionOrigin, selectedActionOrigin
+} from "../action-origin";
 import { instructionRowsFromSources } from "./instruction-occurrences";
 import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, recordPhaseAppend, type SourceToken, type SourceVector } from "./source-history";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
@@ -11,7 +14,7 @@ import { argumentEventTiming } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
-import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
+import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedEventBindingClosed, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import { localizedValue } from "../localization";

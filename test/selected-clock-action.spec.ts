@@ -1,7 +1,7 @@
+import { selectedActionOrigin, selectedActionPredecessor } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { AdviceArgumentRole, AdviceForce, type AdviceArgument, type AdviceFrame } from "../src/types";
-import { selectActionArguments, selectedActionOrigin, selectedActionPredecessor,
-  selectedTimeAction } from "../src/hpsg/action-binding";
+import { selectActionArguments, selectedTimeAction } from "../src/hpsg/action-binding";
 import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
 
 it("shares the same clock refinement across proofs while preserving distinct owners and arguments", () => {

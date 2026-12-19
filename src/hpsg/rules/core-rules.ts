@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
 import { courseTotalAmountAt } from "./timing-rules";
 import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
@@ -12,7 +13,7 @@ import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
-import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments, selectedActionOrigin, selectedDoseObjectEnd } from "../action-binding";
+import { intrinsicActionDirective, selectActionArguments, selectedDoseObjectEnd } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
   phaseTargetRestrictors as fixedLexicalPhaseTargetRestrictors,

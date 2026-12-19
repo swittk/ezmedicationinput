@@ -1,8 +1,8 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../src/types";
 import { lexicalSign, type HpsgSign, type HpsgSynsem } from "../src/hpsg/signature";
-import { preserveSelectedActionOrigin } from "../src/hpsg/action-binding";
 import { composeAdministrationTechnique, composeIndependentActionTechnique,
   composeIndependentActionTechniquePayload, independentActionTechnique,
   independentActionTechniqueBinding } from "../src/hpsg/administration-technique";

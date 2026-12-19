@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { isWeekdayTimeArgument } from "./action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -20,7 +21,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
-import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument } from "./action-binding";
+import { inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";

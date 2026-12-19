@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import type { NativeUnificationSource } from "./unification";
 import { completeCoverage, consumedCount, nativeSourceMeaning, SourceCursor, type PhaseList } from "./source-history";
 import { evidenceLength } from "./evidence-history";
@@ -10,7 +11,7 @@ import { LiveInventoryQueries, type LiveInventoryIndex, type LiveInventoryPredic
 import { compileDaughterPlan, publishAdmittedChartDaughter, sameRegisteredDaughterProduction, requireDaughterDeclaration, daughterAlternatives, type DaughterFactor, DaughterRelationIndex, retireDaughter } from "./daughter-relation";
 import { compareAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions, type ForestOrdinaryRequest, type ForestSourceReader } from "./constraint-forest";
-import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { codingEquivalent } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstructionCondition } from "../types";
 import { hasAdviceArgumentFacts } from "../advice";

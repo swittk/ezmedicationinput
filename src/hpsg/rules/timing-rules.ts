@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin } from "../../action-origin";
 import {
   timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodRange, normalizePeriodValue,
   DOSE_TARGET_EVENT_MEMBERS, compactIntervalParts
@@ -7,7 +8,6 @@ import { exactSourceTokenIndex } from "../source-ranges";
 import { hardConditionDelimiter } from "../condition-source";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { weeklyWeekdayFromSurface } from "../lexical-classes";
-import { preserveSelectedActionOrigin } from "../action-binding";
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
 import { prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";

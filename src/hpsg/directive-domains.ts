@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { nativeSourceMeaning, foldPhaseRow, nativeSourceIdentity } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
@@ -6,7 +7,7 @@ import { orderedRightOperands } from "./selected-operands";
 import { equalStructuredValues } from "../stable-structure";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
-import { intrinsicActionDirective, ownsDeclaredAccompaniment, dischargedActionArgument, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { intrinsicActionDirective, ownsDeclaredAccompaniment, dischargedActionArgument, selectedActionOwnsMethod } from "./action-binding";
 import { completeIndication, dailyEventDomain, selectedRecipientFollower, terminalDelimiter } from "./utterance";
 import { calendarPositions, governedWeekdays } from "./calendar-position-domains";
 import { isCalendarGovernor } from "./event-constituents";

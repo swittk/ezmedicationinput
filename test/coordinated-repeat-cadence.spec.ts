@@ -1,6 +1,6 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { parseClauseSign } from "../src/parser";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 
 it.each([
   ["1 tablet now and repeat 2 tablets if pain persists every 6 hours or wash hands", "if pain persists"],

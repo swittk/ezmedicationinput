@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { disjointBodySiteSelections } from "../body-site-selection";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { nativeSourceMeaning } from "./source-history";
@@ -13,7 +14,6 @@ import { joinIndependentOperands, orderedIntervals } from "./closed-native-produ
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
-import { selectedActionOrigin } from "./action-binding";
 import { datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";

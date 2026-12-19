@@ -1,5 +1,5 @@
+import { selectedActionOrigin } from "../action-origin";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
-import { selectedActionOrigin } from "./action-binding";
 import { nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
 

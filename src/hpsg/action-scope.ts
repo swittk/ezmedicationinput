@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList } from "./source-history";
@@ -25,7 +26,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */

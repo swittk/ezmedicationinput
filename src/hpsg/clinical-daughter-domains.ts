@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
@@ -13,7 +14,7 @@ import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, EVENT
 import { anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
 import { uniqueIndependentMaximum, type HpsgChartProvisional } from "./chart";
-import { selectedActionOrigin, selectedMeasuredAmountNominal, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
+import { selectedMeasuredAmountNominal, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { AdviceForce, AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalClinicalAdjuncts } from "../types";

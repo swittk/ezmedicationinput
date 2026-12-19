@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
 import { hasRegisteredInstructionActionSourcePreference, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
 import { realizeSelectedInstructionAction } from "../instruction-graph";
@@ -5,7 +6,7 @@ import { hasRegisteredMedicationLocaleDetector } from "../locale-detection";
 import { NativePortIndex, type NativePortClass } from "./native-relation-admission";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation } from "../types";
 import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
-import { selectedActionOrigin, selectedActionOwnsMethod, intrinsicActionDirective } from "./action-binding";
+import { selectedActionOwnsMethod, intrinsicActionDirective } from "./action-binding";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgClauseContext } from "./rule-context";

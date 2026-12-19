@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import "../src/index";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
@@ -6,7 +7,6 @@ import { methodLexicalRule, doseLexicalRule } from "../src/hpsg/rules/core-rules
 import { countFrequencyRule, cadenceFirstFrequencyRule, timeOfDayRule, countAndDurationRule } from "../src/hpsg/rules/timing-rules";
 import { prnLexicalRule } from "../src/hpsg/rules/prn-rules";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { FhirPeriodUnit } from "../src/types";
 import { lexicalSign, type HpsgSign, type HpsgSynsem } from "../src/hpsg/signature";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";

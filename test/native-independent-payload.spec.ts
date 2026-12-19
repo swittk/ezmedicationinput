@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import "../src/index";
 import { expect, it, onTestFinished } from "vitest";
 import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
@@ -23,7 +24,7 @@ import { nativeUnificationContext } from "../src/hpsg/native-unification-context
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
 import { UNIFY_ADJACENT, UTTERANCE_RULE } from "../src/hpsg/clause-parser";
 import { independentActionConstraint, markedIndependentActionConstraint, preparedTransferConstraint, preparedConjunctionConstraint } from "../src/hpsg/guarded-directive-domains";
-import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOccurrences, selectedActionOrigin, sourceHasActionOrigin } from "../src/hpsg/action-binding";
+import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOccurrences, sourceHasActionOrigin } from "../src/hpsg/action-binding";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import { signedMemberFactors, type SignedArgumentSpan } from "../src/hpsg/signed-member-factors";
 import { clinicalDaughterDomains, coordinatedDaughterDomains, realizesClinicalDaughter, type ClinicalMemberInput } from "../src/hpsg/clinical-daughter-domains";

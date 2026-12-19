@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { containingRanges } from "./source-ranges";
 import { nativeSourceIdentity, nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
@@ -9,7 +10,7 @@ import type { HpsgUtterance } from "./utterance-model";
 import type { HpsgSign, HpsgSynsem } from "./signature";
 import { atClauseEnd, type ClinicalMemberInput, ownsAccompaniment, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
 
-import { selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod, sourceEventMatches, sourceHasActionOrigin } from "./action-binding";
+import { selectedActionOccurrences, selectedActionOwnsMethod, sourceEventMatches, sourceHasActionOrigin } from "./action-binding";
 import { type HpsgEventNominal, type HpsgEventSelection, isCalendarGovernor, selectedEventNominalOrigin, eventMeasureArgument } from "./event-constituents";
 import { equalEventComplement } from "./native-relation-admission";
 

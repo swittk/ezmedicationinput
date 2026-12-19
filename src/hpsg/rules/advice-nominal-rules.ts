@@ -1,6 +1,7 @@
+import { preserveSelectedActionOrigin } from "../../action-origin";
 import { connectorLexicalRule, measuredClockSeparator, productLexicalRule } from "./core-rules";
 import { combineSigns } from "../unification";
-import { preserveSelectedActionOrigin, unannotatedCoordinatedArgument } from "../action-binding";
+import { unannotatedCoordinatedArgument } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
 import { realizeSelectedInstructionAction } from "../../instruction-graph";
 import { selectAdditionalInstructionFromFrames, selectedWarningWording, realizeAdviceFramesText, resolveAdviceEllipticalEffectAt,

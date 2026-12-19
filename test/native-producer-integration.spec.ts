@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import "../src/index";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
@@ -8,7 +9,6 @@ import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { preparedTransferConstraint, preparedConjunctionConstraint, scalarUnificationConstraint } from "../src/hpsg/guarded-directive-domains";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import type { HpsgSign } from "../src/hpsg/signature";
 import { daughterAlternatives } from "../src/hpsg/daughter-relation";
 import { canonicalFeatureStructure } from "../src/hpsg/type-system";

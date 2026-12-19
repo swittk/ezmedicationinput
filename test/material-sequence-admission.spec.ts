@@ -1,8 +1,8 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { describe, expect, it, vi } from "vitest";
 import { parseSig } from "../src/index";
 import { tokenize } from "../src/parser";
 import * as chartParser from "../src/hpsg/chart";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { memberSigns } from "../src/hpsg/utterance-model";
 import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
 

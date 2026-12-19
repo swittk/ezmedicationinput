@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, type AdviceArgument, type ParseOptions } from "../src/types";
 import { lexInput } from "../src/lexer/lex";
@@ -7,7 +8,6 @@ import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "
 import { realizeSelectedInstructionAction } from "../src/instruction-graph";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { eventChart } from "./helpers/event-chart";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { selectEventDaughters } from "../src/hpsg/action-scope";
 
 function content(sign: NonNullable<ReturnType<typeof parseClauseSign>>) {

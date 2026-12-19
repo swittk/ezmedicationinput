@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification } from "../native-unification-context";
@@ -13,7 +14,7 @@ import { selectedWithholdingDaughter, terminalWithholdingClock } from "./conditi
 import { isClockTimeArgument } from "../action-complements";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
-import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
 import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem } from "../unification";
 import { completeWithholdingSign } from "../withholding-source";

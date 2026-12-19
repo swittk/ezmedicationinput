@@ -1,5 +1,5 @@
+import { selectedActionOrigin } from "../action-origin";
 import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
-import { selectedActionOrigin } from "./action-binding";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
 import type { HpsgSign } from "./signature";
 import type { HpsgConditionInput } from "./condition-input";

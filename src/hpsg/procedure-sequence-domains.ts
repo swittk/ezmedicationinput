@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { uniqueIndependentMaximum } from "./chart";
 import { associativeProcedureMethod } from "./procedure-method-interface";
@@ -20,7 +21,7 @@ import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperand
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";

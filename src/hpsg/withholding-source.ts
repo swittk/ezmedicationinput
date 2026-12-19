@@ -1,5 +1,5 @@
+import { selectedActionOrigin } from "../action-origin";
 import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
-import { selectedActionOrigin } from "./action-binding";
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor, type SourceToken, type SourceVector } from "./source-history";
 import { isCadenceArgument } from "../timing-coding";

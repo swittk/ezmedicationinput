@@ -1,3 +1,5 @@
+import { bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
+  selectedActionOrigin, type BoundAction } from "../action-origin";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels, recurringEventLabels } from "../locale-realization";
 import { defaultSymptomForWording } from "../symptom-terminology";
@@ -340,16 +342,6 @@ export function selectsCompleteSite(frame: AdviceFrame, site: HpsgSiteFeature): 
       !arg.conceptId && !arg.coding && !arg.relation && Boolean(restrictions?.length));
 }
 
-interface BoundAction {
-  origin: AdviceFrame;
-  predecessor?: AdviceFrame;
-  localPrn?: AdviceArgument;
-  events: readonly HpsgEventSelection[];
-  dischargedArguments?: readonly AdviceArgument[];
-  selectedArguments?: readonly AdviceArgument[];
-  sourceText?: (start: number, end: number) => string;
-}
-const bindings = new WeakMap<AdviceFrame, BoundAction>();
 const actionDirectives = new WeakMap<AdviceFrame, HpsgInstructionDirective>();
 
 /** Lexical prefix/head facts carry no inherited scope. */
@@ -421,76 +413,6 @@ export function selectedActionDoseArgument(frame: AdviceFrame): AdviceArgument |
   if (!dose?.unit || dose.defaulted || dose.attachmentClass !== "administration" || !binding) return;
   const amount = binding.argument;
   if (amount.role === AdviceArgumentRole.Amount && frame.args.indexOf(amount) >= 0) return amount;
-}
-
-export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
-  return bindings.get(frame)?.origin ?? frame;
-}
-
-/** Exact input to the recorded refinement constructor, not an origin match. */
-export function selectedActionPredecessor(frame: AdviceFrame): AdviceFrame | undefined {
-  return bindings.get(frame)?.predecessor;
-}
-
-interface ActionLineage {
-  readonly frame: AdviceFrame;
-  readonly depth: number;
-  readonly ancestors: readonly ActionLineage[];
-}
-// Native constructors publish a fresh Action with one actual predecessor.
-// Later Event publication preserves that predecessor. Index the constructor
-// relation lazily; no selected meaning or consumer decision is retained.
-const actionLineages = new WeakMap<AdviceFrame, ActionLineage>();
-
-function actionLineage(frame: AdviceFrame): ActionLineage {
-  let lineage = actionLineages.get(frame);
-  if (lineage) return lineage;
-  const pending: AdviceFrame[] = [];
-  let current = frame;
-  for (;;) {
-    lineage = actionLineages.get(current);
-    if (lineage) break;
-    const predecessor = bindings.get(current)?.predecessor;
-    if (!predecessor) {
-      lineage = { frame: current, depth: 0, ancestors: [] };
-      actionLineages.set(current, lineage);
-      break;
-    }
-    pending.push(current);
-    current = predecessor;
-  }
-  for (let i = pending.length - 1; i >= 0; i--) {
-    const ancestors: ActionLineage[] = [lineage];
-    for (let level = 0; level < ancestors.length; level++) {
-      const higher = ancestors[level].ancestors[level];
-      if (!higher) break;
-      ancestors.push(higher);
-    }
-    lineage = { frame: pending[i], depth: lineage.depth + 1, ancestors };
-    actionLineages.set(pending[i], lineage);
-  }
-  return lineage;
-}
-
-/** Exact current-or-predecessor membership. Each indexed jump follows
- * 2^k actual constructor edges, so point queries take logarithmic work
- * without equating independent refinements of the same lexical origin. */
-export function selectedActionDescendsFrom(frame: AdviceFrame, owner: AdviceFrame): boolean {
-  if (frame === owner) return true;
-  const predecessor = bindings.get(frame)?.predecessor;
-  if (!predecessor) return false;
-  if (predecessor === owner) return true;
-  let current = actionLineage(frame);
-  // Indexing the current Action also indexed every actual predecessor.
-  // An unseen candidate cannot belong to that chain.
-  const target = actionLineages.get(owner);
-  if (!target) return false;
-  let distance = current.depth - target.depth;
-  if (distance < 0) return false;
-  for (let level = 0; distance; level++, distance = Math.floor(distance / 2)) {
-    if (distance % 2) current = current.ancestors[level];
-  }
-  return current.frame === owner;
 }
 
 /** The selected method may contain several actual source heads of one method. */
@@ -1252,13 +1174,6 @@ export function selectedActionAdjunctDaughters(
   const leftAdjunct = bind(right, left, rightSynsem, leftSynsem);
   return leftAdjunct ? { left: leftAdjunct.adjunct, right: leftAdjunct.target,
     consumedTokenIndices: leftAdjunct.consumedTokenIndices } : undefined;
-}
-
-/** Preserve the selected authored head when compiling a detached output shell. */
-export function preserveSelectedActionOrigin(source: AdviceFrame, copy: AdviceFrame): AdviceFrame {
-  if (copy !== source) bindings.set(copy, { ...(bindings.get(source) ?? { origin: source, events: [] }),
-    predecessor: source });
-  return copy;
 }
 
 // Different proofs can refine the very same Action with the

@@ -1,7 +1,8 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { orderedActionMembers, orderedOriginPosition, methodOwnerPosition,
   joinOrderedActionSources, materializeOrderedActionSource, hasOrderedActionOrigins,
-  preserveSelectedActionOrigin, selectActionArguments } from "../src/hpsg/action-binding";
+  selectActionArguments } from "../src/hpsg/action-binding";
 import { JoinedVector, JoinedCoverage, foldPhaseRow, phasePrefixes, type SourceVector } from "../src/hpsg/source-history";
 import { selectedActionScope } from "../src/hpsg/action-scope";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";

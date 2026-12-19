@@ -1,8 +1,8 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { lexicalSign, type HpsgSign, type HpsgSynsem } from "../src/hpsg/signature";
 import { featureAtom } from "../src/hpsg/type-system";
-import { preserveSelectedActionOrigin } from "../src/hpsg/action-binding";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE as rule } from "../src/hpsg/rules/instruction-rules";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";

@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { publishNominatedDaughter } from "./daughter-relation";
 import type { NativeUnificationSource, IndependentActionSource } from "./unification";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
@@ -12,7 +13,7 @@ import { medicationLimit, conditionCanCloseMarker, conditionSourceCanSeparate, n
 import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "./action-complements";
-import { clockAlternativeOwner, intrinsicActionDirective, selectedActionOrigin } from "./action-binding";
+import { clockAlternativeOwner, intrinsicActionDirective } from "./action-binding";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
 import { inferMedicationLocale, medicationSourceLocales } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";

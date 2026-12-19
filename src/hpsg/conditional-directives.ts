@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { hasAdviceArgumentFacts } from "../advice";
 import { orderedRightOperands } from "./selected-operands";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
@@ -6,7 +7,7 @@ import { nativeSourceMeaning } from "./source-history";
 
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame, type MedicationCondition } from "../types";
-import { ownsProcedureIndication, selectedActionOrigin, sourceEventMatches } from "./action-binding";
+import { ownsProcedureIndication, sourceEventMatches } from "./action-binding";
 import type { EventRelation, HpsgEventSelection } from "./event-constituents";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgClosedInstructionCondition, HpsgConditionFeature, HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";

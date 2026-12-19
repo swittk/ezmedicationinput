@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "./action-origin";
 import { statedFrameRelationOwner } from "./typed-action-relation";
 import { bodySiteCodingTargetCount } from "./body-site-selection";
 import { getPrimitiveTranslation } from "./fhir-translations";
@@ -6,7 +7,6 @@ import { LETTER_OR_NUMBER } from "./unicode-patterns";
 import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./hpsg/action-complements";
 import { equalStructuredValues } from "./stable-structure";
 import { recurringEventLabels } from "./locale-realization";
-import { selectedActionOrigin } from "./hpsg/action-binding";
 import { objectValues } from "./utils/object";
 import {
   correspondingAdviceArguments,

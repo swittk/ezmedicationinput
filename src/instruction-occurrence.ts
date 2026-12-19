@@ -1,4 +1,4 @@
-import { selectedActionOrigin } from "./hpsg/action-binding";
+import { selectedActionOrigin } from "./action-origin";
 import { AdviceForce, type AdviceFrame, type CanonicalSigClause } from "./types";
 
 function bindAuthoredOccurrence(frame: AdviceFrame, sourceOffset: number): void {

@@ -1,8 +1,8 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { AdviceArgumentRole, AdviceForce, FhirDayOfWeek, type AdviceFrame, type TextRange } from "../src/types";
 import { eventCalendarTargetMatches } from "../src/hpsg/utterance";
-import { preserveSelectedActionOrigin } from "../src/hpsg/action-binding";
 import { WithholdingSources } from "../src/hpsg/withholding-source";
 import type { HpsgSynsem, HpsgInstructionWithholdingDaughter } from "../src/hpsg/signature";
 

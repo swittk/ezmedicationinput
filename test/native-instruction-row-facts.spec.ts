@@ -1,3 +1,4 @@
+import { selectedActionOrigin, selectedActionPredecessor } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { ParserState } from "../src/parser-state";
@@ -5,7 +6,6 @@ import { lexInput } from "../src/lexer/lex";
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
-import { selectedActionOrigin, selectedActionPredecessor } from "../src/hpsg/action-binding";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 
 function nativeReadings() {

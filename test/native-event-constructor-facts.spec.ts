@@ -1,10 +1,11 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { lexInput } from "../src/lexer/lex";
 import { eventContext } from "./helpers/event-chart";
 import { eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE as eventRule } from "../src/hpsg/event-constituents";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { selectEventDaughters } from "../src/hpsg/action-scope";
-import { eventHeadDaughters, refineSelectedEvent, preserveSelectedActionOrigin, bindSelectedActionEvents, bindSelectedDoseArgument, selectedActionOwnsMethod } from "../src/hpsg/action-binding";
+import { eventHeadDaughters, refineSelectedEvent, bindSelectedActionEvents, bindSelectedDoseArgument, selectedActionOwnsMethod } from "../src/hpsg/action-binding";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 import { lexicalSign, type HpsgDoseFeature, type HpsgMethodFeature } from "../src/hpsg/signature";
 

@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "./action-origin";
 import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./timing-period";
 import { isCadenceArgument } from "./timing-coding";
 import { isClockTimeArgument } from "./hpsg/action-complements";
@@ -7,7 +8,7 @@ import { objectValues } from "./utils/object";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
-import { selectedRelativeClockChoice, ownsProcedureIndication, selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
+import { selectedRelativeClockChoice, ownsProcedureIndication, selectsCompleteSite, selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { authoredWarningOccurrence } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";

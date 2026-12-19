@@ -1,6 +1,6 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { describe, expect, it } from "vitest";
 import { parseClauseSign } from "../src/parser";
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import {
   calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse
 } from "../src/index";

@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { EventEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
 import { compileDaughterPlan, overlapKeys, type CompiledDaughterPlan } from "./daughter-relation";
@@ -53,7 +54,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { directArticleSite, registeredArticleSiteSynsem } from "./rules/site-rules";
-import { intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { intrinsicActionDirective, publishSelectedActionOccurrences, selectedActionOwnsMethod } from "./action-binding";
 
 export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {

@@ -1,3 +1,4 @@
+import { selectedActionOrigin, selectedActionDescendsFrom } from "../action-origin";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
 import { evidenceLength } from "./evidence-history";
 import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
@@ -5,7 +6,7 @@ import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
 import { hasTreatmentSiteDaughters, scopeSelectedSite } from "./action-scope";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOrigin, selectedActionDescendsFrom, selectedActionOwnsMethod } from "./action-binding";
+import { selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgInstructionRelationMarker } from "./signature";
 import type { BoundProcedureEventSource, NativeUnificationSource } from "./unification";
 import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceIdentity, nativeSourceMeaning, canonicalSource } from "./source-history";

@@ -1,4 +1,4 @@
-import { selectedActionOrigin } from "../src/hpsg/action-binding";
+import { selectedActionOrigin } from "../src/action-origin";
 import { observeSelectedRegimen } from "./helpers/selected-regimen";
 import { projectCanonicalCourse, evaluateMedicationCondition, nextDueDosesDetailed } from "../src/index";
 import { describe, expect, it } from "vitest";

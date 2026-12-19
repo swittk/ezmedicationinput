@@ -1,8 +1,9 @@
+import { selectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { EventTiming, FhirPeriodUnit } from "../src/index";
 import { projectSelectedClauseSign, tokenize } from "../src/parser";
 import { eventContext } from "./helpers/event-chart";
-import { selectedActionOrigin, selectedActionOwnsMethod } from "../src/hpsg/action-binding";
+import { selectedActionOwnsMethod } from "../src/hpsg/action-binding";
 import { evidenceAt, evidenceLength } from "../src/hpsg/evidence-history";
 import { EVENT_CONSTITUENT_PHRASE_RULE as eventRule, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";

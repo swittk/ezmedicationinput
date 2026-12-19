@@ -1,8 +1,8 @@
+import { selectedActionOrigin } from "../action-origin";
 import { nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
 import { AdviceArgumentRole, AdviceForce, EventTiming, type TextRange } from "../types";
 import { orderedRightOperands } from "./selected-operands";
-import { selectedActionOrigin } from "./action-binding";
 import { isCalendarGovernor, openEventDisplacement, recurringMealDaypart, mealAtDaypart } from "./event-constituents";
 import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";

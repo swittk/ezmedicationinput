@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin } from "../../action-origin";
 import {
   DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
 } from "../../timing-period";
@@ -5,7 +6,7 @@ import { absorbsIndicationAndPredicate, indicationDoseAt, prnAt } from "./prn-ru
 import { hasAdviceArgumentFacts } from "../../advice";
 import { canPlanNativeUnification } from "../native-unification-context";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
-import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
+import { intrinsicActionDirective } from "../action-binding";
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, unresolvedHourAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 export { actionArgumentSpan } from "../procedural-context";

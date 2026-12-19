@@ -1,8 +1,9 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { AdviceArgumentRole as Role, AdviceForce, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../src/types";
 import { lexicalSign, type HpsgInstructionAmount, type HpsgInstructionReference, type HpsgSynsem } from "../src/hpsg/signature";
-import { preserveSelectedActionOrigin, registerIntrinsicActionDirective, selectedAmountActionsCompatible,
+import { registerIntrinsicActionDirective, selectedAmountActionsCompatible,
   selectedMannerActionsCompatible } from "../src/hpsg/action-binding";
 import { conditionTargetIsAdministration, mergeInstructionAmounts, mergeInstructionReferences,
   referencedAdministrationDaughter } from "../src/hpsg/action-scope";

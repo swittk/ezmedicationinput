@@ -1,3 +1,4 @@
+import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";
 import { timingCodeForDailyFrequency } from "../timing-period";
 import { containingRanges } from "./source-ranges";
 import { guardEvidenceBounds } from "./guard-support";
@@ -11,7 +12,7 @@ import type { CanonicalChoice } from "../canonical/course";
 import { selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
-import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOccurrences,
+import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";

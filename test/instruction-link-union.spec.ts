@@ -1,6 +1,6 @@
+import { preserveSelectedActionOrigin } from "../src/action-origin";
 import { expect, it } from "vitest";
 import { AdviceRelation, parseInstructionActions } from "../src";
-import { preserveSelectedActionOrigin } from "../src/hpsg/action-binding";
 import { mergeInstructionRelationContent } from "../src/hpsg/instruction-relations";
 import { emptySynsem } from "../src/hpsg/signature";
 
