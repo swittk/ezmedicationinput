@@ -728,7 +728,7 @@ function selectedPhaseOperatorHead(sign: HpsgSign): TextRange | undefined {
 /** This native request exposes the selected Amount only when the same Action
  * still has a nominal or material to compose. An already complete procedure
  * (including a separately admitted Time) has no open Amount request here. */
-function selectedOpenPreparationSource(action: AdviceFrame): TextRange | undefined {
+function selectedOpenPreparationSource(action: AdviceFrame, context?: HpsgClauseContext): TextRange | undefined {
   let selected: AdviceArgument | undefined;
   for (const argument of action.args) {
     if (argument.role !== AdviceArgumentRole.Amount || !argument.span || !argument.quantity) continue;
@@ -738,6 +738,7 @@ function selectedOpenPreparationSource(action: AdviceFrame): TextRange | undefin
   }
   const source = selected?.span;
   if (!source) return;
+  let firstClock: TextRange | undefined;
   for (const argument of action.args) {
     const span = argument.span;
     if (!span) continue;
@@ -747,10 +748,24 @@ function selectedOpenPreparationSource(action: AdviceFrame): TextRange | undefin
           equalStructuredValues(argument.quantity, selected.quantity) && argument.components?.length)) return source;
     if (argument.role === AdviceArgumentRole.Material && span.start >= source.end && span.end <= action.span.end &&
         (argument.coding?.code || argument.conceptId)) return source;
+    if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On &&
+        argument.normalized && span.start >= source.end && span.end <= action.span.end) {
+      if (firstClock && firstClock.start !== span.start) return source;
+      firstClock = span;
+    }
+  }
+  // A lone complete clock still belongs to ordinary procedure composition;
+  // it is an open timed recipient when an original predicate starts at its end.
+  if (firstClock?.end === action.span.end) {
+    if (!context) return source; // Static admission is only an upper bound.
+    const after = tokenSpanForSource(context, action.span)?.end;
+    if (after !== undefined)
+      for (const sign of context.clinicalCache.conditionLookahead?.get(after) ?? [])
+        if (sign.synsem.valence.instructionCondition?.predicate) return source;
   }
 }
 
-function selectedAmountHead(sign: HpsgSign): TextRange | undefined {
+function selectedAmountHead(sign: HpsgSign, context?: HpsgClauseContext): TextRange | undefined {
   if (sign.type === "adjustment-sign") return selectedPhaseOperatorHead(sign);
   if (sign.synsem.head.method) return sign.type === "method-sign" || selectedDirectiveMethod(sign)
     ? sign.synsem.head.method.sourceRange : undefined;
@@ -759,7 +774,7 @@ function selectedAmountHead(sign: HpsgSign): TextRange | undefined {
       selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(actions[0])) return;
   const head = directives[0].head;
   if (head?.start !== sign.tokens[0]?.sourceStart || head.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
-  const source = selectedOpenPreparationSource(actions[0]);
+  const source = selectedOpenPreparationSource(actions[0], context);
   if (source && source.start >= head.end) return head;
 }
 
@@ -783,7 +798,7 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
     right: sign => !!sign.synsem.head.dose?.actionBinding
   }],
   selectedDaughters(context, owner) {
-    const head = selectedAmountHead(owner);
+    const head = selectedAmountHead(owner, context);
     const actions = owner.synsem.valence.instructionActions;
     if (!head || owner.synsem.head.dose || actions?.length !== 1 ||
         !selectedDirectiveMethod(owner) &&
@@ -812,7 +827,7 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
     const governor = selectedAmountGovernor(daughter);
     const openPreparation = !owner.synsem.head.method && owner.type !== "adjustment-sign" &&
       owner.synsem.valence.instructionActions?.[0]
-      ? selectedOpenPreparationSource(owner.synsem.valence.instructionActions[0]) : undefined;
+      ? selectedOpenPreparationSource(owner.synsem.valence.instructionActions[0], context) : undefined;
     // The lexical request covers the exact adjacent Amount, never an interval
     // after a separate Theme or a different selected administration.
     if (!binding || !source || !governor || !owner.synsem.head.method &&
