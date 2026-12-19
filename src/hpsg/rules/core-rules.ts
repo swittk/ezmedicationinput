@@ -33,6 +33,7 @@ import {
 import { getRouteMeaning, getDayOfWeekMeaning } from "../../lexer/meaning";
 import { selectAdditionalInstructionFromFrames, registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
 import { LexKind } from "../../lexer/token-types";
+import { organRestatedAfterAmount } from "../../instruction-action-parser";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type ParseOptions } from "../../types";
@@ -559,10 +560,14 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
             : completeHead && completeHead.length > 1 && context.options?.instructionActionMap &&
                 completeHead.definition !== getMedicationInstructionAction(completeHead.definition.code)
               ? compoundMethodRoute(tokens, context.options) : getRouteMeaning(token);
+      // A restated organ belongs to this head and leaves no Site of its own.
+      const organ = headClass === "administration" &&
+        organRestatedAfterAmount(context.tokens, start + tokens.length, context.limit, context.options)
+        ? context.tokens[start + tokens.length] : undefined;
       const sign = lexicalSign({
         type: "method-sign",
         rule: "hpsg.lex.method",
-        tokens,
+        tokens: organ ? [...tokens, organ] : tokens,
         synsem: {
           head: {
             method: registeredMethodFeature(methodDefinition, verb, headClass, doseReference,

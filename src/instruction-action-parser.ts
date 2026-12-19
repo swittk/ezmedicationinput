@@ -15,9 +15,11 @@ import {
   buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
   realizeBodySiteRestriction,
   registeredBodySiteSuffix,
+  resolveBodySiteLexeme,
   resolveBodySitePhrase,
   resolveBodySiteRestrictionPredicate
 } from "./body-site-grammar";
+import { lateralizesBodySite } from "./body-site-target";
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { dottedDoseUnitAt, lexInput, tokenBoundaryAtOrAfter } from "./lexer/lex";
 import { LexKind } from "./lexer/token-types";
@@ -6731,6 +6733,35 @@ function governedTimeOperand(parts: Lexeme[], lead: number, limit: number, input
   } : undefined;
 }
 
+/** A verb can name the unsided organ before the Amount while its side follows
+ * it. The organ then belongs to the head; the sided phrase is the Site. */
+export function organRestatedAfterAmount(
+  parts: Lexeme[], organ: number, end: number, options?: ParseOptions
+): boolean {
+  // The verb can be the last source token.
+  if (organ >= Math.min(end, parts.length)) return false;
+  const region = siteCodingAt(parts, organ, organ + 1, options);
+  if (!region) return false;
+  // At most one per-dose marker may introduce the Amount.
+  for (let start = organ + 1; start < end && start <= organ + 2; start++) {
+    const amount = medicationAmountAt({ tokens: parts, options, limit: end }, start);
+    if (!amount) continue;
+    for (let stop = Math.min(end, amount.end + 4); stop > amount.end; stop--) {
+      const sided = siteCodingAt(parts, amount.end, stop, options);
+      if (sided && lateralizesBodySite({ coding: region }, { coding: sided })) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+function siteCodingAt(parts: readonly Lexeme[], start: number, end: number, options?: ParseOptions) {
+  let text = "";
+  for (let index = start; index < end; index++)
+    text += (index > start && parts[index].sourceStart > parts[index - 1].sourceEnd ? " " : "") + parts[index].original;
+  return resolveBodySiteLexeme(text, options?.siteCodeMap, undefined, true)?.definition?.coding;
+}
+
 function buildActionFrame(
   parts: Lexeme[],
   segmentStart: number,
@@ -6762,6 +6793,8 @@ function buildActionFrame(
         polarity === AdvicePolarity.Negate, true, segmentEnd);
   if (!actionMatch) return undefined;
   const definition = actionMatch.definition;
+  if (definition.semanticClass === "administration" &&
+      organRestatedAfterAmount(parts, argumentStart, segmentEnd, options)) argumentStart++;
   const authoredBoundStart = typeof bound === "number" ? bound : bound?.start;
   // The outer lexical partition may have ended on the bare registered
   // marker. Its own complete lead, not that interior split, owns every
