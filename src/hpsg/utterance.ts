@@ -16971,12 +16971,32 @@ function join(
     // An alternative selecting just the current administration's Time
     // is not an OR of the whole preceding prescribed sequence.
     if (!dates && !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
-        eventEllipsis && timeAlternative && predecessor.phase > 0) {
+        predecessor.phase > 0) {
       for (let i = a.links.length - 1; i >= 0; i--) {
         const prior = a.links[i];
         if (prior.kind !== "sequence" || prior.implicit || prior.condition || !prior.phaseBoundary ||
             a.members[prior.to]?.phase !== predecessor.phase) continue;
-        first = Math.max(first, prior.to);
+        // A completed, bounded choice is already closed on the other side of
+        // this explicit Then. Its branches are not alternatives of the next phase.
+        const tail = a.members[prior.from], choice = tail?.choice;
+        const duration = tail?.synsem.valence.temporal?.durations?.[0];
+        let closedChoice = false;
+        if (choice && !choice.nested && duration?.kind === "duration" && !duration.selectedScope &&
+            duration.sourceRange.end <= prior.sourceRange.start) {
+          for (const edge of a.links) {
+            if (edge.kind !== "alternative" || edge.to !== prior.from || edge.implicit || edge.condition || edge.phaseBoundary) continue;
+            const neighbor = a.members[edge.from];
+            const earlier = neighbor.choice, schedule = neighbor.synsem.head.schedule;
+            const bound = tail.synsem.head.schedule;
+            if (earlier?.groupId === choice.groupId && earlier.branchId !== choice.branchId &&
+                !earlier.nested && neighbor.phase === tail.phase && bound?.duration !== undefined &&
+                schedule?.duration === bound.duration && schedule.durationUnit === bound.durationUnit &&
+                schedule.sourceRanges?.some(range => range.start === duration.sourceRange.start &&
+                  range.end === duration.sourceRange.end)) closedChoice = true;
+            break;
+          }
+        }
+        if (eventEllipsis && timeAlternative || closedChoice) first = Math.max(first, prior.to);
         break;
       }
     }
@@ -26374,8 +26394,9 @@ function currentConjunctionMarker(sign: HpsgSign): UtteranceConjunctionCurrent |
 
 function nativeMeasuredGroup(context: HpsgClauseContext, sign: HpsgSign,
   value: HpsgUtterance): TerminalDirectiveObservation | undefined {
-  const independent = value.kind === "independent";
-  if (sign.type !== "utterance-phrase" || (!independent && value.kind !== "coordination") || value.pending ||
+  const independent = value.kind === "independent", alternative = value.kind === "alternative";
+  const group = alternative ? value.members[0]?.choice?.groupId : undefined;
+  if (sign.type !== "utterance-phrase" || (!independent && !alternative && value.kind !== "coordination") || value.pending ||
       value.mealPattern || value.adjuncts?.length || value.members.length < 2 ||
       value.links.length + 1 !== value.members.length) return;
   let bound = 0, lastEnd = 0, phase = 0;
@@ -26383,7 +26404,8 @@ function nativeMeasuredGroup(context: HpsgClauseContext, sign: HpsgSign,
     const member = value.members[i], source = memberSigns.get(member);
     if (i && independent && value.links[i - 1].phaseBoundary) phase++;
     if (!source || member.synsem !== source.synsem || member.phase !== phase ||
-        member.choice || member.allowance || !scalarAmountSource(source)) return;
+        (alternative ? !group || member.choice?.groupId !== group || member.choice.nested : !!member.choice) ||
+        member.allowance || !scalarAmountSource(source)) return;
     const receiving = scalarAdministrationRead(context, source, false,
       source.synsem.head.dose?.actionBinding ? true : undefined);
     const head = source.synsem.head;
@@ -26399,17 +26421,23 @@ function nativeMeasuredGroup(context: HpsgClauseContext, sign: HpsgSign,
     if (i) {
       const link = value.links[i - 1];
       if (link.from !== i - 1 || link.to !== i || link.condition || link.replacedPosition ||
-          (independent ? link.kind !== "independent" || !link.implicit : link.kind !== "coordination" || link.phaseBoundary) ||
           lastEnd > link.sourceRange.start || link.sourceRange.end > member.sourceRange.start) return;
+      if (independent) {
+        if (link.kind !== "independent" || !link.implicit) return;
+      } else if (alternative) {
+        if (link.kind !== "alternative" || link.implicit || link.phaseBoundary ||
+            value.members[i - 1].choice!.branchId === member.choice!.branchId) return;
+      } else if (link.kind !== "coordination" || link.phaseBoundary) return;
     }
     // A shared adjunct can extend the retained Sign beyond the next linker.
     // The original member records its own position within the coordination.
     lastEnd = member.sourceRange.end;
     bound += 2 * source.tokens.length + 4;
   }
-  // Both closed groups are one native operand. Only same-phase coordination
-  // licenses conjunctive receivers; keep the independent operand distinct.
+  // Closed groups are native operands. Only an actual conjunctive group
+  // licenses conjunctive receivers; a choice is not a conjunction.
   const receipt = terminalDirectiveBound(bound);
+  if (alternative) return { ...receipt, key: receipt.key + ":measured-alternative" };
   return independent ? { ...receipt, key: receipt.key + ":independent-measured" }
     : { ...receipt, measuredGroup: true, key: receipt.key + ":measured-group" };
 }
