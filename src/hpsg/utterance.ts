@@ -25581,6 +25581,15 @@ function procedureMaterialObservation(active: HpsgActiveConstraint | undefined):
   return { stage: "procedure-material-observation", source, key: "utterance-material-observation:" + source.key };
 }
 
+type OpenPreparedRecipient = PreparedTransferConstraint & { stage: "recipient"; pendingEnd: number };
+
+/** Carry the registered Method's pending extent without reclassifying its Action. */
+function openPreparedRecipient(active: HpsgActiveConstraint | undefined): OpenPreparedRecipient | undefined {
+  const source = active as PreparedTransferConstraint | undefined;
+  if (source?.kind === "prepared-transfer" && source.stage === "recipient" && source.continuable &&
+      source.pendingStart === undefined && source.pendingEnd !== undefined) return source as OpenPreparedRecipient;
+}
+
 interface ProcedureProgramObservation extends HpsgActiveConstraint {
   readonly stage: "procedure-program-observation";
   readonly source: ProcedureSequenceConstraint;
@@ -25939,7 +25948,7 @@ function selectedCalendarScopeObservation(active: HpsgActiveConstraint | undefin
     return { stage: "selected-calendar-scope", key: source.key, closedMembers: source.pending ? undefined : source.members };
 }
 
-export type UtteranceCurrent = SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -26055,7 +26064,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -26687,9 +26696,10 @@ function markedPreparationReceiving(context: HpsgClauseContext, active: HpsgActi
 function isOpenPreparedTransferObservation(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
   const prepared = active as PreparedTransferConstraint | undefined;
-  return prepared?.kind === "prepared-transfer" && prepared.stage === "administration" &&
-    left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
-    right.stage === "scalar-source" && right.source.type === "method-sign" &&
+  if (prepared?.kind !== "prepared-transfer" || prepared.stage !== "administration" ||
+      left.stage !== "scalar-source" || left.receiving?.kind !== "marked-bound-modifier") return false;
+  if (right.stage === "recipient") return prepared.continuable && prepared.pendingEnd === right.pendingEnd;
+  return right.stage === "scalar-source" && right.source.type === "method-sign" &&
     (right.receiving?.kind === "scalar-administration" && !right.receiving.doseRange && !right.receiving.dimensions ||
       !right.receiving && prepared.continuable && prepared.pendingEnd !== undefined &&
       right.source.pendingEnd === prepared.pendingEnd && !right.source.schedule);
@@ -30681,12 +30691,12 @@ export function utteranceCurrentQuery(
       if (lexical) return lexical;
       if (!valence.instructionActions?.length && !cont.instructionRelationMarkers?.length) return null;
       const input = independentActions.classify(context, sign, 0);
-      return procedureProgramObservation(input) ?? procedureMaterialObservation(input) ?? null;
+      return procedureProgramObservation(input) ?? procedureMaterialObservation(input) ?? openPreparedRecipient(input) ?? null;
     },
     classify(current): UtteranceCurrentConstraint {
       if (current.stage === "shared-event-positions" || current.stage === "regimen-adjustment" || current.stage === "ordered-measure-owner" || current.stage === "selected-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
-          current.stage === "procedure-program-observation" || current.stage === "procedure-material-observation" || current.stage === "measured-repeat") return current;
+          current.stage === "recipient" || current.stage === "procedure-program-observation" || current.stage === "procedure-material-observation" || current.stage === "measured-repeat") return current;
       if (current.stage === "measured-time-continuation" || current.stage === "positioned-measured-tail" || current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
       if (current.stage === "implicit-delimiter")
         return { ...current, key: "utterance-current-delimiter:" + current.end };
