@@ -1,0 +1,37 @@
+import { expect, it } from "vitest";
+import { importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+
+const when = {from:"2027-01-04T00:00:00Z", orderedAt:"2027-01-04T00:00:00Z", timeZone:"UTC", limit:2};
+it.each([
+  ["Do not take 1 tablet, give 2 mL or take 3 tablets.", ["take","give","take"], []],
+  ["ห้ามรับประทาน 1 เม็ด, รับประทาน 2 เม็ด หรือรับประทาน 3 เม็ด", ["take","take","take"], []],
+  ["Do not take 1 tablet, give 2 mL, take 3 tablets, or give 4 mL", ["take","give","take","give"], []],
+  ["Do not take 1 tablet, give 2 mL, take 3 tablets, or give 4 mL.", ["take","give","take","give"], []],
+  ["Do not take 1 tablet, give 2 mL or take 3 tablets. Take 4 tablets daily.", ["take","give","take"], [4]],
+  ["Take 4 tablets daily. Do not take 1 tablet, give 2 mL or take 3 tablets.", ["take","give","take"], [4]],
+] as const)("keeps the typed list under its shared negative governor: %s", (text, lemmas, positive) => {
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const form of [p.meta.canonical.course!, p.fhir, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const w=JSON.parse(JSON.stringify(form)), rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+    expect(rows.flatMap(r=>r.amounts?.map(a=>a.quantity?.value)??[])).toEqual(positive);
+    expect(nextDueDoses(w,when)).toHaveLength(positive.length ? 2 : 0);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(a=>[a.predicate.lemma,a.polarity,a.args.find(x=>x.role==="amount")?.quantity?.value]))
+      .toEqual(lemmas.map((l,i)=>[l,"negate",i+1]));
+    expect(graph.connectorSpans?.find(c=>c.coordination==="disjunction")?.actionEndpoints).toEqual(
+      {leftActionIndex:lemmas.length-2,rightActionIndex:lemmas.length-1});
+  }
+});
+
+it.each([
+  ["Take 1 tablet, take 2 tablets or take 3 tablets.", [1,2,3]],
+  ["Do not take 1 tablet. Take 2 tablets or take 3 tablets.", [2,3]],
+] as const)("does not invent a negative governor for a positive list: %s", (text, expected) => {
+  const p=parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const form of [p.meta.canonical.course!,p.fhir,toFhirR5Dosages(p.fhir,p.course),p.fhirNext]) {
+    const rows=importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(s=>s.administrations);
+    expect(rows.flatMap(r=>r.amounts?.map(a=>a.quantity?.value)??[])).toEqual(expected);
+  }
+});

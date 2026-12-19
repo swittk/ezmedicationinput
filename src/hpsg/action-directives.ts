@@ -1461,6 +1461,7 @@ interface SignedActionContinuations {
   readonly opaqueEnd?: OpaqueActionEnd;
   readonly markers: ReadonlySet<SignedActionMarker>;
   readonly edges: WeakMap<AdviceFrame, HpsgInstructionCoordination>;
+  readonly measuredPeers: WeakMap<SignedActionMarker, AdviceFrame>;
 }
 const signedActionContinuations = new WeakMap<HpsgUnificationContext, SignedActionContinuations>();
 export function selectedSignedActionContinuations(context?: HpsgUnificationContext): SignedActionContinuations | undefined {
@@ -1470,14 +1471,17 @@ export function selectedSignedActionContinuations(context?: HpsgUnificationConte
 export function publishSignedActionContinuations(context: HpsgUnificationContext,
   members: readonly AdviceFrame[], markers: readonly SignedActionMarker[], opaqueEnd?: OpaqueActionEnd): void {
   const exact = new WeakMap<AdviceFrame, HpsgInstructionCoordination>();
+  const measuredPeers = new WeakMap<SignedActionMarker, AdviceFrame>();
   for (let i = 0; i < markers.length; i++) {
     const mark = markers[i];
+    if (mark.implicit && members[i+1]?.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity))
+      measuredPeers.set(mark, members[i+1]);
     if (mark.implicit && mark.sourceRange && (mark.coordination === "conjunction" || mark.coordination === "disjunction"))
       exact.set(members[i], selectedDirectiveCoordination(members[i], members[i + 1],
         mark.coordination, mark.sourceRange, true));
   }
   signedActionContinuations.set(context, { first: members[0], peers: new Set(members.slice(1)),
-    markers: new Set(markers), edges: exact, opaqueEnd });
+    markers: new Set(markers), edges: exact, measuredPeers, opaqueEnd });
 }
 
 /** Only actual head/connective daughters establish a shared directive. Intrinsic

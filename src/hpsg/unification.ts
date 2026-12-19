@@ -44,7 +44,7 @@ import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
-import { scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { selectedSignedActionContinuations, scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, markedRepeatIndication, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, measuredReferenceFollowUpTarget, amountIsPredicateScopedAdvice, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
@@ -9172,7 +9172,11 @@ function actionCoordinationSynsem(
             clock => clock.owner === owner && clock.selectedScope === "procedure")) return;
   }
   const complement = dischargeCoordinationMarker(second);
-  const previous = first.cont.coordinationMarker?.coordination === "disjunction" && !first.cont.coordinationMarker.implicit
+  const incoming = second.cont.coordinationMarker;
+  const measuredPeer = incoming && selectedSignedActionContinuations(context)?.measuredPeers.get(incoming);
+  const binding = second.head.dose?.actionBinding;
+  const previous = (first.cont.coordinationMarker?.coordination === "disjunction" && !first.cont.coordinationMarker.implicit ||
+      measuredPeer && binding && selectedActionOrigin(binding.frame) === measuredPeer)
     ? closeEarlierSignedMeasure(first, second) : first;
   const combined = unifySynsem(dischargeCoordinationMarker(previous), complement, context,
     pending ? second.valence.instructionActions : undefined);
@@ -9755,13 +9759,18 @@ export function independentTiming(synsem: HpsgSynsem): BoundaryRole {
     hasRecurringTiming(synsem.head.schedule) ? BoundaryRole.Recurring : BoundaryRole.Schedule;
 }
 
-function implicitBoundaryBlocksDaughter(marker: HpsgConditionInput, daughter: HpsgConditionInput): boolean {
+function implicitBoundaryBlocksDaughter(marker: HpsgConditionInput, daughter: HpsgConditionInput, context: HpsgUnificationContext): boolean {
   const edge = implicitBoundaryRoles(marker, marker.span.end === daughter.span.start);
   if (!edge) return false;
   const synsem = daughter.synsem;
   const token = marker.tokens.length === 1 ? conditionInputToken(marker.tokens, 0) : undefined;
   if (token && (token.original === "," || token.original === ";") && administrationMeasure(synsem)) return false;
-  if (edge & independentTiming(synsem)) return true;
+  const link = marker.synsem.cont.coordinationMarker;
+  const peer = marker.span.end === daughter.span.start && link && selectedSignedActionContinuations(context)?.measuredPeers.get(link);
+  const binding = synsem.head.dose?.actionBinding;
+  const qualified = peer && binding && selectedActionOrigin(binding.administration ?? binding.frame) === peer &&
+    peer.args.indexOf(binding.argument) >= 0 && !binding.preparation;
+  if (edge & independentTiming(synsem) & (qualified ? ~BoundaryRole.Administration : -1)) return true;
   return !!(edge & BoundaryRole.Commands && edge & commandRole(daughter, daughter.span.end === marker.span.start));
 }
 
@@ -10799,7 +10808,7 @@ export function preselectInstructionConditionDaughters<L extends HpsgConditionIn
     if (right.synsem.head.dose) left = localMeasureArgument(left, right, true);
     if (left.synsem.head.dose || left.synsem.valence.relativeInterval) right = localMeasureArgument(right, left, false);
   }
-  if (implicitBoundaryBlocksDaughter(left, right) || implicitBoundaryBlocksDaughter(right, left)) return undefined;
+  if (implicitBoundaryBlocksDaughter(left, right, context) || implicitBoundaryBlocksDaughter(right, left, context)) return undefined;
   // A fronted instruction and its trailing indication are on the
   // same side of the delimiter. Neither bracketing can make that PRN
   // a modifier of the next ordinary administration head.

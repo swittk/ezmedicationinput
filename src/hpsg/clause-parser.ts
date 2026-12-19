@@ -14415,8 +14415,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       coordinatedObjectCoverage(context, starts, coverage);
     const coordination = actionCoordinationDomain(context, starts);
     const region = coordination ? undefined : independentlyObservedActionRegion(context, starts);
-    if (coordination) closedCoordinations.set(context, coordination);
-    else if (region) closedProcedureRegions.set(context, region);
+    if (coordination && !coordination.membership.continuationOnly) closedCoordinations.set(context, coordination);
+    else if (region && !region.continuationOnly) closedProcedureRegions.set(context, region);
     const proof = coordination?.membership ?? region;
     if (proof?.polarity && (proof.opaqueEnd || proof.separators.some(marker => marker.implicit)))
       publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
@@ -17852,11 +17852,13 @@ interface ClosedActionMembership {
   /** A negative head can select the coordinated complement as a
    * whole. This is its first unmarked Action, at the actual source. */
   directiveBody?: AdviceFrame;
+  /** Local Amounts support original signed peers, but do not prove that the other lexical parses can be cut. */
+  continuationOnly?: true;
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
 function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
-  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }, origin = 0, signedList = false): ClosedActionMembership | undefined {
-  const { limit, tokens } = context;
+  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }, origin = 0, signedList = false, limit = context.limit): ClosedActionMembership | undefined {
+  const { tokens } = context;
   let memberStart = origin;
   let scope: ClosedActionMembership["scope"];
   let scopeEnd = origin;
@@ -17889,6 +17891,22 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
   const members: AdviceFrame[] = [], separators: ClosedActionMembership["separators"] = [];
   let polarity: ClosedActionMembership["polarity"];
   let selectedDurations: HpsgSign[] = [];
+  let continuationOnly: true | undefined;
+  const selectedAmounts: HpsgSign[] = [];
+  function amountAliases(owner: AdviceFrame): boolean {
+    for (const sign of selectedAmounts) {
+      const body = sign.synsem.head.dose!, binding = body.actionBinding;
+      if (!binding || binding.preparation || selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner) ||
+          !binding.argument.quantity || !binding.argument.span ||
+          binding.argument.span.start !== sign.tokens[0].sourceStart ||
+          binding.argument.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+          !owner.args.some(a => a === binding.argument || a.role === AdviceArgumentRole.Amount &&
+            a.span?.start === binding.argument.span!.start && a.span?.end === binding.argument.span!.end &&
+            equalStructuredValues(a.quantity, binding.argument.quantity))) return false;
+    }
+    selectedAmounts.length = 0;
+    return true;
+  }
   function localDurationAliases(owner: AdviceFrame, end: number): boolean {
     const boundary = tokens[end - 1].sourceEnd;
     for (const sign of selectedDurations) {
@@ -17952,7 +17970,11 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       const { valence: v, head: h, cont: c, nonlocal } = sign.synsem;
       const isLocalDurationAlias = origin !== 0 && selectedDurationAlias(sign);
       if (isLocalDurationAlias) selectedDurations.push(sign);
-      if (h.dose || h.schedule && !isLocalDurationAlias || v.instructionCondition || v.prn ||
+      if (h.dose && signedList && sign.type === "dose-sign" && h.dose.actionBinding) {
+        continuationOnly = true;
+        selectedAmounts.push(sign);
+      } else if (h.dose) return undefined;
+      if (h.schedule && !isLocalDurationAlias || v.instructionCondition || v.prn ||
           v.instructionReferences?.length || v.temporal?.independentCadence ||
           c.guard || c.clinicalAdjunct || nonlocal?.scopeRequirements?.length ||
           sign.selectedScheduleDaughters?.length) return undefined;
@@ -17968,7 +17990,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     }
     if (separator) {
       const owner = certifiedMember(memberStart, i, members.length === 0);
-      if (!owner || !localDurationAliases(owner, i)) return;
+      if (!owner || !localDurationAliases(owner, i) || !amountAliases(owner)) return;
       members.push(owner);
       separators.push(separator.synsem.cont.coordinationMarker!);
       memberStart = separator.span.end;
@@ -17977,18 +17999,18 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
   if (members.length < (signedList ? 1 : 2) || members.length !== graph.cuts[limit] || signedList && !polarity) return;
   const minimum = () => (!signedList || uniform || opaqueEnd) && (members.length >= 2 || opaqueEnd !== undefined);
   const final = certifiedMember(memberStart, limit, false, true);
-  if (final && minimum() && localDurationAliases(final, limit))
-    return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope, opaqueEnd };
+  if (final && minimum() && localDurationAliases(final, limit) && amountAliases(final))
+    return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope, opaqueEnd, continuationOnly };
   // A complete final Action may precede exactly one native terminal Then
   // with no explicit semantic recurrence; it is not an interior separator.
   const close = limit - 1;
   opaqueEnd = undefined;
   const last = close > memberStart ? certifiedMember(memberStart, close, false, true) : undefined;
-  return last && minimum() && localDurationAliases(last, close) && starts[close]?.some(({ sign }) => {
+  return last && minimum() && localDurationAliases(last, close) && amountAliases(last) && starts[close]?.some(({ sign }) => {
       const links = sign?.synsem.cont.instructionRelationMarkers;
       return sign?.type === "connector-sign" && sign.span.end === limit &&
         links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit;
-    }) ? { members: members.concat(last), separators, polarity, entry: scopeEnd, scope, opaqueEnd } : undefined;
+    }) ? { members: members.concat(last), separators, polarity, entry: scopeEnd, scope, opaqueEnd, continuationOnly } : undefined;
 }
 
 function workflowTextStart(context: HpsgClauseContext, sign: HpsgSign) {
@@ -18024,34 +18046,39 @@ function onlyPresentFields<T extends object>(value: T, fields: readonly (keyof T
   return true;
 }
 
-/** An independent left medication may observe the complete signed list,
- * but cannot select a projected Method inside it. Inspect the actual
- * registered source boundary and close the regional Action membership
- * before treating those Methods as aliases. No chart span is excluded. */
+/** Select a complete signed action list on one side of a native sequence
+ * boundary. A neighboring independent administration cannot own its
+ * arguments. A fronted list establishes continuation edges only. */
 function independentlyObservedActionRegion(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const { limit } = context;
+  const signedHeadAt = (at: number) => starts[at]?.some(({sign}) =>
+    sign?.synsem.valence.instructionDirectives?.some(d =>
+      d.explicit && !d.dependent && d.frame.polarity === AdvicePolarity.Negate));
+  const signedStart = signedHeadAt(0);
   for (let at = 1; at < limit; at++) {
     const link = soleSequenceLink(starts[at]);
-    if (!link?.synsem.cont.instructionRelationMarkers?.[0]?.implicit || link.span.end >= limit) continue;
-    const origin = link.span.end;
-    let signed = false;
-    for (const { sign } of starts[origin] ?? [])
-      for (const directive of sign?.synsem.valence.instructionDirectives ?? [])
-        if (directive.explicit && !directive.dependent && directive.frame.polarity === AdvicePolarity.Negate) signed = true;
-    if (!signed) continue;
-    if (!groundedSentenceRegion(context, starts, 0, at, true, true, false, true)) return;
-    for (let i = 0; i < origin; i++) for (const { sign } of starts[i] ?? [])
-      if (sign && sign.span.end > origin) return;
+    if (!link?.synsem.cont.instructionRelationMarkers?.[0]?.implicit || link.span.end > limit) continue;
+    const after = link.span.end;
+    const fronted = signedStart && !signedHeadAt(after);
+    if (!fronted && (after === limit || !signedHeadAt(after))) continue;
+    const origin = fronted ? 0 : after, end = fronted ? at : limit;
+    if (after < limit && !groundedSentenceRegion(context, starts, fronted ? after : 0, fronted ? limit : at, true, true, false, true)) return;
+    // No external selected sign can cross the independent boundary.
+    for (let i = 0; i < after; i++) for (const { sign } of starts[i] ?? [])
+      if (sign && sign.span.end > after) return;
     const opaque = new Map<HpsgSign, number>();
-    for (let i = origin; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    for (let i = origin; i < end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const start = workflowTextStart(context, sign);
       if (start !== undefined) opaque.set(sign, start);
     }
-    const graph = lexicalCoordinationCuts(starts, limit, opaque, origin, true);
-    const membership = graph && closedActionCoordinationMembership(context, starts, graph, origin, true);
+    const graph = lexicalCoordinationCuts(starts, end, opaque, origin, true);
+    const membership = graph && closedActionCoordinationMembership(context, starts, graph, origin, true, end);
     if (!membership?.polarity || !graph || !coversWorkflowText(context, membership, opaque, graph.prefix) ||
         membership.directiveBody || membership.scope) return;
+    // The new fronted region is evidence for licensed implicit edges;
+    // the original chart still decides which exterior reading survives.
+    if (fronted) membership.continuationOnly = true;
     return membership;
   }
 }

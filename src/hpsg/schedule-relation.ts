@@ -1,3 +1,4 @@
+import { selectedSignedActionContinuations } from "./action-directives";
 import { DOSE_TARGET_EVENT_MEMBERS } from "../timing-period";
 import type { NativeUnificationSource } from "./unification";
 import { conditionInputToken } from "./condition-input";
@@ -75,12 +76,14 @@ function excludedPredicates(sign: HpsgConstructionInput, left: boolean): number 
   return conditionTargetIsAdministration(sign.synsem, actions) ? instructionOnly : 0;
 }
 
-function project(sign: HpsgConstructionInput, left: boolean, positions?: Uint8Array): number | undefined {
+function project(sign: HpsgConstructionInput, left: boolean, positions: Uint8Array | undefined, ctx: HpsgClauseContext): number | undefined {
   const value = sign.synsem;
   // Rate and duration arguments may absorb a delimiter when their
   // complementary Amount is selected. Keep those dependent pairs live.
   if (administrationMeasure(value)) return;
-  const edge = implicitBoundaryRoles(sign, left);
+  const marker = value.cont.coordinationMarker;
+  const measuredPeer = left && marker && selectedSignedActionContinuations(ctx.deps)?.measuredPeers.get(marker);
+  const edge = implicitBoundaryRoles(sign, left) & (measuredPeer ? ~BoundaryRole.Administration : -1);
   const timing = independentTiming(value);
   const dose = value.head.dose && value.head.dose.attachmentClass !== "procedure";
   const target = (value.cont.clinicalAdjunct || value.valence.instructionWithholding?.length) &&
@@ -111,12 +114,12 @@ export function scheduleDaughterRelation(context: HpsgClauseContext): HpsgDaught
         positions[sign.span.end] |= 2;
       }
   return {
-    left: sign => project(sign, true, positions),
-    right: sign => project(sign, false, positions),
+    left: sign => project(sign, true, positions, context),
+    right: sign => project(sign, false, positions, context),
     sourceTerm(payload, left) {
       const source = payload as NativeUnificationSource;
       const input = source.nativeSign ?? ("conditionInput" in source ? source.conditionInput : undefined);
-      if (input) return project(input, left, positions);
+      if (input) return project(input, left, positions, context);
       // Only the retained independent Action operation has no Dose,
       // Method, Schedule, condition or clinical adjunct. Its terminal
       // marker leaves the original command predicate as the sole role.
