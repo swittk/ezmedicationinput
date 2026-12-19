@@ -1164,7 +1164,12 @@ function selectSequenceAmount(
 ): HpsgUtteranceMember {
   const source = predecessor.synsem, first = antecedents[0]?.synsem;
   const amount = first?.head.dose;
-  const headCompatible = administrationHeadCompatible(target.synsem, source);
+  const selected = target.synsem.head.method;
+  // A sequence links the Actions; it does not make a new, explicitly
+  // different technique or its route a continuation of the prior Method.
+  const headCompatible = administrationHeadCompatible(target.synsem, source) &&
+    (!selected || selected === source.head.method ||
+      selected.verb === source.head.method?.verb || selected.supportVerb && !selected.applicationVerb);
   let sharedAmount = amount && headCompatible &&
     antecedents.every(member => member.synsem.head.dose === amount) ? amount : undefined;
   const method = target.synsem.head.method ?? (headCompatible ? source.head.method : undefined);
@@ -22718,6 +22723,7 @@ interface ScalarAdministrationReceivingRead {
   readonly requiredSite?: TextRange;
   readonly requiredTime?: TextRange;
   readonly requiredCourse?: TextRange;
+  readonly requiredIndication?: TextRange;
   // One source offset, independent of the number of coordinated days.
   // Values and frequency remain on the selected schedule.
   readonly lastDayStart?: number;
@@ -22880,6 +22886,8 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
     (read.requiredTime ? "|open-time:" + read.requiredTime.start + ":" + read.requiredTime.end : "") +
+    (read.requiredIndication ? "|open-indication:" + read.requiredIndication.start + ":" + read.requiredIndication.end : "") +
+    (read.unmeasured && prn ? "|selected-indication:" + prn.start + ":" + prn.end : "") +
     (read.requiredCourse ? "|open-course:" + read.requiredCourse.start + ":" + read.requiredCourse.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
@@ -23220,15 +23228,18 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
         ...(course ? ["duration", "durationMax", "durationUnit"] as const : [])])) return;
   const dimensions = scalarModifierDimensions(sign);
   let requiredSite: TextRange | undefined, requiredTime: TextRange | undefined, requiredCourse: TextRange | undefined;
+  let requiredIndication: TextRange | undefined;
   if (!closure.closed) {
     const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
     for (const argument of action.args) {
       const range = argument.span;
       if (!range || range.end <= end) continue;
-      if (range.start < end || requiredSite) return;
+      if (range.start < end || requiredSite || requiredIndication) return;
       if (argument.role === AdviceArgumentRole.Site && !valence.site && !requiredTime && !requiredCourse &&
           range.end === action.span.end) requiredSite = range;
       else if (argument.role === AdviceArgumentRole.Time && !requiredTime) requiredTime = range;
+      else if (argument.role === AdviceArgumentRole.Condition && !requiredTime && !requiredCourse &&
+          range.end === action.span.end) requiredIndication = range;
       // This receipt extends a Time-bearing Method with its own Course.
       // A bare Method + duration is still licensed by its native directive
       // parent: locally it may be the right daughter of a shared prohibition.
@@ -23237,7 +23248,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
           !requiredCourse && range.end === action.span.end) requiredCourse = range;
       else return;
     }
-    if (!requiredSite && !requiredTime && !requiredCourse ||
+    if (!requiredSite && !requiredTime && !requiredCourse && !requiredIndication ||
         requiredTime && (requiredCourse ? requiredTime.end > requiredCourse.start : requiredTime.end !== action.span.end))
       return;
   }
@@ -23249,7 +23260,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   if (typeof l !== "number" || typeof r !== "number" || !constraints || constraints.connective ||
       constraints.terminal) return;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
-    unmeasured: true, selectedSiteRange: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
+    unmeasured: true, selectedSiteRange: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, requiredIndication, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
     constraints, dimensions, guarded: false, indicationEligible: false, directiveClosed: closure.closed,
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     boundCadence: timing?.independentCadence && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined,
@@ -23894,6 +23905,24 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     const local = recipient ?? modifier;
     const prior = administration?.unmeasured ? administration :
       left?.kind === "marked-bound-modifier" && left.body.unmeasured ? left.body : undefined;
+    if (prior && left === prior && modifier?.initialIndicationRange &&
+        modifier.dimensions === ScalarModifierDimension.Prn && !modifier.coordinationMarker &&
+        !prior.dimensions && !prior.requiredTime && !prior.requiredSite && !prior.requiredCourse &&
+        !prior.unmeasuredObject && !prior.selectedSiteRange && !prior.incoming && !prior.outgoing &&
+        source.kind === "scalar-unification" && source.scopeOwner && source.members === 1 && source.prn &&
+        (source.type === "head-adjunct-phrase" || source.type === "head-complement-phrase") && source.pendingEnd === undefined) {
+      const range = modifier.initialIndicationRange, selected = prior.requiredIndication;
+      if (selected ? selected.start !== range.start || selected.end !== range.end : !prior.directiveClosed) return;
+      // The selected condition or free indication closes the original Action.
+      // Its omitted Amount remains a valence on the sequence, never a new Dose.
+      const acceptsMarker = 4;
+      return scalarAdministrationReceiving(context, { ...prior, requiredIndication: undefined,
+        directiveClosed: true, boundPrn: range, dimensions: modifier.dimensions,
+        left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase | acceptsMarker,
+        constraints: { administration: false, juxtaposition: false, terminalBody: false, adjunct: true,
+          terminal: false, acceptsMarker, frontedPendingRight: 0 } }, start, end);
+    }
+    if (prior?.requiredIndication) return;
     if (prior && local && source.kind === "scalar-unification" && source.scopeOwner &&
         source.members === 1 && (source.type === "head-adjunct-phrase" || source.type === "head-complement-phrase" ||
           source.type === "clause-sign") &&
@@ -24821,8 +24850,9 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
   if (dose.kind === "scalar-administration" && dose.unmeasured && dose.directiveClosed &&
       !dose.bound && !dose.doseRange && !dose.guarded && !dose.incoming && !dose.outgoing &&
       !dose.unmeasuredObject && !dose.selectedSiteRange && !dose.requiredSite && !dose.requiredTime &&
-      dose.boundCadence && pending.sourceRange.end <= dose.boundCadence.start &&
-      !(dose.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)))
+      (dose.boundCadence && pending.sourceRange.end <= dose.boundCadence.start ||
+        dose.boundPrn && pending.sourceRange.end <= dose.boundPrn.start) &&
+      !(dose.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course | ScalarModifierDimension.Prn)))
     // A scheduled Method can carry the same unfilled Amount port as a
     // bare scheduled phase. The original sequence still selects its donor.
     return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
