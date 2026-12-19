@@ -1,5 +1,5 @@
 import { selectedActionOrigin } from "../action-origin";
-import { isWeekdayTimeArgument } from "./action-complements";
+import { isWeekdayTimeArgument } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";

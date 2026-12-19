@@ -31,7 +31,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, selectedWarningWording } from "../advice";
-import { isClockTimeArgument, isWeekdayTimeArgument } from "./action-complements";
+import { isClockTimeArgument, isWeekdayTimeArgument } from "../action-complements";
 import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";

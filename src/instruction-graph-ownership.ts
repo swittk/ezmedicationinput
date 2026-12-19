@@ -4,7 +4,7 @@ import { bodySiteCodingTargetCount } from "./body-site-selection";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { LETTER_OR_NUMBER } from "./unicode-patterns";
-import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./hpsg/action-complements";
+import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./action-complements";
 import { equalStructuredValues } from "./stable-structure";
 import { recurringEventLabels } from "./locale-realization";
 import { objectValues } from "./utils/object";
@@ -871,7 +871,7 @@ function normalizedClockValue(time: string): string {
   return time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "");
 }
 
-export { isClockTimeArgument } from "./hpsg/action-complements";
+export { isClockTimeArgument } from "./action-complements";
 
 export function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): string | undefined {
   if (!isClockTimeArgument(arg)) return undefined;

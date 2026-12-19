@@ -5,7 +5,7 @@ import { equalStructuredValues } from "./stable-structure";
 import { parseClauseSign, projectInstructionActions } from "./parser";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
-import { governedActionComplement, isClockTimeArgument } from "./hpsg/action-complements";
+import { governedActionComplement, isClockTimeArgument } from "./action-complements";
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import type { MedicationDateListMatch } from "./date-interpretation";

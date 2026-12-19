@@ -8,7 +8,7 @@ import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, condit
 import { selectedSourceTokens } from "./source-ranges";
 export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
-import { isClockTimeArgument } from "./action-complements";
+import { isClockTimeArgument } from "../action-complements";
 import { closedCadenceNominalEnd, hasCadenceOrLimit } from "./rules/timing-rules";
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";

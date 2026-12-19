@@ -7,7 +7,7 @@ import { changeProvider } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, weeklyWeekdayFromSurface,
   eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
-import { selectedActionSiteRelation } from "./hpsg/action-complements";
+import { selectedActionSiteRelation } from "./action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,

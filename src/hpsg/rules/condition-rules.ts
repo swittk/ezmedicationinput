@@ -39,7 +39,7 @@ import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type Medicat
 import { CLOCK_WINDOW_HEADS, hasCadenceOrLimit, closedCadenceNominalEnd, coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
-import { isClockTimeArgument } from "../action-complements";
+import { isClockTimeArgument } from "../../action-complements";
 import { dottedDoseUnitAt, tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";

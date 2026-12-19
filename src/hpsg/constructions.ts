@@ -12,7 +12,7 @@ import { containingRanges } from "./source-ranges";
 import { medicationLimit, conditionCanCloseMarker, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
 import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
-import { governedActionComplement } from "./action-complements";
+import { governedActionComplement } from "../action-complements";
 import { clockAlternativeOwner, intrinsicActionDirective } from "./action-binding";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
 import { inferMedicationLocale, medicationSourceLocales } from "../locale-detection";

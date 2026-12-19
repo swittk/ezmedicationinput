@@ -1,5 +1,5 @@
-import { AdviceArgumentRole, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type AdviceRelation, type TextRange } from "../types";
-import { relationHasSemanticClass } from "../relation-terminology";
+import { AdviceArgumentRole, FhirDayOfWeek, type AdviceArgument, type AdviceFrame, type AdviceRelation, type TextRange } from "./types";
+import { relationHasSemanticClass } from "./relation-terminology";
 
 /** The governor and its selected nominal are one typed complement.
  * Its relation belongs to this daughter, never to a sibling selected later. */
