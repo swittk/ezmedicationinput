@@ -1789,6 +1789,15 @@ describe("round38 live dose and action participant ownership", () => {
     }
     expect(JSON.stringify(row)).toBe(saved);
     expect(parseInstructionGraphExtension(row.extension)!.actions[0].args[2].relation).toBe(AdviceRelation.After);
+    // A caller's full label can carry a separate qualifier that the live
+    // stock event does not express. It must not be erased as duplicate prose.
+    frame.args[2].i18n!.en = "lunch on dialysis days";
+    const qualified = { ...row, extension: [
+      row.extension[0], buildInstructionGraphExtension(graph)!
+    ] };
+    const qualifiedText = formatSig(qualified, "long", { locale: "en", realizationMode: "normalized" });
+    expect(qualifiedText).toContain("lunch on dialysis days");
+    expect(qualifiedText).toContain("with lunch");
   });
 });
 

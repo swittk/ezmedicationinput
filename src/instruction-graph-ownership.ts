@@ -6,7 +6,7 @@ import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { LETTER_OR_NUMBER } from "./unicode-patterns";
 import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./action-complements";
 import { equalStructuredValues } from "./stable-structure";
-import { recurringEventLabels } from "./locale-realization";
+import { recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import { objectValues } from "./utils/object";
 import {
   correspondingAdviceArguments,
@@ -15,7 +15,7 @@ import {
   preservesAdviceCodings,
   preservesAdviceComponents
 } from "./advice";
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "./maps";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { qualifiedConditionTime, instructionActionDefinitionForRealization } from "./instruction-action-locale-adapter";
@@ -545,6 +545,27 @@ export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefine
   return system && code ? getMedicationInstructionConcept(code, system)?.eventTiming : undefined;
 }
 
+/** A legacy structured event explicitly owned by the current primary can
+ * have a stock display label instead of a code. Match that entire label
+ * only for replacing its obsolete presentation; do not assign timing. */
+function oldOwnedEventDisplay(arg: AdviceArgument): EventTiming | undefined {
+  if (arg.role !== AdviceArgumentRole.Time || !arg.normalized || arg.conceptId || arg.coding ||
+      arg.codings?.length || arg.authoredPhrase || arg.quantity || arg.relationAlternatives?.length ||
+      arg.sourceExtensions?.length || arg.sourceId) return undefined;
+  const label = normalizeConceptSurface(arg.normalized);
+  if (normalizeConceptSurface(arg.text) !== label) return undefined;
+  const event = EVENT_TIMING_TOKENS[label];
+  if (event === undefined) return undefined;
+  const sourceLocale = inferMedicationLocale(arg.text) ?? "en";
+  const source = registeredTimeArgument(event, sourceLocale);
+  if (!source || normalizeConceptSurface(source) !== label) return undefined;
+  for (const locale of Object.keys(arg.i18n ?? {})) {
+    const stock = registeredTimeArgument(event, locale);
+    if (!stock || normalizeConceptSurface(arg.i18n![locale]) !== normalizeConceptSurface(stock)) return undefined;
+  }
+  return event;
+}
+
 function eventSpecifiesRelation(timing: EventTiming, relation: AdviceRelation | undefined): boolean {
   return timingEventHasDirectionalRelation(timing) &&
     relation === (signedTimingEventOffset(timing, 1) < 0 ? AdviceRelation.Before : AdviceRelation.After);
@@ -775,7 +796,8 @@ export function frameWithCanonicalPrimaryContext(
         arg.span && schedule?.evidence?.some(item => item.scheduleFields?.some(field =>
           field === "when" || field === "offset" || field === "offsetMin" || field === "offsetMax") &&
           item.spans.some(span => span.start <= arg.span!.start && arg.span!.end <= span.end)));
-      const event = ownsEvent ? argumentEventTiming(arg) : undefined;
+      const event = ownsEvent ? argumentEventTiming(arg) ??
+        (clause.sourceHasStructuredEvents === true ? oldOwnedEventDisplay(arg) : undefined) : undefined;
       const relatedEvent = event ? relatedArgumentEventTiming(frame, arg, event) : undefined;
       const currentEvent = relatedEvent !== undefined && (schedule?.when?.indexOf(relatedEvent) ?? -1) >= 0;
       // A quantified Event and its daily period are realized together by
