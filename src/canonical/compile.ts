@@ -18,7 +18,7 @@ import type {
 } from "./course";
 import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, acceptsIndependentOnset, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
-import { anchoredScheduleDurationEnd } from "../regimen/regimen";
+import { anchoredScheduleDurationEnd } from "../schedule-duration";
 import { resolveBodySiteTargetText, qualifiedSiteDisplay } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {

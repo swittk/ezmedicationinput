@@ -158,7 +158,7 @@ import {
 } from "./regimen/parallel-course";
 import {
   eventAlternativeScheduleProjections
-} from "./regimen/coordination-scope";
+} from "./event-alternatives";
 import { getQuantityComparator, retainedTextLimit } from "./fhir-quantity-operator";
 import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";

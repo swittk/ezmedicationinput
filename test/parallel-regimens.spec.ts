@@ -18,7 +18,7 @@ import {
 } from "../src/regimen/regimen";
 import { normalizeClock } from "../src/execution/calendar";
 import { lexInput } from "../src/lexer/lex";
-import { anchoredScheduleDurationEnd } from "../src/regimen/regimen";
+import { anchoredScheduleDurationEnd } from "../src/schedule-duration";
 import { clauseForAdministration } from "../src/canonical/compile";
 import { courseToR5 } from "../src/adapters/canonical-course";
 import { courseToR6 } from "../src/adapters/canonical-course";

@@ -99,7 +99,7 @@ import { RouteCode } from "../src/types";
 import type { FhirR6Dosage } from "../src/types";
 import { normalizeClock } from "../src/execution/calendar";
 import { lexInput } from "../src/lexer/lex";
-import { anchoredScheduleDurationEnd } from "../src/regimen/regimen";
+import { anchoredScheduleDurationEnd } from "../src/schedule-duration";
 import { courseToR5 } from "../src/adapters/canonical-course";
 import { toEzDosages } from "../src/index";
 import { TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src/index";

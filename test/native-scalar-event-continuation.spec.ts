@@ -17,7 +17,7 @@ import {
   combineSigns, composeNativeScalarSource, materializeNativeScalarSource, nativeScalarSource,
   type NativeScalarSource, type NativeScalarUnificationSource
 } from "../src/hpsg/unification";
-import { eventAlternativeScheduleProjections } from "../src/regimen/coordination-scope";
+import { eventAlternativeScheduleProjections } from "../src/event-alternatives";
 import type { HpsgSign } from "../src/hpsg/signature";
 
 const operation = "hpsg.phrase.unify-adjacent";

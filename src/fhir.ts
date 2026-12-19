@@ -2,7 +2,7 @@ import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
 import { bodySiteCodingTargetCount, doseAllocationForTargets } from "./body-site-selection";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
-import { anchoredScheduleDurationEnd } from "./regimen/regimen";
+import { anchoredScheduleDurationEnd } from "./schedule-duration";
 import { administrationTechniqueFromCodings, serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
