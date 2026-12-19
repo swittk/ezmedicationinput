@@ -49,3 +49,35 @@ export class CompactSurfaceTrie {
     return node;
   }
 }
+
+
+/** Read an authored suffix one reachable word at a time. */
+export class DeclaredWordSuffix {
+  private complete = false;
+  private next?: Map<string, DeclaredWordSuffix>;
+
+  add(surface: string): void {
+    if (!surface) return;
+    const words = surface.split(" ");
+    let node: DeclaredWordSuffix = this;
+    for (let i = words.length - 1; i >= 0; i--) {
+      const edges: Map<string, DeclaredWordSuffix> = node.next ??= new Map();
+      let child = edges.get(words[i]);
+      if (!child) edges.set(words[i], child = new DeclaredWordSuffix());
+      node = child;
+    }
+    node.complete = true;
+  }
+
+  longest(start: number, end: number, keyAt: (index: number) => string): number | undefined {
+    let node: DeclaredWordSuffix = this;
+    let found: number | undefined;
+    for (let i = end - 1; i >= start; i--) {
+      const next = node.next?.get(keyAt(i));
+      if (!next) break;
+      node = next;
+      if (node.complete) found = i;
+    }
+    return found;
+  }
+}

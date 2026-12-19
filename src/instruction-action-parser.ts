@@ -7,7 +7,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import type { MedicationDateListMatch } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme, negatesConditionLead } from "./medication-condition";
-import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, RESULT_STATE_MAX_WORDS, sequenceConnectorEnd, isPerDoseMarker, DURATION_COMPLETION_LEADS, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, longestResultStateSuffix, sequenceConnectorEnd, isPerDoseMarker, DURATION_COMPLETION_LEADS, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -133,7 +133,7 @@ import {
 import {
   argumentFromConceptDefinition,
   isClinicalContact,
-  medicationInstructionConceptSpanLimit, normalizeConceptSurface,
+  medicationInstructionConceptSpanLimit, normalizeConceptSurface, longestDeclaredResultSuffix,
   registeredConceptSurfaceState,
   resolveMedicationInstructionConcept,
   modalRepeat, isElapsedRepeatReference,
@@ -6147,13 +6147,12 @@ const DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       ? partIndexForAbsoluteSourceStart(parts, duration.span.start, c.offset) : segmentEnd;
     // A state predicates a completed direct noun. A linker or the next
     // directive cannot fill that noun, even for a homographic adjective.
-    // A registered state can span several words, as in "in place". The
-    // longest registered suffix owns its words before a shorter one is tried.
     let stateStart: number | undefined;
     if (end !== undefined) {
-      for (let width = Math.min(RESULT_STATE_MAX_WORDS, end - argumentStart - 1); width >= 1 && stateStart === undefined; width--) {
-        if (RESULT_STATE_I18N.has(parts.slice(end - width, end).map(key).join(" "))) stateStart = end - width;
-      }
+      const keyAt = (index: number) => key(parts[index]);
+      const local = longestResultStateSuffix(argumentStart + 1, end, keyAt);
+      const declared = longestDeclaredResultSuffix(argumentStart + 1, end, keyAt, options);
+      stateStart = local === undefined ? declared : declared === undefined ? local : Math.min(local, declared);
     }
     if (end !== undefined && stateStart !== undefined &&
         !actionAtDirectiveBoundary(parts, stateStart) && !INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[stateStart - 1])) &&

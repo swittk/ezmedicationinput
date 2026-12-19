@@ -1,3 +1,4 @@
+import { DeclaredWordSuffix } from "../declared-surface-postings";
 import { normalizeUnit } from "../unit-lexicon";
 import { SHORT_DECIMAL } from "../unicode-patterns";
 import { LexKind, type LexToken } from "../lexer/token-types";
@@ -265,9 +266,13 @@ export const BODY_SITE_POSTPOSITIVE_MODIFIERS = setOf(source.bodySitePostpositiv
 /** Selected Result states have their own wording, independent of any
  * homographic imperative. They do not add aliases to the action inventory. */
 export const RESULT_STATE_I18N = new Map<string, Record<string, string>>(objectEntries(source.resultStateI18n));
-/** The longest registered state, in words. A suffix look-back is bounded by
- * the vocabulary itself rather than by a literal width. */
-export const RESULT_STATE_MAX_WORDS = Math.max(1, ...[...RESULT_STATE_I18N.keys()].map(state => state.split(" ").length));
+const resultStateSuffix = new DeclaredWordSuffix();
+for (const state of RESULT_STATE_I18N.keys()) resultStateSuffix.add(state);
+
+export function longestResultStateSuffix(start: number, end: number,
+  keyAt: (index: number) => string): number | undefined {
+  return resultStateSuffix.longest(start, end, keyAt);
+}
 export const REPEATED_TASK_NOUN_I18N = new Map<string, Record<string, string>>(objectEntries(source.repeatedTaskNounI18n));
 export const DESTINATION_NOUN_I18N = new Map<string, Record<string, string>>(objectEntries(source.destinationNounI18n));
 export const BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N = source.bodySiteAttributiveModifierI18n as

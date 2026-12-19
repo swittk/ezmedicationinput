@@ -4977,6 +4977,7 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
       directive.frame !== action || !onlyProcedureFields(directive, ["frame", "head"]) ||
       directive.head.start !== low || directive.head.end <= low || directive.head.end > high ||
       hasOpenInstructionDirective(sign.synsem) || hasDirectiveGovernor(v.instructionActions)) return;
+  let resultTarget: TextRange | undefined;
   for (const argument of action.args) {
     if (!argument.span || argument.span.start < low || argument.span.end > high ||
         argument.span.start >= argument.span.end) return;
@@ -4988,8 +4989,18 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
         const amount = context.clinicalCache.lexicalAmountEnd?.get(argument.span.start);
         if (definition?.procedural && !definition.primaryAdministrationHead &&
             !argument.relation && !argument.medicationReferenceI18n && !argument.administrationSiteReference &&
-            !argument.quantity && (amount === undefined || amount > argument.span.end)) continue;
+            !argument.quantity && (amount === undefined || amount > argument.span.end)) {
+          resultTarget = argument.span;
+          continue;
+        }
       }
+      // A native result predicate of an already selected local nominal
+      // is part of this Action, not a Time or a pending external argument.
+      if (argument.role === AdviceArgumentRole.Result && resultTarget &&
+          resultTarget.end <= argument.span.start && argument.normalized && !argument.relation &&
+          !argument.medicationReferenceI18n && !argument.administrationSiteReference && !argument.quantity) continue;
+      if (argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Site)
+        resultTarget = argument.span;
       if (argument.role !== AdviceArgumentRole.Container && argument.role !== AdviceArgumentRole.Site &&
           argument.role !== AdviceArgumentRole.Material && argument.role !== AdviceArgumentRole.Substance &&
           (argument.role !== AdviceArgumentRole.Duration || !argument.quantity)) return;
