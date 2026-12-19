@@ -41,8 +41,8 @@ function runtimeImports(filename: string): string[] {
   return files;
 }
 
-it("keeps the execution kernel independent of parser and interchange runtime modules", () => {
-  const entry = resolve(source, "execution/engine.ts");
+function checkNoParserRuntime(relative: string): void {
+  const entry = resolve(source, relative);
   const forbiddenDirectories = ["hpsg", "lexer", "adapters"].map(name => resolve(source, name) + sep);
   const forbiddenModules = ["parser.ts", "parser-state.ts", "instruction-graph-fhir.ts"].map(name => resolve(source, name));
   const seen = new Set([entry]), agenda = [entry];
@@ -53,4 +53,10 @@ it("keeps the execution kernel independent of parser and interchange runtime mod
     seen.add(dependency);
     agenda.push(dependency);
   }
+}
+it("keeps the execution kernel independent of parser and interchange runtime modules", () => {
+  checkNoParserRuntime("execution/engine.ts");
+});
+it("reads authored Action occurrences without loading parser and interchange runtime modules", () => {
+  checkNoParserRuntime("instruction-occurrence.ts");
 });
