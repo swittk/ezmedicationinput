@@ -1061,7 +1061,7 @@ function frameMatches(frame: AdviceFrame, matcher: AdviceFrameMatcher): boolean 
  * Merely seeing a positive and a negative verb in the same SIG is not
  * sufficient evidence that they refer to the same medication.
  */
-function materialReferent(frame: AdviceFrame): AdviceArgument | undefined {
+export function materialReferent(frame: AdviceFrame): AdviceArgument | undefined {
   return frame.args.find((arg) =>
     // The parser may attach "with water" to the frame's relation rather
     // than the substance argument. Neither form makes that water the drug.

@@ -38,7 +38,7 @@ import { getDoseUnitKind, getDoseUnitSemantics } from "../unit-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
-import { boundAdviceMaterialReferenceArguments, registeredMedicationMaterialReference, repeatedMedicationMaterial, hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
+import { materialReferent, boundAdviceMaterialReferenceArguments, registeredMedicationMaterialReference, repeatedMedicationMaterial, hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { scalarScheduleOperand } from "./schedule-constituents";
 import { isNativeUnificationContext, canPlanNativeUnification } from "./native-unification-context";
 import { splitsMeasurementUnit } from "./rules/condition-rules";
@@ -11591,6 +11591,19 @@ function measuredAlternative(sign: HpsgSign, untimed: boolean): boolean {
     MEDICATION_OBJECT_FILLERS.has(normalizeTokenLower(t)));
 }
 
+/** Measuring a quantity is a preparation, not a second administration.
+ * Its local Amount may differ from the prescribed portion. A common unit
+ * dimension does not identify a medication: named product arguments and
+ * patient Sites must still use the native reference construction. */
+function measuresUnspecifiedPortion(measure: AdviceFrame, measured: AdviceArgument, recipient: AdviceFrame, dose: AdviceArgument): boolean {
+  if (measure.predicate.semanticClass !== "measure" || !measured.quantity?.unit || !dose.quantity?.unit ||
+      measured.role !== AdviceArgumentRole.Amount || dose.role !== AdviceArgumentRole.Amount ||
+      convertQuantityValue(1, measured.quantity, dose.quantity) === null) return false;
+  return !materialReferent(measure) && !materialReferent(recipient) &&
+    !measure.args.some(argument => argument.role === AdviceArgumentRole.Destination) &&
+    !recipient.args.some(argument => argument.role === AdviceArgumentRole.Destination);
+}
+
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -11650,7 +11663,9 @@ function fuseReferencedMembers(
   // Only the registered material-reference valence can fuse it back to a
   // separately administered product. In particular the first member's
   // selected patient Site is not a Route or Site of the second medication.
-  const requiresProductReference = link.kind === "independent" || !!(a.valence.site && !a.valence.site.destination);
+  const requiresProductReference = !!(a.valence.site && !a.valence.site.destination) || link.kind === "independent" &&
+    !(preparedAction && binding && followUp && measuresUnspecifiedPortion(preparedAction, binding.argument,
+      followUp.administration ?? followUp.frame, followUp.argument));
   const ingredient = requiresProductReference && followUp && (followUp.administration ?? followUp.frame);
   const selectsPreparedProduct = ingredient && preparationOwner &&
     (repeatedMedicationMaterial(preparationOwner, ingredient) ||
