@@ -48,7 +48,8 @@ import {
   parseClockToken,
   nextDayOnsetAt,
   isPunctuation,
-  plainClinicalNumberAt
+  plainClinicalNumberAt,
+  registeredActivityDayNominalAt
 } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
@@ -8896,14 +8897,31 @@ export function instructionActionLexicalCandidates(
   sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options),
   routeEndAt?: RouteEndAt, dateSpans?: readonly MedicationDateListMatch[]
 ): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals" | "widerResults"> {
-  const heads = parts.map((part, start) => {
+  type Head = { start: number; actionStart: number; argumentStart: number;
+    prefix: ReturnType<typeof prefixedActionAt>; match: NonNullable<ReturnType<typeof actionMatchAt>> };
+  const heads = new Array<Head | undefined>(parts.length);
+  const lexical = { tokens: parts, options, limit: parts.length };
+  let nominalStart = 0, nominalEnd = 0;
+  let activityDayStarts: Set<number> | undefined;
+  for (let start = 0; start < parts.length; start++) {
+    // A complete registered day nominal owns its Activity as a noun.
+    // Its interior must not publish an independent administration verb.
+    if (start >= nominalEnd) {
+      const day = registeredActivityDayNominalAt(lexical, start);
+      if (day) {
+        nominalStart = day.activityStart;
+        nominalEnd = day.activityEnd;
+        (activityDayStarts ??= new Set()).add(start);
+      }
+    }
+    if (start >= nominalStart && start < nominalEnd) continue;
     const prefix = prefixedActionAt(parts, start, options);
     const match = prefix?.match ?? actionMatchAt(parts, start, options, true);
     if (!match || actionCandidateIsDoseUnit(parts, start, options) ||
-        actionCandidateIsAnchoredSiteModifier(parts, start, options)) return undefined;
+        actionCandidateIsAnchoredSiteModifier(parts, start, options)) continue;
     const actionStart = prefix?.actionIndex ?? start;
-    return { start, actionStart, argumentStart: actionStart + match.length, prefix, match };
-  });
+    heads[start] = { start, actionStart, argumentStart: actionStart + match.length, prefix, match };
+  }
   const frames: AdviceFrame[] = [];
   let interleavedCadences: InstructionActionProgram["interleavedCadences"];
   let governedElapsedNominals: InstructionActionProgram["governedElapsedNominals"];
@@ -9530,6 +9548,13 @@ export function instructionActionLexicalCandidates(
             break;
           }
         }
+      }
+      // The registered day noun is a separate signed Calendar adjunct,
+      // not an open Object of this measured administration.
+      if (primary && primaryAmount?.unit && index >= primaryAmount.end && activityDayStarts?.has(index) &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        end = index;
+        break;
       }
       // The native Calendar owns a terminal exclusion. The wider lexical
       // frame must not hide the completed local Course from that receiver.

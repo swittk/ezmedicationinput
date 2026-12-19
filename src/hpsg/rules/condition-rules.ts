@@ -1,4 +1,3 @@
-import { registeredActivityDayNominalAt } from "./instruction-rules";
 import { absorbsIndicationAndPredicate, indicationDoseAt, prnAt } from "./prn-rules";
 import { hasAdviceArgumentFacts } from "../../advice";
 import { canPlanNativeUnification } from "../native-unification-context";
@@ -52,6 +51,7 @@ import {
   rangeFromTokens,
   normalizeTokenLower,
   parseClockToken,
+  registeredActivityDayNominalAt
 } from "../rule-context";
 import {
   HpsgClinicalAdjunctFeature,

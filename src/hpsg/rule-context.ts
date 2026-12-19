@@ -27,6 +27,7 @@ import { FREQUENCY_NUMBER_WORDS, FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS, 
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
+  ACTIVITY_DAY_ADJUNCTS,
   ANTE_MERIDIEM_TOKENS,
   MERIDIEM_TOKENS,
   POST_MERIDIEM_TOKENS,
@@ -592,6 +593,60 @@ export function activityConceptAt(
   return match;
 }
 
+
+const ACTIVITY_DAY_FRAMES_BY_FIRST = new Map<string, typeof ACTIVITY_DAY_ADJUNCTS.frames>();
+for (const frame of ACTIVITY_DAY_ADJUNCTS.frames) {
+  const bucket = ACTIVITY_DAY_FRAMES_BY_FIRST.get(frame.parts[0]) ?? [];
+  bucket.push(frame);
+  bucket.sort((left, right) => right.parts.length - left.parts.length);
+  ACTIVITY_DAY_FRAMES_BY_FIRST.set(frame.parts[0], bucket);
+}
+const ACTIVITY_DAY_HEADS = new Set(ACTIVITY_DAY_ADJUNCTS.dayTokens);
+const ACTIVITY_DAY_NEGATORS = new Set(ACTIVITY_DAY_ADJUNCTS.negativeNounTokens);
+const ACTIVITY_DAY_RELATIVE_TOKENS = new Set(ACTIVITY_DAY_ADJUNCTS.dayRelativeTokens);
+
+/** The two lexical families consume the same bounded nominal
+ * observation. Only the Calendar predicate rule publishes the sign. */
+export function registeredActivityDayNominalAt(context: QuantityLexicalContext, start: number) {
+  const first = context.tokens[start];
+  if (!first) return undefined;
+  const frames = ACTIVITY_DAY_FRAMES_BY_FIRST.get(normalizeTokenLower(first));
+  if (!frames) return undefined;
+  for (const frame of frames) {
+    if (!frame.parts.every((part, offset) => context.tokens[start + offset] &&
+        normalizeTokenLower(context.tokens[start + offset]) === part)) continue;
+    let cursor = start + frame.parts.length;
+    const subjectStart = cursor;
+    if (context.tokens[cursor] && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
+    const dayHead = frame.dayFirst ? context.tokens[cursor] : undefined;
+    if (frame.dayFirst) {
+      if (!dayHead || !ACTIVITY_DAY_HEADS.has(normalizeTokenLower(dayHead))) continue;
+      cursor++;
+      if (context.tokens[cursor] && ACTIVITY_DAY_RELATIVE_TOKENS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
+    }
+    const modifier = context.tokens[cursor];
+    const modifierSurface = modifier ? normalizeTokenLower(modifier) : "";
+    const negativePrefix = ACTIVITY_DAY_ADJUNCTS.negativeNounPrefixes.find(prefix => modifierSurface.startsWith(prefix));
+    const negativeToken = ACTIVITY_DAY_NEGATORS.has(modifierSurface);
+    if (negativeToken) cursor++;
+    const activityStart = cursor;
+    const prefixLength = negativePrefix?.length ?? 0;
+    const activity = activityConceptAt(context, cursor, prefixLength);
+    if (!activity) continue;
+    cursor += activity.length;
+    const activityEnd = cursor;
+    const negativeNoun = Boolean(negativePrefix || negativeToken);
+    if (!frame.dayFirst) {
+      if (!context.tokens[cursor] || !ACTIVITY_DAY_HEADS.has(normalizeTokenLower(context.tokens[cursor]))) continue;
+      cursor++;
+    }
+    const members = tokensAvailable(context, start, cursor - start);
+    if (!members) continue;
+    return { members, subjectStart, activityStart, activityEnd, prefixLength, dayHead,
+      negativeNoun, exclude: frame.exclude };
+  }
+  return undefined;
+}
 
 /** The existing activity noun plus optional event phase is one temporal nominal.
  * Shared with opaque-source admission so a declared event does not lose its owner. */

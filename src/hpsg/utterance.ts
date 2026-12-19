@@ -2821,11 +2821,34 @@ function closeActivityDayAmountHead(
     quantity: { value: amount.value, unit: amount.unit }, span: range };
   const args = clocks.reduce((values, clock) => values.concat(clock.arguments!), [] as AdviceArgument[]);
   args.push(argument);
-  // A copied head relation must be licensed by this occurrence's actual arguments.
-  // Qualifiers owned only by the antecedent cannot govern its replacement Amount.
-  if (head.relation !== undefined && !args.some(value => value.relation === head.relation)) return undefined;
+  // A relation owned only by the antecedent's selected Time does not
+  // govern the replacement Amount. An authored local Time may select it
+  // again; no relation carried by another argument can be discarded.
+  let relation = head.relation;
+  if (relation !== undefined && !args.some(value => value.relation === relation)) {
+    const selectedClocks = new Map<string, AdviceArgument | null>();
+    for (const clock of source.valence.temporal?.clocks ?? []) {
+      if (clock.selectedScope !== "administration") continue;
+      for (const argument of clock.arguments ?? []) {
+        if (argument.role !== AdviceArgumentRole.Time || argument.relation !== relation || !argument.span) continue;
+        const key = rangeKey(argument.span);
+        const prior = selectedClocks.get(key);
+        if (prior === undefined) selectedClocks.set(key, argument);
+        else if (prior && prior !== argument && !equalStructuredValues(prior, argument)) selectedClocks.set(key, null);
+      }
+    }
+    let selectedTime = false;
+    for (const value of head.args) {
+      if (value.relation !== relation) continue;
+      const selected = value.role === AdviceArgumentRole.Time && value.span && selectedClocks.get(rangeKey(value.span));
+      if (!selected || selected !== value && !equalStructuredValues(selected, value)) return undefined;
+      selectedTime = true;
+    }
+    if (!selectedTime) return undefined;
+    relation = undefined;
+  }
   const span = { start: head.span.start, end: Math.max(range.end, ...clocks.map(clock => clock.sourceRange.end)) };
-  const frame = preserveSelectedActionOrigin(head, { ...head, args, span,
+  const frame = preserveSelectedActionOrigin(head, { ...head, relation, args, span,
     sourceText: context.state.input.slice(span.start, span.end) });
   const dose = { ...amount, actionBinding: { frame, argument } };
   let synsem: HpsgSynsem = { ...next, head: { ...next.head, dose },
@@ -2907,7 +2930,7 @@ function closeWeekdayComplementReferences(
     const activityDomain = Boolean(antecedent.synsem.cont.clinicalAdjunct?.calendarDayCondition &&
       !antecedent.synsem.head.schedule?.dayOfWeek?.length);
     const targetClinical = target.synsem.cont.clinicalAdjunct;
-    if (activityDomain && (!completeSource || incoming.phaseBoundary || targetClinical?.condition ||
+    if (activityDomain && (!completeSource && !schedule.timeOfDay?.length || incoming.phaseBoundary || targetClinical?.condition ||
         targetClinical?.calendarDayCondition || targetClinical?.conditionTarget || targetClinical?.withholding ||
         targetClinical?.unresolved)) continue;
     // Named recipients can share a Clock only over a disjoint

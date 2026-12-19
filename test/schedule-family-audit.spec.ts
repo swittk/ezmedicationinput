@@ -4,7 +4,7 @@ import {
   calculateTotalUnits, formatSig, lintSig, nextDueDoses, parseSig, parseSigAsync, suggestSig, toDosageDetails,
   MedicationQuantityCalculationError, importCanonicalCourse, projectCanonicalCourse,
   toFhirR5Dosages, fromFhir, getDosageExcludedWeekdays,
-  EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, TIMING_OCCURRENCE_CAP_EXTENSION_URL, TIMING_OFFSET_EXACT_EXTENSION_URL
+  AdviceArgumentRole, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, TIMING_OCCURRENCE_CAP_EXTENSION_URL, TIMING_OFFSET_EXACT_EXTENSION_URL
 } from "../src";
 import type { CanonicalScheduleExpr, FhirDosage, FhirR6DosageInstruction, FhirR6DosageStep } from "../src";
 import { ANCHORED_COURSE_DURATION_EXTENSION_URL, canonicalToFhir, getTimingClocks, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
@@ -2403,6 +2403,36 @@ describe("typed activity-day complement ownership", () => {
     }
     expect(parsed.input).toBe(input);
   });
+
+  it.each([
+    { activity: "dialysis", secondClock: "08:00", explicitClock: false },
+    { activity: "dialysis", secondClock: "10:00", explicitClock: true },
+    { activity: "recovery clinic", secondClock: "10:00", explicitClock: true }
+  ])("keeps the selected local Time and day predicate for $activity / $secondClock",
+    ({ activity, secondClock, explicitClock }) => {
+      const second = explicitClock ? " at " + secondClock : "";
+      const parsed = parseSig("Take 1 tablet at 08:00 on " + activity +
+        " days and half a tablet" + second + " on other days.", {
+        instructionConceptMap: { "recovery clinic": {
+          code: "clinic-followup", role: AdviceArgumentRole.Activity, display: "Recovery clinic"
+        } }
+      });
+      for (const raw of [parsed.meta.canonical.course!, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+        const dosage = JSON.parse(JSON.stringify(raw));
+        const rows = importCanonicalCourse(dosage).stages[0].administrations;
+        expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 0.5]);
+        expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], [secondClock + ":00"]]);
+        const predicate = { kind: "text", text: activity + " days" } as const;
+        expect(rows.map(row => row.predicate)).toEqual([predicate, { kind: "not", condition: predicate }]);
+        const evaluateCondition = (condition: import("../src").MedicationCondition, at: string) =>
+          onActivityDay(condition, at.slice(0, 10) === "2026-11-02");
+        expect(nextDueDoses(dosage, { ...options, evaluateCondition })).toEqual([
+          "2026-11-02T08:00:00+07:00", "2026-11-03T" + secondClock + ":00+07:00"
+        ]);
+        expect(calculateTotalUnits({ dosage, ...options, evaluateCondition,
+          durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1.5);
+      }
+    });
 
   it("keeps ordinary weekday complements and every-other-day cadence independent", () => {
     const weekday = parseSig("Take 1 tablet at 08:00 on Monday Wednesday Friday and half a tablet at 08:00 on other days.");
