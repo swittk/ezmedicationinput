@@ -28,7 +28,7 @@ import { directiveDaughterRelation } from "../src/hpsg/directive-relation";
 import { materialize, nativeSourceIdentity, nativeSourceMeaning, motherSources, JoinedVector, sourceLast, SourceCursor,
   type PhaseList } from "../src/hpsg/source-history";
 import { ownedClinicalSourceRanges, sourceLength } from "../src/hpsg/chart";
-import { hasRegisteredInstructionActionSourcePreference, hasRegisteredInstructionActionWording } from "../src/instruction-action-locale-adapter";
+import { hasRegisteredInstructionActionSourcePreference, hasRegisteredInstructionActionWording } from "../src/instruction-locale-providers";
 import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-locale-providers";
 import { selectedEventBindingClosed, inheritedActionEvent, sourceEventMatches, sourceEventRangeMatches, sourceEventEndsAt, sourceHasAction, sourceHasActionOrigin } from "../src/hpsg/action-binding";
 import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";

@@ -1,6 +1,6 @@
 import { selectedActionOrigin } from "../action-origin";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
-import { hasRegisteredInstructionActionSourcePreference, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
+import { hasRegisteredInstructionActionSourcePreference, hasRegisteredInstructionActionWording } from "../instruction-locale-providers";
 import { realizeSelectedInstructionAction } from "../instruction-graph";
 import { hasRegisteredMedicationLocaleDetector } from "../locale-detection";
 import { NativePortIndex, type NativePortClass } from "./native-relation-admission";

@@ -5,7 +5,9 @@ import { SNOMED_SYSTEM } from "./snomed";
 import { conditionAspectBody, type MedicationConditionAspects } from "./condition-morphology";
 import { completeClockWindowWording, hasRetainedClockOptions, retainedClockOption } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
-import { registerInstructionActionLocaleAdapter, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
+import { getInstructionActionLocaleAdapter, getNativeInstructionActionLocaleAdapter,
+  nativeInstructionActionLocales, hasRegisteredInstructionActionWording,
+  hasRegisteredInstructionActionSourcePreference, registerNativeInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, weeklyWeekdayFromSurface,
   eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
@@ -170,15 +172,6 @@ export interface InstructionActionLocaleAdapter {
   bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
 }
 
-/** Stock renderers separate an observation name from its live comparison.
- * A provider's own renderer retains control of its complete comparison. */
-export function usesNativeMeasurementComparison(adapter: InstructionActionLocaleAdapter): boolean {
-  const renderer = adapter.renderConditionMeasurement;
-  if (!renderer) return true;
-  for (const native of NATIVE_ADAPTERS.values()) if (native.renderConditionMeasurement === renderer) return true;
-  return false;
-}
-
 function temporalInstructionLabel(text: string): string {
   return text.trim().replace(/[.!?。]+$/u, "").trim();
 }
@@ -253,20 +246,12 @@ export function localizedTemporalInstruction(
   return text ? { text, placement: "inline", argument } : undefined;
 }
 
-const NATIVE_ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
-/** Retain built-in wording for comparison when a pack supplies overrides. */
-export function registerNativeInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
-  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
-  NATIVE_ADAPTERS.set(locale, { ...NATIVE_ADAPTERS.get(locale), ...adapter, locale });
-  registerInstructionActionLocaleAdapter(adapter);
-}
-
 /** Recognize a complete native label, without replaying a registered
  * renderer or probing language detectors to join two known words. */
 export function matchesNativeNegatedWording(
   input: InstructionActionRealizationInput, wording: string, kind?: AdviceRelation, body?: string
 ): boolean {
-  const native = NATIVE_ADAPTERS.get(baseLanguageTag(input.locale) ?? input.locale.toLowerCase());
+  const native = getNativeInstructionActionLocaleAdapter(baseLanguageTag(input.locale) ?? input.locale.toLowerCase());
   if (!native) return false;
   let guard: string | undefined;
   if (kind !== undefined) {
@@ -285,38 +270,9 @@ export function matchesNativeNegatedWording(
 export function articleSelectsInstructionObject(
   locale: string, text: string, predicate: string, label: string
 ): boolean {
-  const selected = NATIVE_ADAPTERS.get(locale)?.qualifiedObjectNominal?.(text, predicate);
+  const selected = getNativeInstructionActionLocaleAdapter(locale)?.qualifiedObjectNominal?.(text, predicate);
   return !!selected && !selected.productReference && selected.head === label &&
     (selected.determiner === "definite" || selected.determiner === "indefinite");
-}
-
-/** Only the built-in bilateral renderer owns the registered plural forms. */
-export function hasNativeEnglishLaterality(render: InstructionActionLocaleAdapter["bodySiteLaterality"]): boolean {
-  return !!render && render === NATIVE_ADAPTERS.get("en")?.bodySiteLaterality;
-}
-
-export function hasRegisteredConditionWording(locale: string): boolean {
-  const adapter = getInstructionActionLocaleAdapter(locale);
-  const stock = NATIVE_ADAPTERS.get(adapter.locale);
-  return !stock || adapter.joinConditionLead !== stock.joinConditionLead ||
-    adapter.parseConditionPersistence !== stock.parseConditionPersistence ||
-    adapter.renderConditionBody !== stock.renderConditionBody;
-}
-
-/** Only the effective action renderer can supply its own composite wording.
- * Recognition hooks and providers for other languages leave it unchanged. */
-export function hasRegisteredInstructionActionWording(locale: string, negated: boolean): boolean {
-  const actual = getInstructionActionLocaleAdapter(locale);
-  const stock = NATIVE_ADAPTERS.get(actual.locale) ?? NATIVE_ADAPTERS.get("en")!;
-  return actual.render !== stock.render || actual.selectLexicalRealization !== stock.selectLexicalRealization ||
-    (negated ? actual.renderNegated !== stock.renderNegated : actual.applyPositiveModality !== stock.applyPositiveModality);
-}
-
-/** A source preference can observe the complete authored Action before
- * the selected renderer runs. Compare the actual hook without calling it. */
-export function hasRegisteredInstructionActionSourcePreference(locale: string): boolean {
-  const adapter = getInstructionActionLocaleAdapter(locale);
-  return adapter.prefersAuthoredAction !== NATIVE_ADAPTERS.get(adapter.locale)?.prefersAuthoredAction;
 }
 
 /** A selected cadence and duration remain translatable
@@ -412,7 +368,7 @@ export function stockSiteObject(locale: string, arg: AdviceArgument, text: strin
   const site = DEFAULT_BODY_SITE_SNOMED[arg.conceptId];
   if (!site?.coding?.code || site.coding.code !== arg.coding.code ||
       localizedValue(site.i18n, locale) !== text) return undefined;
-  const native = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale);
+  const native = getNativeInstructionActionLocaleAdapter(baseLanguageTag(locale) ?? locale);
   if (!native) return undefined;
   return native.bodySiteObject?.({
     kind: "nominal", text, canonical: arg.conceptId, coding: arg.coding, article: "definite"
@@ -1132,7 +1088,7 @@ function suppliedTimeDurationMatches(
 
 /** Only the established definite and addressee renderings share a reference. */
 function referenceHead(value: string, locale: string): string {
-  const nominal = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale)?.qualifiedObjectNominal?.(value, "");
+  const nominal = getNativeInstructionActionLocaleAdapter(baseLanguageTag(locale) ?? locale)?.qualifiedObjectNominal?.(value, "");
   return (nominal && !nominal.productReference &&
     (nominal.determiner === "definite" || nominal.determiner === "addressee") ? nominal.head : value).toLowerCase();
 }
@@ -1286,7 +1242,7 @@ function measuredReferenceBefore(
   if (selected.text !== prefix + reference) {
     // Require complete agreement with an existing nominal realization. An
     // ordinal change or unrelated event must never be treated as coverage.
-    const adapter = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale);
+    const adapter = getNativeInstructionActionLocaleAdapter(baseLanguageTag(locale) ?? locale);
     const noun = adapter?.qualifiedObjectNominal?.(reference, "");
     if (!noun || noun.productReference ||
         noun.determiner !== "addressee" && noun.determiner !== "definite") return undefined;
@@ -1429,7 +1385,7 @@ export function clockChoicesCoverWording(
   const text = label && compact(label);
   if (!text || !label) return true;
   const complete = (value: string) => {
-    for (const language of NATIVE_ADAPTERS.keys()) {
+    for (const language of nativeInstructionActionLocales()) {
       if (compact(clockChoiceWords(options, language)) === value) return true;
     }
     return false;
@@ -2764,7 +2720,7 @@ export function selectedSiteModifierText(
 ): string | undefined {
   const selected = adapter.bodySiteNominalModifiers?.(head, modifiers);
   if (selected?.trim()) return selected;
-  const native = NATIVE_ADAPTERS.get(adapter.locale);
+  const native = getNativeInstructionActionLocaleAdapter(adapter.locale);
   if (native?.bodySiteNominalModifiers !== adapter.bodySiteNominalModifiers)
     return native?.bodySiteNominalModifiers?.(head, modifiers);
 }

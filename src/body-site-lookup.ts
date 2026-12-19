@@ -1,5 +1,5 @@
-import { hasNativeEnglishLaterality, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
-import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
+import { type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { hasNativeEnglishLaterality, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import {
   ResolvedBodySitePhrase,
   resolveBodySitePhrase

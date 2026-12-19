@@ -42,10 +42,10 @@ import {
   conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme,
   medicationConditionLexicalFeatures, medicationGuardClauseBoundary
 } from "./medication-condition";
-import { translatedQuantity, instructionDirectivePrefixCoversSource, matchesNativeNegatedWording, stockSiteObject, hasRegisteredInstructionActionWording, hasSelectedActionWording, timedRepeatObject, hasRegisteredConditionWording, articleSelectsInstructionObject, selectedConditionalContinuation, instructionArgumentNeedsAuthoredDirections, instructionSiteRelation, instructionFrameMaterialRelation, instructionActionDefinitionForRealization, hasRelativeActivityRealization, conditionTimeSuffix, qualifiedConditionTime, realizeTimeArgument, typedClockWordingCovered, retainedTimeNeedsSpace, realizeArgumentRelationAlternatives, realizeDurationArgument, usesNativeMeasurementComparison, InstructionActionRealizationInput, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { translatedQuantity, instructionDirectivePrefixCoversSource, matchesNativeNegatedWording, stockSiteObject, hasSelectedActionWording, timedRepeatObject, articleSelectsInstructionObject, selectedConditionalContinuation, instructionArgumentNeedsAuthoredDirections, instructionSiteRelation, instructionFrameMaterialRelation, instructionActionDefinitionForRealization, hasRelativeActivityRealization, conditionTimeSuffix, qualifiedConditionTime, realizeTimeArgument, typedClockWordingCovered, retainedTimeNeedsSpace, realizeArgumentRelationAlternatives, realizeDurationArgument, InstructionActionRealizationInput, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { realizeMedicationMeasurement, measurementComparisonSuffix } from "./measurement-wording";
 import { localizedWeekdayArgument } from "./weekday-wording";
-import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
+import { hasRegisteredInstructionActionWording, hasRegisteredConditionWording, usesNativeMeasurementComparison, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { FhirPeriodUnit } from "./types";
 import { localAsNeededLabels, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, recurringEventLabels, registeredTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
 import {
