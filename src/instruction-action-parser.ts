@@ -71,7 +71,7 @@ import {
   INSTRUCTION_LEADING_SEPARATORS,
   coordinationConnectorKind,
   parseClockAt, relativeNoonAt, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt,
-  isClockListSeparator,
+  isClockListSeparator, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES,
   CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
   ACTION_DIRECTIVE_PREFIXES,
@@ -6707,6 +6707,28 @@ function registeredArgumentEnd(parts: Lexeme[], start: number, limit: number, in
   return end;
 }
 
+/** One overt Time selected by a registered relation. Caller-defined
+ * nominals retain their own type and longest known extent. */
+function governedTimeOperand(parts: Lexeme[], lead: number, limit: number, input: string,
+  options?: ParseOptions): { end: number; event?: EventTiming; direct?: true } | undefined {
+  const relation = actionArgumentRelation(key(parts[lead]));
+  if (!relationHasGrammarFeature(relation, "timeComplement") || lead + 1 >= limit) return;
+  const first = lead + 1, declared = registeredArgumentEnd(parts, first, limit, input, options);
+  if (declared > first) {
+    const time = registeredArgumentEnd(parts, first, limit, input, options, AdviceArgumentRole.Time);
+    return time >= declared ? { end: time } : undefined;
+  }
+  let start = first;
+  while (start < limit && EVENT_ARTICLE_TOKENS.has(key(parts[start]))) start++;
+  const clock = parseClockAt(parts, start, limit);
+  if (clock) return { end: start + clock.tokens.length };
+  const event = eventTimingExpressionAt(parts, start);
+  return event && start + event.length <= limit ? {
+    end: start + event.length, event: event.timing,
+    ...(relationHasGrammarFeature(relation, "directTimeRealization") ? { direct: true as const } : {})
+  } : undefined;
+}
+
 function buildActionFrame(
   parts: Lexeme[],
   segmentStart: number,
@@ -9181,6 +9203,8 @@ export function instructionActionLexicalCandidates(
     let completedValence: ReturnType<typeof buildActionFrame>;
     let checkedSiteBoundary = false;
     let checkedMeasuredTimeBoundary = false;
+    let measuredTimeBeforeEllipsis: ReturnType<typeof buildActionFrame>;
+    let atomicMeasuredTimeEnd: number | false | undefined;
     let checkedMeasuredSiteBoundary = false;
     let indicatedAmount: { complete: NonNullable<typeof completedValence>; end: number } | undefined;
     let alternativeResultEnd: number | undefined;
@@ -9682,6 +9706,33 @@ export function instructionActionLexicalCandidates(
         const next = nextStart < end ? medicationAmountAt({ tokens: parts, options, limit: end }, nextStart) : undefined;
         const lead = primaryAmount.end, leftRelation = actionArgumentRelation(key(parts[lead]));
         const right = next?.end ?? end, rightRelation = actionArgumentRelation(key(parts[right]));
+        // A bare scalar with its own governed Time can supply an
+        // independent dose daughter. Publish the closed left Action alongside
+        // the wider nominal; the native chart decides attachment and units.
+        if (!next && nextStart < end) {
+          if (atomicMeasuredTimeEnd === undefined)
+            atomicMeasuredTimeEnd = governedTimeOperand(parts, lead, end, sourceText, options)?.end ?? false;
+          if (atomicMeasuredTimeEnd === index) {
+            const scalar = plainClinicalNumberAt({ tokens: parts, options, limit: end }, nextStart);
+            const timing = scalar && governedTimeOperand(parts, scalar.numericIndex + 1, end, sourceText, options);
+            const daypart = timing?.direct && timing.event && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(timing.event);
+            // A bare whole hour selected by a compatible daypart is
+            // not an independent Amount witness. Keep the existing lexical
+            // readings instead of licensing unit inheritance from it.
+            const hour = scalar?.numericIndex === nextStart ? scalar.value : undefined;
+            const possibleClock = daypart && hour !== undefined && Number.isInteger(hour) && hour >= 0 && hour < 24 &&
+              (clockHourInRange(hour, daypart) || hour > 0 && hour <= 12 &&
+                (clockHourInRange(hour % 12, daypart) || clockHourInRange(hour % 12 + 12, daypart)));
+            if (timing && !possibleClock) {
+              const left = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+                options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+              const args = left?.frame.args;
+              if (args?.length === 2 && args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity?.unit) &&
+                  args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === parts[index - 1].sourceEnd))
+                measuredTimeBeforeEllipsis = left;
+            }
+          }
+        }
         if (next?.unit === primaryAmount.unit && EVERY_INTERVAL_TOKENS.has(key(parts[lead])) &&
             EVERY_INTERVAL_TOKENS.has(key(parts[right]))) {
           const refinedRecurring = (start: number, limit: number) => {
@@ -10904,6 +10955,8 @@ export function instructionActionLexicalCandidates(
         candidates.push(alternative);
       }
     }
+    if (measuredTimeBeforeEllipsis && measuredTimeBeforeEllipsis.frame.span.end < built.frame.span.end)
+      candidates.push(measuredTimeBeforeEllipsis);
     if (measuredRepeat && measuredRepeat.frame.span.end < built.frame.span.end)
       candidates.push(measuredRepeat);
     if (measuredAccompaniment && measuredAccompaniment.end < end) {

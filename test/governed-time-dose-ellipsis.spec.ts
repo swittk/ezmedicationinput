@@ -1,0 +1,67 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+
+const day = "2027-01-02T00:00:00Z";
+const query = {
+  orderedAt: day, from: day, timeZone: "UTC", durationValue: 1, durationUnit: "d" as const,
+  eventClock: { MORN: "07:30", HS: "21:30" }, limit: 2
+};
+
+function forms(source: string, locale = "en") {
+  const parsed = parseSig(source, { locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  return [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    structuredClone(parsed.fhirNext)];
+}
+
+it.each([
+  { source: "Take 2 tablets in the morning and 1 at bedtime", unit: "tab", clocks: ["07:30", "21:30"] },
+  { source: "Take 2 mL in the morning and 1 before bed", unit: "mL", clocks: ["07:30", "21:30"] },
+  { source: "Take 2 tablets at 8 am and 1 at 10 pm", unit: "tab", clocks: ["08:00", "22:00"] },
+  { source: "Take 2 tablets in the morning, 1 at bedtime", unit: "tab", clocks: ["07:30", "21:30"] },
+  { source: "กิน 2 เม็ดตอนเช้า และ 1 ก่อนนอน", unit: "tab", clocks: ["07:30", "21:30"], locale: "th" }
+])("keeps both original dose values and their own occurrence for $source", ({ source, unit, clocks, locale }) => {
+  for (const dosage of forms(source, locale)) {
+    const due = nextDueDosesDetailed(dosage, query);
+    expect(due.map(row => row.time)).toEqual(clocks.map(time => "2027-01-02T" + time + ":00+00:00"));
+    expect(due.map(row => row.administration.amounts?.[0].quantity?.value)).toEqual([2, 1]);
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 3, unit });
+  }
+});
+
+it("preserves the Course on both selected doses", () => {
+  for (const dosage of forms("Take 2 tablets in the morning and 1 at bedtime for 5 days")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.schedule?.recurrence?.courseLength?.value)).toEqual([5, 5]);
+    expect(calculateTotalUnits({ ...query, durationValue: 9, dosage })).toMatchObject({ totalUnits: 15, unit: "tab" });
+  }
+});
+
+it("does not read a regular clock as a second amount", () => {
+  for (const dosage of forms("Take 2 tablets in the morning and 8 pm")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(rows[0].schedule?.recurrence).toMatchObject({ clocks: ["20:00:00"], anchors: ["MORN"] });
+  }
+});
+
+it("keeps three scheduled amounts and a shared ending with a fractional ellipse", () => {
+  for (const dosage of forms("Take 2 tablets at 08:00, half at 13:00 and 3 at 22:00 for 5 days")) {
+    const due = nextDueDosesDetailed(dosage, { ...query, limit: 3 });
+    expect(due.map(row => row.time)).toEqual(["08:00", "13:00", "22:00"].map(time => "2027-01-02T" + time + ":00+00:00"));
+    expect(due.map(row => row.administration.amounts?.[0].quantity?.value)).toEqual([2, 0.5, 3]);
+    expect(calculateTotalUnits({ ...query, durationValue: 9, dosage })).toMatchObject({ totalUnits: 27.5, unit: "tab" });
+  }
+});
+
+it("does not turn a possible civil hour into an inherited dose", () => {
+  const source = "Take 1 tablet at 6 am and 8 at night";
+  const parsed = parseSig(source);
+  for (const dosage of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    structuredClone(parsed.fhirNext)]) {
+    const members = importCanonicalCourse(dosage).stages[0].administrations;
+    const coded = members.flatMap(row => row.amounts ?? []).map(amount => amount.quantity?.value);
+    expect(coded).toEqual([1]);
+  }
+});
