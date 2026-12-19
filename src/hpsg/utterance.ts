@@ -26102,7 +26102,7 @@ function conjunctiveTimeAttachesToBoundAdministration(
       !(amount.dimensions & position) || !lastLeft ||
       !next || next.kind !== "scalar-modifier" || next.coordinationMarker || next.route ||
       next.procedureSchedule || next.eventChoice || !(next.dimensions & position) ||
-      (next.dimensions & ~qualifierDimensions) ||
+      (next.dimensions & ~(qualifierDimensions | ScalarModifierDimension.StatedCount)) ||
       (next.dimensions & ScalarModifierDimension.Cadence) &&
         (!next.selectedCadenceRange || (amount.dimensions & ScalarModifierDimension.Cadence)) ||
       (next.dimensions & ScalarModifierDimension.Course) &&
@@ -26110,6 +26110,8 @@ function conjunctiveTimeAttachesToBoundAdministration(
     return false;
   const nextTime = next.timeFrontier?.event ?? next.timeFrontier?.clock ?? next.timeFrontier?.activity;
   if (!nextTime || !next.timeFrontier?.event && !next.timeFrontier?.activity && !next.independentClock) return false;
+  if (next.dimensions & ScalarModifierDimension.StatedCount &&
+      (!next.statedCount || nextTime.end > next.statedCount.range.start)) return false;
   const range = marker.sourceRange;
   return amount.doseRange.end <= lastLeft.start &&
     lastLeft.end <= range.start && range.end <= nextTime.start;
@@ -26571,9 +26573,10 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
     if (qualifier.selectedCourseRange) selectedQualifierDimensions |= ScalarModifierDimension.Course;
     if (qualifier.selectedCadenceRange) selectedQualifierDimensions |= ScalarModifierDimension.Cadence;
     if (qualifier.occurrenceBoundRange) selectedQualifierDimensions |= ScalarModifierDimension.OccurrenceBound;
-    // A stated number of doses closes the original shared occurrence
-    // allowance, not this individual pending Time. It must reach the
-    // native position/allowance join before its scope can be resolved.
+    // The stated occurrence count is a distinct authored receipt. Keep
+    // it on the original Time daughter until the native shared allowance
+    // closes; do not reinterpret it as an independent dose or cadence.
+    if (qualifier.statedCount) selectedQualifierDimensions |= ScalarModifierDimension.StatedCount;
     if (qualifier.dosePeriodMaxRange) selectedQualifierDimensions |= ScalarModifierDimension.DosePeriodMax;
     if (qualifier.doseAdminMaxRange) selectedQualifierDimensions |= ScalarModifierDimension.DoseAdminMax;
   }
