@@ -221,4 +221,45 @@ describe("preposed relative clocks and their action", () => {
       expect(parsed.fhir[0].text).toBe(source);
     }
   );
+  it.each([
+    ["At 8 am, do not take 1 tablet.", "take", true],
+    ["At 8 am do not take 1 tablet.", "take", true],
+    ["เวลา 08:00 ห้ามรับประทาน 1 เม็ด", "take", true],
+    ["At 8 am, never crush the tablet.", "crush", true],
+    ["At 8 am. Do not take 1 tablet.", "take", false],
+    ["At 8 am. Never crush the tablet.", "crush", false]
+  ] as const)("keeps a single exact Clock local to its actual warning in %s", (source, lemma, local) => {
+    const parsed = parseSig(source);
+    if (local) expect(parsed.meta.leftoverText).toBeFalsy();
+    else expect(parsed.meta.leftoverText).toContain("8 am");
+    for (const order of orders(parsed)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(s => s.administrations);
+      const actions = rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []);
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma } });
+      expect(actions[0].args.filter(a => a.role === AdviceArgumentRole.Time).map(a => a.normalized))
+        .toEqual(local ? ["08:00:00"] : []);
+      expect(rows.flatMap(r => r.schedule?.recurrence?.clocks ?? [])).toEqual([]);
+      const from = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(order, { orderedAt: from, from, timeZone: "UTC", limit: 2 })).toEqual([]);
+    }
+  });
+  it("keeps the exact Clock with the prohibition when a later dose is executable", () => {
+    const source = "At 8 am, do not take 1 tablet, then take 2 tablets at 10 pm.";
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const order of orders(parsed)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(s => s.administrations);
+      const warnings = rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? [])
+        .filter(frame => frame.polarity === AdvicePolarity.Negate);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].args.find(a => a.role === AdviceArgumentRole.Time)?.normalized).toBe("08:00:00");
+      expect(warnings[0].args.find(a => a.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
+      expect(rows.flatMap(r => r.amounts?.map(a => a.quantity?.value) ?? [])).toEqual([2]);
+      const from = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(order, { orderedAt: from, from, timeZone: "UTC", limit: 2 })).toEqual([
+        "2027-01-04T22:00:00+00:00", "2027-01-05T22:00:00+00:00"
+      ]);
+    }
+  });
 });

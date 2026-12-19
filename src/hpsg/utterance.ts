@@ -71,7 +71,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { unboundClockPositions, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
@@ -8491,6 +8491,27 @@ function composeAdjunct(
         clinicalAdjunct: { ...pending, conditionTarget: current } } };
   }
   const actions = targetDaughter.valence.instructionActions;
+  // The signed head has no executable administration. An independent
+  // Time can modify that head only by filling its own signed argument.
+  if (!conditional && headSide === "right" && clockFragmentBody(adjunct.synsem) &&
+      !adjunct.synsem.valence.temporal?.independentCadence && negativeAdjunct(head) &&
+      !head.synsem.head.method && !head.synsem.head.dose &&
+      head.synsem.valence.instructionActions!.every(frame => frame.polarity === AdvicePolarity.Negate)) {
+    const boundary = head.synsem.cont.clinicalAdjunct?.programBoundary;
+    const positions = unboundClockPositions(adjunct.synsem);
+    const frames = head.synsem.valence.instructionActions!;
+    const frame = frames.length === 1 ? frames[0] : undefined;
+    const args = positions?.length === 1 && positions[0].arguments;
+    const time = args && args.length === 1 ? args[0] : undefined, range = time?.span;
+    if (!frame || !time || !range || !head.synsem.valence.instructionDirectives?.some(d =>
+        d.explicit && d.frame === frame) ||
+        adjunct.span.end !== head.span.start || boundary && !implicitCoordinationDelimiter(connectiveSigns.get(boundary)) ||
+        range.end > frame.span.start || !frame.args.every(a => !a.span || a.span.start >= range.end)) return;
+    const span = { start: range.start, end: frame.span.end };
+    const selected = preserveSelectedActionOrigin(frame, { ...frame, span,
+      sourceText: context.state.input.slice(span.start, span.end), args: [...frame.args, time] });
+    head = memberWithSynsem(head, publishSelectedActionOccurrences(head.synsem, undefined, [selected]));
+  }
   const previous = head.synsem.valence.patientInstruction;
   let composingProgramBoundary = linkedCalendar || headSide === "left" && !!conditional &&
     incompatible && hasExplicitSequencePort(targetDaughter);

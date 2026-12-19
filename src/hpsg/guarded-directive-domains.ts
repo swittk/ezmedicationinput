@@ -1505,7 +1505,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly boundedRecurrence?: true;
   readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
-  readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "selected";
+  readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "delimited-point" | "selected";
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time argument occurrence and value: the receiving Clock must match both. */
@@ -5562,12 +5562,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
+        if (state.displacedClock === "delimited-point") return { left: SignedTimeScopeRole, right: 0 };
         if (state.displacedClock === "delimited") return { left: scalar | SignedTimeScopeRole, right: 0 };
         const activityGovernor = governedActivityReceiver(state);
         const onsite = state.localSiteCoordination === "marked-successor" ? MeasuredSuccessor :
           state.localSiteCoordination || state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
           state.pendingProcedureAdjunctEnd === undefined && !state.schedule && !state.prn ? LocalSiteCoordinationRole : 0;
-        return { left: onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : 0) |
+        return { left: onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
@@ -5809,19 +5810,24 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // A fronted argument and the implicit local boundary retain their
       // actual native daughters. Only the adjacent selected Action may
       // consume the marked Clock; it never becomes a scheduling point.
-      if (a.kind === "scalar-unification" && a.displacedClock === "delimited") {
+      if (a.kind === "scalar-unification" && a.displacedClock === "point" &&
+          b.kind === "scalar-unification" && receivesProhibitionModifier(b))
+        return prohibitedModifier(a, b, b, "time");
+      if (a.kind === "scalar-unification" && (a.displacedClock === "delimited" || a.displacedClock === "delimited-point")) {
         if (b.kind !== "scalar-unification" || b.members !== 1 || !b.scopeOwner) return;
         if (receivesProhibitionModifier(b)) return prohibitedModifier(a, b, b, "time");
-        if (b.directiveScope || !(b.traits & SIGN_TRAIT_BITS["administration-head"])) return;
+        if (a.displacedClock === "delimited-point" || b.directiveScope || !(b.traits & SIGN_TRAIT_BITS["administration-head"])) return;
       }
-      if (a.kind === "scalar-unification" && a.displacedClock === "argument" && b.kind === "predicate-boundary") {
+      if (a.kind === "scalar-unification" && (a.displacedClock === "argument" || a.displacedClock === "point") && b.kind === "predicate-boundary") {
         const next = end < context.limit && context.tokens[end];
-        if (!b.localDelimiter || b.scalar?.kind !== "scalar-unification" || !next ||
-            !framesStartingAt(context, next.sourceStart).length) return;
+        if (!b.localDelimiter || b.scalar?.kind !== "scalar-unification" || !next) return;
+        const targets = framesStartingAt(context, next.sourceStart);
+        if (!targets.length || a.displacedClock === "point" &&
+            !targets.some(frame => frame.polarity === AdvicePolarity.Negate)) return;
         const closed = composeScalarUnificationConstraint(a, b.scalar, context.tokens[start].sourceStart,
           context.tokens[end - 1].sourceEnd);
         if (closed?.type !== "head-marker-phrase") return;
-        return clockSourceRole(closed, "delimited");
+        return clockSourceRole(closed, a.displacedClock === "point" ? "delimited-point" : "delimited");
       }
 
       if (a.kind === "predicate-boundary" &&
