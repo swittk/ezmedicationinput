@@ -712,9 +712,23 @@ function selectedAmountGovernor(sign: HpsgSign) {
     return selectedActionOrigin(binding.administration ?? binding.frame);
 }
 
+/** A transitive phase operator has no administration Method of its own;
+ * its registered Action still selects a specific Amount daughter. */
+function selectedPhaseOperatorHead(sign: HpsgSign): TextRange | undefined {
+  if (sign.type !== "adjustment-sign" || !sign.synsem.cont.regimenAdjustment ||
+      sign.synsem.valence.instructionActions?.length !== 1) return;
+  const frame = sign.synsem.valence.instructionActions[0], directive = intrinsicActionDirective(frame);
+  if (!directive || frame.predicate.semanticClass !== "regimen-adjustment" ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      directive.head.start !== sign.tokens[0].sourceStart ||
+      directive.head.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  return directive.head;
+}
+
 /** The selected lexical Action can govern an Amount even without a separately
  * coded administration Method. Its directive must cover exactly this head. */
 function selectedAmountHead(sign: HpsgSign): TextRange | undefined {
+  if (sign.type === "adjustment-sign") return selectedPhaseOperatorHead(sign);
   if (sign.synsem.head.method) return sign.type === "method-sign" || selectedDirectiveMethod(sign)
     ? sign.synsem.head.method.sourceRange : undefined;
   const actions = sign.synsem.valence.instructionActions, directives = sign.synsem.valence.instructionDirectives;

@@ -25713,9 +25713,15 @@ function closedInstructionReceiving(context: HpsgClauseContext,
 function adjustmentComplementReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
-  start: number, split: number, end: number): ScalarReceivingRead | undefined {
+  start: number, split: number, end: number): ScalarReceivingRead | null | undefined {
   if (!source || left.stage !== "regimen-adjustment" || left.range.start !== context.tokens[start].sourceStart ||
       left.range.end !== context.tokens[split - 1].sourceEnd) return;
+  // An independently observed scalar can have no receiving port (e.g. the
+  // unbound reading of a coordinated clock). Wrapping it does not invent one
+  // or turn that known reading into an unknown interface.
+  if (right.stage === "scalar-source" && !right.receiving &&
+      right.source.scopeOwner === source.scopeOwner && right.source.members === source.members &&
+      right.source.traits === source.traits) return null;
   const amount = scalarAmountRead(right);
   if (amount) return scalarAdministrationReceiving(context, amount, start, end);
   if (right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" && source.schedule)
@@ -25878,6 +25884,21 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
 function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): UtteranceBoundAmountCurrent | null {
   const { head, valence, cont } = sign.synsem;
   const binding = head.dose?.actionBinding, method = head.method, actions = valence.instructionActions;
+  // A transitive adjustment selects this Amount with its own Action, but
+  // inherits the administration Method from the preceding phase. Keep that
+  // binding, including the existing unfilled Time/other operand ports.
+  if (sign.type === "head-complement-phrase" && cont.regimenAdjustment && binding &&
+      !binding.preparation && !cont.utterance && actions?.length === 1) {
+    const action = actions[0], argument = binding.argument, origin = selectedActionOrigin(action);
+    if (action.predicate.semanticClass === "regimen-adjustment" && !action.polarity && !action.modality &&
+        argument.role === AdviceArgumentRole.Amount && argument.span && action.args.indexOf(argument) >= 0 &&
+        argument.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
+        intrinsicActionDirective(action)?.head.start === sign.tokens[0]?.sourceStart &&
+        selectedActionOrigin(binding.administration ?? binding.frame) === origin) {
+      const read = scalarAdministrationRead(context, sign, false, true);
+      if (read?.doseRange) return { stage: "bound-amount-owner", read, fields: procedureMemberRead(sign.synsem).fields };
+    }
+  }
   if (!cont.utterance && binding && !binding.preparation && method?.headClass === "administration" &&
       !method.doseReference && actions?.length === 1 && !actions[0].polarity && !actions[0].modality &&
       selectedActionOwnsMethod(actions[0], method) &&
@@ -30348,7 +30369,7 @@ export function utteranceCurrentQuery(
 
       const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
         adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
-      if (complement && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement);
+      if (complement !== undefined && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement ?? undefined);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return scalarSourceQuery(scopedProcedure, 0);
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
@@ -30592,7 +30613,7 @@ export function utteranceCurrentQuery(
 
       const complement = closedInstructionReceiving(context, scalar, left, right, start, end) ??
         adjustmentComplementReceiving(context, scalar, left, right, start, split, end);
-      if (complement && scalar) return { stage: "scalar-source", source: scalar, receiving: complement,
+      if (complement !== undefined && scalar) return { stage: "scalar-source", source: scalar, receiving: complement ?? undefined,
         memberRead: { fields: scalarProcedureFields(scalar, 0) } };
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return { stage: "scalar-source", source: scopedProcedure, memberRead: { fields: 0 } };

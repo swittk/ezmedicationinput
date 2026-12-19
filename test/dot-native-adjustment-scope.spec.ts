@@ -46,3 +46,19 @@ it("changes the measured recipient at the specified phase and never invents a mi
     }
   }
 });
+
+it("retains the prior position when an additive operator selects its own measured dose", () => {
+  const start = "2027-01-01T00:00:00Z";
+  const options = { orderedAt: start, from: start, timeZone: "UTC", limit: 10 };
+  const result = parseSig("Take 1 tablet at 08:00 daily for 2 days then add 2 tablets at 15:00 daily for 2 days");
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const form of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(form));
+    expect(nextDueDosesDetailed(wire, options).map(row =>
+      [row.time.slice(8, 16), row.administration.amounts?.[0].quantity?.value]))
+      .toEqual([["01T08:00", 1], ["02T08:00", 1], ["03T08:00", 1], ["03T15:00", 2],
+        ["04T08:00", 1], ["04T15:00", 2]]);
+    expect(calculateTotalUnits({ dosage: wire, ...options, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 8, unit: "tab" });
+  }
+});

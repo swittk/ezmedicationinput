@@ -3194,9 +3194,11 @@ function activityDayOperand(sign: HpsgSign): ScalarUnificationConstraint | undef
 }
 
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
-  // A plain registered replacement selects an amount or cadence. Addition and
-  // named-target replacement carry different valence and retain their own ports.
-  if (sign.type === "adjustment-sign" && !sign.warnings?.length && sign.synsem.cont.regimenAdjustment === "replace" &&
+  // Only a bare operator has no other selected arguments. A governed Amount
+  // or named replacement target must use its own declared daughter ports.
+  const adjustment = sign.synsem.cont.regimenAdjustment;
+  if (sign.type === "adjustment-sign" && !sign.warnings?.length &&
+      (adjustment === "replace" || adjustment === "add") &&
       onlyProcedureFields(sign.synsem.head, []) && onlyProcedureFields(sign.synsem.valence, []) &&
       onlyProcedureFields(sign.synsem.cont, ["regimenAdjustment"]) &&
       (!sign.synsem.nonlocal || onlyProcedureFields(sign.synsem.nonlocal, []))) {
