@@ -1564,7 +1564,8 @@ export function readRoundGraph(source: FhirExtension | FhirR6Extension): Canonic
   for (const field of graph.extension ?? []) {
     if (field.url === "primaryOwnership") {
       const owner = parsePrimaryOwnership(field);
-      return owner?.administrationActionIndex === undefined ? undefined : readInstructionGraph(graph, owner);
+      if (owner) return owner.administrationActionIndex === undefined ? undefined : readInstructionGraph(graph, owner);
+      continue;
     }
     if (field.url === "primaryAdministrationStart") hasStart = true;
     if (field.url === "primaryAdministrationEnd") hasEnd = true;

@@ -281,12 +281,21 @@ function applySiteDefinition(
   const priorSiteText = internal.siteText;
   const coding = definition.coding;
   const selectedI18n = mergeI18nRecords(definition.i18n, coding?.i18n);
+  // Keep whole-site translations off a broader Coding display when the
+  // authored request carries laterality or modifiers absent from the coding.
+  const requestLaterality = internal.siteLookupRequest?.canonical
+    ? splitBodySiteLaterality(internal.siteLookupRequest.canonical) : undefined;
+  const codingHasLaterality = Boolean(coding?.display && splitBodySiteLaterality(coding.display));
+  const broaderCoding = Boolean(
+    (suppliedI18n && definition.i18n && suppliedI18n === definition.i18n) &&
+    requestLaterality && !codingHasLaterality
+  );
   internal.siteCoding = coding?.code
     ? {
         code: coding.code,
         display: coding.display,
         system: coding.system ?? SNOMED_SYSTEM,
-        i18n: selectedI18n
+        i18n: broaderCoding ? coding.i18n : selectedI18n
       }
     : undefined;
   // A local identifier is retained on export. Only its registered nominal

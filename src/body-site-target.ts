@@ -725,8 +725,8 @@ export function bodySitePlacement(coding: FhirCoding | FhirR6Coding | undefined)
 }
 
 /** Placement may qualify an anatomical target without naming its side. */
-function placedBodySite(coding: FhirCoding | FhirR6Coding, anatomy: string): string {
-  const display = qualifiedBodySiteDisplay(coding, anatomy);
+function placedBodySite(coding: FhirCoding | FhirR6Coding, anatomy: string, placementOverride?: string): string {
+  const display = placementOverride ?? qualifiedBodySiteDisplay(coding, anatomy);
   if (!display) return anatomy;
   const selected = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(anatomy)];
   const target = { code: selected?.coding?.code ?? coding.code, system: codingSystemWithSnomedDefault(coding) };
@@ -814,10 +814,11 @@ export function resolveBodySiteSpatialTargetText(
     ? resolveBodySiteTargetText({ text: targetText, coding: relation.targetCoding })
     : targetText) ?? relation.targetCoding?.display ??
     resolveBodySiteTargetText({ coding: relation.targetCoding });
+  const targetPlacement = targetText !== undefined && relation.targetCoding
+    ? qualifiedBodySiteDisplay(relation.targetCoding, targetText) : undefined;
   const placedTarget = Boolean(
-    targetText !== undefined && relation.targetCoding &&
-    targetOrCoding !== undefined && targetOrCoding !== targetText &&
-    targetOrCoding === placedBodySite(relation.targetCoding, targetText)
+    targetPlacement && targetOrCoding !== undefined && targetOrCoding !== targetText &&
+    targetOrCoding === placedBodySite(relation.targetCoding!, targetText!, targetPlacement)
   );
   const resolved = targetOrCoding ?? conceptText ??
     relation.targetConcept?.coding?.find(coding => coding.display)?.display;
@@ -836,7 +837,7 @@ export function resolveBodySiteSpatialTargetText(
       ? getPrimitiveTranslation(relation.targetTextSource?._valueString, locale) : undefined) ??
       (selectedConcept
         ? getPrimitiveTranslation(relation.targetConcept?._text, locale) : undefined);
-    if (translated !== undefined) return placedTarget ? placedBodySite(relation.targetCoding!, translated) : translated;
+    if (translated !== undefined) return placedTarget ? placedBodySite(relation.targetCoding!, translated, targetPlacement) : translated;
   }
   if (locale && resolved !== undefined && targetText === undefined && conceptText === undefined) {
     const selectedCoding = resolved === relation.targetCoding?.display ? relation.targetCoding

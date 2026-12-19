@@ -829,7 +829,9 @@ function scheduleForAdministration(
       periodUnit:(getQuantityDurationUnit(limit.period)??limit.period.code??limit.period.unit) as NonNullable<ClauseSchedule["periodUnit"]>,periodComparator:limit.period.comparator});
   }
   const coding = preferredTimingCoding(timing);
-  const displayOnly = !coding && timing.code?.text === undefined ? codeLessTimingDisplay(timing) : undefined;
+  const displayOnly = !coding && timing.code?.text === undefined
+    ? codeLessTimingDisplay(timing) ?? (!timing.code && source?.timingText ? source.timingText : undefined)
+    : undefined;
   const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
   // Keep the fixed fields together, including own properties whose value is undefined.
   const fields: ClauseSchedule = {

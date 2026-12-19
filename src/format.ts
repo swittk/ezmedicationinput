@@ -113,7 +113,8 @@ export function showMethodInDosePreview(method: NonNullable<CanonicalSigClause["
   if (text && (!method.text || !resolveMedicationInstructionAction(text) &&
       (!!resolveMedicationInstructionAction(method.text) || Boolean(selected?.retained)))) return true;
   if (method.text && method.text !== method.coding?.display &&
-      !resolveMedicationInstructionAction(method.text)) return false;
+      !resolveMedicationInstructionAction(method.text))
+    return !method.coding?.display;
   const display = methodDisplayWording(method.coding, locale)?.text;
   if (display) return !method.coding?.display || !!method.coding._display &&
     !resolveMedicationInstructionAction(display);

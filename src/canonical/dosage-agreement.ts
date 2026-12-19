@@ -1507,7 +1507,7 @@ function conditionSources(a: CanonicalAdministration) {
 }
 
 function unmodeledConditions(source: ReturnType<typeof conditionSources>, other: typeof source,
-  sourceLocale: string, otherLocale: string) {
+  sourceLocale: string, otherLocale: string, exactMode = false) {
   let qualifiers: string[] | undefined;
   const opaque = (source ?? []).filter((condition, index) => {
     const native = getDosageCondition({ condition: [condition] });
@@ -1533,6 +1533,17 @@ function unmodeledConditions(source: ReturnType<typeof conditionSources>, other:
         !firstTranslationContent(peer?._text, otherLabel => otherLabel === label) &&
         !conditionLogicCoversWording(native, label));
       if (extra) (qualifiers ??= [])[index] = extra;
+      else if (exactMode) {
+        const own = getPrimitiveTranslations(condition._text);
+        const otherMap = getPrimitiveTranslations(peer?._text);
+        if (own) for (const lang of Object.keys(own)) {
+          const val = own[lang]?.trim();
+          if (val && val !== otherMap?.[lang]?.trim() && !conditionLogicCoversWording(native, val)) {
+            (qualifiers ??= [])[index] = val;
+            break;
+          }
+        }
+      }
     }
     const details = condition.details;
     // Observation context can be attached to the concept even when the
@@ -1707,10 +1718,11 @@ function canonicalCourseDifference(
       }
       const source = conditionSources(first), other = conditionSources(translated);
       if (source?.length || other?.length) {
+        const exactMode = state?.policy.unknownContent === "exact";
         const { opaque: primaryConditions, qualifiers } = unmodeledConditions(source, other,
-          wording.primaryLocale, wording.otherLocale);
+          wording.primaryLocale, wording.otherLocale, exactMode);
         const { opaque: otherConditions, qualifiers: otherQualifiers } = unmodeledConditions(other, source,
-          wording.otherLocale, wording.primaryLocale);
+          wording.otherLocale, wording.primaryLocale, exactMode);
         if ((qualifiers || otherQualifiers) && state?.policy.unknownContent !== "ignore") {
           const slot = comparisonPath(state, memberPath, "condition.text");
           if (state?.policy.unknownContent === "indeterminate")

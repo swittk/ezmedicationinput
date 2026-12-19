@@ -1045,7 +1045,7 @@ export function formatDoseLimits(
   let rendered = "";
   const readable = (quantity: CanonicalMeasure): string => {
     const unit = measureUnitTranslation(quantity, environment.locale) ??
-      quantity.unit ?? (getDoseQuantityUnit(quantity) || undefined) ?? rateUnit(quantity, environment.locale);
+      quantity.unit ?? rateUnit(quantity, environment.locale) ?? (getDoseQuantityUnit(quantity) || undefined);
     const value = quantity.value !== undefined && Number.isFinite(quantity.value)
       ? String(quantity.value) : words.unspecified;
     return (getQuantityComparator(quantity) ?? "") + value + (unit ? " " + unit : "");
@@ -1487,8 +1487,12 @@ export function independentTimingDisplay(
       return retained ? { text: retained, retained: true } : undefined;
     }
   }
-  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text || (concept.coding?.length ?? 0) > 1) ||
-      !isPreviewTimingCoding(coding)) return undefined;
+  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text || (concept.coding?.length ?? 0) > 1))
+    return undefined;
+  if (!isPreviewTimingCoding(coding)) {
+    const localSelected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
+    return localSelected ? { text: localSelected } : undefined;
+  }
   // A spelled-out stock cadence, like an abbreviation, cannot cover
   // an independent restriction. An authored concept still takes priority.
   const independent = (label: string) => !stockTimingConcept(coding, label);

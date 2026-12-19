@@ -886,13 +886,9 @@ function suppliedTimeDurationMatches(
 
 /** A separate parenthetical duration cannot stand in for the displacement. */
 function governedDelay(context: ReturnType<typeof suppliedTimeContext>, quantity: NonNullable<AdviceArgument["quantity"]>) {
-  for (let i = 1; i < context.limit; i++) {
-    const token = context.tokens[i];
-    if (token.kind === LexKind.Punctuation || token.kind === LexKind.Separator) break;
-    const duration = clinicalDurationAt(context, i, true);
-    if (duration && (i === 1 || duration.end === context.limit) && suppliedTimeDurationMatches(duration, quantity)) return true;
-  }
-  return false;
+  if (context.limit <= 1) return false;
+  const duration = clinicalDurationAt(context, 1, true);
+  return Boolean(duration && suppliedTimeDurationMatches(duration, quantity));
 }
 
 function suppliedDurationOnly(selected: AdviceArgument, wording: string, locale: string) {

@@ -3915,7 +3915,7 @@ function localizeConditionRelationText(
     localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, translated || compound)
     : selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
     : targetAdapter.joinConditionLead(localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, selectedInlineBody);
-  if (!text && !relation.condition) return undefined;
+  if (!text && !relation.condition && !relation.conditionTiming) return undefined;
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
   const sourceLanguage = selectedInlineBody !== undefined ? targetLanguage
     : baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
@@ -4476,7 +4476,7 @@ function instructionGraphCondition(
   relation: CanonicalInstructionRelation, target: AdviceFrame,
   sourceLocale: string, targetLocale: string, sourceReplayed = false, replayedText?: string
 ): InstructionGraphPrimaryCondition | undefined {
-  if (!relation.text && !relation.condition) return undefined;
+  if (!relation.text && !relation.condition && !relation.conditionTiming) return undefined;
   if (sourceReplayed) {
     // Only the selected replay can cover a source-scoped edge. An argument
     // retained in the frame is not evidence that its canonical renderer used it.
@@ -5766,7 +5766,7 @@ function realizeInstructionGraphInternal(
     if (relation.fromActionIndex !== undefined || relation.toActionIndex === undefined ||
         temporalOrder?.primaryRelations?.has(relation) || coveredConditions?.has(relation)) continue;
     const target = conditionTargets[relation.toActionIndex];
-    if (!target || (!relation.text && !relation.condition) || relation.span &&
+    if (!target || (!relation.text && !relation.condition && !relation.conditionTiming) || relation.span &&
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
     const directBinding = rowByAction?.[relation.toActionIndex]?.find(binding => directRowCoversRelation!(binding, relation));
     if (directBinding) {

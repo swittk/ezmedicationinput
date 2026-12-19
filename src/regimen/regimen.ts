@@ -1395,8 +1395,17 @@ function expandSelectedAdjustments(
   // The selected option carries the event, while its treatment weekdays
   // live on the schedule. A new calendar belongs to the replacement.
   const retainTreatmentDays = (target: CanonicalScheduleExpr, donor: ParserState): void => {
-    const days = donor.primaryClause.schedule?.dayOfWeek;
-    if (days?.length && !hasCalendarSelection(target)) target.dayOfWeek = [...days];
+    const source = donor.primaryClause.schedule;
+    const days = source?.dayOfWeek;
+    if (days?.length && !hasCalendarSelection(target)) {
+      target.dayOfWeek = [...days];
+      if (source?.periodUnit === FhirPeriodUnit.Week && source.period !== undefined &&
+          target.period === undefined && target.periodUnit === undefined && target.frequency === undefined) {
+        target.period = source.period;
+        target.periodUnit = source.periodUnit;
+        target.frequency = source.frequency ?? days.length;
+      }
+    }
   };
 
   // Reuse the existing selected-replacement copy owner. The caller supplies
