@@ -4,7 +4,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner } from "./procedural-context";
-import { closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter, unboundClockPositions } from "./action-scope";
+import { closedAdviceAmount, ownsAdviceDose, implicitCoordinationDelimiter, unboundConjunctiveClockPositions } from "./action-scope";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -2401,10 +2401,8 @@ function observedClockPoint(sign: HpsgSign): "point" | "argument" | undefined {
   if (schedule.timeOfDay.length > 1) {
     // A registered lexical list is one source operand, not distinct
     // scheduling offers. Only its original, wholly conjunctive times qualify.
-    const joins = temporal.coordinationRanges;
-    if (!joins?.length || !onlyProcedureFields(temporal, ["clocks", "coordinationRanges"])) return;
-    for (const join of joins) if (join.coordination !== "conjunction") return;
-    const positions = unboundClockPositions(sign.synsem);
+    if (!temporal.coordinationRanges?.length) return;
+    const positions = unboundConjunctiveClockPositions(sign.synsem);
     if (positions?.[0].sourceRange.start === sign.tokens[0].sourceStart &&
         positions[positions.length - 1].sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return "point";
     return;

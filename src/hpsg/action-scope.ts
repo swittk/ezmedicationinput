@@ -200,11 +200,14 @@ export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end:
 /** The two implicit delimiter views must come from the same daughter.
  * A real order relation or explicit conjunction still joins its own heads. */
 export function implicitCoordinationDelimiter(sign: HpsgConditionInput | undefined): boolean {
-  const marker = sign?.synsem.cont.coordinationMarker;
-  const links = sign?.synsem.cont.instructionRelationMarkers;
-  return Boolean(marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange &&
-    links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
-    marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end);
+  return !!sign && !!implicitCoordinationRange(sign.synsem.cont);
+}
+export function implicitCoordinationRange(cont: HpsgSynsem["cont"]): TextRange | undefined {
+  const marker = cont.coordinationMarker, links = cont.instructionRelationMarkers;
+  if (marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange &&
+      links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
+      marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end)
+    return marker.sourceRange;
 }
 
 /** A closed postposed marked indication (for example ", PRN") that can
@@ -1314,6 +1317,50 @@ export function unboundClockPositions(s: HpsgSynsem, recipient?: AdviceFrame): H
     }
   }
   return at === times.length ? clocks : undefined;
+}
+
+/** A complete exact-Time operand, without other schedule restrictions.
+ * Both the native receiving projection and concrete unification read this. */
+export function unboundConjunctiveClockPositions(s: HpsgSynsem) {
+  const timing = s.head.schedule, temporal = s.valence.temporal;
+  if (!timing || !temporal || s.valence.prn || s.valence.site ||
+      s.head.route || s.cont.condition || s.cont.clinicalAdjunct) return;
+  for (const key in timing) if (key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass" &&
+      timing[key as keyof typeof timing] !== undefined) return;
+  for (const key in temporal) if (key !== "clocks" && key !== "coordinationRanges" &&
+      temporal[key as keyof typeof temporal] !== undefined) return;
+  for (const edge of temporal.coordinationRanges ?? []) if (edge.coordination !== "conjunction") return;
+  return unboundClockPositions(s);
+}
+
+/** Only the adjacent, selected negative directive can consume these complete
+ * exact Time arguments. A true intervening instruction or an unresolved
+ * choice never becomes an independent medication schedule. */
+export function bindFrontedSignedClockPositions(
+  time: HpsgSynsem, target: HpsgSynsem, actions: AdviceFrame[] | undefined,
+  sourceText: ((start: number, end: number) => string) | undefined,
+  headDelimiter?: TextRange
+): AdviceFrame[] | undefined {
+  const owner = actions?.length === 1 && actions[0];
+  if (!owner || !sourceText || owner.polarity !== AdvicePolarity.Negate || target.head.dose || target.head.method ||
+      !target.valence.instructionDirectives?.some(d => d.explicit && d.frame === owner) ||
+      target.valence.temporal?.clocks?.length) return actions;
+  const points = unboundConjunctiveClockPositions(time);
+  if (!points?.length) return actions;
+  const first = points[0].sourceRange.start, end = points[points.length - 1].sourceRange.end;
+  if (end > owner.span.start || owner.args.some(arg => arg.span && arg.span.start < end)) return actions;
+  const timeDelimiter = implicitCoordinationRange(time.cont);
+  if ((time.cont.coordinationMarker || time.cont.instructionRelationMarkers?.length) && !timeDelimiter ||
+      timeDelimiter && headDelimiter && !sameRange(timeDelimiter, headDelimiter)) return actions;
+  const delimiter = timeDelimiter ?? headDelimiter;
+  if (delimiter) {
+    if (delimiter.start < end || delimiter.end > owner.span.start ||
+        sourceText(end, delimiter.start).trim() || sourceText(delimiter.end, owner.span.start).trim()) return actions;
+  } else if (sourceText(end, owner.span.start).trim()) return actions;
+  const args = owner.args.slice();
+  for (const point of points) for (const arg of point.arguments!) args.push(arg);
+  const span = { start: first, end: owner.span.end };
+  return [preserveSelectedActionOrigin(owner, { ...owner, span, args, sourceText: sourceText(first, span.end) })];
 }
 
 /** The selected OR joins two complete clock operands. A lexical list

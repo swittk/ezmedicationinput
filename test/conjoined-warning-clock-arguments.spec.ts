@@ -4,6 +4,9 @@ import { importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "
 it.each([
   { source: "At 8 am and 8 pm, do not take 1 tablet, then take 2 tablets at 10 pm.", times: ["08:00:00", "20:00:00"] },
   { source: "At 7 am, 2 pm and 8 pm, do not take 1 tablet, then take 2 tablets at 10 pm.", times: ["07:00:00", "14:00:00", "20:00:00"] },
+  { source: "At 8 am and at 8 pm, do not take 1 tablet, then take 2 tablets at 10 pm.", times: ["08:00:00", "20:00:00"] },
+  { source: "At 8 am and at 8 pm. Do not take 1 tablet. Take 2 tablets at 10 pm.", times: [], leftover: "At 8 am and at 8 pm" },
+  { source: "เวลา 08:00 และเวลา 20:00, ห้ามรับประทาน 1 เม็ด จากนั้นรับประทาน 2 เม็ดเวลา 22:00", times: ["08:00:00", "20:00:00"] },
   { source: "เวลา 08:00 และ 20:00 ห้ามรับประทาน 1 เม็ด จากนั้นรับประทาน 2 เม็ดเวลา 22:00", times: ["08:00:00", "20:00:00"] },
   { source: "At 8 am and 8 pm. Do not take 1 tablet. Take 2 tablets at 10 pm.", times: [], leftover: "At 8 am and 8 pm" }
 ])("retains exactly the measured warning's original clock positions: $source", ({ source, times, leftover }) => {
