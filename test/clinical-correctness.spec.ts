@@ -5536,6 +5536,20 @@ describe("weight-normalized maximum quantity ownership", () => {
         from: "2027-01-01T00:00:00Z", patientWeightKg: 20 }).totalUnits).toBe(23);
     }
   });
+  it.each([["per dose", "administration"], ["per day", "period"]])(
+    "keeps a local ceiling %s without dropping either measured command", (anchor, scope) => {
+      const source = "Take 1 tablet in the morning, maximum 1 tablet " + anchor + "; Take 3 mg at bedtime";
+      const parsed = parseBatch(source);
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+        const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(row => [row.amounts?.[0]?.quantity?.value, row.amounts?.[0]?.quantity?.unit]))
+          .toEqual([[1, "tab"], [3, "mg"]]);
+        expect(rows[0].limits).toMatchObject([{ scope, amount: { value: 1, unit: "tab" } }]);
+        expect(rows[1].limits).toBeUndefined();
+        expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+      }
+    });
   it("preserves an ordinary weight-based dose and its required weight context", () => {
     const parsed = parseBatch("Take 1–2 mg/kg once as needed");
     expect(parsed.meta.canonical.course.stages[0].administrations[0].limits).toBeUndefined();
