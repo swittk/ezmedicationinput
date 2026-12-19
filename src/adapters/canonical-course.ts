@@ -1,3 +1,4 @@
+import { doseAllocationForTargets } from "../body-site-selection";
 import { canQualifyDailyClock } from "../timing-summary";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { clonePrimitiveElement, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
@@ -166,7 +167,6 @@ import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame } from "../types";
 import type { FhirProjectionOptions } from "../fhir";
 import {
   getBodySiteAdministrationTargetCount,
-  doseAllocationForTargets,
   buildBodySiteAdministrationTargetCountExtension,
   BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL,
 } from "../body-site-target";

@@ -1,3 +1,4 @@
+import { doseAllocationForTargets } from "../body-site-selection";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "../instruction-action-terminology";
 /** Compile the EXISTING scoped HPSG clause/regimen into the native clinical
  * course. No FHIR serialization or reconstruction occurs in this module.
@@ -17,7 +18,7 @@ import type {
 import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, acceptsIndependentOnset, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
 import { anchoredScheduleDurationEnd } from "../regimen/regimen";
-import { resolveBodySiteTargetText, qualifiedSiteDisplay, doseAllocationForTargets } from "../body-site-target";
+import { resolveBodySiteTargetText, qualifiedSiteDisplay } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
   routeCodeFromCodings, routeDisplayForFormat, ROUTE_TEXT, getDoseQuantityUnit, getStandardDoseUnitCoding,

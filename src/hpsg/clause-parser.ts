@@ -1,3 +1,4 @@
+import { doseAllocationForTargets } from "../body-site-selection";
 import { publishSignedActionContinuations, selectedOpaqueActionEnd } from "./action-directives";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
@@ -69,7 +70,6 @@ import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEven
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
-import { doseAllocationForTargets } from "../body-site-target";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { independentActionPayload, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";

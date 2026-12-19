@@ -1,3 +1,4 @@
+import { disjointBodySiteSelections } from "../body-site-selection";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
@@ -7,7 +8,6 @@ import { orderedRightOperands, sharedDaughterViews } from "./selected-operands";
 import { hardConditionDelimiter, implicitCoordinationDelimiter, nominalRepeat, predicateSelectsRepeat } from "./action-scope";
 import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming, type TextRange } from "../types";
-import { disjointBodySiteSelections } from "../body-site-target";
 import { equalStructuredValues } from "../stable-structure";
 import { joinIndependentOperands, orderedIntervals } from "./closed-native-product";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";

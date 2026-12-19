@@ -1,3 +1,4 @@
+import { bodySiteSelectionIncludes } from "../src/body-site-selection";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension, BODY_SITE_SPATIAL_RELATION_EXTENSION_URL } from "../src/body-site-spatial";
 import { FhirDayOfWeek, type FhirR6Extension } from "../src/types";
@@ -83,7 +84,7 @@ import { courseFromParallel } from "../src/canonical/compile";
 import type { BoundaryPlan } from "../src/hpsg/signature";
 import type { HpsgSigSegment } from "../src/hpsg/segmenter";
 import { BODY_SITE_RESTRICTION_EXTENSION_URL } from "../src/fhir";
-import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteSelectionIncludes } from "../src/body-site-target";
+import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 
 const beginning = "2026-10-19T08:00:00+07:00";
 const scheduler = {

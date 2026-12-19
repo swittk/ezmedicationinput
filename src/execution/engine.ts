@@ -1,4 +1,5 @@
 import { FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS } from "../timing-period";
+import { bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-selection";
 import { equalStructuredValues } from "../stable-structure";
 import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod } from "../instruction-action-terminology";
 import { singleClockTargetDomain, namedDailyEventCount, measuredClockPoint, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
@@ -94,7 +95,6 @@ import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, sameConvertedQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
 import { getDoseQuantityUnit } from "../maps";
-import { bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
   TIMING_CODE_DAILY_FREQUENCIES,

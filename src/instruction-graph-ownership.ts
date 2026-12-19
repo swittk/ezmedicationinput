@@ -1,3 +1,4 @@
+import { bodySiteCodingTargetCount } from "./body-site-selection";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { LETTER_OR_NUMBER } from "./unicode-patterns";
@@ -51,7 +52,6 @@ import {
 } from "./types";
 import { type ActionDefinition, definitionCanRepresentPrimaryAdministration, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
-import { bodySiteCodingTargetCount } from "./body-site-target";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(

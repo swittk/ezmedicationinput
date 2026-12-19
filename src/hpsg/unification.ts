@@ -1,7 +1,7 @@
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS
 } from "../timing-period";
-import { lateralizesBodySite } from "../body-site-target";
+import { lateralizesBodySite, bodySiteSelectionIncludes } from "../body-site-selection";
 
 import { mergeMethodFields, methodWithSourceRanges, procedureMethodSource, type ProcedureMethodSource } from "./procedure-method-source";
 import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint, ProcedureMethodOccurrence } from "./procedure-method-domains";
@@ -56,7 +56,7 @@ import { composeLocalizedRecords } from "../localization";
 import { cadenceArgumentLabels, joinLocalizedTokens, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
 import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../snomed";
-import { bodySiteSelectionIncludes, registeredBilateralBodySiteDefinition } from "../body-site-target";
+import { registeredBilateralBodySiteDefinition } from "../body-site-target";
 import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";

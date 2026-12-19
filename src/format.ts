@@ -1,4 +1,5 @@
 import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
+export { doseUnitUsesTargetScope } from "./body-site-selection";
 import { productMethodRealizations, productStrength } from "./hpsg/lexical-classes.json";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
@@ -425,7 +426,6 @@ export function standaloneOccurrenceCount(
   return count;
 }
 
-export { doseUnitUsesTargetScope } from "./body-site-target";
 
 /** Whether the recurrence supports describing selected days as occurring each month. */
 export function dayOfMonthUsesSingleMonth(schedule: CanonicalScheduleExpr | undefined): boolean {

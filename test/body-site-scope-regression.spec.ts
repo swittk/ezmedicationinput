@@ -1,3 +1,4 @@
+import { bodySiteSelectionIncludes } from "../src/body-site-selection";
 import { canonicalToFhir } from "../src/fhir";
 import { parseClauseSign } from "../src/parser";
 import { realizeInstructionAction } from "../src/instruction-graph";
@@ -11,7 +12,7 @@ import {
 } from "../src/index";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { buildBodySiteSpatialRelationExtension, sameBodySiteSpatialRelation } from "../src/body-site-spatial";
-import { resolveBodySiteSpatialTargetText, bodySiteSelectionIncludes } from "../src/body-site-target";
+import { resolveBodySiteSpatialTargetText } from "../src/body-site-target";
 import { buildTranslationPrimitiveElement } from "../src/fhir-translations";
 import { getBodySiteText } from "../src/body-site-lookup";
 const snomed = "http://snomed.info/sct";

@@ -1,4 +1,7 @@
 import { clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../timing-period";
+import {
+  bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope
+} from "../body-site-selection";
 import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { isSentenceBoundaryChar } from "../lexer/surface";
@@ -48,7 +51,7 @@ import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../inst
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
-import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
+import { bilateralBodySiteTargets, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE, normalizeBodySiteKey } from "../maps";
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
