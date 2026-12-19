@@ -1321,6 +1321,16 @@ function finalizeInstructionGraph(
   // the wire reader from a display, or inferred from a missing Amount.
   // Publish the positive source ownership while the registered grammar
   // and selected Actions are still present.
+  const scheduledSite = selection.coordinationValence?.site?.actionOwner;
+  if (!binding && !primaryAdministrationSpan && !clause.method && !clause.route && !clause.dose &&
+      clause.schedule && !graph.opaqueSpans?.length && graph.actions.length === 1 && administrationOrigin &&
+      scheduledSite && selectedActionOrigin(scheduledSite) === administrationOrigin &&
+      selectedActionOrigin(graph.actions[0]) === administrationOrigin) {
+    const action = graph.actions[0], definition = frameActionDefinition(action, options);
+    if (definition?.procedural && !definition.definesDose && !action.polarity && !action.modality &&
+        !action.args.some(argument => argument.role === AdviceArgumentRole.Amount))
+      ownership.instructionOnly = true;
+  }
   if (!binding && !administration && !primaryAdministrationSpan && !clause.method &&
       !clause.dose && !clause.route && !clause.schedule && !graph.opaqueSpans?.length && graph.actions.length) {
     let instructionOnly = true;

@@ -1572,7 +1572,7 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
   if (sourceExtensions) ownership.sourceExtensions = sourceExtensions;
   if (unresolvedFollowUpDose !== undefined) ownership.unresolvedFollowUpDose = unresolvedFollowUpDose;
   if (administration?.valueInteger !== undefined) ownership.administrationActionIndex = administration.valueInteger;
-  if (instructionOnly && ownership.administrationActionIndex === undefined && doseAction === undefined &&
+  if (instructionOnly && doseAction === undefined &&
       doseArgument === undefined && !unresolvedFollowUpDose) ownership.instructionOnly = true;
   if (doseAction?.valueInteger !== undefined && doseArgument?.valueInteger !== undefined) {
     ownership.dose = { actionIndex: doseAction.valueInteger, argumentIndex: doseArgument.valueInteger };

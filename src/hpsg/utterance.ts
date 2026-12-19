@@ -16564,7 +16564,9 @@ function join(
   const procedureOperand = procedureSign ?? successorSign;
   const localTimedAdvice = !condition && connective.kind === "independent" && connective.implicit &&
     closedLocalProcedureBody(procedureOperand, context);
-  const closedProcedure = !connective.condition &&
+  const independentAction = !condition && connective.kind === "independent" && connective.implicit &&
+    scheduledNominalAction(procedureOperand);
+  const closedProcedure = independentAction || !connective.condition &&
     (connective.kind === "independent" && connective.implicit &&
       closedIndependentProcedure(procedureOperand, context.options) ||
      connective.kind === "coordination" && !connective.implicit && coordinatedDurationProcedure(procedureOperand, context.options));
@@ -16800,7 +16802,7 @@ function join(
   // Amount and Time remain the right daughter's values.
   for (let index = 0; index < rightMembers.length; index++) {
     const antecedent = index ? rightMembers[index - 1] : predecessor;
-    if ((instructionChoice || independentLimit) && index === 0) continue;
+    if ((instructionChoice || independentLimit || independentAction) && index === 0) continue;
     rightMembers[index] = (additionEllipsis || rateCadence) && index === 0
       ? selectSequenceAmount(rightMembers[index], [], predecessor)
       : alternativeSlot && index === 0 && rightMembers[index].synsem.valence.instructionCondition
@@ -18776,6 +18778,16 @@ function extendCore(
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeStop(adjunct) || headSide === "left" && postposedAuthoredText(adjunct, context)) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
+  // An independent instruction may be retained as advice on the previous
+  // member. Its following cadence cannot jump backwards over that authored head.
+  if (headSide === "left" && defersScheduleAtBoundary(adjunct, false)) {
+    const last = value.members[value.members.length - 1];
+    for (const directive of last.synsem.valence.instructionDirectives ?? []) {
+      const start = directive.frame.span.start;
+      if (!directive.dependent && !directive.complementRelation && start >= last.sourceRange.end &&
+          beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", start))) return;
+    }
+  }
   // A fronted schedule cannot skip the first scoped instruction of a new
   // sentence to qualify a later administration in that same aggregate.
   if (headSide === "right" && beginsIndependentDirective(context, phrase.span.start + 1) && scheduleAdjunct(adjunct)) {
