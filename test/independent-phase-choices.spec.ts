@@ -58,12 +58,35 @@ it("keeps both choices while a registered Action callback observes constructions
 it("keeps a following parallel pair of applications outside the preceding choice", () => {
   const parsed = parseSig("Apply 1 g to the wound every morning or apply 2 g to the scalp at noon for 2 days; " +
     "apply 1 g to the arm at bedtime and apply 2 g to the leg every evening for 3 days");
-  for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
-    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+  const from = "2027-01-04T00:00:00Z";
+  for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir, parsed.course), toFhirR5Dosages(parsed.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(input)), { stages } = importCanonicalCourse(dosage);
     expect(stages).toHaveLength(1);
-    expect(stages[0].administrations.map(m => [m.target?.text, !!m.choice,
-      m.schedule?.recurrence?.courseLength?.value])).toEqual([
+    const rows = stages[0].administrations;
+    expect(rows.map(m => [m.target?.text, !!m.choice, m.schedule?.recurrence?.courseLength?.value])).toEqual([
       ["wound", true, 2], ["scalp", true, 2], ["arm", false, 3], ["leg", false, 3]
+    ]);
+    for (let i = 0; i < 2; i++) {
+      const choice = rows[i].choice!, localHour = i ? "12" : "08";
+      const query = { orderedAt: from, from, timeZone: "UTC", limit: 12,
+        alternativeChoices: { [choice.groupId]: choice.branchId },
+        eventClock: { MORN: "08:00", NOON: "12:00", HS: "21:00", EVE: "18:00" } };
+      expect(nextDueDoses(dosage, query).map(time => time.slice(8, 13))).toEqual([
+        "04T" + localHour, "04T18", "04T21", "05T" + localHour, "05T18", "05T21", "06T18", "06T21"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(i ? 13 : 11);
+    }
+  }
+});
+
+it("does not move a conditional branch's own course to its unguarded alternative", () => {
+  const result = parseSig("Take 1 tablet every morning or take 2 tablets if nauseated at noon for 2 days");
+  for (const input of [result.meta.canonical.course, result.fhir, result.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages[0].administrations;
+    expect(rows.map(row => [!!row.asNeeded, row.schedule?.recurrence?.courseLength?.value])).toEqual([
+      [false, undefined], [true, 2]
     ]);
   }
 });

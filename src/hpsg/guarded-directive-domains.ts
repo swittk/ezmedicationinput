@@ -1839,30 +1839,54 @@ function scalarAdviceEvent(events: readonly HpsgEventSelection[] | undefined): H
  * no Event timing of its own and keeps its authored instruction. */
 export function scalarMealStateAdvice(synsem: HpsgSynsem,
   context: HpsgClauseContext | undefined): HpsgEventSelection | undefined {
-  const event = scalarAdviceEvent(synsem.cont.eventSelections);
-  if (!event) return;
-  const instruction = event.instruction, arg = event.arguments?.[0];
-  if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
-      event.condition || event.initialActivity || event.daughters.length !== 1 ||
+  const events = synsem.cont.eventSelections;
+  const event = scalarAdviceEvent(events);
+  if (!event || event.representation !== "instruction" || event.timing || event.condition || event.initialActivity ||
+      !event.daughters.length || event.arguments?.length !== 1 || !events) return;
+  const instruction = event.instruction, arg = event.arguments[0];
+  if (instruction?.attachment !== "administration" || instruction.frames?.length !== 1) return;
+  const frame = instruction.frames[0];
+
+  // An elided administration may already have selected a Quantity and Time.
+  // Its next advice daughter can prove attachment from those actual features,
+  // without requiring the Quantity to be its immediate lexical neighbour.
+  const amounts = synsem.valence.temporal?.doseRanges, previous = events[events.length - 2];
+  if (synsem.head.dose && !synsem.head.method && !synsem.head.dose.actionBinding &&
+      !synsem.valence.instructionActions?.length && !event.owner && !event.administration &&
+      previous?.representation === "schedule" && previous.timing && !previous.owner && !previous.condition &&
+      events[events.length - 1] === event && amounts?.length === 1 &&
+      amounts[0].end <= previous.source.start && previous.source.end <= event.source.start &&
+      arg.span && arg.span.start >= event.source.start && arg.span.end === event.source.end &&
+      arg.relation === AdviceRelation.With && isPositiveMealState(arg) &&
+      (event.kind === "complement" || event.kind === "coordination" && isRegisteredList(arg)) &&
+      synsem.valence.instructions?.length === 1 && synsem.valence.instructions[0] === instruction &&
+      frame.args.length === 1 && equalStructuredValues(frame.args[0], arg)) {
+    for (const daughter of event.daughters) {
+      if (daughter.nominal.action || daughter.nominal.actionSynsem || daughter.quantity || daughter.unresolved ||
+          daughter.relation !== arg.relation) return;
+    }
+    return event;
+  }
+  if (event.kind !== "complement" || event.daughters.length !== 1 ||
       event.daughters[0].nominal.action || event.daughters[0].nominal.actionSynsem ||
-      event.arguments?.length !== 1 || !arg || !(isPositiveMealState(arg) ||
-        // A registered Without meal daughter is administration advice.
-        // Its selected native owner can have an intervening Route or Schedule.
+      !(isPositiveMealState(arg) ||
         (arg.role === AdviceArgumentRole.MealState || arg.role === AdviceArgumentRole.Substance && context &&
           !alternateNegativeMealNominal(context, event.daughters[0].nominal)) &&
         !!arg.conceptId && arg.relation === AdviceRelation.Without && !!context) ||
-      // An "on" state needs its own governor; a bare nominal is a partial reading.
       arg.relation === AdviceRelation.On && !(arg.span && event.source.start < arg.span.start) ||
       arg.role !== AdviceArgumentRole.MealState &&
         !followsDoseAmount(context, event.source.start, arg.relation === AdviceRelation.With && !!arg.conceptId) ||
       // An unregistered phrase may be a preparation's own destination.
       arg.role === AdviceArgumentRole.Object && !(context && framesStartingAt(context, 0)
-        .every(frame => frame.predicate.semanticClass === "administration")) ||
-      instruction?.attachment !== "administration" ||
-      instruction.frames?.length !== 1 ||
-      // A verb's frame also names what its other daughters already selected.
-      instruction.frames[0].args.filter(value => !((arg.relation === AdviceRelation.On || arg.relation === AdviceRelation.Without) && value.span &&
-        (value.span.end <= event.source.start || value.span.start >= event.source.end))).length !== 1) return;
+        .every(frame => frame.predicate.semanticClass === "administration"))) return;
+  // A verb's frame may also name daughters outside the local governed phrase.
+  let local = 0;
+  for (const value of frame.args) {
+    if ((arg.relation === AdviceRelation.On || arg.relation === AdviceRelation.Without) && value.span &&
+        (value.span.end <= event.source.start || value.span.start >= event.source.end)) continue;
+    if (++local > 1) return;
+  }
+  if (!local) return;
   return event;
 }
 
