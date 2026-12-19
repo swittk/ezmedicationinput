@@ -13055,6 +13055,17 @@ function groundedSentenceRegion(
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
   let anchored = false, covered = start, witnessed = start, localInstructionStart = end;
+  let localDay = false, localDayConjunction = false, hasLocalReference = false;
+  if (requireIndependentSupport && allowSelectedLocalInstruction && retainPhaseDependencies) {
+    scan: for (let i = start; i < end; i++) {
+      for (const { sign } of starts[i] ?? []) {
+        if (sign?.synsem.head.schedule?.timingReference === "previous-weekday-complement") {
+          hasLocalReference = true;
+          break scan;
+        }
+      }
+    }
+  }
   for (const { sign } of starts[start] ?? []) {
     if (!sign) continue;
     const { dose, method } = sign.synsem.head;
@@ -13116,7 +13127,11 @@ function groundedSentenceRegion(
       if (retainPhaseDependencies && (timing?.boundsStart !== undefined || timing?.boundsEnd !== undefined ||
           timing?.phaseStartReference || timing?.openEndedStart || timing?.treatmentStartOffsetDays !== undefined ||
           valence.temporal?.periodHeader || valence.temporal?.dayOnset)) return false;
-      if (sign.span.end > end || head.method?.doseReference || head.schedule?.timingReference ||
+      // A remaining-day reference can only be local after a genuine
+      // day domain and its explicit receiving coordination in this interval.
+      const localComplement = hasLocalReference && localDay && localDayConjunction &&
+        timing?.timingReference === "previous-weekday-complement";
+      if (sign.span.end > end || head.method?.doseReference || timing?.timingReference && !localComplement ||
           valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
           cont.regimenAdjustment || !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
           valence.temporal?.continuingOnset) return false;
@@ -13139,6 +13154,11 @@ function groundedSentenceRegion(
               target.frame.span.start < sourceStart || target.frame.span.end > sourceEnd) return false;
         }
       }
+      const day = cont.clinicalAdjunct;
+      const localDayPredicate = hasLocalReference && !!day?.calendarDayCondition && !day.unresolved && !day.conditionTarget &&
+        !day.withholding && day.localRanges.length === 1 && day.localRanges[0].start === tokens[i].sourceStart &&
+        day.localRanges[0].end === tokens[sign.span.end - 1].sourceEnd;
+      if (requireIndependentSupport && i <= witnessed && (timing?.dayOfWeek?.length || localDayPredicate)) localDay = true;
       covered = Math.max(covered, sign.span.end);
       if (!requireIndependentSupport) continue;
       // A registered daughter can attest to its actual original text.
@@ -13205,10 +13225,11 @@ function groundedSentenceRegion(
         localConjunction = true;
         observeConjunction?.();
       }
+      if (localDay && localConjunction) localDayConjunction = true;
       const introduction = measuredNominal && i === measuredNominal.end && i === witnessed &&
         sign.span.end === measuredNominal.amount && isPerDoseMarker(normalizeTokenLower(tokens[i]));
       if (!valence.patientInstruction && !valence.opaqueInstruction &&
-          (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument ||
+          (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
            connective || cont.coordinationMarker?.implicit || localConjunction ||
            introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context)))
@@ -13485,8 +13506,13 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         for (const candidate of candidates) {
           const completed = completeLocalUtterance(candidate, context);
           if (!completed) continue;
+          let reference = false;
+          for (const member of candidate.synsem.cont.utterance!.members)
+            if (member.synsem.head.schedule?.timingReference) { reference = true; break; }
+          if (completed.synsem.cont.utterance!.members.some(member => member.synsem.head.schedule?.timingReference))
+            continue;
           closed.push(completed);
-          sources.set(completed, candidate);
+          sources.set(completed, reference ? completed : candidate);
         }
         const span = closed[0]?.span;
         const selected = unique(closed) ?? (span ? rank(closed, span.end, undefined, span.start) : undefined);
