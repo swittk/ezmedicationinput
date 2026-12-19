@@ -11,7 +11,6 @@ import { ENGLISH_COURSE } from "./locales/course/en";
 import { THAI_COURSE } from "./locales/course/th";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 
-import { ParserState } from "./parser-state";
 import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClauseRendering, resolveCourseLanguage, type SigLocalization, type SigLongContext, type SigShortContext } from "./i18n";
 
 import { hasAdviceArgumentFacts, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
@@ -946,21 +945,6 @@ export function isEmptyStomachInstruction(instruction: CanonicalAdditionalInstru
   return !!definition && isStockAdditionalInstructionWording(instruction.text, definition);
 }
 
-function firstCanonicalClause(internal: ParserState): CanonicalSigClause {
-  const clauses = internal.clauses;
-  if (clauses.length > 0) {
-    return clauses[0];
-  }
-  return {
-    kind: "administration",
-    rawText: internal.input,
-    raw: { start: 0, end: internal.input.length, text: internal.input },
-    leftovers: [],
-    evidence: [],
-    confidence: 0
-  };
-}
-
 function resolvedSitePlacement(options: TimingSummaryOptions | undefined): "natural" | "trailing" {
   return options?.sitePlacement ?? (options?.realizationMode === "roundtrip" ? "trailing" : "natural");
 }
@@ -1314,15 +1298,6 @@ export function formatCanonicalClause(
   }
 
   return formatDefault(style);
-}
-
-export function formatInternal(
-  internal: ParserState,
-  style: "short" | "long",
-  localization?: SigLocalization,
-  options?: TimingSummaryOptions
-): string {
-  return formatCanonicalClause(firstCanonicalClause(internal), style, localization, options);
 }
 
 export function stripTrailingZero(value: number): string {
