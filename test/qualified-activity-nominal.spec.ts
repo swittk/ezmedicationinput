@@ -9,6 +9,20 @@ function views(parsed: ReturnType<typeof parseSig>) {
 }
 
 describe("A product label with a timed activity", () => {
+  it("keeps an exterior dose clock separate from the clock in the product name", () => {
+    const parsed = parseSig("Take 1 tablet labelled for 8 pm use at 10 am.");
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const fresh = JSON.parse(JSON.stringify(wire));
+      const rows = importCanonicalCourse(fresh).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(nextDueDoses(fresh, query)).toEqual(["2027-01-04T10:00:00+00:00", "2027-01-05T10:00:00+00:00"]);
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("labelled for 8 pm use");
+    }
+  });
+
   it("keeps a registered Method's product purpose separate from its own dose clock", () => {
     const options: ParseOptions = { instructionActionMap: { daub: {
       code: "daub", display: "Daub", semanticClass: "administration", procedural: false,
