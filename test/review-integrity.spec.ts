@@ -2309,6 +2309,19 @@ describe("HPSG calendar clock ellipsis", () => {
     }
   });
 
+  it.each(["", "."] as const)("closes the explicit remaining-day clock with terminal %j", terminal => {
+    const parsed = parseSig("Take 1 tablet at 08:00 on Monday and take 2 tablets at 20:00 on all remaining days" + terminal);
+    expect(parsed.meta.canonical.clauses.map(clause => [clause.schedule?.timeOfDay, clause.schedule?.dayOfWeek]))
+      .toEqual([[["08:00:00"], ["mon"]], [["20:00:00"], ["tue", "wed", "thu", "fri", "sat", "sun"]]]);
+    const expected = Array.from({ length: 7 }, (_, day) =>
+      new Date(Date.parse(start) + day * 86400000 + (day === 0 ? 8 : 20) * 3600000).toISOString());
+    for (const dosage of [JSON.parse(JSON.stringify(parsed.fhirNext)),
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
+      expect(nextDueDoses(dosage, { ...options, limit: 7 }).map(date => new Date(date).toISOString())).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(13);
+    }
+  });
+
   it("does not choose between conflicting antecedent clocks", () => {
     const source = "Take 1 tablet at 08:00 on Monday Wednesday Friday and 2 tablets at 20:00 on Tuesdays and half a tablet on other days.";
     const parsed = parseSig(source);

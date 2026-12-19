@@ -2885,13 +2885,14 @@ function sharePartitionClock(
  * Independent punctuation can separate the reference from its antecedent; an
  * explicit sequence or choice does not supply an unambiguous calendar domain. */
 function closeWeekdayComplementReferences(
-  value: HpsgUtterance, context: HpsgClauseContext, completeSource: boolean
+  value: HpsgUtterance, context: HpsgClauseContext, completeSource: boolean,
+  fromIndex = 1
 ): HpsgUtterance {
   if (value.pending) return value;
   let incomingByPosition: Map<number, HpsgUtteranceLink[]> | undefined;
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
-  for (let index = 1; index < members.length; index++) {
+  for (let index = Math.max(1, fromIndex); index < members.length; index++) {
     let target = members[index];
     const schedule = target.synsem.head.schedule;
     if (!schedule || schedule.attachmentClass === "procedure" || target.choice) continue;
@@ -3330,8 +3331,19 @@ function makeMother(
   const rightConsumed = motherSources.get(right)?.coverage ?? right.consumedTokenIndices;
   const coverage = joinedCoverage(leftConsumed, rightConsumed);
   const consumedCount = coverage.length;
-  if (!saturated && left.span.start === 0 && right.span.end === context.limit) {
-    value = closeUtteranceDependencies(value, context, consumedCount === context.limit);
+  if (!saturated && left.span.start === 0) {
+    if (right.span.end === context.limit) {
+      value = closeUtteranceDependencies(value, context, consumedCount === context.limit);
+    } else if (consumedCount === right.span.end &&
+        right.synsem.head.schedule?.timingReference === "previous-weekday-complement") {
+      const index = value.members.length - 1;
+      const local = value.members[index]?.synsem;
+      // The Clock-bearing recipient already closes the calendar reference
+      // on its left. It neither needs the final delimiter nor borrows a Clock.
+      if (local?.head.schedule?.timingReference === "previous-weekday-complement" &&
+          local.valence.temporal?.clocks?.length)
+        value = closeWeekdayComplementReferences(value, context, false, index);
+    }
   }
   const selected = selectedUtteranceOutput(value, left, right, context);
   const synsem: HpsgSynsem = { head: selected?.head ?? {}, valence: selected?.valence ?? {}, cont: { ...selected?.cont, utterance: value } };
