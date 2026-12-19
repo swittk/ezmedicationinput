@@ -18174,6 +18174,11 @@ function measuredAdministrationOwner(s: HpsgSynsem): AdviceFrame | undefined {
   return owner.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(owner, method)
     ? selectedActionOrigin(owner) : undefined;
 }
+/** A condition attached to either member closes that member's own Course scope. */
+function unguardedMeasuredOwner(s: HpsgSynsem): AdviceFrame | undefined {
+  if (!s.cont.guard && !s.cont.condition && !s.cont.scopedAdministrations?.length &&
+      !s.valence.prn && !s.valence.instructionCondition) return measuredAdministrationOwner(s);
+}
 /** A measured restriction already selected on this member is local to
  * its own Action. A second explicit Method after Then is a new recipient,
  * including when both heads have exactly the same scalar Amount. */
@@ -19683,6 +19688,39 @@ function extendCore(
   }
   if (!changed) return undefined;
   const members = edits ?? value.members.slice();
+  // A compound adjunct can realize two different dependencies: its Event
+  // fills only the adjacent member's time, but an independent trailing Course
+  // still has the same domain as when its original signed daughter attaches last.
+  const tailDuration = headSide === "left" && onlyLast && edge && !entirePhrase && !value.pending &&
+    adjunct.synsem.valence.temporal?.durations?.length === 1 && adjunct.synsem.valence.temporal.durations[0];
+  if (tailDuration && tailDuration.kind === "duration" && !tailDuration.selectedScope && !tailDuration.treatmentOrigin &&
+      !tailDuration.pairedRange && !tailDuration.phaseOrigin && !tailDuration.followsCourse &&
+      tailDuration.sourceRange.end === adjRange.end &&
+      event?.representation === "schedule" && event.source.end <= tailDuration.sourceRange.start &&
+      !adjunct.synsem.cont.guard && !adjunct.synsem.valence.prn && !adjunct.synsem.head.dose &&
+      adjunct.synsem.head.schedule?.duration !== undefined && !adjunct.synsem.head.schedule.boundsStart &&
+      !adjunct.synsem.head.schedule.boundsEnd) {
+    const donor = members[edge];
+    const owner = unguardedMeasuredOwner(donor.synsem);
+    const local = owner && selectedActionLocalDuration(owner)?.span;
+    if (owner && donor.synsem.valence.temporal?.durations?.includes(tailDuration) &&
+        !(local && local.start === tailDuration.sourceRange.start && local.end === tailDuration.sourceRange.end)) {
+      for (let index = edge - 1; index >= 0; index--) {
+        const link = value.links[index], recipient = members[index];
+        if (!link || link.from !== index || link.to !== index + 1 || link.implicit || link.condition ||
+            link.phaseBoundary || recipient.phase !== donor.phase || !unguardedMeasuredOwner(recipient.synsem) ||
+            !hasAnchors(recipient.synsem.head.schedule)) break;
+        if (link.kind === "alternative") {
+          if (!donor.choice || donor.choice.nested || recipient.choice?.groupId !== donor.choice.groupId ||
+              recipient.choice.nested) break;
+        } else if (link.kind !== "coordination" || donor.choice || recipient.choice) break;
+        const proof = { rule: "hpsg.cx.coordination.trailing-shared-course-duration",
+          tokenIndices: evidenceIndices(context, [link.sourceRange]) };
+        const scoped = shareSchedule(recipient, donor, COURSE, context, proof);
+        if (scoped !== recipient) { members[index] = scoped; onlyLast = false; }
+      }
+    }
+  }
   // A shared course can complete a provisional Time spanning the other
   // Clock and its trailing duration. Both recipients must already have
   // selected their actual Time before the coordinated argument can close.
