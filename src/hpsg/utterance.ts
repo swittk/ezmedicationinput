@@ -23649,6 +23649,38 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     return scalarAdministrationReceiving(context, { ...left,
       boundCourse: right.selectedCourseRange, boundCadence: right.selectedCadenceRange ?? left.boundCadence,
       dimensions: left.dimensions | right.dimensions, timed: left.timed || right.timed }, start, end);
+  if (source.kind === "scalar-unification" && source.type === "head-adjunct-phrase" &&
+      source.members === 1 && source.scopeOwner && source.prn && !source.schedule &&
+      !source.cycle && !source.directiveScope && !source.preparationBinding && !source.signedNegative &&
+      source.pendingEnd === undefined && !!(source.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+      !(source.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.site |
+        SIGN_TRAIT_BITS.condition | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS["marked-action"])) &&
+      (!left || left.kind === "scalar-administration" && left.unmeasured && left.directiveClosed &&
+        !left.dimensions && !left.selectedSiteRange && !left.unmeasuredObject &&
+        !left.incoming && !left.outgoing && !left.requiredSite && !left.requiredTime && !left.requiredCourse) &&
+      right?.kind === "scalar-modifier" && right.dimensions === ScalarModifierDimension.Prn &&
+      right.initialIndicationRange && !right.coordinationMarker && !right.procedureSchedule &&
+      !right.route && !right.leadingMarker) {
+    // An unmeasured administration Method receiving a bare PRN indication stays
+    // an Amount-open PRN sequence fragment without becoming an Amount owner.
+    const baseConstraints = left ? left.constraints : {
+      administration: false, juxtaposition: false, terminalBody: false,
+      acceptsMarker: 4, adjunct: true, terminal: false, frontedPendingRight: 0 };
+    const acceptsMarker = (baseConstraints.acceptsMarker & ~UtteranceRole.ImplicitIndependent) | 4;
+    return scalarAdministrationReceiving(context, left ? { ...left,
+      boundPrn: right.initialIndicationRange,
+      dimensions: left.dimensions | right.dimensions,
+      left: UtteranceRole.BeforePhrase,
+      right: (left.right & ~UtteranceRole.ImplicitIndependent) | 4,
+      constraints: { ...left.constraints, acceptsMarker } } : {
+      kind: "scalar-administration", key: "", unmeasured: true, directiveClosed: true,
+      guarded: false, indicationEligible: false, timed: false, hasClock: false,
+      boundPrn: right.initialIndicationRange,
+      dimensions: right.dimensions,
+      left: UtteranceRole.BeforePhrase,
+      right: UtteranceRole.AfterPhrase | UtteranceRole.ClockRecipient | 4,
+      constraints: { ...baseConstraints, acceptsMarker } }, start, end);
+  }
   // This tag belongs to the original scoped construction, whether its
   // selected dose has an authored Action or just an unheaded Amount.
   const predicate = left?.kind === "scope-predicate" ? left : right?.kind === "scope-predicate" ? right : undefined;
@@ -24689,14 +24721,18 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
         observesPendingScalarTiming(dose, !!localIndication))
       return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions,
         courseOrigin: dose.courseStartOnly ? dose.selectedCourseRange : undefined, courseRange: dose.selectedCourseRange };
+    if (localIndication && dose.route && dose.dimensions === ScalarModifierDimension.Prn && !dose.procedureSchedule)
+      return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
   }
   if (dose.kind === "scalar-administration" && dose.unmeasured && dose.directiveClosed &&
       !dose.bound && !dose.doseRange && !dose.guarded && !dose.incoming && !dose.outgoing &&
       !dose.unmeasuredObject && !dose.selectedSiteRange && !dose.requiredSite && !dose.requiredTime &&
-      dose.boundCadence && pending.sourceRange.end <= dose.boundCadence.start &&
-      !(dose.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)))
-    // A scheduled Method can carry the same unfilled Amount port as a
-    // bare scheduled phase. The original sequence still selects its donor.
+      (dose.boundCadence && pending.sourceRange.end <= dose.boundCadence.start &&
+        !(dose.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) ||
+      dose.boundPrn && pending.sourceRange.end <= dose.boundPrn.start &&
+        dose.dimensions === ScalarModifierDimension.Prn))
+    // A scheduled or PRN support Method can carry the same unfilled Amount port
+    // as a bare scheduled/PRN phase. The original sequence still selects its donor.
     return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
   // A selected local PRN still belongs to this closed measured recipient.
   // A clinical/timing guard with an outstanding dependency is not that port.
