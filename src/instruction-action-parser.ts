@@ -80,7 +80,7 @@ import {
   isClockListSeparator, CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
   ACTION_DIRECTIVE_PREFIXES,
-  ACTION_COORDINATED_DIRECTIVE_PREFIXES,
+  ACTION_COORDINATED_DIRECTIVE_PREFIXES, coordinatedProhibitionAt,
   DIRECTIVES_BY_FIRST,
   ACTION_DIRECTIVE_SUBJECTS,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
@@ -11413,11 +11413,12 @@ export function instructionActionLexicalCandidates(
             if (left && hasAdviceArgumentFacts(left) && right?.role === AdviceArgumentRole.Object &&
                 !hasAdviceArgumentFacts(right)) {
               const opaque = { ...right, span: rangeFor(parts, boundary + 1, nominalEnd, 0) };
-              directObjectCoordinations = [...(directObjectCoordinations ?? []), {
+              const wholeOperand: NonNullable<HpsgInstructionDirective["directObjectCoordinations"]>[number] = {
                 argument: opaqueObject,
                 left: { ...left, span: rangeFor(parts, argumentStart, boundary, 0) },
                 right: opaque, coordination, sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
-              }];
+              };
+              directObjectCoordinations = [...(directObjectCoordinations ?? []), wholeOperand];
               // A single complete nominal also licenses the head before this
               // actual coordinator. Its opaque right daughter remains separate;
               // an already compound Object keeps its own internal coordination.
@@ -11437,13 +11438,16 @@ export function instructionActionLexicalCandidates(
                   // actual bounded argument construction supplies that ownership.
                   const frame = operand.span ? complete.frame : { ...complete.frame,
                     args: [{ ...operand, span: rangeFor(parts, argumentStart, completeEnd, 0) }] };
+                  const nominalRight = (coordinatedNominalStarts?.indexOf(boundary + 1) ?? -1) >= 0 ||
+                    boundary + 2 < nominalEnd && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[boundary + 1]));
+                  if (!nominalRight && coordinatedProhibitionAt(parts, boundary + 1, nominalEnd))
+                    wholeOperand.signedPeer = true;
                   candidates.push({ ...complete, frame,
                     // Keep the actual right operand in the selected Object when
                     // its article or the governing valence licensed a nominal.
                     // A measure inside a registered Activity can make the whole
                     // span opaque without releasing that Activity from scope.
-                    ...((coordinatedNominalStarts?.indexOf(boundary + 1) ?? -1) >= 0 ||
-                        boundary + 2 < nominalEnd && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[boundary + 1]))
+                    ...(nominalRight
                       ? { directObjectCoordinations: [{
                         argument: opaqueObject, left: frame.args[0], right: opaque, coordination,
                         sourceRange: rangeFor(parts, boundary, boundary + 1, 0)

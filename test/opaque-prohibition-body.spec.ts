@@ -112,3 +112,14 @@ it.each(["or", "and"])("keeps a known warning and its separate opaque %s operand
       timeZone: "UTC", limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
   }
 });
+
+
+it("keeps a coordinated Object under the same warning when its right operand is not a signed action", () => {
+  const parsed = parseSig("Take 1 tablet daily; do not drink water or apple juice if dizzy.");
+  for (const data of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const graph = importCanonicalCourse(JSON.parse(JSON.stringify(data))).stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(a => [a.predicate.lemma, a.polarity, a.args.map(v => v.text)]))
+      .toEqual([["drink", "negate", ["water or apple juice"]]]);
+    expect(graph.relations?.map(edge => [edge.kind, edge.toActionIndex])).toEqual([["if", 0]]);
+  }
+});

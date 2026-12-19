@@ -161,13 +161,21 @@ it.each([
 });
 
 it.each([
-  "รับประทาน 2 เม็ด เวลา 10:00 น. หากเวียนศีรษะ ห้ามขับรถ",
-  "รับประทาน 2 เม็ด เวลา 10:00 น. หากเวียนศีรษะ โทรหาแพทย์",
-  "Take 2 tablets at 10:00 น. if dizzy, do not drive."
-])("leaves the timed tablet unguarded when the condition selects a later directive in %s", text => {
+  ["รับประทาน 2 เม็ด เวลา 10:00 น. หากเวียนศีรษะ ห้ามขับรถ", true],
+  ["รับประทาน 2 เม็ด เวลา 10:00 น. หากเวียนศีรษะ โทรหาแพทย์", false],
+  ["Take 2 tablets at 10:00 น. if dizzy, do not drive.", true]
+] as const)("leaves the timed tablet unguarded when the condition selects a later directive in %s", (text, signed) => {
   const p = parseSig(text);
   for (const order of [p.meta.canonical.course!, wire(p.fhir), wire(p.fhirNext), wire(toFhirR5Dosages(p.fhir, p.course))]) {
     const row = importCanonicalCourse(order).stages[0].administrations[0];
+    expect(row.amounts?.[0].quantity?.value).toBe(2);
+    if (signed) {
+      expect(p.meta.leftoverText).toBeFalsy();
+      const graph = row.syntax?.instructionGraph;
+      expect(graph?.actions.map(action => [action.predicate.lemma, action.polarity])).toEqual([["drive", "negate"]]);
+      expect(graph?.relations?.map(link => [link.kind, link.toActionIndex, link.condition?.normalized]))
+        .toEqual([["if", 0, "Dizziness"]]);
+    }
     expect(row.asNeeded).not.toBe(true);
     expect(row.predicate).toBeUndefined();
     expect(row.schedule?.recurrence?.clocks).toEqual(["10:00:00"]);

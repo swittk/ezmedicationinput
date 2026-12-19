@@ -62,7 +62,7 @@ import {
 } from "../../types";
 import { interiorFollowingCourseHeader } from "../timing-lexicon";
 import {
-  ACTION_COORDINATED_DIRECTIVE_PREFIXES,
+  coordinatedProhibitionAt,
   DIRECTIVES_BY_FIRST,
   NEGATIVE_COORDINATION_MARKERS,
   ACTION_DIRECTIVE_SUBJECTS,
@@ -550,9 +550,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   let instructions = selected.valence.instructions;
   // The unknown predicate remains opaque. Its own overt prohibition
   // already carries the force that a bare operand would have inherited.
-  const explicitProhibition = !object && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix =>
-    !prefix.complement && prefix.polarity === AdvicePolarity.Negate && prefix.parts.length < tokens.length &&
-    prefix.parts.every((part, index) => normalizeTokenLower(tokens[index]) === part));
+  const explicitProhibition = !object && coordinatedProhibitionAt(tokens, 0, tokens.length);
   // The marker and its nominal can select an overt elapsed complement.
   // Preserve an actual terminal measure, never an interior number, as a
   // daughter of the closed tail. Its wording still belongs to the same row.

@@ -800,6 +800,19 @@ export function guardConsequentPrefixAt(tokens: PhaseList<LexToken>, head: numbe
 
 /** Additional negative prefixes are licensed only after an existing coordination connector. */
 export const ACTION_COORDINATED_DIRECTIVE_PREFIXES = actionDirectivePrefixes;
+export function coordinatedProhibitionAt(tokens: readonly LexToken[], start: number, end: number): boolean {
+  if (start >= end) return false;
+  const prefixes = DIRECTIVES_BY_FIRST.get(normalizeTokenLower(tokens[start]));
+  if (!prefixes) return false;
+  for (const prefix of prefixes) {
+    const n = prefix.parts.length;
+    if (prefix.complement || prefix.polarity !== AdvicePolarity.Negate || start + n >= end) continue;
+    let i = 1;
+    while (i < n && normalizeTokenLower(tokens[start + i]) === prefix.parts[i]) i++;
+    if (i === n) return true;
+  }
+  return false;
+}
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
   .filter(prefix => prefix.polarity === AdvicePolarity.Negate && prefix.complement !== "activity")
   .map(prefix => prefix.parts[0]));

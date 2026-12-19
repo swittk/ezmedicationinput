@@ -386,6 +386,8 @@ export interface HpsgInstructionDirective {
    * The selected argument discharge determines whether this obligation is still active. */
   directObjectCoordinations?: readonly {
     argument: AdviceArgument; left: AdviceArgument; right: AdviceArgument;
+    /** This provisional whole Object competes with a separated, explicitly signed right operand. */
+    signedPeer?: true;
     coordination: "conjunction" | "disjunction"; sourceRange: TextRange;
   }[];
   /** A registered coordinator and complete uncoded nominal remain beside the
