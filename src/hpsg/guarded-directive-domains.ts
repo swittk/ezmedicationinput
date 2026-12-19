@@ -5047,10 +5047,10 @@ export const enum RepeatFields {
 
 /** Independent occurrence limits and courses refine an actual cadence.
  * Neither one alone supplies an interval or completes a measured successor. */
+const repeatLimits = RepeatFields.Count | RepeatFields.Course | RepeatFields.PeriodLimit;
 function boundedRepeatSchedule(fields: number): boolean {
-  const limits = RepeatFields.Count | RepeatFields.Course;
-  return !!(fields & RepeatFields.Cadence) && !!(fields & limits) &&
-    !(fields & ~(RepeatFields.Cadence | limits));
+  return !!(fields & RepeatFields.Cadence) && !!(fields & repeatLimits) &&
+    !(fields & ~(RepeatFields.Cadence | repeatLimits));
 }
 
 // These flags record candidate roles only. The adjacent source must
@@ -5256,9 +5256,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const fields = b.repeatModifier ?? RepeatFields.Timing;
   // A limit and cadence together close the repeat. Do not admit a
   // partial schedule ahead of an unbound continuation.
-  const bound = RepeatFields.Count | RepeatFields.Course;
-  const bareModifier = !!a.repeatSlots && (fields === RepeatFields.Cadence ||
-    (fields === RepeatFields.Count || fields === RepeatFields.Course) && !(a.repeatSlots & bound) &&
+  const bareModifier = !!a.repeatSlots && (boundedRepeatSchedule(fields) || fields === RepeatFields.Cadence ||
+    (fields === RepeatFields.Count || fields === RepeatFields.Course || fields === RepeatFields.PeriodLimit) && !(a.repeatSlots & repeatLimits) &&
     (!!(a.repeatSlots & RepeatFields.Cadence) || !terminal));
   // A selected Object may observe a local cadence without becoming an
   // Amount. Keep the pending ownership until its actual later receiver.
@@ -5270,7 +5269,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       (nominalModifier || a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
-      (completeEvent || b.schedule && (b.type === "schedule-sign" || nominalModifier && b.type === "clause-sign" &&
+      (completeEvent || b.schedule && (b.type === "schedule-sign" ||
+        bareModifier && !!b.repeatModifier && !b.members && !b.directiveScope && !b.prn &&
+          (b.type === "head-marker-phrase" || b.type === "clause-sign") ||
+        nominalModifier && b.type === "clause-sign" &&
         !!b.repeatModifier && !b.members && !b.prn && !b.directiveScope))) {
     const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify") return;
@@ -5282,7 +5284,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     const slots = (a.repeatSlots & ~(closedCadence ? RepeatFields.OpenAmount : 0)) | fields;
     const bare = RepeatFields.Head | RepeatFields.Antecedent | RepeatFields.Bare | RepeatFields.Cadence;
     const closed = (terminal && slots === bare) || slots === (bare | RepeatFields.Count) ||
-      slots === (bare | RepeatFields.Course);
+      slots === (bare | RepeatFields.Course) || slots === (bare | RepeatFields.PeriodLimit);
     return repeatState(scalarConstraint(selected.motherType, a.traits | b.traits, false, false, a.prn, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
       closed ? slots | RepeatFields.ClosedInterval : slots);
@@ -6116,6 +6118,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
+        if (result?.kind === "scalar-unification" && result.type === "head-marker-phrase" &&
+            a.kind === "predicate-boundary" && a.localDelimiter && rightScalar.kind === "scalar-unification" &&
+            rightScalar.type === "schedule-sign" && !rightScalar.members && rightScalar.repeatModifier)
+          return withRepeatModifier(result, rightScalar.repeatModifier);
         if (result?.kind === "scalar-unification" && leftScalar.kind === "scalar-unification" &&
             leftScalar.displacedClock === "delimited") {
           return clockSourceRole(result, "selected");

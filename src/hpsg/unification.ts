@@ -7310,6 +7310,26 @@ function unifyClinicalAdjunctsAndCoordination(
     closedTemporalDelimiter = cadenceJoin;
     coordinationMarker = undefined;
   }
+  // An occurrence ceiling and its independently stated cadence select one another,
+  // not the surrounding sequence. A ceiling alone cannot supply a recurrence.
+  if (cadenceJoin && coordinationMarker?.implicit && coordinationMarker.coordination === "conjunction" &&
+      !right.head.method && !right.head.dose && !right.valence.instructionActions?.length &&
+      !left.cont.utterance && !right.cont.utterance && leftSchedule && rightSchedule && schedule?.occurrenceCap) {
+    const limitFirst = !!leftSchedule.occurrenceCap;
+    const limit = limitFirst ? leftTemporal : rightTemporal, cadence = limitFirst ? rightTemporal : leftTemporal;
+    const bound = limit?.constraints?.length === 1 && limit.constraints[0];
+    const capSource = (limitFirst ? leftSchedule : rightSchedule).sourceRanges;
+    const position = cadence?.independentCadence && cadence.recurrenceRanges?.length === 1 && cadence.recurrenceRanges[0];
+    if (bound && !bound.owner && bound.occurrenceScope === "medication" &&
+        sameOccurrenceCap(bound.value.occurrenceCap, schedule.occurrenceCap) && capSource?.length === 1 &&
+        capSource[0].start === bound.sourceRange.start && capSource[0].end === bound.sourceRange.end &&
+        !limit?.independentCadence && position && !cadence?.constraints?.length &&
+        (limitFirst ? bound.sourceRange.end <= cadenceJoin.start && cadenceJoin.end <= position.start
+          : position.end <= cadenceJoin.start && cadenceJoin.end <= bound.sourceRange.start)) {
+      closedTemporalDelimiter = cadenceJoin;
+      coordinationMarker = undefined;
+    }
+  }
   const elapsedJoin = coordinationMarker?.sourceRange;
   const beforeDuration = left.valence.temporal?.durations;
   const afterDuration = right.valence.temporal?.durations;
