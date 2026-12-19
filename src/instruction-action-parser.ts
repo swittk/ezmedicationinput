@@ -9234,7 +9234,7 @@ export function instructionActionLexicalCandidates(
     let courseDurationEnd = argumentStart;
     let localCourseCut: { start: number; end: number } | undefined;
     let reachedMeasuredMemberBoundary = false;
-    let sharedClockMember: { stop: number; timeStop: number; amountEnd: number } | undefined;
+    let sharedClockMember: { stop: number; amountEnd: number } | undefined;
     let sharedCourseSelected = false;
     let cadenceBoundary: number | undefined;
     let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
@@ -9721,7 +9721,7 @@ export function instructionActionLexicalCandidates(
               reachedMeasuredMemberBoundary = true;
               measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(index, localCourseCut.start);
             } else if (!sharedClockMember) {
-              sharedClockMember = { stop: index, timeStop: index, amountEnd: next.end };
+              sharedClockMember = { stop: index, amountEnd: next.end };
             }
           }
         }
@@ -10988,22 +10988,41 @@ export function instructionActionLexicalCandidates(
         candidates.push(alternative);
       }
     }
-    function closedMeasuredTimePrefix(boundary: number, timeBoundary: number) {
+    function closedMeasuredTimePrefix(boundary: number, timeBoundary: number, sharedCourse = false) {
       if (!primaryAmount?.unit) return;
       const local = buildActionFrame(parts, start, boundary, argumentStart, sourceText,
         0, 0, options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
       const amountEnd = parts[primaryAmount.end - 1].sourceEnd;
       const timeEnd = parts[timeBoundary - 1].sourceEnd;
-      if (local?.frame.span.end === parts[boundary - 1].sourceEnd &&
-          local.frame.args.some(a => a.role === AdviceArgumentRole.Amount &&
-            a.quantity?.unit === primaryAmount.unit && a.span?.end === amountEnd) &&
-          local.frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === timeEnd)) return local;
+      if (local?.frame.span.end !== parts[boundary - 1].sourceEnd) return;
+      let measured = false, closedTime = false;
+      // The full chart already has separate ports for selected Time choices.
+      // A lexical Time extent is not proof that a choice inside it closed:
+      // the frame can carry the original words while neither value was read.
+      for (const arg of local.frame.args) {
+        if (arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit === primaryAmount.unit &&
+            arg.span?.end === amountEnd) measured = true;
+        if (arg.role !== AdviceArgumentRole.Time || arg.span?.end !== timeEnd) continue;
+        closedTime = true;
+        if (arg.clockAlternatives?.length || arg.relationAlternatives?.length) return;
+        let first = timeBoundary - 1;
+        while (first >= primaryAmount.end && parts[first].sourceStart >= arg.span.start) {
+          if (coordinationConnectorKind(key(parts[first])) === "disjunction") return;
+          first--;
+        }
+        // A separately typed Calendar is already a complete receiving
+        // operand of the multi-member graph. Do not offer a second,
+        // unqualified Time prefix that would hide its Calendar port.
+        if (sharedCourse && parts[first + 1].sourceStart === arg.span.start &&
+            weekdayNominalAt({ tokens: parts, options, limit: timeBoundary }, first + 1)?.end === timeBoundary) return;
+      }
+      return measured && closedTime ? local : undefined;
     }
     // The extra lexical reading has a concrete receiving Course requirement.
     // A bare pair can already use the original native Amount and Time roles.
     if (!measuredTimeBeforeEllipsis && sharedCourseSelected && sharedClockMember &&
         parts[sharedClockMember.stop - 1].sourceEnd < built.frame.span.end)
-      measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.timeStop);
+      measuredTimeBeforeEllipsis = closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.stop, true);
     if (measuredTimeBeforeEllipsis && measuredTimeBeforeEllipsis.frame.span.end < built.frame.span.end)
       candidates.push(measuredTimeBeforeEllipsis);
     if (measuredRepeat && measuredRepeat.frame.span.end < built.frame.span.end)
