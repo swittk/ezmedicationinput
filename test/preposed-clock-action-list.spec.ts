@@ -262,4 +262,26 @@ describe("preposed relative clocks and their action", () => {
       ]);
     }
   });
+  it.each([
+    ["At 8 am", ".", null],
+    ["At 8 am", ",", "08:00:00"],
+    ["At 8 am or 8 pm", ".", null],
+    ["Every 8 hours", ".", null]
+  ] as const)("keeps a schedule on its side of an intervening instruction: %s%s", (prefix, separator, localClock) => {
+    const parsed = parseSig(prefix + separator + " Do not take 1 tablet. Take 2 tablets at 10 pm.");
+    if (localClock) expect(parsed.meta.leftoverText).toBeFalsy();
+    else expect(parsed.meta.leftoverText).toContain(prefix);
+    for (const order of orders(parsed)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(s => s.administrations);
+      const warnings = rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []).filter(a => a.polarity === AdvicePolarity.Negate);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].args.find(a => a.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
+      expect(warnings[0].args.filter(a => a.role === AdviceArgumentRole.Time).map(a => a.normalized))
+        .toEqual(localClock ? [localClock] : []);
+      expect(rows.flatMap(r => r.amounts?.map(a => a.quantity?.value) ?? [])).toEqual([2]);
+      const from = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(order, { from, orderedAt: from, timeZone: "UTC", limit: 2 }))
+        .toEqual(["2027-01-04T22:00:00+00:00", "2027-01-05T22:00:00+00:00"]);
+    }
+  });
 });

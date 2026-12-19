@@ -18553,6 +18553,13 @@ function extendCore(
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeStop(adjunct) || headSide === "left" && postposedAuthoredText(adjunct, context)) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
+  // A fronted schedule cannot skip the first scoped instruction of a new
+  // sentence to qualify a later administration in that same aggregate.
+  if (headSide === "right" && beginsIndependentDirective(context, phrase.span.start + 1) && scheduleAdjunct(adjunct)) {
+    const first = value.members[0].synsem, boundary = first.cont.clinicalAdjunct?.programBoundary;
+    if (boundary?.implicit && boundary.sourceRange.start === phrase.tokens[0].sourceStart &&
+        first.valence.instructionActions?.length) return;
+  }
   if (headSide === "left" && value.pending?.kind === "sequence" && !value.pending.implicit &&
       !value.pending.condition && value.members.length === 1 && !value.links.length &&
       phrase.span.end === adjunct.span.start) {
