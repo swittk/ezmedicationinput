@@ -6341,6 +6341,25 @@ function localSiteAtCadence(sign: HpsgSign, route: NonNullable<HpsgSynsem["head"
   return false;
 }
 
+/** A dimensional amount has no scalar actionBinding. Its independently
+ * stated run time closes this administration when the original Method,
+ * directive, and measured source all identify the same Action occurrence.
+ * Rate alone is not evidence of a second administration or its timing. */
+function durationBoundRateOwner(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence } = sign.synsem, method = head.method, q = head.dose?.clinicalQuantity;
+  const ranges = valence.temporal?.doseRanges, actions = valence.instructionActions;
+  const directives = valence.instructionDirectives;
+  if (!q || q.representation === "dose" || q.status !== "resolved" || !q.administrationDuration ||
+      method?.headClass !== "administration" || !method.sourceRange || ranges?.length !== 1 ||
+      actions?.length !== 1 || directives?.length !== 1) return;
+  const action = actions[0], directive = directives[0], range = ranges[0];
+  if (action.polarity === AdvicePolarity.Negate || action.modality || !selectedActionOwnsMethod(action, method) ||
+      selectedActionOrigin(directive.frame) !== selectedActionOrigin(action) ||
+      directive.head.start !== method.sourceRange.start || directive.head.end !== method.sourceRange.end ||
+      directive.head.end > range.start || range.end !== action.span.end ||
+      sign.tokens[0].sourceStart > action.span.start || sign.tokens[sign.tokens.length - 1].sourceEnd < action.span.end) return;
+  return action;
+}
 /** Intrinsic one-daughter requirement of the unmarked administration join. */
 function independentlyTimedAmount(sign: HpsgSign): boolean {
   return Boolean(sign.synsem.head.dose && doseSource(sign) && independentlyTimed(sign));
@@ -7816,6 +7835,10 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   // joins and can attach the final cadence through the whole prefix.
   if (series?.kind === "independent" && first.synsem.valence.temporal?.periodHeader && second.synsem.valence.temporal?.periodHeader &&
       (left.span.start !== 0 || b || right.span.end !== context.limit && !series.starts.has(right.span.end))) return false;
+  const firstRate = durationBoundRateOwner(first);
+  const secondRate = firstRate && durationBoundRateOwner(second);
+  if (firstRate && secondRate && selectedActionOrigin(firstRate) !== selectedActionOrigin(secondRate) &&
+      firstRate.span.end <= secondRate.span.start) return true;
   const from = doseSource(first), to = doseSource(second);
   if (!from || !to) {
     if (!independentlyTimedRecipient(first) || !independentlyTimedRecipient(second)) return false;
@@ -20661,7 +20684,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   if (n.administration) {
     left |= UtteranceRole.Pending | UtteranceRole.TreatmentIndex;
     right |= UtteranceRole.Warning;
-    if (n.juxtaposition) {
+    if (n.juxtaposition || n.durationBoundRate) {
       left |= UtteranceRole.Juxtaposition;
       right |= UtteranceRole.Juxtaposition;
     }
@@ -20680,6 +20703,8 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
+  /** Original Method and dimensional Rate closed with their own run time. */
+  readonly durationBoundRate?: TextRange;
   readonly dependentManner?: true;
   readonly postposedClosedProcedure?: true;
   readonly postposedMaterialAdjunct?: true;
@@ -22800,6 +22825,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     read.indicationRange?.start, read.indicationRange?.end, read.left, right, Number(juxtaposition)].join("|") +
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
     (read.clinicalQuantity ? "|clinical-quantity" : "") +
+    (read.constraints.durationBoundRate ? "|rate-owner:" + read.constraints.durationBoundRate.start + ":" + read.constraints.durationBoundRate.end : "") +
     (read.localPrnOnly ? "|local-prn" : "") +
     (read.boundStandaloneNeed ? "|standalone-need" : "") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
@@ -30749,6 +30775,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       dependentManner: dependentUtteranceManner(sign, context) ? true : undefined,
       administration: isAdministration, postposedText: postposedText ? true : undefined,
       postposedMaterialAdjunct: closedMaterialProcedure(sign, context.options) || undefined,
+      durationBoundRate: durationBoundRateOwner(sign)?.span,
       juxtaposition: juxtapositionOperand(sign) ||
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
       terminalBody: isAdministration || closedTerminalInstruction(sign) || closedLiteralInstructionOperand(sign),
@@ -30905,7 +30932,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (leftAdministration && (rightAdministration || b && bc?.juxtaposition &&
         (context.clinicalCache.explicitConjunction && proceduralOperand(b) ||
           context.clinicalCache.displacedEventGaps?.has(b.span.start) && eventFragment(b))) &&
-        ((!ac || ac.juxtaposition) && (!bc || bc.juxtaposition) ||
+        (ac?.durationBoundRate && bc?.durationBoundRate && ac.durationBoundRate.end <= bc.durationBoundRate.start ||
+          (!ac || ac.juxtaposition) && (!bc || bc.juxtaposition) ||
           a && b && (frontedTreatmentIndex(b) || b.synsem.valence.temporal?.periodHeader)) &&
         (a && b ? juxtaposed(a, b, context) : true))
       // Native juxtaposition is implicit coordination. The literal fragment

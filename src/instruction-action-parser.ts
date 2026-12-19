@@ -2080,7 +2080,15 @@ interface ActionArgumentParseContext {
   firstAdministrationTime?: AdviceArgument;
   separableParticleIndex?: number;
 }
+interface MaterialAtQuantityBoundary { argument: AdviceArgument; quantityStart: number }
+/** Source-side lexical valence, consumed before any chart combination. The
+ * material enters a selected frame only when the adjacent Rate is proven. */
+const materialsAtQuantityBoundary = new WeakMap<AdviceFrame, MaterialAtQuantityBoundary>();
+export function materialAtQuantityBoundary(frame: AdviceFrame) {
+  return materialsAtQuantityBoundary.get(frame);
+}
 interface ParsedActionArguments {
+  rateMaterial?: MaterialAtQuantityBoundary;
   args: AdviceArgument[];
   semanticEnd?: number;
   tailRelationIndex?: number;
@@ -4457,6 +4465,22 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (product) product.span = rangeFor(c.parts, start, start + 1, c.offset);
     }
   }
+  // A material before a rate has its own source occurrence, not a scalar
+  // dose. Publish the intrinsic port; only the original dimensional
+  // daughter can license this reading during lexical composition.
+  let rateMaterial: MaterialAtQuantityBoundary | undefined;
+  if (!c.amount && c.definition.definesDose && c.definition.administrationDurationIntroducers?.length &&
+      c.argumentStart < c.relIndex && c.polarity !== AdvicePolarity.Negate) {
+    const declared = declaredNominalRole(c.parts, c.argumentStart, c.relIndex, c.input, c.options);
+    if (declared === AdviceArgumentRole.Material || declared === AdviceArgumentRole.Substance ||
+        declared === undefined && unregisteredMediumNoun(c.parts, c.argumentStart, c.relIndex, c.options, c.routeEndAt)) {
+      const argument = argumentFromParts(c.parts, c.argumentStart, c.relIndex, c.input, AdviceArgumentRole.Material, c.options);
+      if (argument && !argument.relation && !argument.quantity &&
+          (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance))
+        rateMaterial = { argument: { ...argument, span: rangeFor(c.parts, c.argumentStart, c.relIndex, c.offset) },
+          quantityStart: c.parts[c.relIndex].sourceStart + c.offset };
+    }
+  }
   // A procedure may have its own Manner before the first governed
   // complement. Only a complete lexical argument can fill this slot.
   const end = c.relIndex < 0 ? c.segmentEnd : c.relIndex;
@@ -4464,7 +4488,7 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       (!c.amount?.span || c.amount.span.start >= c.parts[end - 1].sourceEnd + c.offset) &&
       (!c.duration?.span || c.duration.span.start >= c.parts[end - 1].sourceEnd + c.offset)
     ? terminalMannerArgument(c.parts, c.argumentStart, end, c.input, c.offset, c.options, true) : undefined;
-  return { args: parsedArgs(manner?.argument,
+  return { rateMaterial, args: parsedArgs(manner?.argument,
     temporalAmount ? undefined : c.amount, product,
     complement?.duration ?? c.duration, c.accompaniment, temporalTarget,
     ...(complement?.direct ? [] : c.relationTimes ?? [])),
@@ -6792,7 +6816,7 @@ function buildActionFrame(
   interleavedCadence = selectedElapsed?.cadence,
   measuredCompanions?: AdviceArgument
 ): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"];
-  possibleRepeatAmount?: AdviceArgument; directDoseNominal?: HpsgInstructionDirective["directDoseNominal"] } | undefined {
+  rateMaterial?: MaterialAtQuantityBoundary; possibleRepeatAmount?: AdviceArgument; directDoseNominal?: HpsgInstructionDirective["directDoseNominal"] } | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
   const modality = prefixed?.modality;
@@ -7353,7 +7377,7 @@ function buildActionFrame(
       return selected ? { frame: selected, accompanimentAmounts } : undefined;
     }
   }
-  return { frame, accompanimentAmounts, possibleRepeatAmount, directDoseNominal };
+  return { frame, accompanimentAmounts, possibleRepeatAmount, directDoseNominal, rateMaterial: parsed.rateMaterial };
 }
 
 interface PrefixedActionMatch {
@@ -11462,7 +11486,7 @@ export function instructionActionLexicalCandidates(
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
-    for (const { frame, accompanimentAmounts, indicatedSite, directDoseNominal, possibleRepeatAmount: nested,
+    for (const { frame, accompanimentAmounts, indicatedSite, directDoseNominal, rateMaterial, possibleRepeatAmount: nested,
       unresolvedCoordinationTail: nominalTail, directObjectCoordinations: nominalOperands } of candidates) {
       const modifier = prefix?.preposedModifier;
       const prefixMethodManner = modifier?.argument.role === AdviceArgumentRole.Manner &&
@@ -11473,6 +11497,7 @@ export function instructionActionLexicalCandidates(
       const possibleRepeatAmount = definition.semanticClass === "repeat" && definition.acceptsAmount !== false &&
         !directObjectRole && !directObjectCategory
         ? nested ?? possibleMeasuredRepeatObject(frame, parts, argumentStart, sourceText, options) : undefined;
+      if (rateMaterial) materialsAtQuantityBoundary.set(frame, rateMaterial);
       registerIntrinsicActionDirective(frame, {
         ...(pendingCalendar && frame === built.frame && governedNominal &&
           governedNominal.frame.span.end > frame.span.end ? { pendingCalendar } : {}),

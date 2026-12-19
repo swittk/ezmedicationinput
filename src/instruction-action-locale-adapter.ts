@@ -2078,11 +2078,13 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "amount-duration": {
+      const direct = c.selectedObject?.role === AdviceArgumentRole.Material ? c.material
+        : c.selectedObject?.role === AdviceArgumentRole.Substance ? c.substance : undefined;
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
       const initial = c.selectedManner && c.frame.args[0] === c.selectedManner;
-      const base = `${c.label}${initial && c.manner ? ` ${c.manner}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
+      const base = `${c.label}${initial && c.manner ? ` ${c.manner}` : ""}${direct ? ` ${direct}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base} ${relation} ${relationTarget}` : base;
       const time = realizeTimeArgument(c);
       const qualified = c.manner && !initial ? `${body} ${c.manner}` : body;
@@ -2288,11 +2290,13 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${object ?? fallback}${c.amount ? `${lead} ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ?? ""}`;
     }
     case "amount-duration": {
+      const direct = c.selectedObject?.role === AdviceArgumentRole.Material ? c.material
+        : c.selectedObject?.role === AdviceArgumentRole.Substance ? c.substance : undefined;
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
       const initial = c.selectedManner && c.frame.args[0] === c.selectedManner;
-      const base = `${c.label}${initial ? thaiAsciiSeparated(c.manner) : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
+      const base = `${c.label}${initial ? thaiAsciiSeparated(c.manner) : ""}${thaiAsciiSeparated(direct)}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base}${relation}${relationTarget}` : base;
       const time = realizeTimeArgument(c);
       const qualified = c.manner && !initial ? `${body} ${c.manner}` : body;

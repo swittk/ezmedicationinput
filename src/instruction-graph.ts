@@ -2297,7 +2297,11 @@ function realizeAction(
     frame: argumentFrame, locale, label, amount, theme, container, destination, site,
     // Object-time selects the Theme directly. Expose it to the stock
     // wording adapter without changing a caller's realization context.
-    selectedObject: objectArg ?? (realizerKey === "object-time" && themeArg && !registeredWording &&
+    selectedObject: objectArg ?? (realizerKey === "amount-duration" && !amount && !registeredWording &&
+      !hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate)
+      ? frame.args.find(arg => !arg.relation && !arg.quantity &&
+          (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance)) : undefined) ??
+      (realizerKey === "object-time" && themeArg && !registeredWording &&
       !hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate) ? themeArg : undefined),
     presentation,
     modalityText: registeredWording && hasRegisteredAdviceWording(locale, "realizeModality")

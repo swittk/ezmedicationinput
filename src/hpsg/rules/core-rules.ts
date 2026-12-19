@@ -1,3 +1,5 @@
+import { tokenBoundaryAtOrAfter } from "../../lexer/lex";
+import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action-origin";
 import { mapIntervalUnit } from "../../timing-period";
 import { courseTotalAmountAt } from "./timing-rules";
@@ -43,7 +45,7 @@ import { normalizeUnit } from "../../unit-lexicon";
 import { dottedDoseUnitAt } from "../quantity-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
-import { actionMatchAt, isInstructionConditionActivity } from "../../instruction-action-parser";
+import { actionMatchAt, isInstructionConditionActivity, materialAtQuantityBoundary } from "../../instruction-action-parser";
 import { isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import {
@@ -590,6 +592,33 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
       // adjacent complete nominal form the positive complement construction.
       const nominalSign = directActionNominalSign(context, sign, actionValence, selectedAction);
       if (nominalSign) signs.push(nominalSign);
+      const port = selectedAction && materialAtQuantityBoundary(selectedAction);
+      if (port && selectedAction && actionValence && headClass === "administration" &&
+          port.argument.span?.start === context.tokens[sign.span.end]?.sourceStart) {
+        const right = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", port.quantityStart, sign.span.end);
+        const rates = context.tokens[right]?.sourceStart === port.quantityStart ? clinicalQuantityAt(context, right) : [];
+        for (const rate of rates) {
+          const quantity = rate.synsem.head.dose?.clinicalQuantity;
+          if (!quantity || quantity.representation === "dose" || quantity.status !== "resolved" || rate.span.start !== right ||
+              rate.tokens[rate.tokens.length - 1].sourceEnd > selectedAction.span.end) continue;
+          const argument = port.argument;
+          const runtime = quantity.administrationDuration;
+          const duration = runtime && selectedAction.args.find(arg => arg.role === AdviceArgumentRole.Duration &&
+            !arg.relation && !arg.sourceId && !arg.sourceExtensions?.length && arg.span &&
+            arg.span.start >= rate.tokens[0].sourceStart && arg.span.end <= rate.tokens[rate.tokens.length - 1].sourceEnd &&
+            arg.quantity?.value === runtime.value && arg.quantity.unit === runtime.unit &&
+            arg.quantity.comparator === runtime.comparator && !arg.quantity.range && !arg.quantity.id &&
+            !arg.quantity.fieldMetadata && !arg.quantity.comparatorElement && !arg.quantity.comparatorExtensions?.length);
+          const base = duration ? selectActionArguments(selectedAction, [duration]) : selectedAction;
+          const frame = preserveSelectedActionOrigin(base, { ...base, args: [argument, ...base.args] });
+          const selected = { ...sign, synsem: { ...sign.synsem,
+            valence: { ...sign.synsem.valence, instructionActions: [frame] } } };
+          const bound = directActionNominalSign(context, selected, { ...actionValence, frame,
+            complements: [{ argument, span: argument.span, attachmentClass: "administration" }] }, frame, argument);
+          const measured = bound && combineSigns(bound, rate, context.deps, "hpsg.cx.selected-material-rate");
+          if (measured) signs.push(measured);
+        }
+      }
       // Resultative applications can select a Site without carrying
       // the intervening direct reference on the procedure reading.
       // Only the registered nominal can fill the Method complement.
@@ -654,7 +683,7 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
  * and procedural heads. It retains the actual selected Action and argument. */
 export function directActionNominalSign(
   context: HpsgClauseContext, sign: HpsgSign, actionValence: ActionValenceSelection | undefined,
-  selectedAction: AdviceFrame | undefined
+  selectedAction: AdviceFrame | undefined, rateMaterial?: AdviceArgument
 ): HpsgSign | undefined {
   const amountSpan = actionValence?.dose?.actionBinding?.argument.span;
   const nominal = selectedAction && selectedAction.polarity !== AdvicePolarity.Negate
@@ -698,7 +727,7 @@ export function directActionNominalSign(
     actionValence?.dose?.attachmentClass === "administration" &&
     actionValence.dose.actionBinding?.frame === selectedAction &&
     selectedDoseObjectEnd(selectedAction, actionValence.dose.actionBinding.argument) === nominal.span.end;
-  let synsem: HpsgSynsem = !method || method.doseReference || measured || !material && selectedAction.args.some(argument =>
+  let synsem: HpsgSynsem = !method || method.doseReference || measured || nominal.argument === rateMaterial || !material && selectedAction.args.some(argument =>
     argument.role === AdviceArgumentRole.Site) ? sign.synsem : { ...sign.synsem,
     head: { ...sign.synsem.head, method: { ...method, headClass: "procedure" },
       route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass: "procedure" } : undefined } };
