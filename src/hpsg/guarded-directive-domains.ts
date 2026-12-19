@@ -3952,7 +3952,7 @@ export function measuredPreparationRecipient(value: ScalarUnificationConstraint 
 }
 
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
-  scopePredicate: boolean; scopeTarget: boolean; scalarUnification: boolean;
+  scopePredicate: boolean; scopeTarget: boolean; preparedNeedTarget: boolean; scalarUnification: boolean;
 } {
   const scopePredicate = value.kind === "scope-predicate";
   return {
