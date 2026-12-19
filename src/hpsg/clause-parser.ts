@@ -1,3 +1,4 @@
+import { publishSignedActionContinuations } from "./action-directives";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
@@ -14191,6 +14192,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       return;
     }
     const body = new Int32Array(context.limit);
+    const signedPunctuation = membership.polarity && membership.separators.some(marker => marker.implicit);
     const boundaries = new Uint8Array(context.limit + 1);
     const memberEnd = new Int32Array(membership.members.length);
     boundaries[context.limit] = 1;
@@ -14265,7 +14267,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         if (a === b) return !!membership.scope || end <= memberEnd[a] || start >= memberEnd[a];
         // Only the closed prefix needs to transport a marker unless
         // another scope can still select a whole coordinated complement.
-        if (!membership.scope && !membership.directiveBody) return false;
+        if (!membership.scope && !membership.directiveBody && !signedPunctuation) return false;
         // A pure separator at a boundary may join either side. A span that
         // contains authored Action content on both sides is composed by
         // the native prefix. For this closed uniform list there is no
@@ -14333,11 +14335,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (context.clinicalCache.preparationDestinations && coverage.indexOf(0) >= 0)
       coordinatedObjectCoverage(context, starts, coverage);
     const coordination = actionCoordinationDomain(context, starts);
+    const region = coordination ? undefined : independentlyObservedActionRegion(context, starts);
     if (coordination) closedCoordinations.set(context, coordination);
-    else {
-      const region = independentlyObservedActionRegion(context, starts);
-      if (region) closedProcedureRegions.set(context, region);
-    }
+    else if (region) closedProcedureRegions.set(context, region);
+    const proof = coordination?.membership ?? region;
+    if (proof?.polarity && proof.separators.some(marker => marker.implicit))
+      publishSignedActionContinuations(context.deps, proof.members, proof.separators);
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
       // The lexical rule emits one article for this token, whether or
@@ -17718,7 +17721,7 @@ function coextensiveWorkflowFallback(sign: HpsgSign, marker: HpsgSign, starts: L
 /** Discover unavoidable typed coordination joins in the live lexical DAG.
  * A surface word or punctuation mark cannot establish a boundary by itself. */
 function lexicalCoordinationCuts(starts: LexicalBoundaries, limit: number,
-  deferred?: ReadonlyMap<HpsgSign, number>, origin = 0): { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array } | undefined {
+  deferred?: ReadonlyMap<HpsgSign, number>, origin = 0, signedList = false): { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array } | undefined {
   const pre = new Uint8Array(limit + 1), post = new Uint8Array(limit + 1);
   pre[origin] = post[limit] = 1;
   for (let i = origin; i < limit; i++) if (pre[i]) for (const { sign } of starts[i] ?? [])
@@ -17742,7 +17745,7 @@ function lexicalCoordinationCuts(starts: LexicalBoundaries, limit: number,
       if (sign.span.end > i + 1 && !(linker && coextensiveWorkflowFallback(sign, linker, starts))) {
         crossing[i + 1]++; crossing[sign.span.end]--;
       }
-      if (sign.type === "connector-sign" && mark && mark.sourceRange && !mark.implicit)
+      if (sign.type === "connector-sign" && mark && mark.sourceRange && (!mark.implicit || signedList))
         markerEnd[i] = sign.span.end;
     }
   }
@@ -17772,7 +17775,7 @@ interface ClosedActionMembership {
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
 function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
-  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }, origin = 0): ClosedActionMembership | undefined {
+  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }, origin = 0, signedList = false): ClosedActionMembership | undefined {
   const { limit, tokens } = context;
   let memberStart = origin;
   let scope: ClosedActionMembership["scope"];
@@ -17838,7 +17841,9 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       const frame = frames[0], head = heads[0];
       if (head.dependent || head.complementRelation || head.frame !== frame || frame.modality ||
           frame.span.start !== tokens[start].sourceStart || frame.span.end !== tokens[end - 1].sourceEnd ||
-          !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) ||
+          !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) &&
+            !(signedList && !frame.args.length && head.head.end === frame.span.end &&
+              (first && frame.polarity === AdvicePolarity.Negate || !first && polarity)) ||
           (first && head.explicit ? frame.polarity !== AdvicePolarity.Negate :
             head.explicit || frame.polarity)) continue;
       const next = selectedActionOrigin(frame);
@@ -17862,11 +17867,12 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
           c.guard || c.clinicalAdjunct || nonlocal?.scopeRequirements?.length ||
           sign.selectedScheduleDaughters?.length) return undefined;
       if (graph.cuts[i] !== graph.cuts[i+1] && sign.type === "connector-sign" &&
-          c.coordinationMarker?.sourceRange && !c.coordinationMarker.implicit) {
+          c.coordinationMarker?.sourceRange && (!c.coordinationMarker.implicit || signedList)) {
         const op = c.coordinationMarker.coordination;
-        if (op !== "conjunction" && op !== "disjunction" || uniform && uniform !== op ||
+        if (op !== "conjunction" && op !== "disjunction" ||
+            !c.coordinationMarker.implicit && uniform && uniform !== op ||
             separator && separator.span.end !== sign.span.end) return undefined;
-        uniform = op;
+        if (!c.coordinationMarker.implicit) uniform = op;
         separator = sign;
       }
     }
@@ -17878,7 +17884,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       memberStart = separator.span.end;
     }
   }
-  if (members.length < 2 || members.length !== graph.cuts[limit]) return;
+  if (members.length < 2 || members.length !== graph.cuts[limit] || signedList && (!uniform || !polarity)) return;
   const final = certifiedMember(memberStart, limit, false);
   if (final && localDurationAliases(final, limit)) return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope };
   // A complete final Action may precede exactly one native terminal Then
@@ -17949,8 +17955,8 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
       const start = workflowTextStart(context, sign);
       if (start !== undefined) opaque.set(sign, start);
     }
-    const graph = lexicalCoordinationCuts(starts, limit, opaque, origin);
-    const membership = graph && closedActionCoordinationMembership(context, starts, graph, origin);
+    const graph = lexicalCoordinationCuts(starts, limit, opaque, origin, true);
+    const membership = graph && closedActionCoordinationMembership(context, starts, graph, origin, true);
     if (!membership?.polarity || !graph || !coversWorkflowText(context, membership, opaque, graph.prefix) ||
         membership.directiveBody || membership.scope) return;
     return membership;
@@ -17965,6 +17971,8 @@ const closedProcedureRegions = new WeakMap<HpsgClauseContext, ClosedActionMember
 function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
   let links = 0, actions = 0;
   let opaque: Map<HpsgSign, number> | undefined;
+  const signedList = starts[0]?.some(({sign}) => sign?.synsem.valence.instructionDirectives?.some(
+    head => head.explicit && !head.dependent && head.frame.polarity === AdvicePolarity.Negate)) ?? false;
   for (const row of starts) {
     if (!row) continue;
     let marker = false, head = false;
@@ -17981,11 +17989,11 @@ function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBou
     if (marker) links++;
     if (head) actions++;
   }
-  if (links < 2 || actions < 3) return;
+  if (links < (signedList ? 1 : 2) || actions < 3) return;
 
   function resolve(shadowed?: ReadonlyMap<HpsgSign, number>) {
-    const graph = lexicalCoordinationCuts(starts, context.limit, shadowed);
-    const membership = graph && closedActionCoordinationMembership(context, starts, graph);
+    const graph = lexicalCoordinationCuts(starts, context.limit, shadowed, 0, signedList);
+    const membership = graph && closedActionCoordinationMembership(context, starts, graph, 0, signedList);
     if (!graph || !membership) return;
     if (shadowed) {
       if (!coversWorkflowText(context, membership, shadowed, graph.prefix)) return;
@@ -18092,7 +18100,7 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
         action.span.start !== witness.span.start || action.span.end !== witness.span.end) return value;
     if (!i) continue;
     const edge = edges[i - 1], authored = proof.separators[i - 1];
-    if (edge.implicit || authored.coordination !== edge.coordination ||
+    if (!!edge.implicit !== !!authored.implicit || authored.coordination !== edge.coordination ||
         authored.sourceRange!.start !== edge.sourceRange.start || authored.sourceRange!.end !== edge.sourceRange.end)
       return value;
   }
@@ -18162,7 +18170,7 @@ function ownsSignedMembers(actions: readonly AdviceFrame[],
     const edge = edges[i], left = actions[i], right = actions[i + 1];
     const anchor = proof.separators[i], frame = proof.members[i];
     const next = proof.members[i + 1];
-    if (edge.implicit || edge.coordination !== anchor.coordination ||
+    if (!!edge.implicit !== !!anchor.implicit || edge.coordination !== anchor.coordination ||
         edge.sourceRange.start !== anchor.sourceRange!.start || edge.sourceRange.end !== anchor.sourceRange!.end ||
         selectedActionOrigin(left) !== selectedActionOrigin(frame) ||
         selectedActionOrigin(right) !== selectedActionOrigin(next) ||
@@ -18172,7 +18180,7 @@ function ownsSignedMembers(actions: readonly AdviceFrame[],
         selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||
         left.polarity !== proof.polarity || right.polarity !== proof.polarity ||
         left.span.end > edge.sourceRange.start || edge.sourceRange.end > right.span.start ||
-        !left.args.length || !right.args.length) return false;
+        (!proof.polarity && (!left.args.length || !right.args.length))) return false;
   }
   return true;
 }

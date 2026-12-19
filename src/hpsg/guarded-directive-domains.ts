@@ -23,7 +23,7 @@ import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRel
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument } from "./action-binding";
 
 
-import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
+import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedSignedActionContinuations } from "./action-directives";
 import { administrationMeasure, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -1445,7 +1445,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly nestedAdministration?: { readonly bound?: true; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly localArgument?: LocalArgumentPort;
-  readonly signedAlternative?: "governor" | "connector" | "marked" | "action" | "peer" | "closed-action";
+  readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly measuredRelativeActivity?: true;
@@ -3243,12 +3243,12 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   // keeps its own ordinary receiver; this sparse lexical role is for the
   // connector immediately next to its original selected Directive.
   const next = context?.tokens[sign.span.end], peerStart = context?.tokens[sign.span.end + 1]?.sourceStart;
-  if (!context || !next || peerStart === undefined ||
-      coordinationConnectorKind(normalizeTokenLower(next)) !== "disjunction") return;
-  // A source-authored implicit Action makes this port possible. The
-  // original construction still chooses and closes the actual peer.
-  let observed = false;
-  for (const peer of framesStartingAt(context, peerStart)) {
+  const action = sign.synsem.valence.instructionActions?.[0];
+  let observed = !!action && selectedSignedActionContinuations(context?.deps)?.first === selectedActionOrigin(action);
+  if (!observed && (!context || !next || peerStart === undefined ||
+      coordinationConnectorKind(normalizeTokenLower(next)) !== "disjunction")) return;
+  // The original construction still chooses and closes the actual peer.
+  if (!observed) for (const peer of framesStartingAt(context!, peerStart!)) {
     if (peer.span.start === peerStart && acceptsInheritedNegation(peer)) {
       observed = true;
       break;
@@ -3288,11 +3288,13 @@ function acceptsInheritedNegation(frame: AdviceFrame): boolean {
  * measured Action. It retains all its own selected Arguments. */
 function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const prior = context?.tokens[sign.span.start - 1];
-  if (!context || !prior || coordinationConnectorKind(normalizeTokenLower(prior)) !== "disjunction") return;
+  const frame = sign.synsem.valence.instructionActions?.[0];
+  const certified = !!frame && selectedSignedActionContinuations(context?.deps)?.peers.has(selectedActionOrigin(frame));
+  if (!context || !certified && (!prior || coordinationConnectorKind(normalizeTokenLower(prior)) !== "disjunction")) return;
   const previous = context.tokens[sign.span.start - 2];
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
     frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit === true);
-  if (!directlyGoverned && !context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start)) return;
+  if (!certified && !directlyGoverned && !context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frames = valence.instructionActions, heads = valence.instructionDirectives;
   if (frames?.length !== 1 || heads?.length !== 1 || heads[0].explicit || heads[0].dependent ||
@@ -3301,9 +3303,9 @@ function unmeasuredProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext):
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !selectedDirectiveClosure(sign).closed) return;
-  const owned = scalarSourceOwned(sign), frame = frames[0];
-  if (owned === undefined || frame.span.start !== sign.tokens[0].sourceStart ||
-      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  const owned = scalarSourceOwned(sign), selectedFrame = frames[0];
+  if (owned === undefined || selectedFrame.span.start !== sign.tokens[0].sourceStart ||
+      selectedFrame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
   return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), directlyGoverned ? "action" : "peer");
 }
@@ -3321,15 +3323,26 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
       false, false, false, false, a.clause, a.members, a.owned + b.owned, true,
       a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "marked");
   }
-  if (a.signedAlternative !== "marked" || !signedAlternativePeer(b)) return;
-  const selected = selectSchema(a.traits | SIGN_TRAIT_BITS["marked-action"], b.traits, undefined, undefined, false);
+  if (a.signedAlternative === "list-connector" && signedAlternativePeer(b)) {
+    const mark = selectSchema(a.traits, b.traits);
+    if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "right") return;
+    return signedAlternativeScope(scalarConstraint(mark.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+      false, false, false, false, b.clause, b.members, a.owned + b.owned, true,
+      a.sourceWidth + b.sourceWidth, false), "right-marked");
+  }
+  const leftGovernor = a.signedAlternative === "governor" || a.signedAlternative === "closed-action";
+  const rightMarked = leftGovernor && b.signedAlternative === "right-marked";
+  if (!rightMarked && (a.signedAlternative !== "marked" || !signedAlternativePeer(b))) return;
+  const marked = SIGN_TRAIT_BITS["marked-action"];
+  const selected = selectSchema(a.traits | (rightMarked ? 0 : marked),
+    b.traits | (rightMarked ? marked : 0), undefined, undefined, false);
   if (selected?.construction.operation !== "coordinate-actions") return;
   const traits = (a.traits | b.traits) & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose |
     SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS["method-specialization"]);
   const coordinated = withDirectiveCoordination(scalarConstraint(selected.motherType, traits,
     false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, true,
     a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "coordinated");
-  return b.signedAlternative === "action" || b.signedAlternative === "peer"
+  return rightMarked || b.signedAlternative === "action" || b.signedAlternative === "peer"
     ? signedAlternativeScope(coordinated, "closed-action") : coordinated;
 }
 
@@ -3955,6 +3968,19 @@ function selectedLocalActivityOperand(sign: HpsgSign, context: HpsgClauseContext
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
   const scope = scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context);
   if (scope) return scope;
+  const list = selectedSignedActionContinuations(context?.deps);
+  const marker = sign.synsem.cont.coordinationMarker;
+  const raw = sign.synsem.valence.instructionActions?.[0];
+  if (sign.type === "connector-sign" && marker?.sourceRange && list?.markers.has(marker)) {
+    const owned = scalarSourceOwned(sign);
+    if (owned !== undefined) return signedAlternativeScope(scalarConstraint(sign.type,
+      signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind, 0, owned, false,
+      sign.tokens.length, false), marker.implicit ? "list-connector" : "connector");
+  }
+  if (list && raw && list.first === selectedActionOrigin(raw)) {
+    const leading = explicitProhibitionSource(sign, context);
+    if (leading) return leading;
+  }
   const scalar = scalarUnificationConstraint(sign, context);
   if (scalar) {
     // A Method with its entire authored complement is both a scalar
@@ -4664,6 +4690,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
 
 function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
   const scalar = scalarScopeConstraint(sign, options, context);
+  if (scalar?.kind === "scalar-unification" && (scalar.signedAlternative === "list-connector" ||
+      scalar.signedAlternative === "connector" && sign.synsem.cont.coordinationMarker &&
+      selectedSignedActionContinuations(context?.deps)?.markers.has(sign.synsem.cont.coordinationMarker))) return scalar;
   const preparation = preparedTransferConstraint(sign);
   if (preparation) return sharedPreparedInput(preparation, scalar);
   const conjunction = preparedConjunctionConstraint(sign);
@@ -5082,6 +5111,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
         if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole, right: 0 };
         if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
+        if (state.signedAlternative === "list-connector") return { left: SignedAlternativePeerRole, right: 0 };
+        if (state.signedAlternative === "right-marked") return { left: 0, right: SignedAlternativeMarkerRole };
         if (state.localProcedureAnchor && !state.localProcedureActivity) return { left: LocalProcedureActivityRole, right: 0 };
         if (state.elapsedPoint) return { left: 0, right: RepeatModifier };
         if (state.elapsedDemand) return { left: RepeatModifier, right: 0 };

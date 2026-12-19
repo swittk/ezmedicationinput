@@ -1484,6 +1484,33 @@ function coordinatedWarningSlot(left: HpsgConditionInput, right: HpsgConditionIn
       !requiresNegation && explicit.has(selectedActionOrigin(frame)));
 }
 
+/** A native complete signed list proves which implicit head-to-head
+ * relation is open. The ordinary Action composition still owns its scope. */
+type SignedActionMarker = NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
+interface SignedActionContinuations {
+  readonly first: AdviceFrame;
+  readonly peers: ReadonlySet<AdviceFrame>;
+  readonly markers: ReadonlySet<SignedActionMarker>;
+  readonly edges: WeakMap<AdviceFrame, HpsgInstructionCoordination>;
+}
+const signedActionContinuations = new WeakMap<HpsgUnificationContext, SignedActionContinuations>();
+export function selectedSignedActionContinuations(context?: HpsgUnificationContext): SignedActionContinuations | undefined {
+  return context && signedActionContinuations.get(context);
+}
+
+export function publishSignedActionContinuations(context: HpsgUnificationContext,
+  members: readonly AdviceFrame[], markers: readonly SignedActionMarker[]): void {
+  const exact = new WeakMap<AdviceFrame, HpsgInstructionCoordination>();
+  for (let i = 0; i < markers.length; i++) {
+    const mark = markers[i];
+    if (mark.implicit && mark.sourceRange && (mark.coordination === "conjunction" || mark.coordination === "disjunction"))
+      exact.set(members[i], selectedDirectiveCoordination(members[i], members[i + 1],
+        mark.coordination, mark.sourceRange, true));
+  }
+  signedActionContinuations.set(context, { first: members[0], peers: new Set(members.slice(1)),
+    markers: new Set(markers), edges: exact });
+}
+
 /** Only actual head/connective daughters establish a shared directive. Intrinsic
  * argument candidates cannot establish a relation to a neighboring command. */
 export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgConditionInput,
@@ -1658,6 +1685,7 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
   if (unresolved !== undefined) return unresolved;
   const tokens = new JoinedVector(left.tokens, right.tokens);
   const closed = new Set<AdviceFrame>();
+  const certified = selectedSignedActionContinuations(context)?.edges;
   for (let i = 0; i < actual.length; i++) {
     const fact = actual[i];
     const origin = selectedActionOrigin(fact.frame);
@@ -1679,7 +1707,10 @@ export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgCo
           explicitWarningEnd(facts.get(from), selected.get(from), end, selected.get(to))) closed.add(from);
       continue;
     }
-    if (!edge.implicit || closed.has(to)) { closed.add(from); closed.add(to); }
+    const local = certified?.get(from);
+    if (!edge.implicit || closed.has(to) || local && local.right === to &&
+        local.coordination === edge.coordination && local.sourceRange.start === edge.sourceRange.start &&
+        local.sourceRange.end === edge.sourceRange.end) { closed.add(from); closed.add(to); }
   }
   const directiveScope = new Map<AdviceFrame, "directive" | "without">();
   for (let i = 0; i < directives.length; i++) {
