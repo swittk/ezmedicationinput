@@ -369,6 +369,8 @@ export interface CanonicalAdministration {
   phaseEnd?: CanonicalBoundary;
   phaseOriginIssue?: boolean;
   delayMinutes?: number;
+  /** An authored non-exact displacement, not a schedulable delay. */
+  qualifiedDelay?: CanonicalMeasure;
   anchoredLength?: { quantity?: CanonicalMeasure; range?: CanonicalRange };
   cycleDays?: CanonicalCycleDayConstraint;
   contextIssue?: "conflicting-course-phase" | "missing-course-context";

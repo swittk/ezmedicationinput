@@ -24,17 +24,17 @@ export function nextDueDoses(
 ): string[] {
   if (Array.isArray(input) && input.length === 0) return [];
   if (options.limit !== undefined && options.limit <= 0) return [];
-  return executeDue(inputToCanonical(input, options.alternativeChoices), options);
+  return executeDue(inputToCanonical(input), options);
 }
 /** Schedule the same opportunities with the selected administration and known source facts. */
 export function nextDueDosesDetailed(input: ScheduleInput, options: NextDueDoseOptions): DueDose[] {
   if (Array.isArray(input) && input.length === 0) return [];
   if (options.limit !== undefined && options.limit <= 0) return [];
-  return executeDetailed(inputToCanonical(input, options.alternativeChoices), options);
+  return executeDetailed(inputToCanonical(input), options);
 }
 export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupplyOptions): TotalUnitsResult {
   if (!options || !options.dosage)
     throw new MedicationQuantityCalculationError("missing-regimen",
       "A medication dosage or complete treatment course is required for supply calculation.");
-  return executeSupply({ ...options, dosage: inputToCanonical(options.dosage, options.alternativeChoices) });
+  return executeSupply({ ...options, dosage: inputToCanonical(options.dosage) });
 }

@@ -56,7 +56,7 @@ import {
   recurrenceMonthDays as getTimingMonthDays,
   recurrenceCap as getTimingOccurrenceCap,
   administrationCycleDays as getCycleDayConstraint,
-  primaryRoundLimits, timedRepeatFollowUp, isUnscheduledProcedure,
+  primaryRoundLimits, timedRepeatFollowUp, isUnscheduledProcedure, canonicalChoiceSelected,
   recurrenceClockWindow as getTimingClockWindow,
   recurrenceEventWindow as getTimingEventWindow,
 } from "../canonical/course";
@@ -7510,11 +7510,26 @@ function advanceInitialStageCompletion<T extends NextDueDoseOptions>(
   return { ...options, initialStageCompletion: advance(initial, anchor) };
 }
 
+function requireExactAdministrationOffsets(input: CanonicalScheduleInput,
+  choices: NextDueDoseOptions["alternativeChoices"]): void {
+  const check = (member: CanonicalAdministration): void => {
+    if (member.qualifiedDelay && typeof member.delayMinutes !== "number" && canonicalChoiceSelected(member.choice, choices))
+      throw new MedicationQuantityCalculationError("administration-offset-unresolved",
+        "A qualified administration offset cannot be executed as an exact delay.");
+  };
+  if ("stages" in input) {
+    for (const stage of input.stages) for (const member of stage.administrations) check(member);
+  } else if ("kind" in input) check(input);
+  else for (const member of input) check(member);
+}
+
 export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): string[] {
+  requireExactAdministrationOffsets(dosage, options.alternativeChoices);
   return scheduleDue(dosage, options) as string[];
 }
 
 export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): DueDose[] {
+  requireExactAdministrationOffsets(dosage, options.alternativeChoices);
   if (Array.isArray(dosage)) dosage = courseFromCanonicalRows(dosage);
   const detail: DetailedExecution = { owners: new Map() };
   let scalar: DueOwner | undefined;
@@ -12748,6 +12763,7 @@ function calculateSupply(options: CanonicalSupplyOptions): TotalUnitsResult {
       "A medication dosage or complete treatment course is required for supply calculation."
     );
   const input = options.dosage;
+  requireExactAdministrationOffsets(input, options.alternativeChoices);
   const course = Array.isArray(input) ? courseFromCanonicalRows(input)
     : "stages" in input ? input as CanonicalCourse : undefined;
   if (course) {

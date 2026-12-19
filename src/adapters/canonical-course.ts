@@ -7,7 +7,6 @@ import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationE
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
 import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker, reconcileDerivedTimingCode } from "../dosage-course";
 import { courseFromR5 } from "./r5-course";
-import { MedicationQuantityCalculationError } from "../execution/engine";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount,
   getCourseTrackCycles, setCourseTrackCycles } from "../dosage-course";
 import { projectNativeR5Course } from "./r5-course";
@@ -43,13 +42,12 @@ import type {
   FhirR6Range,
   FhirRatio,
   ParseBatchResult,
-  NextDueDoseOptions,
   FhirCodeableConcept,
   FhirExtension,
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, timedRepeatFollowUp, primaryRoundLimits, isUnscheduledProcedure, canonicalChoiceSelected, acceptsIndependentOnset, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, timedRepeatFollowUp, primaryRoundLimits, isUnscheduledProcedure, acceptsIndependentOnset, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -715,6 +713,14 @@ function phaseOnsetReference(value: string | undefined): CanonicalAdministration
     ? value : undefined;
 }
 
+/** Decode active qualified offsets as clinical data; retained annotations alone
+ * are never execution inputs. */
+function qualifiedDelayFromQuantity(value: FhirR6Quantity | undefined): CanonicalMeasure | undefined {
+  if (value?.value !== undefined && Number.isFinite(value.value) &&
+      (value.code ?? value.unit) === "min" && getQuantityComparator(value))
+    return measureFromWire(value);
+}
+
 function baseAdministration(
   raw: FhirDosage | FhirR6Dosage | EzDosage,
   format: "r5" | "r6",
@@ -918,6 +924,7 @@ function baseAdministration(
     delayMinutes: delayMarker
       ? getAdministrationOffsetMinutes({ modifierExtension: [delayMarker] })
       : undefined,
+    qualifiedDelay: qualifiedDelayFromQuantity(delayMarker?.valueQuantity),
     anchoredLength: duration && !memberLength && !raw.timing?.repeat?.boundsRange
       ? { quantity: measureFromWire(duration.valueQuantity), range: rangeFromFhir(duration.valueRange) }
       : undefined,
@@ -1167,52 +1174,22 @@ export function isR6DosageInstruction(input: object): input is FhirR6DosageInstr
   }
   return false;
 }
-/** The known offset modifier carries an exact displacement. Qualified source
- * remains editable, but cannot license an unshifted exact execution. */
-function requireExactAdministrationOffset(
-  a: CanonicalAdministration, alternativeChoices?: NextDueDoseOptions["alternativeChoices"]
-): CanonicalAdministration {
-  // A live native scalar, including zero, owns execution over retained source.
-  if (typeof a.delayMinutes === "number" || !a.provenance || a.provenance.format === "syntax") return a;
-  // The engine owns missing/unknown group choices. Only an explicitly
-  // selected member can require its qualified offset to be executable.
-  if (!canonicalChoiceSelected(a.choice, alternativeChoices)) return a;
-  const source = a.provenance.data as Partial<FhirR6Dosage>;
-  const retained = a.provenance.retained;
-  const modifiers = retained && "modifierExtension" in retained ? retained.modifierExtension : source.modifierExtension;
-  const quantity = modifiers?.find(value => value.url === ADMINISTRATION_OFFSET_EXTENSION_URL)?.valueQuantity;
-  if (quantity?.value !== undefined && Number.isFinite(quantity.value) &&
-      (quantity.code ?? quantity.unit) === "min" && getQuantityComparator(quantity))
-    throw new MedicationQuantityCalculationError("administration-offset-unresolved",
-      "A qualified administration offset cannot be executed as an exact delay.");
-  return a;
-}
-
-function requireExactCourseAdministrationOffsets(
-  course: CanonicalCourse, alternativeChoices?: NextDueDoseOptions["alternativeChoices"]
-): CanonicalCourse {
-  for (const stage of course.stages) for (const member of stage.administrations) requireExactAdministrationOffset(member, alternativeChoices);
-  return course;
-}
-
 export function inputToCanonical(
   input:
     | FhirDosage
     | readonly FhirDosage[]
     | FhirR6DosageInstructionInput
     | ParseBatchResult
-    | CanonicalScheduleInput,
-  alternativeChoices?: NextDueDoseOptions["alternativeChoices"]
+    | CanonicalScheduleInput
 ): CanonicalScheduleInput {
   if (input && !Array.isArray(input)) {
-    if ("kind" in input && input.kind === "course") return requireExactCourseAdministrationOffsets(input as CanonicalCourse, alternativeChoices);
-    if ("kind" in input && input.kind === "administration") return requireExactAdministrationOffset(input as CanonicalAdministration, alternativeChoices);
-    if ("items" in input) return requireExactCourseAdministrationOffsets(input.meta.canonical.course ?? courseFromR6(input.fhirNext), alternativeChoices);
-    if (isR6DosageInstruction(input)) return requireExactCourseAdministrationOffsets(courseFromR6(input), alternativeChoices);
+    if ("kind" in input && input.kind === "course") return input as CanonicalCourse;
+    if ("kind" in input && input.kind === "administration") return input as CanonicalAdministration;
+    if ("items" in input) return input.meta.canonical.course ?? courseFromR6(input.fhirNext);
+    if (isR6DosageInstruction(input)) return courseFromR6(input);
   }
   if (Array.isArray(input)) {
     if (input.length && "kind" in input[0]) {
-      for (const member of input as CanonicalAdministration[]) requireExactAdministrationOffset(member, alternativeChoices);
       return input as CanonicalAdministration[];
     }
     const rows = input as readonly FhirDosage[];
@@ -1223,19 +1200,19 @@ export function inputToCanonical(
         )
       )
     )
-      return requireExactCourseAdministrationOffsets(courseFromR5(rows), alternativeChoices);
+      return courseFromR5(rows);
     return rows.map((row) => {
       const a = administrationFromR5(row);
       // Whole-course accounting conservatively reports persisted dosage
       // maxima as constraints; a standalone scalar retains its historical
       // exact single-row accounting contract.
       if (!a.safety && a.limits?.length) a.safety = { maximaDeclared: true };
-      return requireExactAdministrationOffset(a, alternativeChoices);
+      return a;
     });
   }
   const raw = input as FhirDosage;
-  if (raw.modifierExtension?.some((e) => e.url === DOSAGE_DETAILS_R5_URL)) return requireExactCourseAdministrationOffsets(courseFromR5([raw]), alternativeChoices);
-  return requireExactAdministrationOffset(administrationFromR5(raw), alternativeChoices);
+  if (raw.modifierExtension?.some((e) => e.url === DOSAGE_DETAILS_R5_URL)) return courseFromR5([raw]);
+  return administrationFromR5(raw);
 }
 
 /** Projection helpers always overwrite modeled clinical fields, including
@@ -2264,14 +2241,20 @@ function administrationToWire(
   // A producer may leave unequal member delays after lifting the common
   // stage start. Emit that current native fact even without a syntax view.
   const previousDelay = getAdministrationOffsetMinutes(output as FhirDosage);
-  if (previousDelay !== a.delayMinutes) {
-    const previous = (output.modifierExtension as FhirExtension[] | undefined) ?? [];
-    const marker = previous.find(item => item.url === ADMINISTRATION_OFFSET_EXTENSION_URL);
-    const modifiers = previous.filter(item => item !== marker);
+  const previous = (output.modifierExtension as FhirR6Extension[] | undefined) ?? [];
+  const marker = previous.find(item => item.url === ADMINISTRATION_OFFSET_EXTENSION_URL);
+  const previousQualifiedDelay = qualifiedDelayFromQuantity(marker?.valueQuantity);
+  const qualifiedDelay = a.delayMinutes === undefined ? a.qualifiedDelay : undefined;
+  if (previousDelay !== a.delayMinutes || !same(previousQualifiedDelay, qualifiedDelay)) {
+    const modifiers: Array<FhirR6Extension | FhirExtension> = previous.filter(item => item !== marker);
     if (a.delayMinutes !== undefined) modifiers.push({
       ...marker, url: ADMINISTRATION_OFFSET_EXTENSION_URL,
-      valueQuantity: { ...marker?.valueQuantity, value: a.delayMinutes,
+      valueQuantity: { ...(previousQualifiedDelay ? undefined : marker?.valueQuantity), value: a.delayMinutes,
         unit: "minutes", system: "http://unitsofmeasure.org", code: "min" },
+    });
+    else if (qualifiedDelay) modifiers.push({
+      ...marker, url: ADMINISTRATION_OFFSET_EXTENSION_URL,
+      valueQuantity: simpleQuantityForR6(qualifiedDelay),
     });
     else if (marker) output.extension = [...((output.extension as FhirExtension[] | undefined) ?? []),
       { url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [marker] }];
