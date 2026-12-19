@@ -18,7 +18,8 @@ import {
 } from "../src/advice";
 import { getMedicationInstructionAction } from "../src/instruction-action-terminology";
 import type { EventTiming } from "../src/types";
-import { parseInstructionActions, instructionGraphAdviceAssociation, realizeInstructionAction, realizeSelectedInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
+import { parseInstructionActions } from "../src/parser";
+import { instructionGraphAdviceAssociation, realizeInstructionAction, realizeSelectedInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { importCanonicalCourse, projectCanonicalCourse } from "../src/index";
 import {
   AdviceArgumentRole,
