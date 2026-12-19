@@ -220,7 +220,7 @@ type CompleteSiteTargetFields = AssertNoMissingFields<
     "spatialRelation" | "restrictions" | "lookupRequest" | "administrationTargetCount" | "range" | "nominalWording">
 >;
 type CompleteSiteCoordinationFields = AssertNoMissingFields<
-  Exclude<keyof HpsgSiteCoordinationFeature, "coordination" | "sourceText" | "range" | "targets" | "wording">
+  Exclude<keyof HpsgSiteCoordinationFeature, "coordination" | "sourceText" | "range" | "targets" | "wording" | "selectedTargetIndex">
 >;
 type CompleteSiteFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgSiteFeature,
@@ -829,6 +829,7 @@ function equalSiteFeature(a: HpsgSiteFeature | undefined, b: HpsgSiteFeature | u
     if (!a.coordination || !b.coordination || a.coordination.coordination !== b.coordination.coordination ||
         a.coordination.sourceText !== b.coordination.sourceText || !equalRange(a.coordination.range, b.coordination.range) ||
         a.coordination.targets.length !== b.coordination.targets.length ||
+        a.coordination.selectedTargetIndex !== b.coordination.selectedTargetIndex ||
         a.coordination.wording !== b.coordination.wording && !equalStructuredValues(a.coordination.wording, b.coordination.wording)) return false;
     for (let i = 0; i < a.coordination.targets.length; i++) {
       if (!equalSiteTarget(a.coordination.targets[i], b.coordination.targets[i])) return false;
@@ -2217,13 +2218,15 @@ export class NativeRelationAdmissionHash {
         th = appendArrayHash(th, (Math.imul(tHash ^ tCount, 0x01000193) >>> 0));
       }
       th = Math.imul(th ^ c.targets.length, 0x01000193) >>> 0;
+      const selected = c.selectedTargetIndex;
       const ch = Math.imul(((0x6a09e667 +
         Math.imul(K_COORDINATION ^ hashStr(c.coordination), 0x01000193) +
         Math.imul(K_SOURCE_TEXT ^ hashStr(c.sourceText), 0x01000193) +
         Math.imul(K_RANGE ^ hashRange(c.range), 0x01000193) +
         Math.imul(K_TARGETS ^ th, 0x01000193) +
-        (c.wording ? Math.imul(hashKey("siteCoordinationWording") ^ hashStructuredValue(c.wording, this.values), 0x01000193) : 0)) >>> 0) ^
-        (c.wording ? 5 : 4), 0x01000193) >>> 0;
+        (c.wording ? Math.imul(hashKey("siteCoordinationWording") ^ hashStructuredValue(c.wording, this.values), 0x01000193) : 0) +
+        (selected === undefined ? 0 : Math.imul(hashKey("siteCoordinationSelectedTarget") ^ hashNumber(selected), 0x01000193))) >>> 0) ^
+        (4 + Number(c.wording !== undefined) + Number(selected !== undefined)), 0x01000193) >>> 0;
       hash = (hash + Math.imul(K_COORDINATION ^ ch, 0x01000193)) >>> 0; count++;
     }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;

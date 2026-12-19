@@ -307,6 +307,8 @@ export interface HpsgSiteCoordinationFeature {
   range: TextRange;
   targets: HpsgAdministrationTargetFeature[];
   wording?: HpsgSiteCoordinationWording;
+  /** This view already owns one recipient, while retaining the authored group. */
+  selectedTargetIndex?: number;
 }
 
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {

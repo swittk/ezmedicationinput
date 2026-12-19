@@ -10285,7 +10285,8 @@ function refineAnatomicalMembers(
         // recipient group and extended source range stay on this member.
         const prior = readings?.[index];
         const synsem = prior?.synsem ?? { ...item.synsem, valence: { ...item.synsem.valence,
-          site: { ...site, ...part, attachmentClass: site!.attachmentClass, coordination: site!.coordination,
+          site: { ...site, ...part, attachmentClass: site!.attachmentClass,
+            coordination: site!.coordination && { ...site!.coordination, selectedTargetIndex: index },
             lookupRequest: undefined, administrationTargetCount: part.administrationTargetCount } } };
         let selected = changedMember(source, synsem, prior);
         if (readings && !prior) readings[index] = memberSigns.get(selected)!;

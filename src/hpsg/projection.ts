@@ -448,8 +448,9 @@ function selectedSiteRequest(
 }
 
 function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["site"]>, state: ParserState): void {
-  const labels = site.coordination?.wording ? selectedSiteCoordinationLabels(site.coordination.wording) : selectedSiteLabels(site);
-  const text = site.coordination?.wording ? labels?.en ?? site.text : site.text;
+  const wholeGroup = site.coordination?.selectedTargetIndex === undefined ? site.coordination : undefined;
+  const labels = wholeGroup?.wording ? selectedSiteCoordinationLabels(wholeGroup.wording) : selectedSiteLabels(site);
+  const text = wholeGroup?.wording ? labels?.en ?? site.text : site.text;
   if (text !== undefined) state.siteText = text;
   if (labels !== undefined) state.siteI18n = labels;
   if (site.source !== undefined) {
@@ -513,7 +514,7 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     };
     // A scoped recipient keeps its own label beside the complete source
     // conjunction. Overwriting it would expand that recipient a second time.
-    if (!labels?.en && selectedAdministrationTargetIndex(state.primaryClause) === undefined) {
+    if (wholeGroup && !labels?.en) {
       state.siteText = sourceText;
     }
   }
