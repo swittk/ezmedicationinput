@@ -1164,12 +1164,13 @@ function selectSequenceAmount(
 ): HpsgUtteranceMember {
   const source = predecessor.synsem, first = antecedents[0]?.synsem;
   const amount = first?.head.dose;
-  const selected = target.synsem.head.method;
+  const selected = target.synsem.head.method, donor = source.head.method;
   // A sequence links the Actions; it does not make a new, explicitly
   // different technique or its route a continuation of the prior Method.
   const headCompatible = administrationHeadCompatible(target.synsem, source) &&
-    (!selected || selected === source.head.method ||
-      selected.verb === source.head.method?.verb || selected.supportVerb && !selected.applicationVerb);
+    (!selected || selected === donor || selected.supportVerb && !selected.applicationVerb ||
+      (selected.coding?.code && donor?.coding?.code ? codingEquivalent(selected.coding, donor.coding)
+        : selected.verb === donor?.verb));
   let sharedAmount = amount && headCompatible &&
     antecedents.every(member => member.synsem.head.dose === amount) ? amount : undefined;
   const method = target.synsem.head.method ?? (headCompatible ? source.head.method : undefined);
