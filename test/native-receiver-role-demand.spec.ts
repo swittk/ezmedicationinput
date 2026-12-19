@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { daughterRoleMask } from "../src/hpsg/daughter-relation";
 import { constraintForest } from "../src/hpsg/constraint-forest";
 import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
@@ -13,7 +14,7 @@ function native(start: number, end: number, amount: number): HpsgSign {
     fs: signFeatureStructure("word-sign", synsem), score: end - start,
     evidence: [], consumedTokenIndices: Array.from({ length: end - start }, (_, i) => start + i) };
 }
-function fixture(mode: Mode, reverse = false, matched = false, bounds: Bounds = "declared", limit = 3) {
+function fixture(mode: Mode, reverse = false, matched = false, bounds: Bounds = "declared", limit = 3, extension?: number) {
   const offset = reverse ? 1 : 0, terminal = native(reverse ? 0 : 2, reverse ? 1 : 3, 4);
   const leaves = [native(offset, offset + 1, 1), native(offset, offset + 1, 10),
     native(offset + 1, offset + 2, 2), terminal];
@@ -43,8 +44,11 @@ function fixture(mode: Mode, reverse = false, matched = false, bounds: Bounds = 
       return value;
     }
   };
-  const receivingRoles = { left: 4096 | 8192, right: 16384 | 1024 | 4 };
-  const terminalRole = matched ? reverse ? 16384 : 4096 : 32;
+  const original = { left: 4096 | 8192, right: 16384 | 1024 | 4 };
+  const selected = (active: { key: string }) => active.key === "foreign-pair";
+  const leftPort = daughterRoleMask(original.left, [!reverse && extension || 0, selected]);
+  const rightPort = daughterRoleMask(original.right, [reverse && extension || 0, selected]);
+  const terminalRole = matched ? extension ?? (reverse ? 16384 : 4096) : 32;
   const receiver: HpsgPhraseRule<object> = {
     id: "test.role-receiver", admission: "join",
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
@@ -53,9 +57,10 @@ function fixture(mode: Mode, reverse = false, matched = false, bounds: Bounds = 
       nativeConstraintEdges: () => true,
       daughterRoles: active => active.key === "receiver-leaf"
         ? { left: reverse ? terminalRole : 88, right: reverse ? 88 : terminalRole }
-        : active.key === "foreign-pair" ? receivingRoles : { left: 0, right: 0 },
+        : active.key === "foreign-pair" ? { left: leftPort.read(active), right: rightPort.read(active) } : { left: 0, right: 0 },
       constructedRoles: bounds === "unknown" ? undefined : (_context, producer) =>
-        bounds !== "excluded" && producer === source.restricted ? receivingRoles : { left: 0, right: 0 },
+        bounds !== "excluded" && producer === source.restricted
+          ? { left: leftPort.possible, right: rightPort.possible } : { left: 0, right: 0 },
       classify: (_context, sign) => sign === terminal ? { key: "receiver-leaf" } : undefined,
       compose: (_context, left, right, start, split, end) =>
         (reverse ? left.key === "receiver-leaf" && right.key === "foreign-pair"
@@ -79,6 +84,19 @@ function fixture(mode: Mode, reverse = false, matched = false, bounds: Bounds = 
   return { forest, source, produced, received, projections, offset };
 }
 for (const reverse of [false, true]) {
+  it("admits custom receiving features on both same-span alternatives without a second index declaration (reverse " + reverse + ")", () => {
+    const extension = reverse ? 512 : 1048576;
+    const original = fixture("accepted", reverse, true);
+    const augmented = fixture("accepted", reverse, true, "declared", 3, extension);
+    for (const result of [original, augmented]) {
+      const roots: number[] = [];
+      result.forest.selectComplete(sign => roots.push(sign.synsem.head.dose!.value!), () => false);
+      expect(roots.sort((a, b) => a - b)).toEqual([7, 16]);
+      expect(new Set(result.received).size).toBe(2);
+      for (const sign of result.received) expect(result.produced).toContain(sign);
+    }
+    expect(augmented.forest.stats.constructivePairs).toBe(original.forest.stats.constructivePairs);
+  });
   it("keeps an unmatched source without requesting its unknown receiver (reverse " + reverse + ")", () => {
     const { forest, produced, received, projections } = fixture("unknown", reverse);
     expect(forest.completeInterfaces).toBe(true);

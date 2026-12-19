@@ -17,7 +17,7 @@ import { convertQuantityValue } from "../utils/units";
 import { prefixOfSelectedTreatmentIndex, selectedClockChoiceRange } from "./rules/timing-rules";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
-import { registeredNativeDaughter } from "./daughter-relation";
+import { daughterRoleMask, registeredNativeDaughter } from "./daughter-relation";
 import { hardConditionDelimiter } from "./condition-source";
 import type { HpsgInstructionRelationMarker } from "./signature";
 import type { ProcedureAtomConstraint } from "./procedure-method-domains";
@@ -22854,6 +22854,10 @@ function ownsPreposedMeasuredIndication(read: ScalarAdministrationReceivingRead,
     read.boundPrn.end <= read.doseRange.start && read.doseRange.end <= end);
 }
 
+const administrationTimePorts = daughterRoleMask<ScalarAdministrationReceivingRead>(0,
+  [UtteranceRole.ClockRecipient, read => !read.hasClock],
+  [UtteranceRole.TreatmentIndex, read => !!read.independentPhaseOrigin]);
+
 function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarAdministrationReceivingRead,
   start: number, end: number): ScalarAdministrationReceivingRead {
   const range = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
@@ -22868,9 +22872,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
         ScalarModifierDimension.StatedCount))) ||
     !!((read.unmeasured || read.completedPreparation) && read.constraints.juxtaposition);
   const right = read.followUp ? read.right :
-    (read.right & ~(UtteranceRole.ClockRecipient | UtteranceRole.TreatmentIndex)) |
-      (read.hasClock ? 0 : UtteranceRole.ClockRecipient) |
-      (read.independentPhaseOrigin ? UtteranceRole.TreatmentIndex : 0);
+    (read.right & ~administrationTimePorts.possible) | administrationTimePorts.read(read);
   const constraints = read.followUp || read.constraints.juxtaposition === juxtaposition ? read.constraints
     : { ...read.constraints, juxtaposition };
   const key = [read.dimensions, Number(read.timed), Number(read.hasClock), Number(!!read.unmeasured), read.doseRange?.start,
@@ -24585,6 +24587,12 @@ function measuredAdministrationObservation(
       right: 8 | UtteranceRole.Warning } };
 }
 
+const closedDirectivePorts = daughterRoleMask<ScalarUnificationConstraint | GuardedScalarConstraint>(
+  UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent,
+  [UtteranceRole.BeforeImplicitCoordination, source => source.directiveScope === "target"],
+  [UtteranceRole.BeforeConjunction, source => source.directiveScope !== "target"],
+  [UtteranceRole.Terminal, source => source.directiveScope !== "target" || !!source.signedNegative]);
+
 function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(context, source, start);
@@ -24735,9 +24743,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody,
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight },
-      nativeRoles: { left: UtteranceRole.BeforePhrase | frontedPendingRight |
-        (!target ? UtteranceRole.BeforeConjunction : 0) | (terminalBody ? UtteranceRole.Terminal : 0),
-        right: UtteranceRole.AfterPhrase | (!target && !terminalBody ? UtteranceRole.Following : 0) } };
+      nativeRoles: { left: closedDirectivePorts.read(source), right: UtteranceRole.AfterPhrase } };
   }
   if (!read || read.kind !== "scalar-modifier" && read.kind !== "scalar-administration" && read.kind !== "scalar-recipient" && read.kind !== "marked-bound-modifier") return null;
   const position = read.kind === "scalar-modifier" || read.kind === "scalar-recipient" ? read.position : undefined;
@@ -31519,11 +31525,11 @@ export function utterancePhraseRule(
       // Its current query supplies their actual receiving roles; this union
       // only bounds the producer's possible immediate daughter roles.
       if (independentActions && producer === independentActions) return {
-        left: UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination |
+        left: closedDirectivePorts.possible | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination |
           UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following |
           UtteranceRole.TreatmentIndex | UtteranceRole.Warning | UtteranceRole.BeforeSequence | UtteranceRole.BeforeCalendar,
-        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | UtteranceRole.ImplicitIndependent | 4 | 8 | 1 | 2 | UtteranceRole.Juxtaposition |
-          UtteranceRole.Warning | UtteranceRole.ClockRecipient
+        right: administrationTimePorts.possible | UtteranceRole.AfterPhrase | UtteranceRole.Following | UtteranceRole.ImplicitIndependent | 4 | 8 | 1 | 2 | UtteranceRole.Juxtaposition |
+          UtteranceRole.Warning
       };
     },
     seed(context, left, right, acceptMother) {
