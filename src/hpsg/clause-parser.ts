@@ -47,8 +47,7 @@ import { fixedScheduleFrequency, ScheduleConstituents } from "./schedule-constit
 import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
-import { acceptsElidedRepeatDose, getMedicationInstructionAction } from "../instruction-action-terminology";
-import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-parser";
+import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
 import { implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";

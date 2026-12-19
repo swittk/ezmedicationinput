@@ -1,9 +1,10 @@
 import { boundedRepeatActivity, dependentRepeatLimit } from "./cadence-argument";
 import { intrinsicActionDirective, registerActionLexicalValence } from "./action-binding";
 import { ActionPositions, mostSpecificAction, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
+import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
-import { instructionActionLexicalCandidates, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective } from "../instruction-action-parser";
+import { instructionActionLexicalCandidates, actionFrameHasExplicitDirective } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";

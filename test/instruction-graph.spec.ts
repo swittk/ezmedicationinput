@@ -4252,6 +4252,9 @@ describe("round32 action meaning combinations", () => {
     row.extension = row.extension.filter((item: { url: string }) => item.url !== extension.url);
     row.extension.push(extension);
     row.site = parsePublicSig("Instill 1 drop into left eye").fhir[0].site;
+    // A structured site edit does not carry authored translations from the old action.
+    delete row.site._text;
+    for (const coding of row.site.coding ?? []) delete coding._display;
     const before = JSON.stringify(row);
     for (const input of [row, toDosageDetails([row])]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
       expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)

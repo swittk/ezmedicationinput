@@ -158,7 +158,7 @@ import {
   resolveMedicationInstructionSequenceAction,
   resolveMedicationInstructionSeparableAction,
   hasMedicationInstructionSeparableActionLead,
-  actionPhraseSpan
+  actionPhraseSpan, definitionCanRepresentPrimaryAdministration
 } from "./instruction-action-terminology";
 import {
   AdviceArgument,
@@ -179,7 +179,6 @@ import {
 
 export type ActionDefinition = MedicationInstructionActionDefinition;
 type Lexeme = ReturnType<typeof lexInput>[number];
-export const SNOMED_SYSTEM = "http://snomed.info/sct";
 // Local action durations include upper bounds; course-duration heads do not.
 const ACTION_DURATION_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("includeDuration");
 const BOUNDED_DURATION_RELATIONS = new Set(
@@ -11505,9 +11504,3 @@ export function parseInstructionActionProgram(
 }
 
 export { parseInstructionActions } from "./parser";
-
-export function definitionCanRepresentPrimaryAdministration(
-  definition: ActionDefinition | undefined
-): boolean {
-  return Boolean(definition && (!definition.procedural || definition.primaryAdministrationHead));
-}

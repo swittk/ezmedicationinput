@@ -29,7 +29,7 @@ import {
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { getBodySiteText } from "./body-site-lookup";
-import { codingSystemWithSnomedDefault } from "./snomed";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { scanSurfaceTokens } from "./lexer/surface";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS, routeCodeFromCodings } from "./maps";
@@ -121,9 +121,8 @@ import {
   ParseOptions,
   TextRange
 } from "./types";
+import { definitionCanRepresentPrimaryAdministration } from "./instruction-action-terminology";
 import {
-  definitionCanRepresentPrimaryAdministration,
-  SNOMED_SYSTEM,
   type ActionDefinition,
   type InstructionActionProgram,
   trimSemanticText

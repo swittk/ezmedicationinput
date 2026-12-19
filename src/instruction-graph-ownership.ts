@@ -51,13 +51,15 @@ import {
   ParseOptions,
   TextRange
 } from "./types";
-import { type ActionDefinition, definitionCanRepresentPrimaryAdministration, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
+import { definitionCanRepresentPrimaryAdministration } from "./instruction-action-terminology";
+import { SNOMED_SYSTEM } from "./snomed";
+import type { MedicationInstructionActionDefinition } from "./types";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
   frame: AdviceFrame,
   options?: ParseOptions
-): ActionDefinition | undefined {
+): MedicationInstructionActionDefinition | undefined {
   const definition = getMedicationInstructionAction(frame.predicate.lemma, options);
   if (!options?.instructionActionMap) return definition;
   // A stored code or display can collide with a different lexical action.
@@ -835,7 +837,7 @@ export function frameWithCanonicalPrimaryContext(
         changed = true;
         args.push({ ...arg, text, normalized: text, conceptId: undefined,
           coding: site.coding, codings: site.coding ? [site.coding] : undefined,
-          i18n: currentTranslations ?? codingFromSite(text)?.i18n });
+          i18n: currentTranslations });
         continue;
       }
       // A translation edit does not change the argument's lexical identity.
