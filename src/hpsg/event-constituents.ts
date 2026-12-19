@@ -3476,7 +3476,7 @@ function deduceEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   return combineEventNonHeadNominal(context, left, right, l, r);
 }
 
-function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
+export function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
   return {
     keys: overlapKeys,
     left: eventDemand,

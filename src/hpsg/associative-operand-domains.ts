@@ -1,8 +1,9 @@
+import { eventDaughterRelation } from "./event-constituents";
 import { unboundConjunctiveClockPositions } from "./action-scope";
 import type { ForestSpanAdmission } from "./constraint-forest";
 import type { PredicateBoundaryConstraint, PreparedConjunctionConstraint, ScalarUnificationConstraint } from "./guarded-directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgActiveConstraint, HpsgRestrictedProduction, HpsgSign } from "./signature";
+import type { HpsgActiveConstraint, HpsgDaughterJoin, HpsgRestrictedProduction, HpsgSign } from "./signature";
 
 type Rows = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -53,6 +54,41 @@ function exactPoint(sign: HpsgSign) {
     point.sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd ? point : undefined;
 }
 
+/** Event registration is sentence-wide. A later Date can make an open
+ * Event head visible alongside a Clock introducer, and a connector can mark
+ * either grammar. Inside this island only the original Clock supplies the
+ * head's adjacent complement. If its native Event port is live, or a second
+ * clinical meaning exists, the ordinary chart keeps all associations.
+ * An Event connector plus open head stays in the retained two local cells. */
+function isolatedOperand(rows: Rows, at: number, events: () => HpsgDaughterJoin): HpsgSign | undefined {
+  const row = rows[at];
+  if (row?.length === 1) return row[0].sign;
+  if (row?.length !== 2) return;
+  const a = row[0].sign, b = row[1].sign;
+  if (!a || !b) return;
+  const other = a.synsem.cont.eventSyntax ? a : b;
+  const sign = other === a ? b : a;
+  const s = other.synsem, syntax = s.cont.eventSyntax;
+  if (!syntax || other.warnings?.length || other.selectedScheduleDaughters?.length || other.construction ||
+      other.consumedTokenIndices.length !== other.span.end - at || !only(s.head) || !only(s.valence) ||
+      !only(s.cont, "eventSyntax") || s.nonlocal && !only(s.nonlocal)) return;
+  if (syntax.kind === "connector" && other.type === "event-coordinator-sign" && sign.type === "connector-sign" &&
+      other.span.end === sign.span.end && only(syntax, "kind", "connector", "coordination") &&
+      syntax.coordination === "conjunction" && sign.synsem.cont.coordinationMarker?.coordination === syntax.coordination) return sign;
+  const head = syntax.kind === "head" && syntax.heads.length === 1 && syntax.heads[0], point = head && exactPoint(sign);
+  if (!head || !point || other.type !== "event-head-sign" || !head.argumentRelation ||
+      !only(syntax, "kind", "heads") || !only(head, "start", "end", "argumentRelation") ||
+      head.start !== at || head.end !== other.span.end || head.end >= sign.span.end ||
+      head.argumentRelation !== point.arguments![0].relation) return;
+  const relation = events(), need = relation.left(other);
+  if (relation.admits(need, relation.right(sign))) return;
+  const following = rows[head.end];
+  if (following?.length !== 1) return;
+  const number = following[0].sign;
+  if (number && number.span.end === sign.span.end && exactPoint(number) &&
+      !relation.admits(need, relation.right(number))) return sign;
+}
+
 /** The native receiver declares a point/link/point equation. Use the two
  * bracketings of the registered producer, not a second coordinate operation.
  * Distinct arguments retain their sources in order; same-valued times, other
@@ -60,7 +96,9 @@ function exactPoint(sign: HpsgSign) {
  * license this association. Only a complete actual receiving port closes it. */
 export function witnessedPositionArgument(context: HpsgClauseContext, starts: Rows,
   production: HpsgRestrictedProduction<HpsgClauseContext>): ForestSpanAdmission | undefined {
-  const sole = (at: number) => starts[at]?.length === 1 ? starts[at]![0].sign : undefined;
+  let eventPorts: HpsgDaughterJoin | undefined;
+  const events = () => eventPorts ??= eventDaughterRelation(context);
+  const sole = (at: number) => isolatedOperand(starts, at, events);
   const term = (s: HpsgSign) => production.classify(context, s, 0);
   const first = sole(0);
   if (!first || !exactPoint(first)) return;
