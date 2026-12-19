@@ -41,6 +41,53 @@ function choice(course: CanonicalCourse) {
 describe("procedure clocks without a measured dose", () => {
   const daily = (clock: string) => ({ from: start, orderedAt: start, timeZone: "UTC", limit: 1,
     frequencyDefaults: { byCode: { QD: [clock] }, byFrequency: { "freq:1/d": [clock] } } });
+  it.each(["or", "and"])("keeps a provider's unmeasured clock limit on its own side of %s", join => {
+    const options: ParseOptions = { instructionActionMap: { lavage: {
+      code: "clinic-lavage", display: "Lavage", semanticClass: "procedure", procedural: true,
+      argumentParser: "site-relation", realizer: "site-relation"
+    } } };
+    for (const input of views("Lavage hands once daily before 08:00 " + join + " take 1 tablet after 17:00", options)) {
+      const rows = importCanonicalCourse(input).stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      const [procedure, dose] = rows;
+      expect(procedure.amounts?.length ?? 0).toBe(0);
+      expect(procedure.schedule?.recurrence?.frequency).toBe(1);
+      expect(procedure.syntax?.instructionGraph?.actions[0]).toMatchObject({
+        predicate: { lemma: "clinic-lavage" },
+        args: [{ role: AdviceArgumentRole.Site, normalized: "hands" },
+          { role: AdviceArgumentRole.Time, relation: AdviceRelation.Before, normalized: "08:00:00" }]
+      });
+      expect(dose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(dose.syntax?.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, relation: AdviceRelation.After, normalized: "17:00:00"
+      }));
+      expect(dose.schedule?.recurrence?.frequency).toBeUndefined();
+      if (join === "or") {
+        expect(procedure.choice?.groupId).toBeTruthy();
+        expect(dose.choice?.groupId).toBe(procedure.choice?.groupId);
+        expect(dose.choice?.branchId).not.toBe(procedure.choice?.branchId);
+      } else {
+        expect(procedure.choice).toBeUndefined();
+        expect(dose.choice).toBeUndefined();
+      }
+    }
+  });
+
+  it("keeps the two local clock alternatives inside one choice of a procedure or an independent dose", () => {
+    for (const input of views("Wash the wound once daily before 08:00 or after 17:00 or take 1 tablet at noon")) {
+      const course = importCanonicalCourse(input), rows = course.stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      expect(choice(course).clockAlternatives).toMatchObject([
+        { relation: AdviceRelation.Before, time: "08:00:00" }, { relation: AdviceRelation.After, time: "17:00:00" }
+      ]);
+      expect(rows[0].choice?.groupId).toBeTruthy();
+      expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+      expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+      expect(rows[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+      expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    }
+  });
+
   it.each([
     "Wash the wound once daily before 08:00 or after 17:00",
     "Wash the wound once daily, before 08:00 or after 17:00",

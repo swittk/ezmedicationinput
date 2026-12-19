@@ -1,7 +1,7 @@
 import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
-import { AdviceArgumentRole, AdviceRelation } from "../types";
-import { hasOpenActionDose, ownsProcedureIndication } from "./action-binding";
+import { AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
+import { hasOpenActionDose, ownsProcedureIndication, selectedRelativeClockChoice } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
@@ -78,9 +78,30 @@ export function closedOperand(sign: HpsgSign | NativeUnificationSource, lateralC
   return true;
 }
 
+/** These are restrictions on the selected Action, never clock appointments.
+ * Every original Clock and the selected Time or its coordinated domain must
+ * refer to this same argument owner. */
+function ownsLocalClockLimits(sign: HpsgSign, owner: AdviceFrame): boolean {
+  const clocks = sign.synsem.valence.temporal?.clocks;
+  if (!clocks?.length) return false;
+  for (const clock of clocks) {
+    if (clock.owner !== owner || clock.selectedScope !== "procedure" || !clock.values.length ||
+        clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) return false;
+  }
+  for (const arg of owner.args) {
+    if (selectedRelativeClockChoice(arg, clocks)) return true;
+  }
+  const original = new Set(owner.args);
+  for (const clock of clocks) {
+    if (!clock.arguments?.length) return false;
+    for (const argument of clock.arguments) if (!original.has(argument)) return false;
+  }
+  return true;
+}
+
 /** A complete selected anatomical Action keeps its own local
  * cadence/indication across an independent utterance boundary. */
-export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
+export function closedLocalSiteQualifier(sign: HpsgSign, qualifier?: "clock-limit"): boolean {
   const { head, valence, cont } = sign.synsem, site = valence.site;
   const actions = valence.instructionActions, owner = site?.actionOwner;
   if (!owner || actions?.length !== 1 || actions[0] !== owner || !site ||
@@ -97,6 +118,9 @@ export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
   } else if (!siteArgument.conceptId || !siteArgument.normalized || siteArgument.coding ||
       !site.lookupRequest || site.lookupRequest.isProbe || site.text !== siteArgument.normalized ||
       (site.nominalRange ?? site.range)?.start !== siteArgument.span.start || site.range?.end !== siteArgument.span.end) return false;
+  if (head.schedule && valence.temporal?.independentCadence && valence.temporal.recurrenceRanges?.length &&
+      owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && ownsLocalClockLimits(sign, owner)) return true;
+  if (qualifier === "clock-limit") return false;
   // These qualifiers were discharged into the Action itself, not into the
   // independent medication schedule. An unresolved complement cannot close.
   if (!head.schedule && !valence.prn && owner.args.length > 1 && owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {

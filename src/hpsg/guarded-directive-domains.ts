@@ -1585,6 +1585,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly relativeTime?: true;
   readonly lexicalSiteTarget?: string;
   readonly selectedProcedureSite?: "pending" | "closed";
+  readonly localSiteClockLimit?: true;
   readonly localSiteCoordination?: "closed" | "marked-conjunct" | "marked-successor";
   /** Each member independently closed its local procedural Activity. The
    * conjunction's marker does not reopen any of those internal arguments. */
@@ -4309,19 +4310,25 @@ function composeScalarConstraintFields(
       preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const localClock = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
     !!left.localClockIdentity && left.localClockIdentity === right.localClockIdentity && right.positionedTime;
+  // A relative Time restrains an existing cadence; it cannot create one.
+  // Its selected Point and coordination stay on the original daughter.
+  const clockArgument = left.schedule && right.displacedClock === "argument" && right.schedule;
   if (left.selectedProcedureSite === "closed" && left.siteBoundary && (!left.pendingProcedureAdjunctEnd || localClock) &&
-      (!!(right.traits & SIGN_TRAIT_BITS["local-cadence-indication"]) || localClock) && !right.selectedProcedureSite && !right.members && !right.route && !right.cycle &&
+      (!!(right.traits & SIGN_TRAIT_BITS["local-cadence-indication"]) || localClock || clockArgument) && !right.selectedProcedureSite && !right.members && !right.route && !right.cycle &&
       !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked)) &&
-      (right.type === "schedule-sign" && right.schedule && !left.schedule && !right.prn ||
+      (clockArgument || right.type === "schedule-sign" && right.schedule && !left.schedule && !right.prn ||
        right.type === "prn-sign" && right.prn && !left.prn && !right.schedule)) {
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" ||
         !(schema.construction.kind === "head-adjunct" && schema.construction.headSide === "left" ||
-          localClock && schema.construction.kind === "generic" && schema.motherType === "clause-sign")) return;
+          (localClock || clockArgument) && schema.construction.kind === "generic" && schema.motherType === "clause-sign")) return;
     const traits = left.traits;
     const value = scalarConstraint(schema, traits, false, left.schedule || right.schedule, left.prn || right.prn,
       false, left.clause, 1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
-    return procedureSiteScalar(value, "closed", left.siteBoundary);
+    const closed = procedureSiteScalar(value, "closed", left.siteBoundary);
+    if (!clockArgument) return closed;
+    const key = closed.key + "|cadence-clock-limit";
+    return { ...closed, localSiteClockLimit: true, key, countFreeKey: key };
   }
   if (left.selectedProcedureSite || right.selectedProcedureSite) {
     if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
