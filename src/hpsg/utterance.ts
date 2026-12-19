@@ -38,7 +38,7 @@ import { getDoseUnitKind, getDoseUnitSemantics } from "../unit-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
-import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
+import { boundAdviceMaterialReferenceArguments, registeredMedicationMaterialReference, repeatedMedicationMaterial, hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { scalarScheduleOperand } from "./schedule-constituents";
 import { isNativeUnificationContext, canPlanNativeUnification } from "./native-unification-context";
 import { splitsMeasurementUnit } from "./rules/condition-rules";
@@ -11630,7 +11630,19 @@ function fuseReferencedMembers(
     closedIndependentProcedure(preparedSign, context.options)
       ? a.valence.instructionActions?.[0] : undefined;
   const preparationOwner = preparedAction ?? localProcedure;
+  // A second measured Action across a closed sentence has its own dose.
+  // Only the registered material-reference valence can fuse it back to a
+  // separately administered product. In particular the first member's
+  // selected patient Site is not a Route or Site of the second medication.
+  const requiresProductReference = link.kind === "independent" || !!(a.valence.site && !a.valence.site.destination);
+  const ingredient = requiresProductReference && followUp && (followUp.administration ?? followUp.frame);
+  const selectsPreparedProduct = ingredient && preparationOwner &&
+    (repeatedMedicationMaterial(preparationOwner, ingredient) ||
+      ingredient.args.some(argument => registeredMedicationMaterialReference(argument)) &&
+        boundAdviceMaterialReferenceArguments(ingredient, [preparationOwner, ingredient],
+          context.options?.locale, [preparationOwner]));
   const independentPreparation = Boolean(preparationOwner && b.head.dose && amountRange &&
+    (!requiresProductReference || selectsPreparedProduct) &&
     right.sourceRange.start <= amountRange.start && amountRange.end <= right.sourceRange.end &&
     (!a.head.method || local) && !a.head.schedule && !a.valence.prn && !a.cont.guard &&
     !a.cont.clinicalAdjunct && !a.cont.scopedAdministrations?.length &&
@@ -22656,6 +22668,7 @@ interface ScalarEmptyMarkerRead {
   readonly key: "empty-marker";
 }
 interface ScalarAdministrationReceivingRead {
+  readonly completedPreparation?: "participant" | "site";
   readonly kind: "scalar-administration";
   /** A measured-reference follow-up keeps its dependent Action and Amount. */
   readonly followUp?: true;
@@ -22813,7 +22826,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
       !(read.dimensions & ~(ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence |
         ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.OpenOccurrence |
         ScalarModifierDimension.StatedCount))) ||
-    !!(read.unmeasured && read.constraints.juxtaposition);
+    !!((read.unmeasured || read.completedPreparation) && read.constraints.juxtaposition);
   const right = read.followUp ? read.right :
     (read.right & ~(UtteranceRole.ClockRecipient | UtteranceRole.TreatmentIndex)) |
       (read.hasClock ? 0 : UtteranceRole.ClockRecipient) |
@@ -22841,7 +22854,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
     (read.selectedCourseOrigin ? "|course-origin:" + read.selectedCourseOrigin.start + ":" + read.selectedCourseOrigin.end : "") +
     (read.boundCourseResult ? "|course-result:" + read.boundCourseResult.start + ":" + read.boundCourseResult.end : "") +
-    (read.followUp ? "|follow-up" : "") +
+    (read.followUp ? "|follow-up" : "") + (read.completedPreparation ? "|prepared:" + read.completedPreparation + ":" + read.constraints.frontedPendingRight : "") +
     (read.bound ? "|selected-dose:" + (cadence?.start ?? "") + ":" + (cadence?.end ?? "") + ":" + (prn?.start ?? "") + ":" + (prn?.end ?? "") + ":" + (course?.start ?? "") + ":" + (course?.end ?? "") + ":" + (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.eventChoiceRange?.start ?? "") + ":" + (read.eventChoiceRange?.end ?? "") + ":" + (read.activityRange?.start ?? "") + ":" + (read.activityRange?.end ?? "") + ":" +
       (read.boundOccurrenceRange?.start ?? "") + ":" + (read.boundOccurrenceRange?.end ?? "") + ":" +
@@ -23697,6 +23710,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       administration.doseRange && source.schedule && modifier && !modifier.coordinationMarker &&
       !modifier.procedureSchedule && !modifier.route && !(administration.dimensions & modifier.dimensions)) {
     return scalarAdministrationReceiving(context, { ...administration,
+      ...(administration.completedPreparation ? {
+        completedPreparation: undefined, hasEventSelection: administration.completedPreparation === "participant" || administration.hasEventSelection,
+        left: administration.left | UtteranceRole.TreatmentIndex,
+        constraints: { ...administration.constraints, frontedPendingRight: 0 }
+      } : {}),
       dimensions: administration.dimensions | modifier.dimensions,
       boundCadence: modifier.selectedCadenceRange ?? administration.boundCadence,
       boundCourse: modifier.selectedCourseRange ?? administration.boundCourse,
@@ -24646,6 +24664,7 @@ interface UtteranceScalarSourceCurrent {
   readonly memberRead: ProcedureMemberRead;
   readonly receiving?: ScalarReceivingRead;
   readonly localAlternateDirective?: true;
+  readonly pendingPreparationAmount?: TextRange;
 }
 
 interface UtteranceBoundAmountCurrent {
@@ -25508,6 +25527,7 @@ interface UtteranceScalarSourceQuery extends HpsgActiveConstraint {
   readonly memberFields: number;
   readonly receiving?: ScalarReceivingRead;
   readonly localAlternateDirective?: true;
+  readonly pendingPreparationAmount?: TextRange;
 }
 
 interface UtteranceBoundAmountQuery extends HpsgActiveConstraint {
@@ -25617,12 +25637,45 @@ function guardedStandaloneNeedSource(active: HpsgActiveConstraint | undefined,
     return source;
 }
 
+/** Unifying a selected material nominal leaves the original preparation
+ * Amount in place. Only the material (not substance) reading satisfies
+ * the existing fronted preparation valence; neither introduces a new dose. */
+function measuredMaterialReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
+  start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  const receipt = source?.materialAttachment;
+  if (!receipt) return;
+  return completedPreparationReceiving(context, source!, receipt.amount, receipt.role, start, end);
+}
+
+function completedPreparationReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  amount: TextRange, role: AdviceArgumentRole | undefined, start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  if (!source.preparationBinding || source.members !== 1 || source.pendingStart !== undefined ||
+      source.pendingEnd !== undefined || source.prn || source.schedule || source.route || source.cycle) return;
+  return scalarAdministrationReceiving(context, {
+    kind: "scalar-administration", key: "", bound: true, completedPreparation: role ? "participant" : "site",
+    doseRange: amount, directiveClosed: true, guarded: false,
+    indicationEligible: false, timed: false, hasClock: false, dimensions: 0,
+    left: UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following,
+    right: 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning,
+    constraints: { administration: true, juxtaposition: true, terminalBody: true, acceptsMarker: 8,
+      terminal: false, adjunct: false, frontedPendingRight: role === AdviceArgumentRole.Material
+        ? UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination : 0 }
+  }, start, end);
+}
+
 /** Keep the same measured recipient for the closed native Event adjunct.
  * The Event retains its own original relation in the selected payload. */
 function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  if (source?.materialAttachment && left.stage === "scalar-source" && left.source.materialValence &&
+      right.stage === "instruction-text") return measuredMaterialReceiving(context, source, start, end);
+  if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparationAmount &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-recipient" &&
+      right.source.lexicalSiteTarget && right.receiving.siteRange &&
+      left.source.pendingEnd === right.receiving.siteRange.end && source.traits & SIGN_TRAIT_BITS.site)
+    return completedPreparationReceiving(context, source, left.pendingPreparationAmount, undefined, start, end);
   if (!source?.attachedInstructionAdjunct) return;
   const owner = left.stage === "bound-amount-owner" ? left.read :
     left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
@@ -25633,7 +25686,7 @@ function closedInstructionReceiving(context: HpsgClauseContext,
 
 function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   methodFields: number): number {
-  let fields = source.traits & SIGN_TRAIT_BITS.dose ? ProcedureMemberField.Dose :
+  let fields = source.traits & SIGN_TRAIT_BITS.dose ? ProcedureMemberField.Dose | (source.preparationBinding ? ProcedureMemberField.Preparation : 0) :
     source.schedule ? ProcedureMemberField.Schedule : 0;
   if (source.traits & SIGN_TRAIT_BITS["administration-head"])
     fields |= ProcedureMemberField.Method | (methodFields & ProcedureMemberField.Application);
@@ -25641,10 +25694,11 @@ function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScal
 }
 
 function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number,
-  receiving?: ScalarReceivingRead, localAlternateDirective?: true): UtteranceScalarSourceQuery {
-  return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective,
+  receiving?: ScalarReceivingRead, localAlternateDirective?: true, pendingPreparationAmount?: TextRange): UtteranceScalarSourceQuery {
+  return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective, pendingPreparationAmount,
     key: "utterance-current-scalar-source:" + source.key + ":" + memberFields +
-      (receiving ? ":" + receiving.key : "") + (localAlternateDirective ? ":local-withholding" : "") };
+      (receiving ? ":" + receiving.key : "") + (localAlternateDirective ? ":local-withholding" : "") +
+      (pendingPreparationAmount ? ":open-preparation:" + pendingPreparationAmount.start + ":" + pendingPreparationAmount.end : "") };
 }
 
 /** An unmeasured Method and its overt outgoing linker do not fill a
@@ -25714,6 +25768,29 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
       (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined));
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
   const scalar = scalarProcedureSource(source);
+  if (scalar && context) {
+    const material = measuredMaterialReceiving(context, scalar, sign.span.start, sign.span.end);
+    const scheduled = !material && scalar.materialAttachment && scalar.schedule && scalar.preparationBinding
+      ? scalarAdministrationRead(context, sign, scalar.kind === "guarded-scalar", true) : undefined;
+    if (material || scheduled) return { stage: "scalar-source", source: scalar, receiving: material ?? scheduled, memberRead: procedureMemberRead(sign.synsem) };
+  }
+  if (scalar?.kind === "scalar-unification" && context && scalar.preparationBinding && scalar.members === 1 &&
+      scalar.pendingStart === undefined && !scalar.route && !scalar.schedule && !scalar.prn && !scalar.cycle &&
+      !scalar.materialAttachment && !sign.synsem.head.method) {
+    const original = sign.synsem.head.dose?.actionBinding, range = original?.argument.span;
+    const site = sign.synsem.valence.site;
+    if (range && original?.preparation && !original.administration &&
+        sign.synsem.valence.instructionActions?.length === 1) {
+      if (!site && scalar.pendingEnd !== undefined)
+        return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem),
+          pendingPreparationAmount: range, receiving: scalarReceivingRead(context, sign, scalar) };
+      if (site?.range?.end === original.frame.span.end && range.end <= site.range.start &&
+          selectedDirectiveClosure(sign).closed) {
+        const completed = completedPreparationReceiving(context, scalar, range, undefined, sign.span.start, sign.span.end);
+        if (completed) return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem), receiving: completed };
+      }
+    }
+  }
   const localAmount = scalar?.kind === "scalar-unification" && scalar.preparationBinding &&
     scalar.members === 1 && scalar.pendingStart === undefined && scalar.pendingEnd === undefined &&
     !scalar.route && !scalar.schedule && !scalar.prn && !scalar.cycle && !sign.synsem.valence.site;
@@ -29933,7 +30010,13 @@ export function utteranceCurrentQuery(
           key: "authored-instruction:" + authoredInstruction.start + ":" + authoredInstruction.end };
       }
       const fronted = observedFrontedPreparation(sign, context);
-      if (fronted) return fronted;
+      if (fronted) {
+        const current = head.dose && cont.eventSelections?.length ? currentScalarSource(sign, context) : undefined;
+        // A locally bound material keeps the measured and fronted observations
+        // together; reducing it to procedure-only would erase its Amount.
+        if (current?.stage === "scalar-source" && current.source.materialAttachment && current.receiving) return current;
+        return fronted;
+      }
       return regimenAdjustmentObservation(sign) ?? postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
         currentScalarSource(sign, context) ?? orderedMeasureObservation(sign) ?? authoredEvent ?? detachedAmountObservation(sign) ??
@@ -29951,7 +30034,7 @@ export function utteranceCurrentQuery(
       if (current.stage === "open-measured-phase") return openMeasuredPhaseQuery(current);
       if (current.stage === "bound-time-choice") return boundTimeChoiceQuery(current);
       if (current.stage === "closed-procedural-conjunct") return current;
-      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective);
+      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective, current.pendingPreparationAmount);
       if (current.stage === "bound-amount-owner") return { ...current, key: "bound-amount-owner:" + current.fields + ":" + current.read.key };
 
       if (current.stage === "scope-predicate")

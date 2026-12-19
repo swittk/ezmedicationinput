@@ -18,7 +18,7 @@ export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./in
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
   routeHistoryMembership, TimingEvidenceIndex, type NativeEvidenceSource } from "./evidence-history";
 import { materialize, phaseArray, foldPhaseRow, canonicalSource, completeCoverage, nativeSourceMeaning, joinedTokens, joinedCoverage, SourceCursor,
-  JoinedVector, JoinedCoverage, motherSources, type PhaseList, type SourceVector } from "./source-history";
+  JoinedVector, JoinedCoverage, motherSources, sourceFirst, sourceLast, type PhaseList, type SourceVector } from "./source-history";
 import { conditionInputToken, conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
@@ -2698,9 +2698,12 @@ function mergeConditionAntecedents(
   return result;
 }
 
+function sentenceBoundaryAt(context: HpsgUnificationContext, index: number): boolean {
+  const at = context.sourceTokens?.[index];
+  return at?.kind === LexKind.Separator && /^[;.!?]$/u.test(at.original);
+}
 function afterSentenceBoundary(sign: Pick<HpsgConditionInput, "span">, context: HpsgUnificationContext): boolean {
-  const before = context.sourceTokens?.[sign.span.start - 1];
-  return before?.kind === LexKind.Separator && /^[;.!?]$/u.test(before.original);
+  return sentenceBoundaryAt(context, sign.span.start - 1);
 }
 
 /** A sentence-initial Manner can select a measured administration
@@ -13247,10 +13250,17 @@ export function finalizeCombinedSynsem(
   // A bare preparation is a dose head only after its actual daughters
   // close the administration. An open condition or consuming Action may
   // still select the earlier phrase as a procedure, including its Site.
-  if (completeSourceLimit !== undefined && consumedCount === completeSourceLimit &&
-      synsem.head.dose?.actionBinding?.preparation === "amount" && synsem.valence.site?.spatialRelation &&
-      synsem.valence.instructionActions?.length === 1)
-    synsem = completeSelectedAdministrationNominal(synsem, context.sourceText, true);
+  if (synsem.head.dose?.actionBinding?.preparation === "amount" && synsem.valence.site?.spatialRelation &&
+      synsem.valence.instructionActions?.length === 1) {
+    const owner = synsem.valence.instructionActions[0];
+    // An original Action and its final selected complement close locally,
+    // even when punctuation or an independent instruction follows. Its
+    // source-covered provisional nominal need not await end-of-input.
+    if (completeSourceLimit !== undefined && consumedCount === completeSourceLimit ||
+        owner === synsem.head.dose.actionBinding.frame && sourceFirst(left.tokens)?.sourceStart === owner.span.start &&
+        owner.span.end <= (sourceLast(right.tokens)?.sourceEnd ?? -1) && sentenceBoundaryAt(context, right.span.end))
+      synsem = completeSelectedAdministrationNominal(synsem, context.sourceText, true);
+  }
   // An open preparation may yet select a consuming Action. Its own
   // cadence closes as procedural only on a complete standalone mother.
   if (finalPreparation && consumedCount === context.sourceTokens?.length)

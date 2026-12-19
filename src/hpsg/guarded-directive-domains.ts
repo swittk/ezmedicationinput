@@ -18,7 +18,7 @@ import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstrain
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, inertThenSiteArity, spansSitePair,
   procedureSequenceConstraintForSite, type ProcedureSequenceBoundary, type ProcedureSequenceConstraint,
   type ProcedureSequenceInputConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
-import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
+import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendingMaterialParticipant, type MaterialValencePort,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type TextRange } from "../types";
@@ -1441,6 +1441,16 @@ function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalA
   return { ...source, localArgument: port, key, countFreeKey: key };
 }
 
+function withMaterialValence(source: ScalarUnificationConstraint, material: NonNullable<ScalarUnificationConstraint["materialValence"]>): ScalarUnificationConstraint {
+  const key = source.key + "|material-valence:" + material.value.id + ":" + material.amount.start + ":" + material.amount.end;
+  return { ...source, materialValence: material, key, countFreeKey: key };
+}
+
+function withMaterialAttachment(source: ScalarUnificationConstraint, role: AdviceArgumentRole, amount: TextRange): ScalarUnificationConstraint {
+  const key = source.key + "|material-attachment:" + role + ":" + amount.start + ":" + amount.end;
+  return { ...source, materialAttachment: { role, amount }, key, countFreeKey: key };
+}
+
 /** Several still-open arguments of one original measured Action may be
  * covered by one complete Event phrase. Independent measures, recipients,
  * modal/alternative readings and scope obligations retain their own ports. */
@@ -1492,6 +1502,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly nestedAdministration?: { readonly bound?: true; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly localArgument?: LocalArgumentPort;
+  readonly materialValence?: MaterialValencePort & { readonly amount: TextRange };
+  readonly materialAttachment?: { readonly role: AdviceArgumentRole; readonly amount: TextRange };
   readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
@@ -1846,6 +1858,23 @@ function scalarOwnedAccompaniment(synsem: HpsgSynsem, owner: AdviceFrame | undef
         (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.MealState &&
           arg.role !== AdviceArgumentRole.Material)) return;
   }
+  return event;
+}
+
+/** A selected companion is already an argument of the measured Action.
+ * Its local row is evidence, not another Action or medication occurrence. */
+function attachedMaterialEvent(synsem: HpsgSynsem, owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
+  const event = scalarAdviceEvent(synsem.cont.eventSelections);
+  if (!owner || event?.owner !== owner || event.kind !== "complement" || event.representation !== "instruction" ||
+      event.daughters.length !== 1 || event.arguments?.length !== 1 || event.timing || event.condition ||
+      event.instruction?.attachment !== "administration" || event.instruction.frames?.length !== 1) return;
+  const arg = event.arguments[0], constituent = event.daughters[0];
+  if (!arg.span || arg.span.end !== event.source.end || arg.span.start < event.source.start ||
+      (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) ||
+      arg.relation !== AdviceRelation.With || constituent.relation !== arg.relation || constituent.nominal.action ||
+      constituent.nominal.actionSynsem || constituent.quantity || constituent.unresolved ||
+      owner.args.indexOf(arg) < 0 || event.instruction.frames[0].args.length !== 1 ||
+      event.instruction.frames[0].args[0] !== arg) return;
   return event;
 }
 
@@ -2809,7 +2838,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     } else if (value.dose !== head.dose) return;
   }
   const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem, context);
-  const authoredAdvice = authoredTime ?? scalarOwnedAccompaniment(sign.synsem, action);
+  const materialEvent = localPreparation ? attachedMaterialEvent(sign.synsem, action) : undefined;
+  const authoredAdvice = authoredTime ?? scalarOwnedAccompaniment(sign.synsem, action) ?? materialEvent;
   const selectedAdvice = authoredAdvice ? undefined : scalarSelectedAdviceSet(sign.synsem, action);
   if (!scalarScheduleEvents(sign.synsem, action, authoredAdvice, selectedAdvice)) return;
   let selectedAdviceRows: Set<NonNullable<HpsgEventSelection["instruction"]>> | undefined;
@@ -2863,6 +2893,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  const material = localPreparation && context && pendingEnd !== undefined && pendingMaterialParticipant(context, binding!.frame, previousEnd);
+  if (material) result = withMaterialValence(result, { ...material, amount: binding!.argument.span! });
+  if (materialEvent) result = withMaterialAttachment(result, materialEvent.arguments![0].role, binding!.argument.span!);
   const point = unheadedClock ? "argument" : observedClockPoint(sign);
   if (point) result = clockSourceRole(result, point);
   else if (sign.type === "connector-sign" && cont.coordinationMarker && !cont.coordinationMarker.implicit &&
@@ -4123,6 +4156,10 @@ function composeScalarConstraintFields(
   let result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  if (left.materialAttachment && !right.members && right.schedule && selected.construction.headSide === "left")
+    result = withMaterialAttachment(result, left.materialAttachment.role, left.materialAttachment.amount);
+  if (owner?.materialValence && pendingEnd === owner.materialValence.end && sourceEnd < owner.materialValence.start)
+    result = withMaterialValence(result, owner.materialValence);
   if (left.measuredPeerTime && (left.pendingEnd === undefined || left.pendingEnd === sourceEnd) &&
       right.schedule && !right.members && !right.cycle && !right.prn && !left.schedule && !left.prn &&
       selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" &&
@@ -5656,7 +5693,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const onsite = state.localSiteCoordination === "marked-successor" ? MeasuredSuccessor :
           state.localSiteCoordination || state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
           state.pendingProcedureAdjunctEnd === undefined && !state.schedule && !state.prn ? LocalSiteCoordinationRole : 0;
-        return { left: onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
+        return { left: (state.materialValence ? 128 : 0) | onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
@@ -5771,6 +5808,18 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const procedure = composeProcedureEventConstraint(a, b);
       if (procedure) return procedure;
+      if (a.kind === "scalar-unification" && a.materialValence && b.kind === "procedure-material") {
+        const participant = a.materialValence;
+        if (participant.value !== b.participant || participant.start !== b.argumentStart ||
+            participant.end !== b.argumentEnd || a.pendingEnd !== b.sourceEnd ||
+            b.spanStart !== _split || b.spanEnd !== end) return;
+        const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
+            selected.construction.headSide !== "left") return;
+        return withMaterialAttachment(scalarConstraint(selected.motherType, a.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS.procedure,
+          a.route, a.schedule, a.prn, a.cycle, a.clause, a.members, a.owned + b.owned, a.scopeOwner,
+          end - start, a.preparationBinding, a.pendingStart), b.role, participant.amount);
+      }
       const method = composeProcedureMethodConstraint(a, b);
       if (method) return method;
       const localSite = composeLocalSiteCoordination(a, b);

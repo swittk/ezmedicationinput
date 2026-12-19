@@ -3,7 +3,7 @@ import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
 import { hasRegisteredInstructionActionSourcePreference, hasRegisteredInstructionActionWording } from "../instruction-locale-providers";
 import { hasRegisteredMedicationLocaleDetector } from "../locale-detection";
 import { NativePortIndex, type NativePortClass } from "./native-relation-admission";
-import { AdviceArgumentRole, AdviceForce, AdviceRelation } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
 import { selectedActionOwnsMethod, intrinsicActionDirective } from "./action-binding";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
@@ -59,6 +59,8 @@ export interface ProcedureMethodConstraint extends HpsgActiveConstraint {
 }
 export interface ProcedureMaterialConstraint extends HpsgActiveConstraint {
   readonly kind: "procedure-material";
+  readonly participant: NativePortClass;
+  readonly role: AdviceArgumentRole;
   readonly members: 0;
   readonly rows: 1;
   readonly features: 2;
@@ -88,13 +90,49 @@ export type ProcedureMethodInputConstraint = ProcedureMethodConstraint | Procedu
 
 type ProcedureMaterialShape = Pick<ProcedureMaterialConstraint,
   "owned" | "argumentStart" | "argumentEnd" | "spanStart" | "spanEnd" | "sourceStart" | "sourceEnd" | "traits"> &
-  { readonly argument: object };
+  { readonly argument: AdviceArgument };
 
 const argumentValues = new WeakMap<HpsgClauseContext, NativePortIndex>();
 function argumentValue(context: HpsgClauseContext, argument: object): NativePortClass {
   let index = argumentValues.get(context);
   if (!index) argumentValues.set(context, index = new NativePortIndex());
   return index.intern([{ kind: "value", value: argument }]);
+}
+/** Material and Substance are two registered readings of the same nominal
+ * participant. Only the role may refine: source, relation, coding, all its
+ * other AVM facts and the selected Event remain independently observable. */
+const participantValues = new WeakMap<HpsgClauseContext, WeakMap<AdviceArgument, NativePortClass>>();
+function participantValue(context: HpsgClauseContext, argument: AdviceArgument): NativePortClass {
+  let values = participantValues.get(context);
+  if (!values) participantValues.set(context, values = new WeakMap());
+  let result = values.get(argument);
+  if (!result) {
+    result = argumentValue(context, { ...argument, role: undefined });
+    values.set(argument, result);
+  }
+  return result;
+}
+export interface MaterialValencePort {
+  readonly value: NativePortClass;
+  readonly start: number;
+  readonly end: number;
+}
+const terminalMaterial = new WeakMap<AdviceFrame, AdviceArgument | false>();
+export function pendingMaterialParticipant(context: HpsgClauseContext, frame: AdviceFrame,
+  through: number): MaterialValencePort | undefined {
+  let argument = terminalMaterial.get(frame);
+  if (argument === undefined) {
+    argument = false;
+    for (const item of frame.args) {
+      if (item.span?.end !== frame.span.end || item.relation !== AdviceRelation.With ||
+          (item.role !== AdviceArgumentRole.Material && item.role !== AdviceArgumentRole.Substance)) continue;
+      if (argument) { argument = false; break; }
+      argument = item;
+    }
+    terminalMaterial.set(frame, argument);
+  }
+  if (argument && argument.span && through < argument.span.start)
+    return { value: participantValue(context, argument), start: argument.span.start, end: argument.span.end };
 }
 function only(value: object, fields: readonly string[]): boolean {
   for (const key of Object.keys(value))
@@ -217,7 +255,7 @@ export function procedureMaterialConstraint(context: HpsgClauseContext, sign: Hp
   const key = ["procedure-material", fields.owned, fields.traits, fields.spanStart, fields.spanEnd,
     fields.sourceStart, fields.sourceEnd, fields.argumentStart, fields.argumentEnd, value.id].join("|");
   return { ...fields, kind: "procedure-material", members: 0, rows: 1, features: 2,
-    argumentValue: value, key, countFreeKey: key };
+    argumentValue: value, role: argument.role, participant: participantValue(context, argument), key, countFreeKey: key };
 }
 
 export function procedureMethodInputConstraint(context: HpsgClauseContext, sign: HpsgSign):
