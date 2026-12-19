@@ -1541,6 +1541,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly immediate?: true;
   readonly repeatAlternative?: true;
   readonly repeatModifier?: number;
+  /** Original nominal selected by a governor or supplied by a measured, scheduled daughter. */
+  readonly repeatNominal?: TextRange;
   readonly elapsedPoint?: NativeElapsedPoint;
   readonly frontedElapsed?: NativeElapsedPoint;
   readonly elapsedDemand?: AdviceFrame["args"][number];
@@ -5026,6 +5028,11 @@ export function leadingImplicitActionConstraint(source: IndependentActionConstra
   return markedActionConstraint(source);
 }
 
+function withRepeatNominal(value: ScalarUnificationConstraint, nominal: TextRange): ScalarUnificationConstraint {
+  const key = value.key + "|repeat-nominal:" + nominal.start + ":" + nominal.end;
+  return { ...value, key, countFreeKey: key, repeatNominal: nominal };
+}
+
 function withRepeatModifier(value: ScalarUnificationConstraint, repeatModifier: number): ScalarUnificationConstraint {
   const key = value.key + "|modifier:" + repeatModifier;
   return { ...value, repeatModifier, key, countFreeKey: key };
@@ -5105,8 +5112,8 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     if (!open || action.modality || action.force !== AdviceForce.Sequence || !arg.span ||
         arg.span.start < end || arg.span.end !== action.span.end ||
         !acceptsElidedRepeatDose(frameActionDefinition(action, context.options))) return;
-    return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-      cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, arg.span.end), RepeatFields.SelectAmount);
+    return withRepeatNominal(repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, arg.span.end), RepeatFields.SelectAmount), arg.span);
   }
   // A closed elapsed point can select an occurrence ceiling. The
   // ceiling cannot independently license a cadence or second Amount.
@@ -5288,6 +5295,14 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return repeatState(scalarConstraint(selected.motherType, a.traits | b.traits, false, false, a.prn, false,
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
       closed ? slots | RepeatFields.ClosedInterval : slots);
+  }
+  if (a.repeatSlots === RepeatFields.SelectAmount && b.kind === "scalar-unification" &&
+      a.repeatNominal && b.repeatNominal && a.repeatNominal.start === b.repeatNominal.start &&
+      a.repeatNominal.end === b.repeatNominal.end && b.schedule && !b.members) {
+    const selected = selectSchema(a.traits, b.traits);
+    if (selected?.construction.operation !== "unify") return;
+    return repeatState(scalarConstraint(selected.motherType, a.traits | b.traits, false, true, false, false,
+      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Scheduled);
   }
   if (a.repeatSlots === RepeatFields.SelectAmount && b.type === "dose-sign" && a.pendingEnd === end && !b.members)
     return repeatState(scalarConstraint("head-complement-phrase", a.traits | b.traits, false, false, false, false,
@@ -5806,7 +5821,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (closedSignedConsequent(state) ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             state.measuredProhibition !== "time") ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
-            (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
+            (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
             (state.type === "schedule-sign" || state.type === "clause-sign" || state.type === "head-marker-phrase" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
       }
@@ -6118,6 +6133,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
+        if (result?.kind === "scalar-unification" && !result.members && !result.route && !result.prn &&
+            leftScalar.kind === "scalar-unification" && leftScalar.type === "dose-sign" && !leftScalar.members &&
+            rightScalar.kind === "scalar-unification" && rightScalar.repeatModifier && !rightScalar.members &&
+            boundedRepeatSchedule(rightScalar.repeatModifier) && !leftScalar.schedule &&
+            context.clinicalCache.lexicalAmountEnd?.get(context.tokens[start].sourceStart) === context.tokens[_split - 1].sourceEnd) {
+          // The governor selects this Amount, not the entire surrounding Schedule.
+          return withRepeatNominal(result, { start: context.tokens[start].sourceStart, end: context.tokens[_split - 1].sourceEnd });
+        }
         if (result?.kind === "scalar-unification" && result.type === "head-marker-phrase" &&
             a.kind === "predicate-boundary" && a.localDelimiter && rightScalar.kind === "scalar-unification" &&
             rightScalar.type === "schedule-sign" && !rightScalar.members && rightScalar.repeatModifier)
