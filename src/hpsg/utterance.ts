@@ -1984,7 +1984,7 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
 }
 function adjunctLink(sign: HpsgSign): HpsgUtterance["pending"] {
   const link = utteranceLink(sign);
-  return link?.kind === "independent" || link?.kind === "coordination" ? link : undefined;
+  return link?.kind === "independent" || link?.kind === "coordination" || link?.kind === "sequence" ? link : undefined;
 }
 
 /** The marker supplies a syntactic slot. Only the implicit conjunction
@@ -1997,7 +1997,7 @@ const enum AdjunctSlot {
 function adjunctSlot(sign: HpsgSign): AdjunctSlot | 0 {
   const link = adjunctLink(sign);
   if (!link) return 0;
-  if (link.kind === "independent") return AdjunctSlot.Independent;
+  if (link.kind === "independent" || link.kind === "sequence") return AdjunctSlot.Independent;
   if (!link.implicit) return AdjunctSlot.Conjunction;
   return implicitCoordinationDelimiter(sign) ? AdjunctSlot.Counted : AdjunctSlot.Implicit;
 }
@@ -2401,7 +2401,7 @@ export function markedAdjunctRule(
   admission: "join",
   left: "connector-sign",
   daughterKeys: [
-    { left: sign => !!adjunctLink(sign)?.implicit },
+    { left: sign => !!adjunctLink(sign)?.implicit || adjunctLink(sign)?.kind === "sequence" },
     { left: sign => {
       const link = adjunctLink(sign);
       return link?.kind === "coordination" && !link.implicit;
