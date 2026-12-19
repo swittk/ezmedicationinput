@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const from = "2027-01-04T00:00:00Z";
 const week = { orderedAt: from, from, timeZone: "UTC", limit: 22,
@@ -22,5 +22,17 @@ it.each([
     const due = nextDueDosesDetailed(JSON.parse(JSON.stringify(data)), week).filter(d => d.time < "2027-01-11");
     expect(due.map(d => [d.time.slice(8, 16), d.administration.target?.text,
       d.administration.amounts?.[0]?.quantity?.value])).toEqual(doses.slice().sort());
+  }
+});
+
+it("withholds only the named Tuesday morning occurrence within the original weekday pair", () => {
+  const p = parseSig("กิน 2 เม็ดเช้าเย็นวันอังคารและวันพฤหัสบดี, งดมื้อเช้าวันอังคาร.");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const form of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(form));
+    const due = nextDueDosesDetailed(dosage, week).filter(d => d.time < "2027-01-11");
+    expect(due.map(d => [d.time.slice(8, 16), d.administration.amounts?.[0]?.quantity?.value]))
+      .toEqual([["05T19:30", 2], ["07T07:15", 2], ["07T19:30", 2]]);
+    expect(calculateTotalUnits({ ...week, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(6);
   }
 });
