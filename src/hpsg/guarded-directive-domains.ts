@@ -1471,7 +1471,9 @@ function openEventArguments(frame: AdviceFrame, end: number): boolean {
 
 /** The receipt is a finite interface bit, not a list of valence
  * alternatives. The caller retains original Event features for materialization. */
-function withEventTail(source: ScalarUnificationConstraint, eventTail: "required" | "whole"): ScalarUnificationConstraint {
+type EventTail = "required" | "whole" | "conjunction" | "left-of-conjunction" | "right-of-conjunction";
+
+function withEventTail(source: ScalarUnificationConstraint, eventTail: EventTail): ScalarUnificationConstraint {
   const key = source.key + "|event-tail:" + eventTail;
   return { ...source, eventTail, key, countFreeKey: key };
 }
@@ -1498,7 +1500,7 @@ function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): bool
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedInstructionAdjunct?: "event" | "purpose";
   readonly attachedInstructionAdjunct?: "event" | "purpose";
-  readonly eventTail?: "required" | "whole";
+  readonly eventTail?: EventTail;
   readonly nestedAdministration?: { readonly bound?: true; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly localArgument?: LocalArgumentPort;
@@ -1707,15 +1709,17 @@ export function scalarActivityTime(synsem: HpsgSynsem): HpsgEventSelection | und
  * Time. The frame is a rendering witness of that very Event, not a second
  * selected Action. Its text never becomes a scheduled trigger here. */
 export function scalarAuthoredEventTime(synsem: HpsgSynsem): HpsgEventSelection | undefined {
-  const events = synsem.cont.eventSelections;
-  if (events?.length !== 1) return;
-  const event = events[0], instruction = event.instruction;
+  const event = scalarAdviceEvent(synsem.cont.eventSelections);
+  if (!event) return;
+  const instruction = event.instruction;
   if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
       event.condition || event.initialActivity || event.daughters.length !== 1 ||
       event.arguments?.length !== 1 || instruction?.frames?.length !== 1 ||
       instruction.coding || instruction.attachment !== "administration") return;
   const daughter = event.daughters[0], arg = event.arguments[0], frame = instruction.frames[0];
-  if (daughter.nominal.action || daughter.nominal.actionSynsem || frame.force !== AdviceForce.Instruction ||
+  const samePositiveOwner = event.owner && !event.owner.polarity && !event.owner.modality &&
+    frame.force === event.owner.force && selectedActionOrigin(frame) === selectedActionOrigin(event.owner);
+  if (daughter.nominal.action || daughter.nominal.actionSynsem || frame.force !== AdviceForce.Instruction && !samePositiveOwner ||
       frame.args.length !== 1 || frame.args[0] !== arg || arg.role !== AdviceArgumentRole.Time ||
       !arg.authoredPhrase || arg.span?.start !== event.source.start || arg.span.end !== event.source.end ||
       frame.span.start !== event.source.start || frame.span.end !== event.source.end) return;
@@ -3241,9 +3245,18 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
-  return result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
+  const value = result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
     (result.type === "connector-sign" || !!(result.traits & SIGN_TRAIT_BITS.site))
     ? withSiteConjunction(result) : result;
+  return eventConjunctionSource(sign, value);
+}
+
+/** Only the original coordinator may bridge two complete Event daughters. */
+function eventConjunctionSource(sign: HpsgSign, value: ScalarUnificationConstraint | undefined): ScalarUnificationConstraint | undefined {
+  const marker = sign.synsem.cont.coordinationMarker;
+  return value && sign.type === "connector-sign" && marker?.coordination === "conjunction" &&
+    marker.sourceRange?.start === sign.tokens[0].sourceStart &&
+    marker.sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd ? withEventTail(value, "conjunction") : value;
 }
 
 function withSiteConjunction(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
@@ -4219,7 +4232,18 @@ function composeScalarConstraintFields(
       right.schedule && !right.members && !right.cycle && !right.prn && !left.schedule && !left.prn &&
       selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" &&
       pendingEnd === undefined && pendingStart === undefined) result = signedAlternativeScope(result, "peer");
-  if (!members && left.eventTail === "whole" && right.eventTail === "whole") result = withEventTail(result, "whole");
+  if (!members) {
+    const a = left.eventTail, b = right.eventTail, construction = selected.construction;
+    if (a === "whole" && b === "whole" || operation === "unify" && construction.kind === "generic" &&
+        (a === "left-of-conjunction" && b === "whole" || a === "whole" && b === "right-of-conjunction"))
+      result = withEventTail(result, "whole");
+    else if (operation === "unify" && construction.kind === "head-marker") {
+      if (construction.headSide === "left" && a === "whole" && b === "conjunction")
+        result = withEventTail(result, "left-of-conjunction");
+      else if (construction.headSide === "right" && a === "conjunction" && b === "whole")
+        result = withEventTail(result, "right-of-conjunction");
+    }
+  }
   if (right.closedInstructionAdjunct) {
     const attached = right.closedInstructionAdjunct;
     const key = result.key + (attached === "event" ? "|attached-instruction-adjunct" : "|attached-purpose-nominal");
@@ -4790,7 +4814,7 @@ export interface PredicateBoundaryConstraint extends HpsgActiveConstraint {
 function implicitDelimiterScalar(sign: HpsgSign): ScalarScopeConstraint | undefined {
   if (!implicitCoordinationDelimiter(sign) || sign.type !== "connector-sign") return;
   const synsem = { ...sign.synsem, cont: { ...sign.synsem.cont, instructionRelationMarkers: undefined } };
-  return readScalarConstraint({ ...sign, synsem }, false);
+  return eventConjunctionSource(sign, readScalarConstraint({ ...sign, synsem }, false));
 }
 
 function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstraint | undefined {
