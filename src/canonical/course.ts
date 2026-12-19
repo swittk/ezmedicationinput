@@ -12,7 +12,6 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { inheritedFrameTimeRelation } from "../instruction-graph-ownership";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { isCadenceArgument } from "../timing-coding";
 import { relationHasSemanticClass } from "../relation-terminology";
@@ -95,7 +94,9 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
     }
     if (!arg.normalized ||
         !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
-    const relation = arg.relation ?? inheritedFrameTimeRelation(action);
+    // The canonical producer states a Time's relation; this consumer
+    // does not derive one from the frame's grammar.
+    const relation = arg.relation;
     if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
       const limit: AdviceClockLimit = { relation, time: arg.normalized, quantity: arg.quantity };
       if (relation === AdviceRelation.Before) (before ??= []).push(limit);
