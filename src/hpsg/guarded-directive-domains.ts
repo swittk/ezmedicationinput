@@ -1,3 +1,4 @@
+import { LexKind } from "../lexer/token-types";
 import { literalPortKey } from "./port-key";
 import { selectedActionOrigin } from "../action-origin";
 import { isWeekdayTimeArgument } from "../action-complements";
@@ -1595,6 +1596,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly owned: number;
   readonly followUp?: true;
   readonly independentAdvice?: true;
+  readonly indicatedConsequent?: true;
 }
 
 function scalarConstraint(
@@ -4122,6 +4124,10 @@ function composeScalarConstraintFields(
         amountOwner.directObject ? left.type !== "head-complement-phrase" || left.pendingEnd !== amountOwner.end :
         left.type !== "method-sign" || (amountOwner.measuredNominal
           ? left.pendingEnd !== undefined && left.pendingEnd !== amountOwner.end : left.pendingEnd !== undefined)))) return;
+  if (right.indicatedConsequent) return;
+  if (left.indicatedConsequent && (right.members !== 1 || right.prn || right.preparationBinding ||
+      right.signedNegative || !right.scopeOwner || !(right.traits & SIGN_TRAIT_BITS.dose) ||
+      !(right.traits & SIGN_TRAIT_BITS["administration-head"]) || right.directiveScope || right.relativeTime)) return;
   if (left.relativeTime || right.relativeTime || left.directiveScope || right.directiveScope || left.members && right.members ||
       (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
       (right.traits & SIGN_TRAIT_BITS["administration-head"])) return;
@@ -5822,12 +5828,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const onsite = state.localSiteCoordination === "marked-successor" ? MeasuredSuccessor :
           state.localSiteCoordination || state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
           state.pendingProcedureAdjunctEnd === undefined && !state.schedule && !state.prn ? LocalSiteCoordinationRole : 0;
+        const indicatedLead = state.kind === "scalar-unification" && state.type === "prn-sign" && state.prn && !state.members &&
+          !(state.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.marker)) ? LocalSiteCoordinationRole : 0;
         // An unheaded typed Schedule can be the original head of a local
         // marker construction. The consequent still selects the marked adjunct.
         const temporalHead = state.kind === "scalar-unification" && state.schedule && !state.members &&
           !state.directiveScope && state.type === "schedule-sign" &&
           !(state.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked));
-        return { left: (temporalHead ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
+        return { left: (temporalHead ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
@@ -5974,6 +5982,21 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           true, end - start, false);
         const key = value.key + "|nested-administration-bound:" + nested.source.start + ":" + nested.source.end;
         return { ...value, nestedAdministration: { ...nested, bound: true }, key, countFreeKey: key };
+      }
+      if (a.kind === "scalar-unification" && a.type === "prn-sign" && a.prn && !a.members &&
+          !(a.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.marker)) &&
+          b.kind === "procedure-sequence-marker" && b.relation === AdviceRelation.Then && !b.implicit) {
+        const before = context.tokens[start - 1];
+        if (before?.kind === LexKind.Separator && /^[;.!?]$/u.test(before.original)) {
+          const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+          if (selected?.construction.kind === "head-marker" && selected.construction.headSide === "left") {
+            const marked = scalarConstraint(selected.motherType, a.traits | SIGN_TRAIT_BITS.marked,
+              false, false, true, false, a.clause, 0, a.owned + b.owned, true,
+              a.sourceWidth + b.spanEnd - b.spanStart, false);
+            const key = marked.key + "|indicated-consequent";
+            return { ...marked, indicatedConsequent: true, key, countFreeKey: key };
+          }
+        }
       }
       const procedure = composeProcedureEventConstraint(a, b);
       if (procedure) return procedure;
