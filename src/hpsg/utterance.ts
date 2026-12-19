@@ -26929,17 +26929,27 @@ function signedGovernorUsesAlternativeScope(context: HpsgClauseContext, start: n
   return implicit;
 }
 
-/** A measured peer with its own Action is an alternative administration.
- * A headless Amount or Time may instead fill the predecessor's open choice;
- * that is the native ellipsis equation, not a second independent Action. */
-function selectsMeasuredMember(context: HpsgClauseContext, start: number, marker: UtteranceTimeMarkerCurrent | UtteranceTimeMarkerQuery,
-  body: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
-  if (marker.stage === "conjunction-marker") return scalarMemberSeries(body);
-  if (body.stage !== "scalar-source" || body.source.members !== 1 || body.source.directiveScope ||
-      body.source.signedNegative || body.source.preparationBinding) return false;
+/** Both projection and materialization carry the same selected member.
+ * An unmeasured conjunction can still select a series without a scalar
+ * body (undefined). Only false declines the marker. */
+function selectedMeasuredMember(context: HpsgClauseContext, start: number, split: number,
+  marker: UtteranceTimeMarkerCurrent | UtteranceTimeMarkerQuery,
+  body: UtteranceCurrent | UtteranceCurrentConstraint): UtterancePendingScalarsCurrent["measured"] | false {
+  if (marker.stage === "conjunction-marker")
+    return scalarMemberSeries(body) ? pendingMeasuredMember(body, context, split) : false;
+  if (!start || body.stage !== "scalar-source") return false;
   const read = body.receiving;
-  if (read?.kind !== "scalar-administration" || !read.bound || !read.doseRange ||
-      read.incoming || read.outgoing || read.guarded || !start) return false;
+  if (read?.kind !== "scalar-administration") return false;
+  if (read.bound) {
+    if (body.source.members !== 1 || body.source.directiveScope || body.source.signedNegative ||
+        body.source.preparationBinding || !read.doseRange || read.incoming || read.outgoing || read.guarded) return false;
+  } else {
+    // An independently timed Amount can await its Method on the original
+    // coordination. A Site requires its own recipient binding, which
+    // this scalar member cannot carry.
+    if (!read.timed || body.source.members !== 0 || !body.source.scopeOwner ||
+        (body.source.traits & SIGN_TRAIT_BITS.site)) return false;
+  }
   // A measured right daughter alone is not evidence for two independently
   // administered choices. A procedure may select its own Amount as Theme
   // or vehicle; its original reading must still receive the measured option.
@@ -26952,7 +26962,8 @@ function selectsMeasuredMember(context: HpsgClauseContext, start: number, marker
     if (source.attachmentClass !== "administration" || source.frame.polarity || source.frame.modality ||
         amount?.role !== AdviceArgumentRole.Amount || !amount.span) return false;
   }
-  return true;
+  const measured = pendingMeasuredMember(body, context, split);
+  return read.bound || measured ? measured : false;
 }
 
 function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
@@ -30765,10 +30776,11 @@ export function utteranceCurrentQuery(
           }
           if (left.stage === "implicit-delimiter" && right.stage === "pending-scalars" &&
               retainsScalarMemberMarker(active, right.marker)) return right;
-          if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") && selectsMeasuredMember(context, start, left, right) &&
+          if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") &&
               retainsPendingTimeMarker(active, left.receiving?.marker)) {
-            return pendingScalarsQuery(left, true, undefined,
-              pendingMeasuredMemberQuery(pendingMeasuredMember(right, context, split)));
+            const measured = selectedMeasuredMember(context, start, split, left, right);
+            if (measured !== false)
+              return pendingScalarsQuery(left, true, undefined, pendingMeasuredMemberQuery(measured));
           }
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
               (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
@@ -31040,10 +31052,11 @@ export function utteranceCurrentQuery(
           }
           if (left.stage === "implicit-delimiter" && right.stage === "pending-scalars" &&
               retainsScalarMemberMarker(active, right.marker)) return right;
-          if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") && selectsMeasuredMember(context, start, left, right) &&
+          if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") &&
               retainsPendingTimeMarker(active, left.receiving.marker)) {
-            return { stage: "pending-scalars", marker: left, hasAmountSource: true,
-              measured: pendingMeasuredMember(right, context, split) };
+            const measured = selectedMeasuredMember(context, start, split, left, right);
+            if (measured !== false)
+              return { stage: "pending-scalars", marker: left, hasAmountSource: true, measured };
           }
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
               (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
