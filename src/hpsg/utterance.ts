@@ -23136,6 +23136,17 @@ const administrationTimePorts = daughterRoleMask<ScalarAdministrationReceivingRe
   [UtteranceRole.ClockRecipient, read => !read.hasClock],
   [UtteranceRole.TreatmentIndex, read => !!read.independentPhaseOrigin]);
 
+/** A bare cadence can still select displaced Event positions. Once
+ * another dimension is attached the range remains authored evidence,
+ * but the position selector is no longer a receiving observation. */
+function positionCadenceSource(
+  read: ScalarAdministrationReceivingRead | ScalarModifierReceivingRead | ScalarRecipientReceivingRead
+): ScalarCadenceRange | undefined {
+  if (read.dimensions !== ScalarModifierDimension.Cadence) return;
+  if (read.kind !== "scalar-administration") return read.selectedCadenceRange;
+  return read.bound && !read.guarded ? read.boundCadence : undefined;
+}
+
 function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarAdministrationReceivingRead,
   start: number, end: number): ScalarAdministrationReceivingRead {
   const range = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
@@ -23174,7 +23185,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
     (!read.bound && !read.unmeasured && read.clockRange
       ? "|clock:" + read.clockRange.start + ":" + read.clockRange.end : "") +
-    positionCadenceKey(cadence) +
+    positionCadenceKey(positionCadenceSource(read)) +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
     (read.selectedCourseOrigin ? "|course-origin:" + read.selectedCourseOrigin.start + ":" + read.selectedCourseOrigin.end : "") +
     (read.boundCourseResult ? "|course-result:" + read.boundCourseResult.start + ":" + read.boundCourseResult.end : "") +
@@ -23431,7 +23442,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
       (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
       (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" +
-      positionCadenceKey(read.selectedCadenceRange) +
+      positionCadenceKey(positionCadenceSource(read)) +
       (read.selectedPrnRange ? "prn:" + read.selectedPrnRange.start + ":" + read.selectedPrnRange.end + ":" : "") +
       (read.selectedCourseRange?.start ?? "") + ":" + (read.selectedCourseRange?.end ?? "") + ":" +
       (read.dosePeriodMaxRange?.start ?? "") + ":" + (read.dosePeriodMaxRange?.end ?? "") + ":" +
@@ -23756,7 +23767,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     read.initialIndicationRange?.start, read.initialIndicationRange?.end,
     weekdayPositionKey(read.position)].join("|") + (read.statedCount ? "|count:" + read.statedCount.value + ":" +
       read.statedCount.range.start + ":" + read.statedCount.range.end : "") + (read.eventChoice ? "|event-choice" : "") +
-    positionCadenceKey(read.selectedCadenceRange) +
+    positionCadenceKey(positionCadenceSource(read)) +
     (read.productRoute ? "|product-route" : "") +
     (read.independentPhaseOrigin ? "|phase-origin:" + (selectedPhaseIndexStart ?? "") : "") +
     (read.relativeStart ? "|relative-start:" + read.relativeStart.start + ":" + read.relativeStart.end : "") +
@@ -25083,8 +25094,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     members: 1, rankMode: 12, actionCount: read.kind === "scalar-administration" && (read.bound || read.unmeasured) ? source.members : 0,
     featureBound: source.features, ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
     detachedRoute: read.kind === "scalar-modifier" && read.route && !source.members ? true : undefined,
-    selectedPositionCadence: read.kind === "scalar-administration" && read.bound && !read.guarded &&
-      read.dimensions === ScalarModifierDimension.Cadence ? read.boundCadence?.positionCadence : undefined,
+    selectedPositionCadence: read.kind === "scalar-administration" ? positionCadenceSource(read)?.positionCadence : undefined,
     nativeConstraints: read.constraints,
     nativeRoles: { left: read.left, right: read.right }, position, scalarTemporal: position ? true : undefined };
 }

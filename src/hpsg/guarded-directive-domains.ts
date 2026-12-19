@@ -4873,6 +4873,13 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
   }
   const scalar = scalarUnificationConstraint(sign, context);
   if (scalar) {
+    // Both the original source and its current query consume the same
+    // recurrence operand, including when it also licenses a procedure.
+    if (!scalar.members && scalar.schedule && sign.type === "schedule-sign" &&
+        !sign.synsem.cont.eventSelections?.length && !sign.synsem.cont.instructionRelationMarkers?.length &&
+        !sign.synsem.cont.coordinationMarker && !sign.synsem.cont.clinicalAdjunct &&
+        !sign.synsem.valence.temporal?.constraints?.length && procedureRecurrence(sign.synsem))
+      return procedureCadenceState(scalar, "operand");
     // A Method with its entire authored complement is both a scalar
     // constituent and a permitted signed peer. Classification order must
     // not erase the second port when the first one also succeeds.
@@ -6160,11 +6167,6 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     if (value?.kind === "scalar-unification" && value.directiveCoordination === "ancillary" &&
         independentNominalDirective(sign.synsem, context.options))
       value = procedureCadenceState(value, "owner");
-    if (value?.kind === "scalar-unification" && !value.members && value.schedule && sign.type === "schedule-sign" &&
-        !sign.synsem.cont.eventSelections?.length && !sign.synsem.cont.instructionRelationMarkers?.length &&
-        !sign.synsem.cont.coordinationMarker && !sign.synsem.cont.clinicalAdjunct &&
-        !sign.synsem.valence.temporal?.constraints?.length && procedureRecurrence(sign.synsem))
-      value = procedureCadenceState(value, "operand");
     // An unowned Event can also fill a recurrence adjunct when its original
     // producer is a procedure Activity. Preserve that independent port.
     if (value?.kind === "scalar-unification" && context.clinicalCache.immediateSuccessors &&
