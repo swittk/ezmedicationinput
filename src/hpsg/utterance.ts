@@ -1982,6 +1982,28 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
   return !!(s.valence.instructionCoordinations?.length || pendingConditionalTarget(s) ||
     schedule && LIMITS.some(key => schedule[key] !== undefined));
 }
+/** Care steps that follow a dose. Course, cessation and preparation steps
+ * keep their own receivers. */
+const FOLLOWING_STEP_CLASSES = new Set(["ingest", "position"]);
+
+/** One complete affirmative step that is not itself an administration. */
+function standaloneStep(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
+  if (actions?.length !== 1 || head.dose || head.method?.headClass === "administration" ||
+      head.schedule && head.schedule.attachmentClass !== "procedure" || valence.prn ||
+      valence.instructionWithholding?.length || cont.condition || cont.guard || cont.clinicalAdjunct ||
+      cont.utterance) return false;
+  const owner = actions[0];
+  return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
+    FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
+    // A measured, clocked or meal-relative step has its own schedule receiver.
+    !owner.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
+      arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.MealState) &&
+    owner.span.start === sign.tokens[0].sourceStart &&
+    owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    closed(sign) && selectedDirectiveClosure(sign).closed;
+}
+
 /** One complete warning, affirmative or negated, with its own predicate. */
 function standaloneWarning(sign: HpsgSign): boolean {
   return independentWarningAdvice(sign) || independentInstructionHead(sign, true);
@@ -2013,6 +2035,8 @@ interface MarkedAdjunctSelection {
   standaloneAdvice?: boolean;
   /** A shorter warning cannot strand its own trailing qualifier. */
   clauseFinal?: boolean;
+  /** An affirmative step closes the whole direction after an authored Amount. */
+  closingStep?: boolean;
 }
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
 
@@ -2028,6 +2052,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   }
   if (!selected || selected.standaloneAdvice && context &&
       intrinsicConditionMarkerAt(context, right.span.end)) return;
+  if (selected.closingStep && context && (context.clinicalCache.lastLexicalAmountStart === undefined ||
+      context.tokens.slice(right.span.end, context.limit).some(token => !/^[.;,!]$/.test(token.original)))) return;
   if (selected.clauseFinal && context && right.span.end < context.limit &&
       !/^[.;,!]$/.test(context.tokens[right.span.end].original)) return;
   // The shared decision may nominate a boundary, but the actual edge
@@ -2123,7 +2149,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
   // A written conjunction can also join one complete warning of its own.
-  const ownWarning = standaloneWarning(right);
+  const ownStep = standaloneStep(right);
+  const ownWarning = standaloneWarning(right) || ownStep;
   if (!implicit && !ownWarning && !overtAdjunctOperand(right)) return;
   // An alternative marker can first take its punctuation while still
   // waiting for the antecedent. In particular, withholding advice has no
@@ -2143,7 +2170,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // adjunct across an overt conjunction, including after terminal
   // closure. Its own cadence cannot license a medication member.
   const localSafety = implicit
-    ? scopedSafetyInstruction(right) ||
+    ? scopedSafetyInstruction(right) || ownStep ||
         negative && (sharedProhibition(right) || independentInstructionHead(right, true)) ||
         independentWarningAdvice(right)
     : coordination && (ownWarning || negative && sharedProhibition(right) &&
@@ -2266,7 +2293,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
     ? "head-marker-phrase" : "utterance-adjunct-phrase";
   // A standalone warning closes the earlier clauses as a prohibition does.
-  return { type, clauseFinal: !implicit && !overtAdjunctOperand(right),
+  return { type, closingStep: ownStep, clauseFinal: ownStep || !implicit && !overtAdjunctOperand(right),
     boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
@@ -2417,7 +2444,7 @@ export function markedAdjunctRule(
     { left: sign => {
       const link = adjunctLink(sign);
       return link?.kind === "coordination" && !link.implicit;
-    }, right: sign => overtAdjunctOperand(sign) || standaloneWarning(sign) }
+    }, right: sign => overtAdjunctOperand(sign) || standaloneWarning(sign) || standaloneStep(sign) }
   ],
   daughterRelation: markedAdjunctDaughterRelation,
   daughterPorts: markedAdjunctPorts,

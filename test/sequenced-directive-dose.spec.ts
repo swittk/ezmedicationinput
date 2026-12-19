@@ -63,3 +63,18 @@ describe("a warning joined by a written conjunction", () => {
     expect(result.meta.leftoverText).toBe("and do not drink twice daily");
   });
 });
+
+describe("a closing drinking or positioning step after the dose", () => {
+  it.each([
+    "Take 1 tablet. Drink plenty of water",
+    "Take 1 tablet then drink plenty of water",
+    "Take 1 tablet and drink plenty of water",
+    "Take 1 tablet. Drink water",
+    "Take 1 tablet and stay upright for 30 minutes",
+    "กินยา 1 เม็ด แล้วดื่มน้ำตาม"
+  ])("keeps the dose and reads the step: %s", (input) => {
+    const result = parseSig(input);
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1]);
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
+});
