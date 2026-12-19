@@ -22545,7 +22545,7 @@ interface UtteranceScalarsCurrent {
   readonly trailingAlternative?: ConditionalLinkObservation;
 }
 
-type ScalarMemberMarkerCurrent = UtteranceConjunctionCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent;
+type ScalarMemberMarkerCurrent = UtteranceTimeMarkerCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent;
 
 interface UtterancePendingScalarsCurrent {
   readonly stage: "pending-scalars";
@@ -25486,7 +25486,7 @@ type UtteranceAlternativeQuery = Omit<UtteranceConjunctionQuery, "stage"> & {
 };
 type UtteranceTimeMarkerQuery = UtteranceConjunctionQuery | UtteranceAlternativeQuery;
 
-type ScalarMemberMarkerQuery = UtteranceConjunctionQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery;
+type ScalarMemberMarkerQuery = UtteranceTimeMarkerQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery;
 
 interface UtterancePendingScalarsQuery extends HpsgActiveConstraint {
   readonly stage: "pending-scalars";
@@ -26216,13 +26216,13 @@ function independentScalarBoundary(link?: HpsgUtterance["pending"]): TextRange |
 
 function scalarGroupTailBoundary(right: UtteranceCurrent | UtteranceCurrentConstraint): TextRange | undefined {
   if (right.stage === "scalar-members") return right.tailBoundary;
-  if (right.stage === "pending-scalars" && right.marker.stage !== "conjunction-marker")
+  if (right.stage === "pending-scalars" && phaseMemberMarker(right.marker))
     return independentScalarBoundary(right.marker.pending);
 }
 
 function scalarGroupLastDose(right: UtteranceCurrent | UtteranceCurrentConstraint): TextRange | undefined {
   if (right.stage === "scalar-members") return right.lastDose;
-  if (right.stage !== "pending-scalars" || right.marker.stage === "conjunction-marker" ||
+  if (right.stage !== "pending-scalars" || !phaseMemberMarker(right.marker) ||
       !independentScalarBoundary(right.marker.pending)) return;
   const read = right.measured?.body.receiving;
   return read?.kind === "scalar-administration" && !read.incoming && !read.outgoing ? read.doseRange : undefined;
@@ -26312,6 +26312,19 @@ function signedGovernorUsesAlternativeScope(context: HpsgClauseContext, start: n
   return implicit;
 }
 
+/** A measured peer with its own Action is an alternative administration.
+ * A headless Amount or Time may instead fill the predecessor's open choice;
+ * that is the native ellipsis equation, not a second independent Action. */
+function selectsMeasuredMember(marker: UtteranceTimeMarkerCurrent | UtteranceTimeMarkerQuery,
+  body: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  if (marker.stage === "conjunction-marker") return scalarMemberSeries(body);
+  if (body.stage !== "scalar-source" || body.source.members !== 1 || body.source.directiveScope ||
+      body.source.signedNegative || body.source.preparationBinding) return false;
+  const read = body.receiving;
+  return read?.kind === "scalar-administration" && !!read.bound && !!read.doseRange &&
+    !read.incoming && !read.outgoing && !read.guarded;
+}
+
 function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
   if (input.stage === "closed-directive-pair") return !!input.hasAmountSource && !input.outerPending && !input.trailingAlternative;
   if (scalarAmountRead(input)) return true;
@@ -26335,9 +26348,15 @@ function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint
     !!input.receiving.doseRange;
 }
 
+/** An alternative is a peer coordination, never evidence of an independent phase. */
+function phaseMemberMarker<M extends ScalarMemberMarkerCurrent | ScalarMemberMarkerQuery>(marker: M):
+  marker is Extract<M, { stage: "sequence-marker" | "implicit-then-marker" }> {
+  return marker.stage === "sequence-marker" || marker.stage === "implicit-then-marker";
+}
+
 function retainsScalarMemberMarker(active: HpsgActiveConstraint | undefined,
   marker: ScalarMemberMarkerCurrent | ScalarMemberMarkerQuery): boolean {
-  if (marker.stage === "conjunction-marker") return retainsPendingTimeMarker(active, marker.receiving?.marker);
+  if (!phaseMemberMarker(marker)) return retainsPendingTimeMarker(active, marker.receiving?.marker);
   const chosen = (active as UtteranceConstraint | undefined)?.pending, actual = marker.pending;
   return !!chosen && !chosen.condition && chosen.kind === actual.kind &&
     !!chosen.implicit === !!actual.implicit &&
@@ -27821,8 +27840,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 
   if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
       left.authoredScope && right.stage === "pending-scalars" && right.hasAmountSource) {
-    const link = right.marker.stage === "conjunction-marker" ? right.marker.receiving?.marker.sourceRange
-      : right.marker.pending.sourceRange;
+    const link = phaseMemberMarker(right.marker) ? right.marker.pending.sourceRange : right.marker.receiving?.marker.sourceRange;
     if (link && left.authoredScope.end <= link.start && link.start === context.tokens[split].sourceStart)
       // The scoped row still belongs to the first measured member; the
       // selected overt/linking source introduces the second actual Amount.
@@ -28064,7 +28082,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       // coordination still belongs to the pending measured constituent.
       return left;
 
-    if (left.marker.stage !== "conjunction-marker" && right.stage === "scalar-source" &&
+    if (phaseMemberMarker(left.marker) && right.stage === "scalar-source" &&
         !right.source.members && right.source.route && right.receiving?.kind === "scalar-modifier" &&
         right.receiving.route && !right.receiving.dimensions && !right.receiving.coordinationMarker &&
         !right.receiving.procedureSchedule)
@@ -28318,7 +28336,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
       left.directiveAlternative === "bound" && right.stage === "pending-scalars" &&
-      right.hasAmountSource && right.marker.stage !== "conjunction-marker")
+      right.hasAmountSource && phaseMemberMarker(right.marker))
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
   if (!state.pending && state.members === 2 && left.stage === "bound-time-choice") {
     if (right.stage === "implicit-delimiter" && end === context.limit) return left;
@@ -28334,7 +28352,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   if (!state.pending && state.members > 2 && left.stage === "bound-time-choice" && left.course) {
     const pending = right.stage === "pending-scalars" && right.hasAmountSource && !right.innerAlternative &&
-      right.marker.stage !== "conjunction-marker" ? right.marker.pending : undefined;
+      phaseMemberMarker(right.marker) ? right.marker.pending : undefined;
     const following = right.stage === "open-measured-phase" && right.dose ? right.link :
       pending?.kind === "sequence" && !pending.condition ? pending.sourceRange : undefined;
     if (following && left.course.end <= following.start)
@@ -28468,12 +28486,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
       !left.leadingGuard && !left.prefix && !left.directiveAlternative &&
       (right.stage === "open-measured-phase" || right.stage === "pending-scalars" && right.hasAmountSource &&
-        (right.marker.stage !== "conjunction-marker" || !!right.marker.receiving?.marker.implicit)))
+        (phaseMemberMarker(right.marker) || !!right.marker.receiving?.marker.implicit)))
     return terminalDirectiveBound(left.featureBound + 2 * width + 4);
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
       (left.source.measuredProhibition || left.source.displacedClock === "signed-argument" || left.source.calendarHold === "closed") && left.source.pendingEnd === undefined &&
       (right.stage === "open-measured-phase" || right.stage === "pending-scalars" && right.hasAmountSource &&
-       (right.marker.stage !== "conjunction-marker" || left.source.calendarHold === "closed")))
+       (phaseMemberMarker(right.marker) || right.marker.stage === "conjunction-marker" && left.source.calendarHold === "closed")))
     return terminalDirectiveBound(left.source.features + 2 * width + 4);
   const literalPhase = right.stage === "pending-scalars" && right.hasAmountSource &&
     !right.innerAlternative && right.marker.stage === "sequence-marker" && !right.marker.pending.condition
@@ -29340,7 +29358,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (!state.pending && (left.stage === "scalar-source" && left.source.directiveScope === "target" &&
       left.source.pendingEnd === undefined || left.stage === "terminal-directive-observation" && left.directiveAlternative === "local") &&
       right.stage === "pending-scalars" &&
-      right.hasAmountSource && right.marker.stage !== "conjunction-marker")
+      right.hasAmountSource && phaseMemberMarker(right.marker))
     // The native original independent construction resolves the signed
     // antecedent and the selected measured successor. Its actual scope
     // and source remain on the original retained daughter pair.
@@ -30105,7 +30123,7 @@ export function utteranceCurrentQuery(
           }
           if (left.stage === "implicit-delimiter" && right.stage === "pending-scalars" &&
               retainsScalarMemberMarker(active, right.marker)) return right;
-          if (left.stage === "conjunction-marker" && scalarMemberSeries(right) &&
+          if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") && selectsMeasuredMember(left, right) &&
               retainsPendingTimeMarker(active, left.receiving?.marker)) {
             return pendingScalarsQuery(left, true, undefined,
               pendingMeasuredMemberQuery(pendingMeasuredMember(right, context, split)));
@@ -30372,7 +30390,7 @@ export function utteranceCurrentQuery(
           }
           if (left.stage === "implicit-delimiter" && right.stage === "pending-scalars" &&
               retainsScalarMemberMarker(active, right.marker)) return right;
-          if (left.stage === "conjunction-marker" && scalarMemberSeries(right) &&
+          if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") && selectsMeasuredMember(left, right) &&
               retainsPendingTimeMarker(active, left.receiving.marker)) {
             return { stage: "pending-scalars", marker: left, hasAmountSource: true,
               measured: pendingMeasuredMember(right, context, split) };
