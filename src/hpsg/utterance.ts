@@ -26446,11 +26446,22 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
     if (qualifier.dosePeriodMaxRange) selectedQualifierDimensions |= ScalarModifierDimension.DosePeriodMax;
     if (qualifier.doseAdminMaxRange) selectedQualifierDimensions |= ScalarModifierDimension.DoseAdminMax;
   }
-  const boundsPendingTime = qualifier?.kind === "scalar-modifier" && !!qualifier.dimensions &&
-    !(qualifier.dimensions & ~selectedQualifierDimensions) &&
-    !qualifier.coordinationMarker && !qualifier.route && !qualifier.procedureSchedule;
   const priorTime = left.receiving?.kind === "scalar-modifier" &&
     (left.receiving.timeFrontier?.clock ?? left.receiving.timeFrontier?.event ?? left.receiving.timeFrontier?.activity);
+  const outgoing = qualifier?.kind === "scalar-modifier" && qualifier.coordinationMarker;
+  const range = outgoing && outgoing.sourceRange;
+  const course = qualifier?.kind === "scalar-modifier" && qualifier.selectedCourseRange;
+  // The registered scalar adjunct already owns both this Course and its
+  // separate outward conjunction. Keep it visible inside the pending
+  // Time body, without treating that conjunction as another Time operand.
+  const markedCourse = context && priorTime && course && outgoing && range && outgoing.coordination === "conjunction" &&
+    !outgoing.implicit && qualifier?.kind === "scalar-modifier" &&
+    qualifier.dimensions === ScalarModifierDimension.Course && !qualifier.courseStartOnly &&
+    priorTime.end <= course.start && course.start === context.tokens[split].sourceStart &&
+    course.end <= range.start && range.end === context.tokens[end - 1].sourceEnd;
+  const boundsPendingTime = qualifier?.kind === "scalar-modifier" && !!qualifier.dimensions &&
+    !(qualifier.dimensions & ~selectedQualifierDimensions) &&
+    (!qualifier.coordinationMarker || markedCourse) && !qualifier.route && !qualifier.procedureSchedule;
   const localIndication = context && priorTime && qualifier?.kind === "scalar-modifier" &&
     qualifier.dimensions === ScalarModifierDimension.Prn && !qualifier.coordinationMarker &&
     !qualifier.leadingMarker && !qualifier.procedureSchedule && !qualifier.route &&

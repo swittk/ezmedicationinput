@@ -9232,6 +9232,8 @@ export function instructionActionLexicalCandidates(
     const calendarCue = primary && !wholeNominal && argumentStart + 4 < end
       ? medicationConditionLexicalFeatures(options?.locale).calendar.startCue : undefined;
     let courseDurationEnd = argumentStart;
+    let localCourseCut: { start: number; end: number } | undefined;
+    let reachedMeasuredCourseBoundary = false;
     let cadenceBoundary: number | undefined;
     let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
     if (!wholeNominal) for (let index = objectEnd; index < end; index++) {
@@ -9692,6 +9694,37 @@ export function instructionActionLexicalCandidates(
         if (right?.unit && right.end + 1 < end && EVERY_INTERVAL_TOKENS.has(key(parts[right.end])) &&
             recurringEventTime(parts, primaryAmount.end, accompanimentRelationStart, sourceText, 0, options))
           measuredAccompaniment = { start: accompanimentRelationStart + 1, end: index, amount: joined ? index + 1 : index };
+      }
+      // An authored Course can close a measured member before the next
+      // Amount without requiring that the Method be repeated. The already
+      // registered duration nominal sets the candidate boundary; exact
+      // original Amount and Time witnesses distinguish it from cadence,
+      // an uncoded Object, or a shared trailing qualifier.
+      if (!measuredTimeBeforeEllipsis && !reachedMeasuredCourseBoundary && primaryAmount?.unit &&
+          index > primaryAmount.end && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        if (DURATION_LEAD_TOKENS.has(key(parts[index]))) {
+          const course = durationNominalAt(parts, index, end);
+          const duration = course?.synsem.valence.temporal?.durations?.[0];
+          const courseEnd = duration?.kind === "duration" && duration.introducer
+            ? partIndexAfterAbsoluteSourceEnd(parts, duration.sourceRange.end, 0, index) : undefined;
+          if (courseEnd !== undefined) localCourseCut = { start: index, end: courseEnd };
+        } else if (localCourseCut?.end === index && coordinationConnectorKind(key(parts[index])) === "conjunction") {
+          const next = medicationAmountAt({ tokens: parts, options, limit: end }, index + 1);
+          if (next?.unit === primaryAmount.unit && next.end < end && !heads[index + 1]) {
+            // A later peer cannot prove this earlier member's own boundary.
+            // Retain the wider native alternatives without rescanning the prefix.
+            reachedMeasuredCourseBoundary = true;
+            const local = buildActionFrame(parts, start, index, argumentStart, sourceText,
+              0, 0, options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+            const amountEnd = parts[primaryAmount.end - 1].sourceEnd;
+            const timeEnd = parts[localCourseCut.start - 1].sourceEnd;
+            if (local?.frame.span.end === parts[index - 1].sourceEnd &&
+                local.frame.args.some(a => a.role === AdviceArgumentRole.Amount &&
+                  a.quantity?.unit === primaryAmount.unit && a.span?.end === amountEnd) &&
+                local.frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === timeEnd))
+              measuredTimeBeforeEllipsis = local;
+          }
+        }
       }
       // The two sides already contain measured Amounts and actual registered
       // Event/Clock daughters. A delimiter cannot let an opaque Object consume
