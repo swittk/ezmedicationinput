@@ -2322,6 +2322,28 @@ describe("HPSG calendar clock ellipsis", () => {
     }
   });
 
+  it.each([
+    ["weekdays", ["mon", "tue", "wed", "thu", "fri"]],
+    ["Monday Tuesday", ["mon", "tue"]]
+  ] as const)("keeps each Clock and the complete declared calendar: %s", (calendar, days) => {
+    const parsed = parseSig("Take 1 tablet at 08:00 and 20:00 on " + calendar + ".");
+    expect(parsed.meta.leftoverText ?? "").toBe("");
+    const expected: string[] = [];
+    for (let day = 0; day < days.length; day++) {
+      for (const clock of [8, 20])
+        expected.push(new Date(Date.parse(start) + (day * 24 + clock) * 3600000).toISOString());
+    }
+    for (const value of [parsed.meta.canonical.course!, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const dosage = JSON.parse(JSON.stringify(value));
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity?.value).toBe(1);
+      expect(rows[0].schedule?.recurrence).toMatchObject({ clocks: ["08:00:00", "20:00:00"], dayOfWeek: days });
+      expect(nextDueDoses(dosage, { ...options, limit: expected.length })
+        .map(value => new Date(value).toISOString())).toEqual(expected);
+    }
+  });
+
   it("does not choose between conflicting antecedent clocks", () => {
     const source = "Take 1 tablet at 08:00 on Monday Wednesday Friday and 2 tablets at 20:00 on Tuesdays and half a tablet on other days.";
     const parsed = parseSig(source);

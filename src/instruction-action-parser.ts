@@ -29,7 +29,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { calendarDateSchedule, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { calendarDateSchedule, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -11171,7 +11171,23 @@ export function instructionActionLexicalCandidates(
           break;
         }
       }
-      const local = positionedCalendarMember ?? displacedTime ??
+      let localCalendar: ReturnType<typeof buildActionFrame>;
+      if (peer && !positionedCalendarMember) {
+        // The original lexical Time arguments may already be correct even
+        // when the separately selected Day belongs to this measured member.
+        // Retain the exact open extent of that signed Day, rather than
+        // attributing the next Amount's calendar to the first Action.
+        const marker = parts[peer.stop].sourceStart;
+        let clockEnd: number | undefined;
+        for (const value of built.frame.args) {
+          if (isClockTimeArgument(value) && value.span && value.span.end <= marker &&
+              (clockEnd === undefined || clockEnd < value.span.end)) clockEnd = value.span.end;
+        }
+        const edge = clockEnd === undefined ? undefined : partIndexAfterAbsoluteSourceEnd(parts, clockEnd, 0, primaryAmount!.end);
+        if (edge !== undefined && closedWeekdayAdjunct({ tokens: parts, options }, edge, peer.stop))
+          localCalendar = closedMeasuredTimePrefix(peer.stop, edge);
+      }
+      const local = positionedCalendarMember ?? localCalendar ?? displacedTime ??
         (sharedCourseSelected && sharedClockMember && parts[sharedClockMember.stop - 1].sourceEnd < built.frame.span.end
           ? closedMeasuredTimePrefix(sharedClockMember.stop, sharedClockMember.stop, true) : undefined);
       if (local && local.frame.span.end < built.frame.span.end) {
@@ -11195,7 +11211,7 @@ export function instructionActionLexicalCandidates(
           const key = argumentInterval(arg, arg.span), selected = remaining.get(key);
           if (selected && equalStructuredValues(selected, arg)) remaining.delete(key);
         }
-        if (distinctLocalRead || remaining.size) measuredTimeBeforeEllipsis = local;
+        if (local === localCalendar || distinctLocalRead || remaining.size) measuredTimeBeforeEllipsis = local;
       }
     }
     if (measuredTimeBeforeEllipsis && measuredTimeBeforeEllipsis.frame.span.end < built.frame.span.end)

@@ -2123,6 +2123,16 @@ export function weekdayNominalAt(context: QuantityLexicalContext, start: number)
   return { end: selected.end, dayOfWeek: selected.dayOfWeek, alternative: selected.alternative };
 }
 
+/** A complete Day adjunct can include its registered governor. */
+export function closedWeekdayAdjunct(context: QuantityLexicalContext, start: number, end: number): boolean {
+  const first = context.tokens[start];
+  if (!first || start >= end) return false;
+  const lead = resolveActionRelationSurface(normalizeTokenLower(first));
+  const selected = weekdayNominalAt({ tokens: context.tokens, options: context.options, state: context.state,
+    limit: end }, lead === AdviceRelation.On ? start + 1 : start);
+  return !!selected && !selected.alternative && selected.end === end;
+}
+
 export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.dayRange", (context, start) => {
     const selected = weekdayRangeAt(context, start);
