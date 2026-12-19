@@ -40,7 +40,8 @@ import {
   relationHasSemanticClass
 } from "./relation-terminology";
 
-import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
+import { codingSystemWithSnomedDefault } from "./snomed";
+import { adviceDefinitionSystem } from "./advice-coding";
 
 /** Directed clinical Coding identity; presentation and Element annotations stay on their owner. */
 export function preservesAdviceCoding(selected: FhirCoding | undefined, actual: FhirCoding | undefined): boolean {
@@ -645,7 +646,7 @@ function requiredEnumValue<T>(record: object, value: string, label: string): T {
 }
 
 function createDefinitionFromSource(source: AdviceDefinitionSource): AdditionalInstructionDefinition {
-  const system = source.system?.trim() || SNOMED_SYSTEM;
+  const system = adviceDefinitionSystem(source.system);
   return {
     coding: {
       system,
@@ -3213,20 +3214,6 @@ export function additionalInstructionFallbackText(
 ): string | undefined {
   return concept.text ?? (!selectedCoding?.display
     ? concept.coding?.find(coding => coding.display)?.display : undefined);
-}
-
-/** Read the existing typed templates without constructing source-bound frames. */
-export function additionalInstructionHasAdministrationAmount(system: string, code: string): boolean {
-  const frames = findRuleByCoding(system, code)?.frames;
-  if (!frames) return false;
-  for (let index = 0; index < frames.length; index++) {
-    const frame = frames[index];
-    if (frame.predicate.semanticClass !== "administration" || frame.polarity === AdvicePolarity.Negate) continue;
-    for (let argIndex = 0; argIndex < frame.args.length; argIndex++) {
-      if (frame.args[argIndex].role === AdviceArgumentRole.Amount) return true;
-    }
-  }
-  return false;
 }
 
 export function buildAdditionalInstructionFramesFromCoding(

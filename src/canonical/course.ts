@@ -12,7 +12,7 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { additionalInstructionHasAdministrationAmount } from "../advice";
+import { additionalInstructionHasAdministrationAmount } from "../advice-coding";
 import { isCadenceArgument } from "../timing-coding";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { codingSystemWithSnomedDefault } from "../snomed";
