@@ -1961,7 +1961,7 @@ function standaloneStep(sign: HpsgSign): boolean {
       cont.utterance) return false;
   const owner = actions[0];
   return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
-    FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
+    FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) && !selectedMaterialAdvice(sign.synsem, owner) &&
     // An untimed manipulation can still belong to a longer procedure.
     (owner.predicate.semanticClass !== "manipulate" ||
       owner.args.some(arg => arg.role === AdviceArgumentRole.Duration)) &&
@@ -2102,14 +2102,14 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
 
 /** A non-dosing follow-up or complete local instruction stays on its own
  * Action when attached as advice to an existing medication. */
-function closedRecipientAdvice(sign: HpsgSign, offset = 0, finiteMaterial = false): boolean {
+function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.Independent): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, []) ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
   const action = actions[0];
-  if (finiteMaterial) {
+  if (slot === AdjunctSlot.Conjunction) {
     const directives = valence.instructionDirectives;
     if (sign.type !== "instruction-sign" || directives?.length !== 1) return false;
     const directive = directives[0];
@@ -2117,7 +2117,7 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, finiteMaterial = fals
         directive.dependent || directive.complementRelation) return false;
   }
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    (!finiteMaterial && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action)) &&
+    (slot === AdjunctSlot.Independent && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
@@ -2127,7 +2127,7 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, finiteMaterial = fals
  * nonfinite Activity reading of the same registered predicate. The
  * selected Substance/Material and its registered row must share the head. */
 function finiteMaterialInstruction(sign: HpsgSign): boolean {
-  return sign.type === "instruction-sign" && closedRecipientAdvice(sign, 0, true);
+  return sign.type === "instruction-sign" && closedRecipientAdvice(sign, 0, AdjunctSlot.Conjunction);
 }
 
 function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): MarkedAdjunctSelection | undefined {
@@ -2135,7 +2135,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
   if (adjacent && right.type !== "utterance-adjunct-phrase" &&
-      (slot === AdjunctSlot.Independent && closedRecipientAdvice(right) ||
+      (implicit && closedRecipientAdvice(right, 0, slot) ||
         slot === AdjunctSlot.Conjunction && finiteMaterialInstruction(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
