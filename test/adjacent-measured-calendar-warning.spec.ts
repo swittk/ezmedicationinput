@@ -94,3 +94,40 @@ it.each([
     expect(nextDueDoses(wire, friday)).toEqual([matches ? "2027-01-09T20:00:00+00:00" : "2027-01-08T20:00:00+00:00"]);
   }
 });
+
+it.each([
+  ["Take 1 tablet at 9 pm do not take 1 tablet before 8 pm to 10 pm on Fridays or take 2 tablets daily.", 1, "before 8 pm to 10 pm", "QD"],
+  ["รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ หรือรับประทาน 2 เม็ด ตอนเที่ยง", 1, "ก่อน 20:00 ถึง 22:00", "noon"],
+  ["Take 3 tablets at 9 pm do not take 1 tablet before 8 pm to 10 pm on Fridays or take 2 tablets daily.", 3, "before 8 pm to 10 pm", "QD"]
+] as const)("retains the standing dose and both signed alternatives across the unresolved local window: %s", (text, amount, window, peerTime) => {
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(input));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const row = rows[0], graph = row.syntax!.instructionGraph!;
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: amount, unit: "tab" });
+    expect(row.schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+    expect(graph.actions.map(action => action.polarity)).toEqual(["negate", "negate"]);
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    const [first, second] = graph.actions;
+    expect(first.args.find(arg => arg.role === "amount")?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(first.args.filter(arg => arg.role === "time")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ normalized: "fri" }), expect.objectContaining({ text: window })
+    ]));
+    expect(second.args.find(arg => arg.role === "amount")?.quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(second.args.filter(arg => arg.role === "time").map(arg => arg.normalized)).toEqual([peerTime]);
+    expect(nextDueDoses(wire, monday)).toEqual(["2027-01-04T21:00:00+00:00"]);
+    if (amount === 1) {
+      expect(row.conditionTarget).toMatchObject({ dose: { value: 1, unit: "tab" }, excludedWeekdays: ["fri"],
+        incompleteClockWindow: true, allocationUnresolved: true });
+      expect(() => nextDueDoses(wire, friday)).toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    } else {
+      expect(row.conditionTarget).toBeUndefined();
+      expect(nextDueDoses(wire, friday)).toEqual(["2027-01-08T21:00:00+00:00"]);
+    }
+  }
+});

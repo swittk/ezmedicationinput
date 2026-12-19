@@ -25861,9 +25861,16 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   start: number, end: number): ScalarAdministrationReceivingRead | null | undefined {
+  // The signed head can receive its overt OR without becoming a Dose or
+  // losing its already selected restriction. Only its original peer can
+  // discharge the now marked operand.
+  if (source?.signedAlternative === "marked" && left.stage === "terminal-directive-observation" &&
+      right.stage === "alternative-marker" && right.receiving?.marker.coordination === "disjunction" &&
+      !right.receiving.marker.implicit) return null;
   // The native UNIFY recipient is the preceding administration. The signed
   // operand keeps its own canonical restriction; it contributes no schedule.
-  if (source?.calendarHold === "direct-attached" && right.stage === "terminal-directive-observation") {
+  if (source?.calendarHold === "direct-attached" && (right.stage === "terminal-directive-observation" ||
+      right.stage === "scalar-source" && right.source.calendarHold === "direct-target" && right.source.signedAlternative === "closed-action")) {
     const read = left.stage === "bound-amount-owner" ? left.read :
       left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
     if (read?.doseRange && read.bound) return scalarAdministrationReceiving(context, read, start, end);

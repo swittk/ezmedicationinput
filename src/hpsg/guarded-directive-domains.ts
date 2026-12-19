@@ -3524,11 +3524,19 @@ function signedMeasuredCalendarOperand(sign: HpsgSign): ScalarUnificationConstra
   for (const constraint of constraints)
     if (!constraint.owner || selectedActionOrigin(constraint.owner) !== owner ||
         constraint.selectedScope !== "procedure" || !constraint.value.dayOfWeek?.length) return;
-  const calendar = governedCalendarArguments(act, constraints);
-  if (!calendar.length || !measuredPendingWindow(hold, calendar)) return;
+  const days = governedCalendarArguments(act, constraints);
+  if (!days.length || !measuredPendingWindow(hold, days)) return;
   const owned = scalarSourceOwned(sign);
-  return owned === undefined ? undefined : calendarState(scalarConstraint(sign.type, signTraits(sign),
+  if (owned === undefined) return;
+  const calendar = calendarState(scalarConstraint(sign.type, signTraits(sign),
     false, false, false, false, cont.clauseKind, 1, owned, true, sign.tokens.length, false), "direct-target");
+  // The Calendar remains the measured recipient's target and the same
+  // explicit negative Action can select a coordinated alternative.
+  const directives = valence.instructionDirectives;
+  return act.force === AdviceForce.Warning && act.polarity === AdvicePolarity.Negate &&
+    directives?.length === 1 && directives[0].explicit && !directives[0].dependent &&
+    !directives[0].complementRelation && selectedActionOrigin(directives[0].frame) === owner &&
+    selectedDirectiveClosure(sign).closed ? signedAlternativeScope(calendar, "governor") : calendar;
 }
 
 /** The original signed directive can receive a clinical predicate without
@@ -3788,9 +3796,10 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   if (signedAlternativeGovernor(a) && b.signedAlternative === "connector") {
     const mark = selectSchema(a.traits, b.traits);
     if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
-    return signedAlternativeScope(scalarConstraint(mark.motherType, a.traits | SIGN_TRAIT_BITS.marked,
+    const operand = signedAlternativeScope(scalarConstraint(mark.motherType, a.traits | SIGN_TRAIT_BITS.marked,
       false, false, false, false, a.clause, a.members, a.owned + b.owned, true,
       a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "marked");
+    return a.calendarHold === "direct-target" ? calendarState(operand, "direct-target") : operand;
   }
   if (a.signedAlternative === "list-connector" && signedAlternativePeer(b)) {
     const mark = selectSchema(a.traits, b.traits);
@@ -3813,7 +3822,8 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
     a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "coordinated");
   // The selected measured peer is a conjunct just like an unmeasured peer.
   // The completed coordination can receive the next original coordinator.
-  const result = signedAlternativeScope(coordinated, "closed-action");
+  const signed = signedAlternativeScope(coordinated, "closed-action");
+  const result = a.calendarHold === "direct-target" ? calendarState(signed, "direct-target") : signed;
   if (b.localMeasuredAdviceTarget) {
     const key = result.key + "|measured-prohibition:bare";
     return { ...result, key, countFreeKey: key, measuredProhibition: "bare" };
@@ -5851,7 +5861,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (!state.clinical ? PredicateBoundaryRole | PreparedNeedRole : 0) };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
-        if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole, right: 0 };
+        if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole,
+          right: state.calendarHold === "direct-target" ? HoldRecipient : 0 };
         if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.signedAlternative === "list-connector") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.signedAlternative === "right-marked") return { left: 0, right: SignedAlternativeMarkerRole };
@@ -5874,7 +5885,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           state.treatmentInterruption.state !== "bound" ? HoldRecipient : 0 };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
-        if (state.calendarHold === "direct-target") return { left: 0, right: HoldRecipient };
+        if (state.calendarHold === "direct-target" && state.signedAlternative !== "closed-action") return { left: 0, right: HoldRecipient };
         if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
         if (state.calendarHold === "marked") return { left: SignedTimeScopeRole, right: 0 };
         if (state.calendarHold === "selected") return { left: 0, right: state.calendarSiteReference ? 0 : HoldRecipient };
@@ -5908,7 +5919,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime || state.procedureCadence === "owner" ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (closedSignedConsequent(state) ? HoldRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+          right: scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? HoldRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             state.measuredProhibition !== "time") ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
@@ -6160,7 +6171,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (!schema || (sequence ? schema.construction.kind !== "procedure-sequence" ||
             schema.construction.operation !== "unify" : schema.construction.operation !== "coordinate-actions")) return;
         return calendarState(scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, a.prn, a.cycle,
-          a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false),
+          a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false),
           direct ? "direct-attached" : "attached", b.calendarSequence);
       }
       // For independently closed guarded clauses under the same overt
