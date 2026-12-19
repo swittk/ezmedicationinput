@@ -120,3 +120,14 @@ describe("a closing timed removal or eye-closing step", () => {
     expect(result.items[0].fhir.timing?.repeat).toBeUndefined();
   });
 });
+
+it("attaches a closing position instruction only to the final measured phase", () => {
+  const result = parseSig("Take 1 tablet then take 2 tablets, then lie down");
+  expect(result.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 2]);
+  const phases = result.meta.canonical!.course!.stages;
+  expect(phases).toHaveLength(2);
+  expect(phases[0].administrations[0].syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
+  expect(phases[1].administrations[0].syntax?.instructionGraph?.actions).toMatchObject([
+    { predicate: { lemma: "lie-down" } }
+  ]);
+});

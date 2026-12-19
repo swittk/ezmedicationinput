@@ -2009,7 +2009,8 @@ interface MarkedAdjunctSelection {
   standaloneAdvice?: boolean;
   /** A shorter warning cannot strand its own trailing qualifier. */
   clauseFinal?: boolean;
-  /** An affirmative step closes the whole direction after an authored Amount. */
+  /** An affirmative step closes the direction after one authored Amount. A
+   * several-Amount regimen has no receiver for it. */
   closingStep?: boolean;
 }
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
@@ -2026,7 +2027,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   }
   if (!selected || selected.standaloneAdvice && context &&
       intrinsicConditionMarkerAt(context, right.span.end)) return;
-  if (selected.closingStep && context && (context.clinicalCache.lastLexicalAmountStart === undefined ||
+  if (selected.closingStep && context && (context.clinicalCache.lexicalAmountEnd?.size !== 1 ||
       context.tokens.slice(right.span.end, context.limit).some(token => !/^[.;,!]$/.test(token.original)))) return;
   if (selected.clauseFinal && context && right.span.end < context.limit &&
       !/^[.;,!]$/.test(context.tokens[right.span.end].original)) return;
