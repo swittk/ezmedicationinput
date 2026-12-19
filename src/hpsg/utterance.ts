@@ -19703,7 +19703,7 @@ function extendCore(
     const donor = members[edge];
     const owner = unguardedMeasuredOwner(donor.synsem);
     const local = owner && selectedActionLocalDuration(owner)?.span;
-    if (owner && donor.synsem.valence.temporal?.durations?.includes(tailDuration) &&
+    if (owner && (donor.synsem.valence.temporal?.durations?.indexOf(tailDuration) ?? -1) >= 0 &&
         !(local && local.start === tailDuration.sourceRange.start && local.end === tailDuration.sourceRange.end)) {
       for (let index = edge - 1; index >= 0; index--) {
         const link = value.links[index], recipient = members[index];
