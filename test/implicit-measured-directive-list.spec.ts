@@ -72,3 +72,22 @@ it.each([
     if (!positive.length) expect(nextDueDoses(w,when)).toHaveLength(0);
   }
 });
+
+it.each([
+  ["Do not crush 1 tablet, chew 2 tablets, or take 3 tablets.", ["crush","chew","take"], [1,2,3]],
+  ["Do not take 1 tablet, chew 2 tablets, or give 3 mL.", ["take","chew","give"], [1,2,3]],
+  ["Do not press 1 tablet, chew 2 tablets, or take 3 tablets.", ["press","chew","take"], ["1 tablet",2,3]],
+  ["Do not take 1 tablet, chew 2 tablets, and give 3 mL.", ["take","chew","give"], [1,2,3]],
+  ["ห้ามบด 1 เม็ด, เคี้ยว 2 เม็ด หรือรับประทาน 3 เม็ด", ["crush","chew","take"], [1,2,3]],
+] as const)("lets a measured manipulation retain its actual negative owner: %s", (text, lemmas, values) => {
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const f of [p.meta.canonical.course!,p.fhir,toFhirR5Dosages(p.fhir,p.course),p.fhirNext]) {
+    const w=JSON.parse(JSON.stringify(f)), rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+    expect(rows.every(row=>!row.amounts?.length)).toBe(true);
+    expect(nextDueDoses(w,when)).toHaveLength(0);
+    expect(rows.flatMap(row=>row.syntax?.instructionGraph?.actions??[])
+      .map(a=>[a.predicate.lemma,a.polarity,a.args.find(x=>x.role==="amount")?.quantity?.value ?? a.args.find(x=>x.role==="object")?.text]))
+      .toEqual(lemmas.map((lemma,i)=>[lemma,"negate",values[i]]));
+  }
+});

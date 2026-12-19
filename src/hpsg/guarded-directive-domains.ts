@@ -4134,8 +4134,17 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     // A Method with its entire authored complement is both a scalar
     // constituent and a permitted signed peer. Classification order must
     // not erase the second port when the first one also succeeds.
+    // A selected measured manipulation may initially expose the same
+    // numeric port as an administration. The signed list can receive its
+    // original Action without reclassifying it as an executable dose.
+    const binding = sign.synsem.head.dose?.actionBinding;
+    const measuredPeer = !scalar.localMeasuredAdviceTarget && raw && list?.peers.has(selectedActionOrigin(raw)) &&
+      acceptsInheritedNegation(raw) && binding && !binding.preparation &&
+      selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(raw) &&
+      binding.argument.role === AdviceArgumentRole.Amount && !!binding.argument.quantity &&
+      raw.args.indexOf(binding.argument) >= 0 && selectedDirectiveClosure(sign).closed;
     const peer = !scalar.signedAlternative && !scalar.expectsOwnAmount && scalar.pendingEnd === undefined &&
-      scalar.members === 1 ? unmeasuredProhibitionPeer(sign, context)?.signedAlternative : undefined;
+      scalar.members === 1 ? measuredPeer ? "peer" : unmeasuredProhibitionPeer(sign, context)?.signedAlternative : undefined;
     return peer ? signedAlternativeScope(scalar, peer) : scalar;
   }
   return explicitProhibitionSource(sign, context) ?? unmeasuredProhibitionPeer(sign, context) ??
