@@ -30,7 +30,7 @@ import { actionMatchAt } from "../../instruction-action-parser";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { hasAdviceArgumentFacts, adviceTemplateRepresentedActions, selectedWarningWording, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
-import { resolveBodySiteLexeme } from "../../body-site-grammar";
+import { resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
@@ -2618,7 +2618,7 @@ function styleInstructionEndsBeforeSite(
   // A style prefix can end this daughter only before a recognized site.
   // Keep cheap lexical rejection first, then parse only a usable boundary.
   const lower = normalizeTokenLower(nextToken);
-  const resolvedSite = resolveBodySiteLexeme(
+  const resolvedSite = resolveBodySiteLexemeMeaning(
     nextToken.original,
     context.options?.siteCodeMap,
     { bodySiteContext: context.options?.context?.bodySiteContext }

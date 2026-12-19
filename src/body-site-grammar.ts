@@ -107,7 +107,7 @@ export type BodySiteFeatureStructure =
   | BodySitePartitiveFeatures
   | BodySiteLocativeFeatures;
 
-export type BodySiteObjectWording = readonly (string | BodySiteRestriction)[];
+export type BodySiteObjectWording = readonly (string | BodySiteRestriction | { kind: "site-object"; features: BodySiteFeatureStructure })[];
 
 export interface ResolvedBodySitePhrase {
   lookupCanonical: string;
@@ -1303,7 +1303,7 @@ function bodySitePhrase(
   const lookupCanonical = normalizeBodySiteKey(trimmed);
   const qualified = resolveQualifiedBodySite(lookupCanonical, customSiteMap, context, deferred);
   if (qualified) return qualified;
-  return resolveBodySiteLexeme(trimmed, customSiteMap, context);
+  return bodySiteLexeme(trimmed, customSiteMap, context, false, deferred);
 }
 
 /** Anatomical vocabulary lookup only. Full-SIG lexical rules use this entrypoint
@@ -1315,6 +1315,21 @@ function bodySitePhrase(
 export function resolveBodySiteLexeme(
   text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext,
   requireDefinition = false
+): ResolvedBodySitePhrase | undefined {
+  return bodySiteLexeme(text, customSiteMap, context, requireDefinition, false);
+}
+
+/** Match the same anatomy for native grammar without realizing its object label. */
+export function resolveBodySiteLexemeMeaning(
+  text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext,
+  requireDefinition = false
+): ResolvedBodySitePhrase | undefined {
+  return bodySiteLexeme(text, customSiteMap, context, requireDefinition, true);
+}
+
+function bodySiteLexeme(
+  text: string, customSiteMap: Record<string, BodySiteDefinition> | undefined,
+  context: BodySitePhraseContext | undefined, requireDefinition: boolean, deferred: boolean
 ): ResolvedBodySitePhrase | undefined {
   const trimmed = text.trim().replace(/\s+/g, " ");
   if (!trimmed) return undefined;
@@ -1350,7 +1365,7 @@ export function resolveBodySiteLexeme(
     // determiner class. Avoid rendering speculative opaque complements.
     const nominal = withoutBodySiteNominalArticles(trimmed, context?.allowSiteDeterminer ? SITE_FILLERS : EVENT_ARTICLE_TOKENS);
     if (nominal !== trimmed) {
-      const resolved = resolveBodySiteLexeme(nominal, customSiteMap, context, context?.allowSiteDeterminer);
+      const resolved = bodySiteLexeme(nominal, customSiteMap, context, Boolean(context?.allowSiteDeterminer), deferred);
       if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding?.code) return {
         ...resolved, lookupCanonical,
         spatialRelation: resolved.spatialRelation ? { ...resolved.spatialRelation, sourceText: trimmed } : undefined
@@ -1415,7 +1430,8 @@ export function resolveBodySiteLexeme(
     spatialRelation,
     definition,
     features,
-    englishObjectText: renderBodySiteObject(englishFeatures),
+    englishObjectText: deferred ? (englishNominal ?? finalDisplayText) : renderBodySiteObject(englishFeatures),
+    ...(deferred ? { englishObjectWording: [{ kind: "site-object", features: englishFeatures } as const] } : {}),
     siteI18n,
     nominalModifiers: terminal?.modifiers.length ? terminal.modifiers : undefined,
     preferredPreposition: inferPreferredPreposition(

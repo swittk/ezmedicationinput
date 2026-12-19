@@ -37,7 +37,7 @@ import { registeredMedicationMaterialReference, hasAdviceArgumentFacts } from ".
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
-import { resolveBodySiteLexeme } from "../../body-site-grammar";
+import { resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import { dottedDoseUnitAt } from "../quantity-lexicon";
@@ -775,7 +775,7 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
       .join(" ")
       .trim();
     if (!siteText) continue;
-    const resolved = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+    const resolved = resolveBodySiteLexemeMeaning(siteText, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     }, true);
     if (resolved?.coding || resolved?.definition) return true;
@@ -1004,7 +1004,7 @@ function routeTokenIsPartitiveSiteHead(
     if (tokens.some((token) => context.state.consumed.has(token.index))) {
       return false;
     }
-    const resolved = resolveBodySiteLexeme(joinTokenText(tokens), context.options?.siteCodeMap, {
+    const resolved = resolveBodySiteLexemeMeaning(joinTokenText(tokens), context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     });
     if (resolved?.features.kind === "partitive") {
@@ -1023,7 +1023,7 @@ function routeFromSitePrepositionPhrase(
     return undefined;
   }
   const siteText = context.tokens.slice(start + 1, end).map((token) => token.original).join(" ");
-  const resolved = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+  const resolved = resolveBodySiteLexemeMeaning(siteText, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
   });
   const routeHint = resolved?.definition?.routeHint ??
@@ -1259,7 +1259,7 @@ function matchCompoundDoseUnit(
     lowerValue &&
     (
       DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(lowerValue)] ||
-      resolveBodySiteLexeme(lowerValue, context.options?.siteCodeMap, {
+      resolveBodySiteLexemeMeaning(lowerValue, context.options?.siteCodeMap, {
         bodySiteContext: context.options?.context?.bodySiteContext
       })
     )
@@ -1658,7 +1658,7 @@ export function perTargetCountDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
     ) return [];
     const siteToken = context.tokens[start - 1];
     if (!siteToken) return [];
-    const site = resolveBodySiteLexeme(siteToken.original, context.options?.siteCodeMap, {
+    const site = resolveBodySiteLexemeMeaning(siteToken.original, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     }, true);
     const definition = site?.definition;
@@ -2177,7 +2177,7 @@ function matchDoseRangeOrWordForm(
         for (let length = 1; length <= 4 && start + 2 + length <= context.limit; length++) {
           const siteTokens = tokensAvailable(context, start + 2, length);
           if (!siteTokens) break;
-          const site = resolveBodySiteLexeme(joinTokenText(siteTokens), context.options?.siteCodeMap, {
+          const site = resolveBodySiteLexemeMeaning(joinTokenText(siteTokens), context.options?.siteCodeMap, {
             bodySiteContext: context.options?.context?.bodySiteContext
           }, true);
           if (!site?.coding && !site?.definition) continue;

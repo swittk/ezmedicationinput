@@ -599,10 +599,10 @@ function argumentFromResolvedSite(
   // and already composed nominal modifiers as supplied.
   const labels: Record<string, string> = { en: resolved.englishObjectText, ...resolved.definition?.i18n, ...resolved.siteI18n };
   const definition = resolved.definition;
-  if (definition?.i18n?.en && !definition.text && !resolved.siteI18n?.en &&
-      resolved.features.kind === "nominal" && !resolved.nominalModifiers?.length &&
-      definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical])
-    labels.en = resolved.englishObjectText;
+  const stockObjectWording = definition?.i18n?.en && !definition.text && !resolved.siteI18n?.en &&
+    resolved.features.kind === "nominal" && !resolved.nominalModifiers?.length &&
+    definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical];
+  if (stockObjectWording) labels.en = resolved.englishObjectText;
   const simple = resolved.features.kind === "nominal" && !resolved.features.qualifier &&
     !resolved.spatialRelation && !resolved.nominalModifiers?.length && !resolved.restrictions?.length;
   // The selected compound carries its stock nominal; only its output
@@ -611,11 +611,12 @@ function argumentFromResolvedSite(
     definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical];
   const localized = withMedicationSourceI18n(text, labels);
   const result: PresentationArgument = siteArgument(text, resolved.canonical, definition, resolved.coding, localized, simple);
-  if (resolved.englishObjectWording && localized?.en === resolved.englishObjectText &&
-      !resolved.siteI18n?.en && !definition?.i18n?.en) {
-    result[argumentPresentation] = { kind: "english-object", parts: resolved.englishObjectWording };
-  } else if (incorporatedStock) {
-    result[argumentPresentation] = { kind: "incorporated-site", baseI18n: labels };
+  const englishObjectWording = localized?.en === resolved.englishObjectText &&
+    (stockObjectWording || !resolved.siteI18n?.en && !definition?.i18n?.en) ? resolved.englishObjectWording : undefined;
+  if (incorporatedStock) {
+    result[argumentPresentation] = { kind: "incorporated-site", baseI18n: labels, englishObjectWording };
+  } else if (englishObjectWording) {
+    result[argumentPresentation] = { kind: "english-object", parts: englishObjectWording };
   }
   return result;
 }
@@ -922,7 +923,7 @@ function qualifiedSiteArgumentFromParts(
     const sourceLocale = baseLanguageTag(inferMedicationLocale(base.text, "en")) ?? "en";
     const argument: PresentationArgument = {
       role: AdviceArgumentRole.Site, text, normalized: text,
-      [argumentPresentation]: { kind: "localized-relative", baseText: base.text, baseI18n: base.i18n, sourceLocale, restriction }
+      [argumentPresentation]: { kind: "localized-relative", base, sourceLocale, restriction }
     };
     return { start: baseStart, argument };
   }

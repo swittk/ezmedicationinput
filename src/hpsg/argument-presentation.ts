@@ -6,8 +6,7 @@ import type { AdviceArgument, BodySiteRestriction } from "../types";
 export const argumentPresentation = Symbol("native-argument-presentation");
 export type ArgumentPresentation = {
   kind: "localized-relative";
-  baseText: string;
-  baseI18n?: Readonly<Record<string, string>>;
+  base: AdviceArgument;
   sourceLocale: string;
   restriction: BodySiteRestriction;
 } | { kind: "english-object"; parts: BodySiteObjectWording }
@@ -16,7 +15,7 @@ export type ArgumentPresentation = {
       source?: { locale: string; text: string }; normalize?: true }
   | { kind: "material-qualifier"; noun: Readonly<Record<string, string>>; modifier: Readonly<Record<string, string>>; sourceLocale: string; source: string }
   | { kind: "condition-resolution"; labels: Readonly<Record<string, string>>; sourceLocale: string; sourceWording?: string }
-  | { kind: "incorporated-site"; baseI18n: Readonly<Record<string, string>> }
+  | { kind: "incorporated-site"; baseI18n: Readonly<Record<string, string>>; englishObjectWording?: BodySiteObjectWording }
   | { kind: "coordinated-nominal"; daughters: readonly { argument: AdviceArgument; connector: string }[] };
 export type PresentationArgument = AdviceArgument & {
   [argumentPresentation]?: ArgumentPresentation;

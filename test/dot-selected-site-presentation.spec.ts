@@ -60,3 +60,22 @@ it("inflects the selected Site on a compound Action without calling the provider
     expect(calls).toBe(1);
   } finally { registerInstructionActionLocaleAdapter(adapter); }
 });
+
+it("keeps primitive Site object wording out of speculative anatomy lookup", () => {
+  const source = "Apply 1 g to skin where itchy";
+  const stock = getInstructionActionLocaleAdapter("en");
+  let calls = 0;
+  registerInstructionActionLocaleAdapter({ ...stock, bodySiteObject(features) {
+    calls++;
+    return features.kind === "nominal" && features.text === "skin" ? "the selected skin" : stock.bodySiteObject!(features);
+  } });
+  try {
+    expect(parseClauseSign(source)).toBeDefined();
+    expect(calls).toBe(0);
+    const materialized = parseInstructionActions(source).flatMap(frame => frame.args);
+    expect(materialized).toContainEqual(expect.objectContaining({
+      role: "site", text: "skin where itchy", i18n: expect.objectContaining({ en: "the selected skin where itchy" })
+    }));
+    expect(calls).toBe(1);
+  } finally { registerInstructionActionLocaleAdapter(stock); }
+});

@@ -4,11 +4,22 @@ import { ACTION_COORDINATION_CONNECTOR_I18N } from "./hpsg/lexical-classes";
 import { composeNominalLabels } from "./hpsg/nominal-coordination";
 import type { AdviceArgument, AdviceFrame } from "./types";
 import { preserveSelectedActionOrigin } from "./action-origin";
-import { realizeBodySiteRestriction } from "./body-site-grammar";
+import { realizeBodySiteRestriction, type BodySiteObjectWording } from "./body-site-grammar";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
 import { composeLocalizedRecords, localizedValue } from "./localization";
 import { joinLocalizedTokens } from "./locale-realization";
 import { argumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
+
+function englishSiteObject(parts: BodySiteObjectWording): string {
+  let english = "";
+  for (const part of parts) {
+    const word = typeof part === "string" ? part : "kind" in part
+      ? getInstructionActionLocaleAdapter("en").bodySiteObject!(part.features)
+      : realizeBodySiteRestriction(part, "en") ?? part.sourceText;
+    english = english ? english + " " + word : word;
+  }
+  return english;
+}
 
 /** The selected publication uses one label per actual argument per result. */
 export function selectedArgumentPresenter() {
@@ -47,6 +58,7 @@ export function selectedArgumentPresenter() {
       result = { ...rest, i18n };
     } else if (site.kind === "incorporated-site") {
       const labels = { ...site.baseI18n };
+      if (site.englishObjectWording) labels.en = englishSiteObject(site.englishObjectWording);
       for (const locale of Object.keys(labels)) {
         const adapter = getInstructionActionLocaleAdapter(locale);
         const label = labels[locale];
@@ -55,18 +67,14 @@ export function selectedArgumentPresenter() {
       }
       result = { ...rest, i18n: withMedicationSourceI18n(value.text, labels) };
     } else if (site.kind === "english-object") {
-      let english = "";
-      for (const part of site.parts) {
-        const word = typeof part === "string" ? part : realizeBodySiteRestriction(part, "en") ?? part.sourceText;
-        english = english ? english + " " + word : word;
-      }
-      result = { ...rest, i18n: { ...value.i18n, en: english } };
+      result = { ...rest, i18n: { ...value.i18n, en: englishSiteObject(site.parts) } };
     } else {
       const labels: Record<string, string> = {};
+      const selectedBase = argument(site.base);
       for (const adapter of registeredInstructionActionLocaleAdapters()) {
         const locale = adapter.locale;
         const relative = realizeBodySiteRestriction(site.restriction, locale);
-        const base = localizedValue(site.baseI18n, locale) ?? (locale === site.sourceLocale ? site.baseText : undefined);
+        const base = localizedValue(selectedBase.i18n, locale) ?? (locale === site.sourceLocale ? selectedBase.text : undefined);
         if (relative && base) labels[locale] = joinLocalizedTokens(locale, [base, relative]);
       }
       result = { ...rest, normalized: labels.en ?? value.text, i18n: labels };

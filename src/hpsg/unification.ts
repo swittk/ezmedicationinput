@@ -55,7 +55,7 @@ import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preserve
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
-import { formBodySiteRestriction, resolveBodySiteLexeme } from "../body-site-grammar";
+import { formBodySiteRestriction, resolveBodySiteLexemeMeaning } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { cadenceArgumentLabels, joinLocalizedTokens, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
 import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
@@ -10864,7 +10864,7 @@ function measuredSiteLaterality(
   const pair = registeredBilateralBodySiteDefinition({ code: site.coding.code, system: site.coding.system });
   if (!pair?.coding || pair.administrationTargetCount !== 2) return;
   const text = context.sourceText(site.range.start, site.range.end) + marker.text;
-  const target = resolveBodySiteLexeme(text, context.options?.siteCodeMap);
+  const target = resolveBodySiteLexemeMeaning(text, context.options?.siteCodeMap);
   if (!target?.coding || !sameCoding(target.coding, pair.coding) ||
       target.definition?.administrationTargetCount !== pair.administrationTargetCount) return;
   const selected: HpsgSiteFeature = {

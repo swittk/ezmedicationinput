@@ -6,7 +6,7 @@ import { BODY_SITE_ATTRIBUTIVE_LATERALITY } from "./hpsg/lexical-classes";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { providerRevision } from "./native-callbacks";
 import type { InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
-import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
+import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhraseMeaning, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText, registeredBodySiteCoding } from "./body-site-lookup";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
@@ -253,7 +253,7 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
   if (definition && !textCode?.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM) {
     const lateralized = parseSnomedBodySiteLateralityPostcoordinationCode(coding?.code);
     if (lateralized) {
-      const refined = resolveBodySitePhrase(definition.text ?? text);
+      const refined = resolveBodySitePhraseMeaning(definition.text ?? text);
       const features = refined?.features;
       if (refined && features?.kind === "partitive" && features.attributive &&
           features.whole.coding?.code === lateralized.siteCode &&
@@ -351,7 +351,7 @@ export function bodySiteTextWithInheritedLaterality(
 ): string | undefined {
   const inherited = sourceHead && splitBodySiteLaterality(sourceHead);
   if (!text || !inherited || normalizeBodySiteKey(text) === sourceHead) return text;
-  const resolved = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
+  const resolved = resolveBodySitePhraseMeaning(text, undefined, { allowTerminalModifierInheritance: true });
   const selectedHead = resolved?.resolutionCanonical ?? normalizeBodySiteKey(text);
   // Registered aliases can have a different lookup key from their sided anatomy.
   if (splitBodySiteLaterality(selectedHead) ||
@@ -656,7 +656,7 @@ function inferredBodySiteTargetCount(
   let count: number | undefined;
   if (known !== undefined) count = known || undefined;
   else if (text) {
-    const resolved = resolveBodySitePhrase(text, options?.siteCodeMap, {
+    const resolved = resolveBodySitePhraseMeaning(text, options?.siteCodeMap, {
       bodySiteContext: options?.bodySiteContext
     });
     count = normalizeAdministrationTargetCount(resolved?.definition?.administrationTargetCount);

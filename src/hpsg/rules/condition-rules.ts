@@ -17,7 +17,7 @@ import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, doseInterva
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { parseQuantityArgument } from "../../instruction-action-parser";
-import { lookupBodySiteDefinition, resolveBodySiteLexeme } from "../../body-site-grammar";
+import { lookupBodySiteDefinition, resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {
   findMedicationDateListSpans,
@@ -433,7 +433,7 @@ function withholdingSiteAt(
   context: HpsgClauseContext, frame: AdviceFrame, tokens: Readonly<HpsgClauseContext["tokens"]>, start: number, limit: number
 ) {
   for (let end = limit; end > start; end--) {
-    const site = resolveBodySiteLexeme(
+    const site = resolveBodySiteLexemeMeaning(
       context.state.input.slice(tokens[start].sourceStart, tokens[end - 1].sourceEnd),
       context.options?.siteCodeMap,
       { bodySiteContext: context.options?.context?.bodySiteContext }

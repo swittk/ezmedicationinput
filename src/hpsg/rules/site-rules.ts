@@ -16,7 +16,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition, type TextRange } from "../../types";
-import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexemeMeaning, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -105,7 +105,7 @@ function inheritedLateralSite(context: HpsgClauseContext, token: Token) {
   // An exact configured site remains selected even when its provider supplies
   // wording without an anatomical code.
   if (context.options?.siteCodeMap &&
-      resolveBodySiteLexeme(joinTokenText([token]), context.options.siteCodeMap)?.definition) return undefined;
+      resolveBodySiteLexemeMeaning(joinTokenText([token]), context.options.siteCodeMap)?.definition) return undefined;
   const lower = normalizeTokenLower(token);
   const laterality = BODY_SITE_LATERALITIES.find(value =>
     value.textPrefix === lower && value.textPrefix !== "both");
@@ -197,7 +197,7 @@ function coordinatedRightSiteTokens(
     if (!tokens) break;
     const last = tokens[tokens.length - 1];
     if (span > 1 && (siteCoordinatorSpan(context, rightStart + span - 1) || siteBoundary(last, context))) break;
-    const resolved = resolveBodySiteLexeme(joinTokenText(tokens), context.options?.siteCodeMap, {
+    const resolved = resolveBodySiteLexemeMeaning(joinTokenText(tokens), context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     }, true);
     if (resolved?.coding || resolved?.definition) rightTokens = tokens;
@@ -221,7 +221,7 @@ function startsSiteCoordination(
   // "left and right eyebrows") is one lexical target. A display-only alias
   // such as "groin and axilla" still licenses its two coded site daughters.
   const connectorTokens = context.tokens.slice(index, index + connectorSpan);
-  const whole = resolveBodySiteLexeme(
+  const whole = resolveBodySiteLexemeMeaning(
     joinTokenText([...leftTokens, ...connectorTokens, ...rightTokens]),
     context.options?.siteCodeMap,
     { bodySiteContext: context.options?.context?.bodySiteContext }
@@ -239,7 +239,7 @@ function anchoredModifierLeadsToResolvableSite(
     const candidate = context.tokens[index];
     if (!candidate || context.state.consumed.has(candidate.index) || isPunctuation(normalizeTokenLower(candidate))) break;
     const phrase = attributive ? candidate.original : joinTokenText(context.tokens.slice(start, index + 1));
-    const resolved = resolveBodySiteLexeme(phrase, context.options?.siteCodeMap, {
+    const resolved = resolveBodySiteLexemeMeaning(phrase, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     });
     if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding) return true;
@@ -329,7 +329,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
   // Resolve this ambiguity only for those candidates, using the site owner.
   if ((!(routePresent ?? Boolean(getRouteMeaning(token) || context.options?.routeMap?.[lower])) && !normalizeUnit(lower, context.options)) ||
       getPrimarySiteMeaningCandidate(token)) return false;
-  const site = resolveBodySiteLexeme(lower, context.options?.siteCodeMap, {
+  const site = resolveBodySiteLexemeMeaning(lower, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
   }, true);
   if (site?.coding || site?.definition) return false;
@@ -662,7 +662,7 @@ function matchSiteAbbreviation(
     }
     const abbreviationText = abbreviationTokens.length > 1
       ? `${siteCandidate.text} ${joinTokenText(abbreviationTokens.slice(1))}` : siteCandidate.text;
-    const resolvedCandidate = resolveBodySiteLexeme(abbreviationText, context.options?.siteCodeMap, {
+    const resolvedCandidate = resolveBodySiteLexemeMeaning(abbreviationText, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     });
     signs.push(
@@ -828,7 +828,7 @@ function collectAnchoredSite(
             relationHasGrammarFeature(relation, "activityFallback")) ||
            startsQualifiedEventOffset(context, cursor, candidateLower) ||
            candidateLower[0] >= "0" && candidateLower[0] <= "9" && compactCadenceAt(context, cursor))) {
-        const prefix = resolveBodySiteLexeme(joinTokenText(displayTokens), context.options?.siteCodeMap, {
+        const prefix = resolveBodySiteLexemeMeaning(joinTokenText(displayTokens), context.options?.siteCodeMap, {
           bodySiteContext: context.options?.context?.bodySiteContext
         });
         // An uncoded compound may still have a selected anatomical head.
@@ -907,7 +907,7 @@ function collectAnchoredSite(
           ? [...displayTokens, next].map((part) => part.original).join(" ")
           : "";
         const continuedSite = continuedText
-          ? resolveBodySiteLexeme(continuedText, context.options?.siteCodeMap, {
+          ? resolveBodySiteLexemeMeaning(continuedText, context.options?.siteCodeMap, {
               bodySiteContext: context.options?.context?.bodySiteContext
             })
           : undefined;
@@ -944,7 +944,7 @@ function collectAnchoredSite(
       return {
         isProbe: rawSourceText.includes("{") || rawSourceText.includes("}"),
         sourceText,
-        resolved: resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+        resolved: resolveBodySiteLexemeMeaning(sourceText, context.options?.siteCodeMap, {
           bodySiteContext: context.options?.context?.bodySiteContext,
           allowTerminalModifierInheritance: true,
           nominalTokens: displayTokens
@@ -979,7 +979,7 @@ function collectAnchoredSite(
       // a contained known anatomy never supplies a code for this finer site.
       sourceText = context.state.input.slice(displayTokens[0].sourceStart,
         displayTokens[displayTokens.length - 1].sourceEnd);
-      resolved = resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+      resolved = resolveBodySiteLexemeMeaning(sourceText, context.options?.siteCodeMap, {
         bodySiteContext: context.options?.context?.bodySiteContext
       });
     }
@@ -991,7 +991,7 @@ function collectAnchoredSite(
       displayTokens.every((part, index) => !index || BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(part)));
     if (postmodified) {
       const expanded = abbreviatedHead.text + " " + joinTokenText(displayTokens.slice(1));
-      resolved = resolveBodySiteLexeme(expanded, context.options?.siteCodeMap, {
+      resolved = resolveBodySiteLexemeMeaning(expanded, context.options?.siteCodeMap, {
         bodySiteContext: context.options?.context?.bodySiteContext
       }) ?? resolved;
     }
@@ -1200,7 +1200,7 @@ export function registeredArticleSiteSynsem(
     .replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
   const definition = lookupBodySiteDefinition(siteCodeMap, normalizeBodySiteKey(sourceText));
   if (!definition) return undefined;
-  const resolved = resolveBodySiteLexeme(sourceText, siteCodeMap, {
+  const resolved = resolveBodySiteLexemeMeaning(sourceText, siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext, nominalTokens: tokens
   });
   if (resolved?.definition !== definition || resolved.lookupCanonical !== resolved.resolutionCanonical) return undefined;
@@ -1403,7 +1403,7 @@ function closedBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       ).replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
       let resolved = modifierNominal?.start === start && modifierNominal.end === start + span
         ? modifierNominal.site
-        : resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+        : resolveBodySiteLexemeMeaning(sourceText, context.options?.siteCodeMap, {
             bodySiteContext: context.options?.context?.bodySiteContext,
             allowTerminalModifierInheritance: selectedSiteEnd !== undefined,
             nominalTokens: tokens
@@ -1419,7 +1419,7 @@ function closedBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
             value.argument.role === AdviceArgumentRole.Site &&
             value.span?.start === first.sourceStart)?.argument ?? null;
           declaredSiteHead = declaredSite?.normalized
-            ? resolveBodySiteLexeme(declaredSite.normalized, context.options?.siteCodeMap, {
+            ? resolveBodySiteLexemeMeaning(declaredSite.normalized, context.options?.siteCodeMap, {
                 bodySiteContext: context.options?.context?.bodySiteContext,
                 allowTerminalModifierInheritance: true
               }) : undefined;

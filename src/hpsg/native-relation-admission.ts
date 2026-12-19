@@ -614,6 +614,10 @@ function equalAdviceArgument(a: AdviceArgument | undefined, b: AdviceArgument | 
           aSite.determiner !== bSite.determiner || aSite.normalize !== bSite.normalize ||
           !equalStringRecord(aSite.labels, bSite.labels) ||
           !equalStructuredValues(aSite.source, bSite.source) || !equalAdviceArgument(aSite.base, bSite.base)) return false;
+    } else if (aSite?.kind === "localized-relative" || bSite?.kind === "localized-relative") {
+      if (aSite?.kind !== "localized-relative" || bSite?.kind !== "localized-relative" ||
+          aSite.sourceLocale !== bSite.sourceLocale || !equalAdviceArgument(aSite.base, bSite.base) ||
+          !equalStructuredValues(aSite.restriction, bSite.restriction)) return false;
     } else if (!equalStructuredValues(aSite, bSite)) return false;
   }
   if (!equalRange(a.span, b.span)) return false;
@@ -1916,6 +1920,10 @@ export class NativeRelationAdmissionHash {
         if (site.labels) siteHash = appendArrayHash(siteHash, hashStringRecord(site.labels));
         if (site.source) siteHash = appendArrayHash(siteHash, hashStr(site.source.locale) ^ hashStr(site.source.text));
         if (site.base) siteHash = appendArrayHash(siteHash, this.hashAdviceArgument(site.base));
+      } else if (site.kind === "localized-relative") {
+        siteHash = appendArrayHash(siteHash, hashStr(site.sourceLocale));
+        siteHash = appendArrayHash(siteHash, this.hashAdviceArgument(site.base));
+        siteHash = appendArrayHash(siteHash, hashStructuredValue(site.restriction, this.values));
       } else siteHash = hashStructuredValue(site, this.values);
       hash = (hash + Math.imul(hashKey("argumentPresentation") ^ siteHash, 0x01000193)) >>> 0;
       count++;
