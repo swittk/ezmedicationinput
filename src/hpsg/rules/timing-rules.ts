@@ -6,10 +6,10 @@ import {
 import { predicateOwnsElapsedWindow } from "../constructions";
 import { exactSourceTokenIndex } from "../source-ranges";
 import { hardConditionDelimiter } from "../condition-source";
-import { weeklyWeekdayFromSurface } from "../lexical-classes";
+import { terminalClockStop, weeklyWeekdayFromSurface } from "../lexical-classes";
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
-import { prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
+import { framesStartingAt, prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
 import { fitsNumberedWeek } from "../schedule-recurrence";
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
@@ -4011,6 +4011,15 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const maximal = clockListSign(consumed, timeOfDay, clockArguments, clockConnectors);
+    // A registered Clock suffix can share its final stop with a sentence
+    // boundary. Offer the delimiter reading only when the selected Time
+    // already ends before that stop, retaining the full suffix as well.
+    const stop = consumed[consumed.length - 1], following = context.tokens[cursor];
+    if (stop.kind === LexKind.Separator && !choiceRun &&
+        clockArguments?.[clockArguments.length - 1].span?.end === consumed[consumed.length - 2]?.sourceEnd &&
+        terminalClockStop(consumed, { start: consumed[0].sourceStart, end: stop.sourceEnd }) &&
+        (cursor === context.limit || following && framesStartingAt(context, following.sourceStart).length))
+      (prefixes ??= []).push(clockListSign(consumed.slice(0, -1), timeOfDay, clockArguments, clockConnectors));
     if (maximal.synsem.head.schedule?.eventAlternatives) {
       const close = maximal.span.end;
       if (close !== context.limit && !(close + 1 === context.limit && hardConditionDelimiter(context.tokens[close])))

@@ -62,7 +62,7 @@ import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../snomed";
 import { registeredBilateralBodySiteDefinition } from "../body-site-target";
 import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
+import { terminalClockStop, ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -4702,13 +4702,6 @@ function signedActivity(s: HpsgSynsem, frame: AdviceFrame): boolean {
     !frame.modality && !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
     !!s.valence.instructionDirectives?.some(d => d.frame === frame && !d.dependent &&
       (d.explicit || frame.polaritySource === "shared"));
-}
-
-export function terminalClockStop(tokens: HpsgSign["tokens"], range: { start: number; end: number }): boolean {
-  return tokens.some((unit, i) => unit.clockSuffixLength && unit.clockSuffixLength > 1 &&
-    range.start < unit.sourceStart && unit.sourceEnd < range.end &&
-    tokens[i + unit.clockSuffixLength - 1]?.kind === LexKind.Separator &&
-    tokens[i + unit.clockSuffixLength - 1].sourceEnd === range.end);
 }
 
 /** A position immediately following a signed cadence belongs on this
