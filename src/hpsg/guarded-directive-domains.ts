@@ -3723,7 +3723,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     !hold.adviceOnly && hold.frame.predicate.semanticClass === "withhold-administration" &&
     !Object.keys(hold.target).length;
   const typedCalendar = selectsHoldCalendar(sign);
-  const compoundCalendar = typedCalendar && !!dose && (!!hold.target.timeOfDay?.length || !!hold.target.clockLimit);
+  const compoundCalendar = typedCalendar && !!dose && (!!hold.target.timeOfDay?.length || !!hold.target.clockLimit || !!hold.target.clockWindow);
   const time = action.args[bare ? 0 : typedCalendar ? action.args.length - 1 : 1];
   const pendingCalendar = compoundCalendar
     ? action.args.find(argument => argument.role === AdviceArgumentRole.Time &&
