@@ -11660,10 +11660,10 @@ function fuseReferencedMembers(
       ? a.valence.instructionActions?.[0] : undefined;
   const preparationOwner = preparedAction ?? localProcedure;
   // A second measured Action across a closed sentence has its own dose.
-  // Only the registered material-reference valence can fuse it back to a
-  // separately administered product. In particular the first member's
-  // selected patient Site is not a Route or Site of the second medication.
-  const requiresProductReference = !!(a.valence.site && !a.valence.site.destination) || link.kind === "independent" &&
+  // A preparation with its own resolved cadence can accompany that dose
+  // without transferring any product. A selected patient Site still
+  // requires an actual material reference; it is not the recipient's Site.
+  const requiresProductReference = !!(a.valence.site && !a.valence.site.destination) || link.kind === "independent" && !timed &&
     !(preparedAction && binding && followUp && measuresUnspecifiedPortion(preparedAction, binding.argument,
       followUp.administration ?? followUp.frame, followUp.argument));
   const ingredient = requiresProductReference && followUp && (followUp.administration ?? followUp.frame);
