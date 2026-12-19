@@ -3533,10 +3533,20 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
  * pending-member stage has no selected output synsem at all. Other current
  * producing stages stay unknown until their native equations are represented. */
 export function eventConstituentPhraseRule(
-  current: (context: HpsgClauseContext) => HpsgCurrentDaughterQuery<UtteranceCurrent>
+  current: (context: HpsgClauseContext) => HpsgCurrentDaughterQuery<UtteranceCurrent>,
+  adjacent?: () => object
 ): HpsgNativePhraseRule<HpsgClauseContext> {
   return {
     ...EVENT_CONSTITUENT_PHRASE_RULE,
+    daughterRelation(context) {
+      const join = eventDaughterRelation(context);
+      // The original procedure-sequence publisher emits selected Events
+      // and links but never eventSyntax. That is exactly the zero left
+      // Event demand, not an exclusion from another position or provider.
+      join.constructedTerm = (producer, active, left) => left && producer === adjacent?.() &&
+        "kind" in active && active.kind === "procedure-sequence" ? 0 : undefined;
+      return join;
+    },
     currentQuery(context): HpsgCurrentDaughterQuery<UtteranceCurrent> {
       const query = current(context);
       return {

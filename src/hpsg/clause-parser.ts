@@ -231,7 +231,8 @@ function nativeProcedureWarnings(source: NativeProcedureOperand) {
 }
 
 export const EVENT_CONSTITUENT_PHRASE_RULE = eventConstituentPhraseRule(
-  context => utteranceCurrentQuery(UNIFY_ADJACENT.restricted!, UTTERANCE_RULE.restricted!, context)
+  context => utteranceCurrentQuery(UNIFY_ADJACENT.restricted!, UTTERANCE_RULE.restricted!, context),
+  () => UNIFY_ADJACENT.restricted!
 );
 
 /** A registered, negative, governed or longer object cannot be a split

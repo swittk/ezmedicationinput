@@ -1226,6 +1226,10 @@ export interface HpsgDaughterRelation {
   /** Exact projection of the producer-certified native source through this
    * same equation and its existing interned term namespace. */
   sourceTerm?(payload: object, left: boolean): object | number | undefined;
+  /** The same equation's exact port for every constructed alternative
+   * in this original producer cell (including count-free packing).
+   * Undefined is unknown. Native seeds still use their actual signs. */
+  constructedTerm?(producer: object, active: HpsgActiveConstraint, left: boolean): object | number | undefined;
   keys?(term: object | number, left: boolean, emit: (key: object | number) => void): void;
   left(sign: HpsgSign): object | number | undefined;
   right(sign: HpsgSign): object | number | undefined;

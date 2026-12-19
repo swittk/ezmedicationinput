@@ -7687,6 +7687,15 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       // Already published native chart operands use their ordinary posting.
       // A withheld native source still needs its original source request.
       if (isNativeNode(node) && !node.nativeDeferred) return;
+      if (!isNativeNode(node)) {
+        const primary = scope.request.plan.equations[0];
+        const term = primary.constructedTerm?.(node.producer!.plan.constraint!.production, node.active, onLeft);
+        if (term !== undefined) {
+          const operand = scope.request.current;
+          const other = onLeft ? primary.right(operand) : primary.left(operand);
+          if (other !== undefined && !(onLeft ? primary.admits(term, other) : primary.admits(other, term))) return;
+        }
+      }
       scope.nodes.add(node);
       stats.ordinarySourceNodes++;
       for (const row of scope.relation.query.rows(node).rows) addRow(scope, row);
