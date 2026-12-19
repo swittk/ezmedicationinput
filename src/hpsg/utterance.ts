@@ -2408,11 +2408,13 @@ export function markedAdjunctRule(
       if (body.stage !== "scalar-source") return undefined;
       const source = body.source;
       const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice);
-      const sharedSigned = source.signedAlternative === "closed-action" && source.signedNegative &&
-        source.directiveScope === "target" && !source.pendingEnd;
-      const governedSigned = source.governedActivity?.stage === "selected" && source.signedNegative &&
-        source.directiveScope === "target" && source.pendingEnd === undefined;
-      if (!guarded && !sharedSigned && !governedSigned) return undefined;
+      // The marker selects the same closed signed target whether its own
+      // argument is measured, coordinated, or a governed activity. Leaving
+      // the measured family out makes an adjacent prescription erase its cadence.
+      const signedTarget = source.signedNegative && source.directiveScope === "target" &&
+        source.pendingEnd === undefined && (source.measuredProhibition ||
+          source.signedAlternative === "closed-action" || source.governedActivity?.stage === "selected");
+      if (!guarded && !signedTarget) return undefined;
       return query.project(producer, active, body, start, end);
     } };
   },

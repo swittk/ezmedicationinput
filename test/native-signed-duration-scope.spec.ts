@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, AdvicePolarity, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, parseSig } from "../src";
+import { AdviceArgumentRole, AdvicePolarity, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
 
 it.each([
   ["eat or drink or drive", ["eat", "drink", "drive"]],
@@ -67,5 +67,29 @@ it.each([
     ]));
     if (source.includes("as needed"))
       expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, text: "as needed" }));
+  }
+});
+
+it("keeps the signed period distinct from an independent measured clock in either order", () => {
+  const warning = "Do not take 1 tablet twice daily for 2 weeks", dose = "Take 2 tablets at 20:00";
+  for (const source of [dose + "; " + warning, warning + "; " + dose]) {
+    const result = parseSig(source);
+    expect(result.meta.leftoverText).toBeUndefined();
+    for (const view of [result.meta.canonical.course, result.fhir, result.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(view));
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members.flatMap(m => m.amounts?.map(a => a.quantity?.value) ?? [])).toEqual([2]);
+      const actions = members.flatMap(m => m.syntax?.instructionGraph?.actions ?? []);
+      expect(actions).toContainEqual(expect.objectContaining({
+        polarity: AdvicePolarity.Negate,
+        args: expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: expect.objectContaining({ value: 1 }) }),
+          expect.objectContaining({ role: AdviceArgumentRole.Time, text: "twice daily" }),
+          expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: 2 }) })
+        ])
+      }));
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2 }).map(t => t.slice(11, 16))).toEqual(["20:00", "20:00"]);
+    }
   }
 });
