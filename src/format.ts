@@ -73,7 +73,7 @@ export function methodDisplayWording(
     const lower = display.toLowerCase();
     const qualified = !registered || (
       ![registered.display, ...registered.aliases ?? []].some(verb =>
-        lower.startsWith(verb.toLowerCase() + " - ")) &&
+        lower === verb.toLowerCase() + " - dosing instruction imperative") &&
       includesMethodHead(display, registered.display, registered)
     );
     return qualified ? { text: display, keptSource: true } : { text: selected };
@@ -112,7 +112,8 @@ export function showMethodInDosePreview(method: NonNullable<CanonicalSigClause["
   const text = selected?.text;
   if (text && (!method.text || !resolveMedicationInstructionAction(text) &&
       (!!resolveMedicationInstructionAction(method.text) || Boolean(selected?.retained)))) return true;
-  if (method.text && method.text !== method.coding?.display) return false;
+  if (method.text && method.text !== method.coding?.display &&
+      !resolveMedicationInstructionAction(method.text)) return false;
   const display = methodDisplayWording(method.coding, locale)?.text;
   return !!display && (!method.coding?.display || !!method.coding._display &&
     !resolveMedicationInstructionAction(display));

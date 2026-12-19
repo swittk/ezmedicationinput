@@ -136,6 +136,7 @@ export function ellipticalSideAt(
     if (connector && following && LATERAL_MODIFIER_WORDS.has(normalizeTokenLower(following))) return undefined;
     if (!connector && !isPunctuation(nextLower) && !SITE_ANCHORS.has(nextLower) &&
         !scheduleStarts(context, index + 1) &&
+        !PRN_LEADS.has(nextLower) && !PRN_STANDALONE_REASON_LEADS.has(nextLower) &&
         !resolveActionRelationSurfaceCandidates(nextLower).length &&
         explicitDoseLexicalEnd(context.tokens, index + 1, context.options, context.tokens.length) === undefined)
       return undefined;
@@ -1070,7 +1071,7 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   if (!site?.coding?.code || !site.range || !site.lookupRequest ||
       site.spatialRelation || site.administrationTargetCount) return;
   // An unpaired organ can declare the paired openings a counted dose enters.
-  const organ = resolveBodySiteLexeme(site.text ?? "", context.options?.siteCodeMap)?.definition;
+  const organ = resolveBodySiteLexeme(site.lookupRequest.text ?? site.text ?? "", context.options?.siteCodeMap)?.definition;
   const openingCode = organ?.coding?.code === site.coding.code ? organ.pairedOpeningCode : undefined;
   const pair = registeredBilateralBodySiteDefinition({ system: site.coding.system,
     code: openingCode ?? site.coding.code });

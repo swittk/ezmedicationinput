@@ -924,8 +924,10 @@ function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?:
   if (a !== undefined && b !== undefined) {
     if (a !== b) return false;
     if (left.text && right.text && left.text !== right.text && state?.policy.unknownContent !== "ignore") {
+      const normalizeLabel = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
       const bareClock = (text: string) => comparisonClock(text.trim()) === a;
-      if (!bareClock(left.text) || !bareClock(right.text)) {
+      if (normalizeLabel(left.text) !== normalizeLabel(right.text) &&
+          (!bareClock(left.text) || !bareClock(right.text))) {
         return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");
       }
     }

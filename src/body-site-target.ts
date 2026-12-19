@@ -507,14 +507,15 @@ export function siteLabelKeepingSource(
   const prefix = side.prefix;
   const words = language === "en" ? [prefix] : side.localeSuffixes[language];
   if (words?.length) {
+    const headShort = short.replace(/\([^)]*\)/g, " ");
     const hasWord = (word: string) => {
-      if (language !== "en") return short.indexOf(word) >= 0;
-      let pos = short.indexOf(word);
+      if (language !== "en") return headShort.indexOf(word) >= 0;
+      let pos = headShort.indexOf(word);
       while (pos >= 0) {
-        const before = pos === 0 || !/[a-z0-9]/.test(short[pos - 1]);
-        const after = pos + word.length === short.length || !/[a-z0-9]/.test(short[pos + word.length]);
+        const before = pos === 0 || !/[a-z0-9]/.test(headShort[pos - 1]);
+        const after = pos + word.length === headShort.length || !/[a-z0-9]/.test(headShort[pos + word.length]);
         if (before && after) return true;
-        pos = short.indexOf(word, pos + 1);
+        pos = headShort.indexOf(word, pos + 1);
       }
       return false;
     };
@@ -960,8 +961,10 @@ function inferredBodySiteTargetCount(
   for (let i = 1; i < words.length; i++) {
     const selector = words[i - 1];
     if (selector !== "1" && !BODY_SITE_SINGULAR_SELECTORS.has(selector) && DOSE_NUMBER_WORDS.get(selector) !== 1) continue;
-    if (coordinationConnectorKind(words[i]) === "disjunction" || BODY_SITE_PARTITIVE_CONNECTORS.has(words[i]) ||
-        DEFAULT_BODY_SITE_SNOMED[words[i]]?.coding?.code === coding.code) return undefined;
+    if (coordinationConnectorKind(words[i]) === "disjunction" || BODY_SITE_PARTITIVE_CONNECTORS.has(words[i])) return undefined;
+    for (let len = 1; len <= 3 && i + len <= words.length; len++) {
+      if (DEFAULT_BODY_SITE_SNOMED[words.slice(i, i + len).join(" ")]?.coding?.code === coding.code) return undefined;
+    }
   }
   return 2;
 }
