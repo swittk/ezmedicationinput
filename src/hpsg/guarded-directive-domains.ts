@@ -1520,6 +1520,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly positionedTime?: true;
   /** A complete registered clock interval, including an explicitly unresolved one. */
   readonly clockIntervalOperand?: true;
+  /** Orthogonal local Time facet still selectable on this measured prohibition. */
+  readonly nextMeasuredQualifier?: "weekday" | "interval";
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureAdjunctEnd?: number;
@@ -4182,18 +4184,26 @@ function composeScalarConstraintFields(
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
-  // Native coord(A, measured+B cadence) still owns the last recipient:
-  // the original adjunct attaches the interval to B, not to both Actions.
-  if (left.signedAlternative === "closed-action" && left.procedureCadence === "bound" &&
-      right.clockIntervalOperand && right.schedule && !right.members && !right.prn && !right.cycle) {
-    const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
-    if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
-        schema.construction.headSide !== "left") return;
-    const scoped = scalarConstraint(schema.motherType, left.traits, false, false, false, false, left.clause,
-      left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
-      undefined, undefined, "target", true);
-    const key = scoped.key + "|measured-prohibition:time";
-    return signedAlternativeScope({ ...scoped, measuredProhibition: "time", key, countFreeKey: key }, "closed-action");
+  // A measured peer with its own cadence can select both a weekday
+  // and an interval, in either order. The original schema assigns each
+  // qualifier's recipients; consuming a facet cannot reopen it.
+  if (left.signedAlternative === "closed-action" && right.schedule && !right.members && !right.prn && !right.cycle) {
+    const first = left.procedureCadence === "bound";
+    const weekday = right.governedCalendar && right.type === "head-marker-phrase";
+    if (weekday && (first || left.nextMeasuredQualifier === "weekday") ||
+        right.clockIntervalOperand && (first || left.nextMeasuredQualifier === "interval")) {
+      const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
+      if (schema?.construction.operation !== "unify" || schema.construction.kind !== "head-adjunct" ||
+          schema.construction.headSide !== "left") return;
+      const traits = weekday ? left.traits | SIGN_TRAIT_BITS["clinical-adjunct"] : left.traits;
+      const scoped = scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
+        left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false,
+        undefined, undefined, "target", true);
+      const nextMeasuredQualifier = first ? (weekday ? "interval" : "weekday") : undefined;
+      const suffix = "|measured-prohibition:time" + (nextMeasuredQualifier ? "|next:" + nextMeasuredQualifier : "");
+      return signedAlternativeScope({ ...scoped, measuredProhibition: "time", nextMeasuredQualifier,
+        key: scoped.key + suffix, countFreeKey: scoped.countFreeKey + suffix }, "closed-action");
+    }
   }
   if (receivesProhibitionModifier(left) && !right.members && !right.route && !right.cycle &&
       (right.schedule && !right.prn && right.type === "schedule-sign" ||

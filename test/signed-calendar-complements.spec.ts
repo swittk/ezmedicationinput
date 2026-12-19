@@ -1097,3 +1097,30 @@ it("keeps each measured condition at its own position including the weekday qual
     }
   }
 });
+
+it.each([
+  "between 8 am and 10 am on Fridays",
+  "on Fridays between 8 am and 10 am"
+])("joins the measured interval and the signed weekday without withholding the other clock: %s", suffix => {
+  const parsed = parseSig("Take 1 tablet at 8 am and 9 pm daily. No water or taking 1 tablet daily " + suffix + ".");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  const friday = { ...query, from: "2027-01-08T00:00:00Z", limit: 2 };
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(input));
+    const graph = importCanonicalCourse(wire).stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(graph.connectorSpans).toContainEqual(expect.objectContaining({ coordination: "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }));
+    const [first, second] = graph.actions;
+    expect(first).toMatchObject({ polarity: "negate", predicate: { lemma: "drink" } });
+    expect(first.args.map(arg => [arg.role, arg.normalized])).toEqual([["substance", "water"], ["time", "fri"]]);
+    expect(second).toMatchObject({ polarity: "negate", predicate: { lemma: "take" } });
+    expect(second.args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "amount", quantity: expect.objectContaining({ value: 1, unit: "tab" }) }),
+      expect.objectContaining({ role: "time", normalized: "QD" }),
+      expect.objectContaining({ role: "time", text: "between 8 am and 10 am" }),
+      expect.objectContaining({ role: "time", normalized: "fri" })
+    ]));
+    expect(nextDueDoses(wire, friday)).toEqual(["2027-01-08T21:00:00+00:00", "2027-01-09T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, ...week, dosage: wire }).totalUnits).toBe(13);
+  }
+});
