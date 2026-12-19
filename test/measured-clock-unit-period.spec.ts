@@ -524,6 +524,7 @@ it.each([
   [th + "งด 5 มล ก่อนเวลา 21:00 น. วันศุกร์ ถ้าเวียนศีรษะ กิน 2 มล เวลา 22:00", "เวียนศีรษะ", 79, 20],
   [en + "Hold 5 mL on Friday before 9 pm if dizzy take 2 mL every 6 hours up to 2 doses", "dizziness", 69, 15],
   [en + "Withhold 5 mL on Friday before 9 pm if unusual symptom take 2 mL every 8 hours up to 2 doses", "unusual symptom", 69, 15],
+  [en + "Hold 5 mL on Friday before 9 pm if dizzy take 2 mL every 6 hours up to 2 times", "dizziness", 69, 15],
   [th + "งด 5 มล วันศุกร์ ถ้าเวียนศีรษะ กิน 2 มล ทุก 6 ชั่วโมง ไม่เกิน 2 ครั้ง", "เวียนศีรษะ", 64, 14]
 ] as const)("preserves the measured consequent and its own maximum after a hold in %s", (source, reason, total, count) => {
   for (const dosage of forms(source)) {

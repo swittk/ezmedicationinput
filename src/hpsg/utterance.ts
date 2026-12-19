@@ -22538,6 +22538,7 @@ interface ScalarAdministrationReceivingRead {
   readonly selectedCourseOrigin?: TextRange;
   readonly boundCourseResult?: TextRange;
   readonly boundOccurrenceRange?: TextRange;
+  readonly openOccurrenceRange?: TextRange;
   readonly boundStatedCount?: TextRange;
   readonly boundDosePeriodMaxRange?: TextRange;
   readonly boundDoseAdminMaxRange?: TextRange;
@@ -22688,6 +22689,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.bound ? "|selected-dose:" + (cadence?.start ?? "") + ":" + (cadence?.end ?? "") + ":" + (prn?.start ?? "") + ":" + (prn?.end ?? "") + ":" + (course?.start ?? "") + ":" + (course?.end ?? "") + ":" + (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.eventChoiceRange?.start ?? "") + ":" + (read.eventChoiceRange?.end ?? "") + ":" + (read.activityRange?.start ?? "") + ":" + (read.activityRange?.end ?? "") + ":" +
       (read.boundOccurrenceRange?.start ?? "") + ":" + (read.boundOccurrenceRange?.end ?? "") + ":" +
+      (read.openOccurrenceRange ? "generic-occurrence:" + read.openOccurrenceRange.start + ":" + read.openOccurrenceRange.end + ":" : "") +
       (read.boundStatedCount?.start ?? "") + ":" + (read.boundStatedCount?.end ?? "") + ":" +
       (read.boundDosePeriodMaxRange?.start ?? "") + ":" + (read.boundDosePeriodMaxRange?.end ?? "") + ":" +
       (read.boundDoseAdminMaxRange?.start ?? "") + ":" + (read.boundDoseAdminMaxRange?.end ?? "") + ":" +
@@ -22840,7 +22842,7 @@ function scalarModifierDimensions(sign: HpsgSign): number {
 
 function lastScalarQualifier(body: ScalarAdministrationReceivingRead): TextRange | undefined {
   let last: TextRange | undefined;
-  for (const range of [body.boundPrn, body.boundCadence, body.boundCourse, body.boundOccurrenceRange,
+  for (const range of [body.boundPrn, body.boundCadence, body.boundCourse, body.boundOccurrenceRange, body.openOccurrenceRange,
       body.boundStatedCount, body.boundDosePeriodMaxRange, body.boundDoseAdminMaxRange])
     if (range && (!last || range.end > last.end)) last = range;
   return last;
@@ -23190,6 +23192,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     selectedCourseOrigin: bound && isCourseStartOnly(sign.synsem.head.schedule)
       ? selectedScalarCourseRange(sign.synsem) : undefined,
     boundOccurrenceRange: bound ? selectedOccurrenceBoundRange(sign.synsem) : undefined,
+    openOccurrenceRange: bound ? selectedOccurrenceBoundRange(sign.synsem, "generic") : undefined,
     boundStatedCount: bound ? selectedScalarCount(sign.synsem)?.range : undefined,
     boundDosePeriodMaxRange: bound ? selectedDoseLimitRange(sign, "maxDosePerPeriod") : undefined,
     boundDoseAdminMaxRange: bound ? selectedDoseLimitRange(sign, "maxDosePerAdministration") : undefined,
@@ -25649,14 +25652,14 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   // close on one selected Amount. The ordinary typed constructor still
   // owns the merge; this view only retains the actual receiver's ranges.
   const qualifierFields = ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence |
-    ScalarModifierDimension.Course | ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.StatedCount |
-    ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax;
+    ScalarModifierDimension.Course | ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.OpenOccurrence |
+    ScalarModifierDimension.StatedCount | ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax;
   if (marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
       time.dimensions && !(time.dimensions & ~qualifierFields) &&
       !(owner.read.dimensions & time.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax))) {
     const prior = lastScalarQualifier(owner.read);
     let next: TextRange | undefined;
-    for (const range of [prn, cadence, course, time.occurrenceBoundRange, time.statedCount?.range,
+    for (const range of [prn, cadence, course, time.occurrenceBoundRange, time.openOccurrenceRange, time.statedCount?.range,
         time.dosePeriodMaxRange, time.doseAdminMaxRange])
       if (range && (!next || range.start < next.start)) next = range;
     if (prior && next && prior.end <= marker.sourceRange.start && marker.sourceRange.end <= next.start)
@@ -25691,6 +25694,9 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     // It is never moved across an outstanding link.
     observed |= ScalarModifierDimension.Course;
   if (time.occurrenceBoundRange && !marker) observed |= ScalarModifierDimension.OccurrenceBound;
+  // A generic occurrence limit remains on the selected measured Action.
+  // Its original scope is distinct from a medication-wide limit.
+  if (time.openOccurrenceRange && !marker) observed |= ScalarModifierDimension.OpenOccurrence;
   if (time.statedCount && !marker) observed |= ScalarModifierDimension.StatedCount;
   if (time.dosePeriodMaxRange && !marker) observed |= ScalarModifierDimension.DosePeriodMax;
   if (time.doseAdminMaxRange && !marker) observed |= ScalarModifierDimension.DoseAdminMax;
@@ -25746,6 +25752,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     boundCourse: completesCourse ? unionTextRanges(owner.read.boundCourse, course) : course ?? owner.read.boundCourse,
     selectedCourseOrigin: course ? !completesCourse && time.courseStartOnly ? course : undefined : owner.read.selectedCourseOrigin,
     boundOccurrenceRange: time.occurrenceBoundRange ?? owner.read.boundOccurrenceRange,
+    openOccurrenceRange: time.openOccurrenceRange ?? owner.read.openOccurrenceRange,
     boundStatedCount: time.statedCount?.range ?? owner.read.boundStatedCount,
     boundDosePeriodMaxRange: unionTextRanges(owner.read.boundDosePeriodMaxRange, time.dosePeriodMaxRange),
     boundDoseAdminMaxRange: unionTextRanges(owner.read.boundDoseAdminMaxRange, time.doseAdminMaxRange),
