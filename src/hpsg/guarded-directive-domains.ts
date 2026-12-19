@@ -4565,11 +4565,11 @@ function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputCo
   if (active.kind === "procedure-atom") return procedureSequenceConstraintFromAtom(active);
 }
 
-/** This source has closed its own Site and all Events. Only its overt Then
- * remains open; the Site is not a request for a medication target. */
+/** The declared serial program or owner-closed Site program leaves only
+ * its overt Then open. Neither supplies the next measured Action's dose. */
 function procedureBeforeAdministration(value: ProcedureSequenceInputConstraint | undefined) {
   if (value?.kind === "procedure-sequence" && value.markerSide === "trailing" && value.marker &&
-      value.marker.relation === AdviceRelation.Then && !value.marker.implicit && value.siteMembers &&
+      value.marker.relation === AdviceRelation.Then && !value.marker.implicit && (value.siteMembers || value.serial) &&
       value.method.kind === "absent-method" && !value.events && !value.rows &&
       value.sourceEnd <= value.marker.sourceStart) return value.marker;
 }
