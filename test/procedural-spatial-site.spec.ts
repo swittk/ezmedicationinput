@@ -124,3 +124,21 @@ it("a changed wire target supersedes the source Site even when the old Action an
     expect(text).toContain("08:00");
   }
 });
+
+it("an independently supplied Site keeps its translation without inventing a canonical Method", () => {
+  const site = { text: "clinic orbital port", _text: { extension: [{
+    url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+      { url: "lang", valueCode: "th" }, { url: "content", valueString: "พอร์ตคลินิก" }
+    ]
+  }] } };
+  const parsed = parseSig("Wash around the left elbow at 08:00.");
+  const r5 = toFhirR5Dosages(parsed.fhir, parsed.course);
+  const r6 = structuredClone(parsed.fhirNext), component = r6.step![0].component![0];
+  r5[0].site = site;
+  component.site = { concept: site };
+  const opts = { locale: "th", realizationMode: "normalized" } as const;
+  for (const input of [r5, r6])
+    expect(formatSig(input, "long", opts)).toBe("ล้างพอร์ตคลินิก เวลา 08:00.");
+  for (const input of [[{ site, timing: r5[0].timing }], { step: [{ component: [{ site: { concept: site }, timing: component.timing }] }] }])
+    expect(formatSig(input, "long", opts)).toBe("ใช้ยา เวลา 08:00 ที่พอร์ตคลินิก.");
+});

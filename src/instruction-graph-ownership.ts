@@ -803,6 +803,7 @@ export function frameWithCanonicalPrimaryContext(
   // Both callers have already selected the source primary. A simultaneous
   // method edit cannot revoke its current schedule/site ownership.
   if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite) return frame;
+  const canonicalSiteTail = site?.spatialRelation ? !spatialDaughter : canonicalSiteOwnsPrimaryPhrase(clause);
   const args: AdviceArgument[] = [];
   let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameRelation = false;
   let frameRelationOwner: AdviceArgument | undefined, removedFrameRelationOwner = false;
@@ -880,7 +881,7 @@ export function frameWithCanonicalPrimaryContext(
     // or restrictions. The canonical site phrase owns this primary display;
     // other actions and the saved graph keep their authored sites.
     if (arg.role === AdviceArgumentRole.Site &&
-        (canonicalSiteOwnsPrimaryPhrase(clause) || !site && clause.sourceHasStructuredSite === true)) {
+        (canonicalSiteTail || !site && clause.sourceHasStructuredSite === true)) {
       changed = true;
       continue;
     }
@@ -888,7 +889,7 @@ export function frameWithCanonicalPrimaryContext(
     // Its lexical text/code stay owned by the saved graph; only live locale
     // translations are overlaid for this display.
     const currentDestination = arg.role === AdviceArgumentRole.Destination && site?.text &&
-      !canonicalSiteOwnsPrimaryPhrase(clause) &&
+      !canonicalSiteTail &&
       normalizeActionSurface(arg.normalized ?? arg.text) === normalizeActionSurface(site.text);
     if ((arg.role === AdviceArgumentRole.Site || currentDestination) && site) {
       const text = site.text ?? site.coding?.display ?? site.coding?.code ?? "";
@@ -1329,8 +1330,10 @@ export function instructionGraphRichPrimaryAction(
     )
   );
   if (!hasCanonicalAdministration) return undefined;
-  const displayed = frameWithCanonicalPrimaryContext(action, clause, nativeActivityOffsetWording);
-  if (primaryActionCoveredByCanonicalClause(displayed, clause, action, action)) return undefined;
+  // Without a canonical Method neither the explicit repeat nor the ordinary
+  // method coverage equation can cover this verb. No display copy is needed.
+  if (clause.method && primaryActionCoveredByCanonicalClause(
+      frameWithCanonicalPrimaryContext(action, clause, nativeActivityOffsetWording), clause, action, action)) return undefined;
   const rich = action.relation || action.args.some(arg => [
     AdviceArgumentRole.Duration, AdviceArgumentRole.Time, AdviceArgumentRole.Activity,
     AdviceArgumentRole.Material, AdviceArgumentRole.Result, AdviceArgumentRole.Destination,
