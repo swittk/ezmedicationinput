@@ -1,4 +1,4 @@
-import { siteArgumentPresentation, type SitePresentationArgument } from "./hpsg/site-argument-presentation";
+import { argumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 import {
   clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
 } from "./timing-period";
@@ -610,12 +610,12 @@ function argumentFromResolvedSite(
   const incorporatedStock = simple && incorporatedSite === resolved.canonical && definition &&
     definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical];
   const localized = withMedicationSourceI18n(text, labels);
-  const result: SitePresentationArgument = siteArgument(text, resolved.canonical, definition, resolved.coding, localized, simple);
+  const result: PresentationArgument = siteArgument(text, resolved.canonical, definition, resolved.coding, localized, simple);
   if (resolved.englishObjectWording && localized?.en === resolved.englishObjectText &&
       !resolved.siteI18n?.en && !definition?.i18n?.en) {
-    result[siteArgumentPresentation] = { kind: "english-object", parts: resolved.englishObjectWording };
+    result[argumentPresentation] = { kind: "english-object", parts: resolved.englishObjectWording };
   } else if (incorporatedStock) {
-    result[siteArgumentPresentation] = { kind: "incorporated-site", baseI18n: labels };
+    result[argumentPresentation] = { kind: "incorporated-site", baseI18n: labels };
   }
   return result;
 }
@@ -920,9 +920,9 @@ function qualifiedSiteArgumentFromParts(
     }
 
     const sourceLocale = baseLanguageTag(inferMedicationLocale(base.text, "en")) ?? "en";
-    const argument: SitePresentationArgument = {
+    const argument: PresentationArgument = {
       role: AdviceArgumentRole.Site, text, normalized: text,
-      [siteArgumentPresentation]: { kind: "localized-relative", baseText: base.text, baseI18n: base.i18n, sourceLocale, restriction }
+      [argumentPresentation]: { kind: "localized-relative", baseText: base.text, baseI18n: base.i18n, sourceLocale, restriction }
     };
     return { start: baseStart, argument };
   }
@@ -953,20 +953,16 @@ function knownResolutionResult(text: string, options?: ParseOptions): AdviceArgu
       options?.prnReasonMap, options?.symptomMap) : undefined);
   if (!subject) return undefined;
   const labels = { en: subject.text ?? subject.coding?.display ?? resolution.subject, ...subject.i18n };
-  const sourceWording = resolution.wording;
-  return {
+  const result: PresentationArgument = {
     role: AdviceArgumentRole.Result, text, normalized: text,
     components: [
       { role: "head", text: resolution.subject, coding: subject.coding ? { ...subject.coding } : undefined },
       { role: "qualifier", text: "resolved" }
     ],
-    i18n: composeLocalizedRecords([labels], ([head], target) => {
-      const adapter = getInstructionActionLocaleAdapter(target);
-      return target === sourceProvider.locale && sourceWording !== undefined
-        ? adapter.renderConditionResolution?.(head, sourceWording)
-        : adapter.renderConditionResolution?.(head);
-    })
+    [argumentPresentation]: { kind: "condition-resolution",
+      labels, sourceLocale: sourceProvider.locale, sourceWording: resolution.wording }
   };
+  return result;
 }
 
 /** Both a complete nominal and the head of a modified nominal look

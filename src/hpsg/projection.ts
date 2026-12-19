@@ -1,4 +1,4 @@
-import { selectedSiteCoordinationLabels } from "../selected-site-argument-wording";
+import { selectedSiteCoordinationLabels } from "../selected-argument-wording";
 import { localeKeys } from "../localization";
 import type { renderOpaqueInstructionScope } from "../opaque-directive-wording";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "../action-origin";

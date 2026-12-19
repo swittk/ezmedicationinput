@@ -1,4 +1,4 @@
-import { selectedSiteArgumentPresenter } from "./selected-site-argument-wording";
+import { selectedArgumentPresenter } from "./selected-argument-wording";
 import type { InstructionActionProgram } from "./instruction-action-parser";
 import { withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
@@ -290,11 +290,11 @@ function finalizeClause(
       clocks: state.temporalValence?.clocks
     }
   );
-  const siteWording = siteWordingForState(state);
+  const argumentWording = argumentWordingForState(state);
   const graph = clause.instructionGraph;
-  if (graph) graph.actions = siteWording.frames(graph.actions);
+  if (graph) graph.actions = argumentWording.frames(graph.actions);
   for (const instruction of clause.additionalInstructions ?? []) {
-    if (instruction.frames?.length) instruction.frames = siteWording.frames(instruction.frames);
+    if (instruction.frames?.length) instruction.frames = argumentWording.frames(instruction.frames);
   }
 }
 
@@ -389,28 +389,28 @@ function parseTypedClauseSign(
   return selected;
 }
 
-const siteWordingByState = new WeakMap<ParserState, ReturnType<typeof selectedSiteArgumentPresenter>>();
-function siteWordingForState(state: ParserState) {
-  let presenter = siteWordingByState.get(state);
+const argumentWordingByState = new WeakMap<ParserState, ReturnType<typeof selectedArgumentPresenter>>();
+function argumentWordingForState(state: ParserState) {
+  let presenter = argumentWordingByState.get(state);
   if (!presenter) {
-    presenter = selectedSiteArgumentPresenter();
-    siteWordingByState.set(state, presenter);
+    presenter = selectedArgumentPresenter();
+    argumentWordingByState.set(state, presenter);
   }
   return presenter;
 }
 
 export function clauseProjectionPresentation(options?: ParseOptions, state?: ParserState) {
-  const siteWording = state ? siteWordingForState(state) : selectedSiteArgumentPresenter();
+  const argumentWording = state ? argumentWordingForState(state) : selectedArgumentPresenter();
   return {
     renderOpaqueInstructionScope,
     renderSelectedInstruction: (frame: AdviceFrame, locale = "en", useAdviceWording = true) =>
-      realizeSelectedInstructionAction(siteWording.frame(frame), locale, undefined, useAdviceWording),
-    renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([siteWording.frame(frame)], "en",
+      realizeSelectedInstructionAction(argumentWording.frame(frame), locale, undefined, useAdviceWording),
+    renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([argumentWording.frame(frame)], "en",
       argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel }),
     localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
-    renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(siteWording.frame(frame), "en"),
+    renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(argumentWording.frame(frame), "en"),
     renderSelectedModality: (text: string, frame: AdviceFrame) =>
-      getInstructionActionLocaleAdapter("en").applyPositiveModality(text, siteWording.frame(frame)),
+      getInstructionActionLocaleAdapter("en").applyPositiveModality(text, argumentWording.frame(frame)),
     renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
       resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
   };
@@ -463,10 +463,10 @@ export function projectInstructionActions(sign: HpsgSign, input: string, baseOff
     if (end > frame.span.end) (projected ??= actions.slice())[edge.leftActionIndex] = { ...frame,
       sourceText: input.slice(frame.span.start, end), span: { start: frame.span.start, end } };
   }
-  const siteWording = selectedSiteArgumentPresenter();
+  const argumentWording = selectedArgumentPresenter();
   return (projected ?? actions).map((frame, sequenceIndex) => ({
     ...frame, sequenceIndex, span: { start: frame.span.start + baseOffset, end: frame.span.end + baseOffset },
-    args: frame.args.map(argument => ({ ...siteWording.argument(argument),
+    args: frame.args.map(argument => ({ ...argumentWording.argument(argument),
       ...(argument.span ? { span: { start: argument.span.start + baseOffset, end: argument.span.end + baseOffset } } : {}),
       ...(argument.quantity ? { quantity: { ...argument.quantity,
         ...(argument.quantity.range ? { range: { ...argument.quantity.range } } : {}) } } : {}),

@@ -1,4 +1,4 @@
-import { siteArgumentPresentation, type SitePresentationArgument } from "./site-argument-presentation";
+import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
 import type { AdviceArgument } from "../types";
 import { AdviceArgumentRole } from "../types";
 import { composeLocalizedRecords, localizedValue } from "../localization";
@@ -29,7 +29,7 @@ export function coordinateInstructionNominals(
         argument.role === AdviceArgumentRole.Site && daughter.qualifiedSite)) return undefined;
   }
   const selectedSite = first.role === AdviceArgumentRole.Site &&
-    daughters.some(({ argument }) => (argument as SitePresentationArgument)[siteArgumentPresentation]);
+    daughters.some(({ argument }) => (argument as PresentationArgument)[argumentPresentation]);
   const i18n = selectedSite ? undefined : composeNominalLabels(daughters);
   const codedNominals = first.role === AdviceArgumentRole.Object &&
     daughters.every(({ argument }) => argument.coding?.code && argument.conceptId === argument.coding.code) ||
@@ -41,9 +41,9 @@ export function coordinateInstructionNominals(
     const argument = daughters[index].argument;
     components.push({ role: "head", text: argument.normalized ?? argument.text, coding: argument.coding });
   }
-  const result: SitePresentationArgument = { role: first.role, text, normalized: i18n?.en ?? text.toLowerCase(), i18n,
+  const result: PresentationArgument = { role: first.role, text, normalized: i18n?.en ?? text.toLowerCase(), i18n,
     ...(components ? { components } : {}) };
-  if (selectedSite) result[siteArgumentPresentation] = { kind: "coordinated-nominal", daughters };
+  if (selectedSite) result[argumentPresentation] = { kind: "coordinated-nominal", daughters };
   return result;
 }
 

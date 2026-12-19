@@ -1,4 +1,4 @@
-import { siteArgumentPresentation, type SitePresentationArgument } from "./site-argument-presentation";
+import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
 import { nativeSourceMeaning as actualMeaning, canonicalSource, completeCoverage, phasePrefixes, foldPhaseRow, phaseSequences, SourceCursor, JoinedVector, type PhaseList, type SourceVector } from "./source-history";
 import { ArgumentEvidenceIndex, evidenceLength } from "./evidence-history";
 import { ObligationAgenda } from "./obligation-agenda";
@@ -599,8 +599,8 @@ function equalAdviceArgument(a: AdviceArgument | undefined, b: AdviceArgument | 
       a.conceptId !== b.conceptId || a.normalized !== b.normalized || a.conditionDomain !== b.conditionDomain ||
       a.asNeeded !== b.asNeeded || a.authoredPhrase !== b.authoredPhrase || a.administrationSiteReference !== b.administrationSiteReference ||
       a.administrationTargetCount !== b.administrationTargetCount || a.sourceId !== b.sourceId) return false;
-  const aSite = (a as SitePresentationArgument)[siteArgumentPresentation];
-  const bSite = (b as SitePresentationArgument)[siteArgumentPresentation];
+  const aSite = (a as PresentationArgument)[argumentPresentation];
+  const bSite = (b as PresentationArgument)[argumentPresentation];
   if (aSite !== bSite) {
     if (aSite?.kind === "coordinated-nominal" || bSite?.kind === "coordinated-nominal") {
       if (aSite?.kind !== "coordinated-nominal" || bSite?.kind !== "coordinated-nominal" ||
@@ -1897,14 +1897,14 @@ export class NativeRelationAdmissionHash {
     if (a.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(a.i18n), 0x01000193)) >>> 0; count++; }
     if (a.sourceId !== undefined) { hash = (hash + Math.imul(K_SOURCE_ID ^ hashStr(a.sourceId), 0x01000193)) >>> 0; count++; }
     if (a.sourceExtensions !== undefined) { hash = (hash + Math.imul(K_SOURCE_EXT ^ hashStructuredValue(a.sourceExtensions, this.values), 0x01000193)) >>> 0; count++; }
-    const site = (a as SitePresentationArgument)[siteArgumentPresentation];
+    const site = (a as PresentationArgument)[argumentPresentation];
     if (site !== undefined) {
       let siteHash = hashKey(site.kind);
       if (site.kind === "coordinated-nominal") {
         for (const daughter of site.daughters)
           siteHash = appendArrayHash(siteHash, this.hashAdviceArgument(daughter.argument) ^ hashStr(daughter.connector));
       } else siteHash = hashStructuredValue(site, this.values);
-      hash = (hash + Math.imul(hashKey("siteArgumentPresentation") ^ siteHash, 0x01000193)) >>> 0;
+      hash = (hash + Math.imul(hashKey("argumentPresentation") ^ siteHash, 0x01000193)) >>> 0;
       count++;
     }
     if (a.quantity !== undefined) { hash = (hash + Math.imul(K_QUANTITY ^ this.hashAdviceArgQuantity(a.quantity), 0x01000193)) >>> 0; count++; }

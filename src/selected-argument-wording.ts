@@ -8,17 +8,17 @@ import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
 import { composeLocalizedRecords, localizedValue } from "./localization";
 import { joinLocalizedTokens } from "./locale-realization";
-import { siteArgumentPresentation, type SitePresentationArgument } from "./hpsg/site-argument-presentation";
+import { argumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
 
 /** The selected publication uses one label per actual argument per result. */
-export function selectedSiteArgumentPresenter() {
+export function selectedArgumentPresenter() {
   let lowered: WeakMap<AdviceArgument, AdviceArgument> | undefined;
-  function argument(value: SitePresentationArgument): AdviceArgument {
-    const site = value[siteArgumentPresentation];
+  function argument(value: PresentationArgument): AdviceArgument {
+    const site = value[argumentPresentation];
     if (!site) return value;
     const previous = lowered?.get(value);
     if (previous) return previous;
-    const { [siteArgumentPresentation]: _presentation, ...rest } = value;
+    const { [argumentPresentation]: _presentation, ...rest } = value;
     let result: AdviceArgument;
     if (site.kind === "coordinated-nominal") {
       const daughters = [];
@@ -26,6 +26,14 @@ export function selectedSiteArgumentPresenter() {
         daughters.push({ argument: argument(daughter.argument), connector: daughter.connector });
       const i18n = composeNominalLabels(daughters);
       result = { ...rest, normalized: i18n?.en ?? value.text.toLowerCase(), i18n };
+    } else if (site.kind === "condition-resolution") {
+      const i18n = composeLocalizedRecords([site.labels], ([head], locale) => {
+        const provider = getInstructionActionLocaleAdapter(locale);
+        return locale === site.sourceLocale && site.sourceWording !== undefined
+          ? provider.renderConditionResolution?.(head, site.sourceWording)
+          : provider.renderConditionResolution?.(head);
+      });
+      result = { ...rest, i18n };
     } else if (site.kind === "incorporated-site") {
       const labels = { ...site.baseI18n };
       for (const locale of Object.keys(labels)) {
