@@ -96,3 +96,31 @@ it("keeps the complete spatial recipient when the Action selects a clock, focus 
     expect(thai).toBe("ล้างรอบข้อศอกซ้ายที่คัน.");
   }
 });
+
+it("keeps a provider's spatial daughter beside its verb when the clock also has a structured owner", () => {
+  const options = { siteCodeMap: { "bare retinal port": { text: "bare retinal port", i18n: { th: "จุดพอร์ต" } } } };
+  for (const [source, target, thai, clock] of [
+    ["Wash around bare retinal port at 08:00.", "bare retinal port", "ล้างรอบจุดพอร์ต", "08:00"],
+    ["Rinse underneath right eyelid at 09:00.", "right eyelid", "ล้างใต้เปลือกตาด้านขวา", "09:00"]
+  ]) for (const reading of publicReadings(source, options)) {
+    expect(reading.member.siteSpatialRelation?.targetText).toBe(target);
+    expect(reading.member.schedule?.recurrence?.clocks).toEqual([clock + ":00"]);
+    expect(reading.thai).toBe(thai + " เวลา " + clock + ".");
+  }
+});
+
+it("a changed wire target supersedes the source Site even when the old Action and clock are retained", () => {
+  const original = parseSig("Wash around the left elbow at 08:00.");
+  const edited = parseSig("Rinse underneath right eyelid at 09:00.");
+  const r5 = toFhirR5Dosages(original.fhir, original.course);
+  r5[0].site = toFhirR5Dosages(edited.fhir, edited.course)[0].site;
+  const r6 = structuredClone(original.fhirNext);
+  r6.step![0].component![0].site = edited.fhirNext.step![0].component![0].site;
+  for (const input of [r5, r6]) {
+    const text = formatSig(JSON.parse(JSON.stringify(input)), "long", { locale: "th", realizationMode: "normalized" });
+    expect(text).toContain("ล้าง");
+    expect(text).toContain("ใต้เปลือกตาด้านขวา");
+    expect(text).not.toContain("ข้อศอก");
+    expect(text).toContain("08:00");
+  }
+});

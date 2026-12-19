@@ -1,5 +1,6 @@
 import { selectedActionOrigin } from "./action-origin";
 import { statedFrameRelationOwner } from "./typed-action-relation";
+import { buildBodySiteTopographicalModifierCoding } from "./body-site-lookup";
 import { bodySiteCodingTargetCount } from "./body-site-selection";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
@@ -621,10 +622,49 @@ function mannerCoveredBySelectedInstruction(
     })));
 }
 
+/** A selected spatial Site may already contain its complete current target,
+ * operator and wording. Keep that daughter on the verb, not after the regimen.
+ * Any independent nominal, target count, restriction or edited wording remains
+ * the canonical Site renderer's responsibility. */
+function graphOwnsSpatialSite(clause: CanonicalSigClause): AdviceArgument | undefined {
+  const site = clause.site, spatial = site?.spatialRelation;
+  const graph = clause.instructionGraph, owner = graph?.primaryOwnership?.administrationActionIndex;
+  // A selected dose is the primary patient; its spatial Site is an
+  // administration adjunct, not the verb's sole direct object.
+  if (!spatial || owner === undefined || clause.dose || graph?.primaryOwnership?.dose ||
+      spatial.targetConcept || site.restrictions?.length ||
+      site.administrationTargetCount !== undefined || site.coding &&
+        !equalStructuredValues(site.coding, buildBodySiteTopographicalModifierCoding(spatial, site.text ?? ""))) return;
+  const action = graph!.actions[owner];
+  let target: AdviceArgument | undefined;
+  for (const arg of action?.args ?? []) {
+    if (arg.role !== AdviceArgumentRole.Site) {
+      if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
+          arg.role === AdviceArgumentRole.Amount) return;
+      continue;
+    }
+    if (target || arg.relation || arg.components?.length !== 2 || arg.coding) return;
+    const [head, operator] = arg.components;
+    if (head.role !== "head" || operator.role !== "qualifier" ||
+        head.text !== spatial.targetText || operator.text !== spatial.relationText ||
+        !equalStructuredValues(head.coding, spatial.targetCoding) ||
+        !equalStructuredValues(operator.coding, spatial.relationCoding)) return;
+    for (const locale in site.i18n) if (arg.i18n?.[locale] !== site.i18n[locale]) return;
+    if (site.text !== arg.text && site.text !== arg.normalized) {
+      let complete = false;
+      for (const locale in arg.i18n) if (site.text === arg.i18n[locale]) { complete = true; break; }
+      if (!complete) return;
+    }
+    target = arg;
+  }
+  return target;
+}
+
 /** Counted or qualified sites use the canonical site's complete dose scope. */
 export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): boolean {
   const site = clause.site;
-  if (site?.spatialRelation || site?.restrictions?.length) return true;
+  if (site?.spatialRelation) return !graphOwnsSpatialSite(clause);
+  if (site?.restrictions?.length) return true;
   if (site?.administrationTargetCount === undefined || site.administrationTargetCount <= 1) return false;
   // An undosed procedure can address an intrinsically bilateral direct
   // object. Its own Coding already expresses the complete target count.
@@ -759,6 +799,7 @@ export function frameWithCanonicalPrimaryContext(
     clause.sourceHasStructuredEvents !== false && (hasOffset || Boolean(schedule?.when?.length));
   const site = clause.site;
   const ownsSite = Boolean(site) || clause.sourceHasStructuredSite === true;
+  const spatialDaughter = site?.spatialRelation ? graphOwnsSpatialSite(clause) : undefined;
   // Both callers have already selected the source primary. A simultaneous
   // method edit cannot revoke its current schedule/site ownership.
   if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite) return frame;
@@ -830,6 +871,10 @@ export function frameWithCanonicalPrimaryContext(
         continue;
       }
       if (frameRelationNamesTemporalArgument(frame, arg)) retainedFrameTime = true;
+    }
+    if (arg === spatialDaughter) {
+      args.push(arg);
+      continue;
     }
     // The graph's plain Site argument cannot express live spatial relations
     // or restrictions. The canonical site phrase owns this primary display;
