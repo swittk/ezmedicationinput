@@ -1950,7 +1950,7 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
 }
 /** Care steps that follow a dose. Course, cessation and preparation steps
  * keep their own receivers. */
-const FOLLOWING_STEP_CLASSES = new Set(["manipulate", "cleanse", "wait", "ingest", "position", "course-completion", "apply", "administration_pattern"]);
+const FOLLOWING_STEP_CLASSES = new Set(["manipulate", "cleanse", "wait", "position", "course-completion", "apply", "administration_pattern"]);
 
 /** One complete affirmative step that is not itself an administration. */
 function standaloneStep(sign: HpsgSign): boolean {
@@ -1961,7 +1961,7 @@ function standaloneStep(sign: HpsgSign): boolean {
       cont.utterance) return false;
   const owner = actions[0];
   return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
-    FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) && !selectedMaterialAdvice(sign.synsem, owner) &&
+    FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
     // An untimed manipulation can still belong to a longer procedure.
     (owner.predicate.semanticClass !== "manipulate" ||
       owner.args.some(arg => arg.role === AdviceArgumentRole.Duration)) &&
@@ -16658,11 +16658,17 @@ function join(
       (!nextSite.routeHint || nextSite.routeHint === (recipientSource.head.route?.code ?? previousSite.routeHint ?? recipientSource.head.method.defaultRoute)) ||
       sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite, "ellipsis") &&
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
+  // An intrinsic wait or removal interval belongs to the selected care
+  // step. An independent clock or cadence still needs its own receiver.
+  const step = procedureInPhase && medication && successor.synsem.valence.instructionActions?.length === 1
+    ? successor.synsem.valence.instructionActions[0] : undefined;
+  const timedStep = step && (step.predicate.semanticClass === "wait" || step.predicate.semanticClass === "manipulate") &&
+    step.args.length === 1 && step.args[0].role === AdviceArgumentRole.Duration;
   const localProcedure = procedureInPhase || localTimedAdvice || connective.kind === "coordination" && !condition &&
     procedureSign && sequencedProcedureOperand(procedureSign, undefined, context.options);
   if (localProcedure && procedureSign && b.members.length === 1 && !b.adjuncts?.length &&
       predecessor === a.members[a.members.length - 1] && !predecessor.choice && !successor.choice &&
-      (localTimedAdvice || !successor.synsem.valence.instructionActions?.some(action =>
+      (localTimedAdvice || timedStep || !successor.synsem.valence.instructionActions?.some(action =>
         action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time)))) {
     const amount = doseSource(predecessor.synsem), previous = memberSigns.get(predecessor);
     const procedureMeasure = previous && selectedRelation && ownedProcedureMeasure(previous);
