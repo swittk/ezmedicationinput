@@ -8100,11 +8100,11 @@ function siteRelativeSynsem(
 /** A selected treatment locus keeps its identity while its adjacent locative
  * anatomical daughter supplies the existing spatial target. */
 function locatedSiteSynsem(
-  headSign: HpsgSign, locationSign: HpsgSign, context: HpsgUnificationContext
+  headSign: HpsgConditionInput, locationSign: HpsgConditionInput, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const site = headSign.synsem.valence.site;
   const location = locationSign.synsem.valence.site;
-  const governorStart = locationSign.tokens[0]?.sourceStart;
+  const governorStart = conditionInputToken(locationSign.tokens, 0)?.sourceStart;
   if (!site?.range || site.spatialRelation || !location?.range ||
       !(location.locativeGovernor || location.spatialRelation) || governorStart === undefined ||
       site.range.end > governorStart) return undefined;
@@ -8113,7 +8113,7 @@ function locatedSiteSynsem(
   // Preserve the ordinary cadence + Site combination and genuine spatial relations.
   if (site.source === "abbreviation" && headSign.tokens.length === 1 &&
       location.locativeGovernor && !location.spatialRelation &&
-      getTimingAbbreviationMeaning(headSign.tokens[0])?.period) return undefined;
+      getTimingAbbreviationMeaning(conditionInputToken(headSign.tokens, 0))?.period) return undefined;
   // A selected anatomical nominal can be located by another actual known Site.
   // Declared treatment loci retain their existing source-backed open locations.
   if (!site.treatmentLocus && !(site.coding &&
@@ -11551,30 +11551,21 @@ function prepareCombineDaughters(
   };
 }
 
-function combineSpecialOperation(
-  selectedConstruction: SelectedConstruction,
-  left: HpsgSign,
-  right: HpsgSign,
-  target: HpsgSign,
-  nonHead: HpsgSign,
-  leftHeads: boolean,
-  selectedLeft: HpsgSynsem,
-  selectedRight: HpsgSynsem,
-  context: HpsgUnificationContext,
-  selectedCondition?: HpsgConditionFeature,
-  predicateSource?: HpsgSign
-): HpsgSynsem | undefined {
+/** Native source and fully materialized daughters execute the same selection.
+ * Scope is dispatched only with the original predicate Sign. */
+function combineSpecialOperation(selection: UnificationSelection, context: HpsgUnificationContext): HpsgSynsem | undefined {
+  const { selectedConstruction, left, right, target, nonHead, prepared } = selection;
+  const { selectedLeft, selectedRight } = prepared;
   const operation = selectedConstruction.construction.operation;
-  if (operation === "scope") return scopeInstructionCondition(
-    selectedCondition ?? nonHead.synsem.cont.condition, nonHead, target,
-    predicateSource ?? (leftHeads ? right : left), context);
+  if (operation === "scope") return selection.predicateSource && scopeInstructionCondition(
+    selection.selectedCondition, nonHead, target, selection.predicateSource, context);
   if (operation === "form-site-relative") return siteRelativeSynsem(left, right, context);
   if (operation === "restrict-site") return restrictedSiteSynsem(target, nonHead, context);
   if (operation === "locate-site") return locatedSiteSynsem(target, nonHead, context);
   if (selectedConstruction.motherType === "site-coordination-phrase") {
     return siteCoordinationSynsem(selectedLeft, selectedRight, context);
   }
-  return actionCoordinationSynsem(left, right, selectedLeft, selectedRight, context);
+  if (operation === "coordinate-actions") return actionCoordinationSynsem(left, right, selectedLeft, selectedRight, context);
 }
 
 export interface FinalizedCombinedSynsem {
@@ -13620,22 +13611,8 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   // The bounded producer owns the selected construction. Re-inferring it
   // here from clinical family names loses new, otherwise licensed joins.
   const operation = producing.kind === "scope-predicate" ? "unify" : producing.sourceOperation ?? "unify";
-  const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
-    const selection = selectUnification(leftInput, rightInput, context, requiredHead);
-    if (!selection || selection.selectedConstruction.construction.operation !== operation) return selection;
-    if (selection.selectedConstruction.motherType === "site-coordination-phrase") {
-      const { selectedLeft, selectedRight } = selection.prepared;
-      return { ...selection, deduceSpecial: () => siteCoordinationSynsem(selectedLeft, selectedRight, context) };
-    }
-    if (operation === "form-site-relative")
-      return { ...selection, deduceSpecial: () => siteRelativeSynsem(selection.left, selection.right, context) };
-    if (operation === "restrict-site")
-      return { ...selection, deduceSpecial: () => restrictedSiteSynsem(selection.target, selection.nonHead, context) };
-    if (operation !== "coordinate-actions") return selection;
-    const { prepared } = selection;
-    return { ...selection, deduceSpecial: () => actionCoordinationSynsem(
-      selection.left, selection.right, prepared.selectedLeft, prepared.selectedRight, context) };
-  }, producing.type === "site-coordination-phrase" ? "coordinate-sites" : operation,
+  const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput,
+    producing.type === "site-coordination-phrase" ? "coordinate-sites" : operation,
     context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
   if (!selected) return;
   const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
@@ -13744,14 +13721,8 @@ export function composeNativeConditionScope<TProducing extends HpsgActiveConstra
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ): NativeConditionScopeSource<TProducing> | undefined {
-  const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
-    const selection = selectUnification(leftInput, rightInput, context, requiredHead, predicateSources);
-    if (!selection || selection.selectedConstruction.construction.operation !== "scope") return selection;
-    const predicateSign = selection.predicateSource;
-    if (!predicateSign) throw new TypeError("Native scope requires its actual current predicate witness");
-    return { ...selection, deduceSpecial: () => selection.selectedCondition && scopeInstructionCondition(
-      selection.selectedCondition, selection.nonHead, selection.target, predicateSign, context) };
-  }, "scope", context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram, predicateSources);
+  const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, "scope",
+    context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram, predicateSources);
   if (!selected) return;
   const { selectedConstruction: selection, prepared, finalized, score, recordSchedule } = selected;
   const left = leftInput, right = rightInput;
@@ -14678,7 +14649,7 @@ function deduceUnification(selection: UnificationSelection, cell: UnificationCel
   if (rawSynsem === undefined) {
     rawSynsem = (ordinary
       ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
-      : selection.deduceSpecial?.()) ?? false;
+      : combineSpecialOperation(selection, context)) ?? false;
     if (cell) cell.raw = rawSynsem;
   }
   if (!rawSynsem) return;
@@ -14704,23 +14675,7 @@ function finalizedUnification(
  * The parser supplies a fresh dependency context for each operation. */
 const unificationPlan = Symbol("unificationPlan");
 
-type UnificationSelection = NonNullable<ReturnType<typeof selectUnification<HpsgFinalizationInput>>> & {
-  /** Special constructions keep their actual typed daughters and original operation. */
-  readonly deduceSpecial?: () => HpsgSynsem | undefined;
-};
-
-function selectSignedUnification(
-  left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext,
-  requiredHead?: "administration" | "preparation-use"
-): UnificationSelection | undefined {
-  const selected = selectUnification(left, right, context, requiredHead, { left, right });
-  if (!selected || selected.ordinary) return selected;
-  const { target, nonHead, selectedConstruction, prepared, leftHeads } = selected;
-  return { ...selected, deduceSpecial: () => combineSpecialOperation(
-    selectedConstruction, selected.left, selected.right, target, nonHead, leftHeads,
-    prepared.selectedLeft, prepared.selectedRight, context, selected.selectedCondition, selected.predicateSource
-  ) };
-}
+type UnificationSelection = NonNullable<ReturnType<typeof selectUnification<HpsgFinalizationInput>>>;
 type UnificationCell = {
   inputs: readonly [HpsgSynsem, HpsgSynsem];
   selection?: UnificationSelection | false;
@@ -14984,7 +14939,7 @@ function selectedUnificationOperation(selection: UnificationSelection, operation
 function selectedCombinedMeaning(
   left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
   leftInput: HpsgFinalizationInput, rightInput: HpsgFinalizationInput,
-  select: () => UnificationSelection | undefined, requiredOperation: NativeUnificationOperation | undefined,
+  requiredOperation: NativeUnificationOperation | undefined,
   context: HpsgUnificationContext, acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
   requiredHead?: "administration" | "preparation-use",
@@ -14996,7 +14951,7 @@ function selectedCombinedMeaning(
   const cell = plan?.cell(left, right, leftInput.synsem, rightInput.synsem, requiredHead);
   let selection = cell?.selection;
   if (selection === undefined) {
-    selection = select() ?? false;
+    selection = selectUnification(leftInput, rightInput, context, requiredHead, predicates) ?? false;
     // A different native producer may own this special construction. Its
     // absence here cannot cache a failure for the original signed operation.
     if (selection && !selectedUnificationOperation(selection, requiredOperation)) return;
@@ -15042,8 +14997,7 @@ function selectedCombinedSource(
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ) {
-  const selected = selectedCombinedMeaning(left, right, left, right,
-    () => selectSignedUnification(left, right, context, requiredHead), undefined,
+  const selected = selectedCombinedMeaning(left, right, left, right, undefined,
     context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram, { left, right });
   if (!selected) return;
   const { selectedConstruction, prepared, finalized, score, start, end, recordSchedule } = selected;
