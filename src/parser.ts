@@ -10,7 +10,7 @@ import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/ac
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
-import { projectHpsgSignToState } from "./hpsg/projection";
+import { projectHpsgSignToState, type HpsgProjectionPresentation } from "./hpsg/projection";
 import type { HpsgSign } from "./hpsg/signature";
 import type { HpsgClauseContext } from "./hpsg/rule-context";
 import { scanMedicationDateListSpans } from "./date-interpretation";
@@ -292,7 +292,12 @@ function finalizeClause(
   );
   const argumentWording = argumentWordingForState(state);
   const graph = clause.instructionGraph;
-  if (graph) graph.actions = argumentWording.frames(graph.actions);
+  if (graph) {
+    graph.actions = argumentWording.frames(graph.actions);
+    if (graph.relations) graph.relations = argumentWording.conditionRows(graph.relations);
+  }
+  if (clause.instructionScopes)
+    clause.instructionScopes = argumentWording.conditionRows(clause.instructionScopes);
   for (const instruction of clause.additionalInstructions ?? []) {
     if (instruction.frames?.length) instruction.frames = argumentWording.frames(instruction.frames);
   }
@@ -399,10 +404,14 @@ function argumentWordingForState(state: ParserState) {
   return presenter;
 }
 
-export function clauseProjectionPresentation(options?: ParseOptions, state?: ParserState) {
+export function clauseProjectionPresentation(options?: ParseOptions, state?: ParserState): HpsgProjectionPresentation {
   const argumentWording = state ? argumentWordingForState(state) : selectedArgumentPresenter();
   return {
-    renderOpaqueInstructionScope,
+    renderOpaqueInstructionScope: (instruction, owner, argument, conditions, explicitProhibition, scope) =>
+      renderOpaqueInstructionScope(instruction, argumentWording.frame(owner), argumentWording.argument(argument),
+        conditions?.map(condition => condition.predicate ? {
+          ...condition, predicate: argumentWording.condition(condition.predicate)
+        } : condition), explicitProhibition, scope),
     renderSelectedInstruction: (frame: AdviceFrame, locale = "en", useAdviceWording = true) =>
       realizeSelectedInstructionAction(argumentWording.frame(frame), locale, undefined, useAdviceWording),
     renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([argumentWording.frame(frame)], "en",

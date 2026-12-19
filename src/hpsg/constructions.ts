@@ -1,3 +1,4 @@
+import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
 import { selectedActionOrigin } from "../action-origin";
 import { publishNominatedDaughter } from "./daughter-relation";
 import type { NativeUnificationSource, IndependentActionSource } from "./unification";
@@ -2081,15 +2082,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
       const quantity = {value:counted.count,unit:counted.unit,...(counted.comparator ? {comparator:counted.comparator}: {})};
       // The code belongs to the underlying situation, not the entire
       // counted proposition. Preserve a typed quantity and composition.
-      const result:AdviceArgument = {...leaf,normalized:body,coding:undefined,codings:undefined,components,quantity};
-      const i18n:Record<string,string> = {};
-      for(const language of Object.keys(leaf.i18n??{})){
-        const provider=getInstructionActionLocaleAdapter(language);
-        const rendered=provider.locale===language ? provider.renderCountedAdviceSituation?.(result) : undefined;
-        if(rendered)i18n[language]=rendered;
-      }
-      i18n[locale]=body;
-      return {...result,i18n};
+      const result: PresentationArgument = { ...leaf, normalized: body, coding: undefined, codings: undefined,
+        components, quantity, i18n: { [locale]: body },
+        [argumentPresentation]: { kind: "counted-condition", baseLabels: leaf.i18n, sourceLocale: locale, source: body } };
+      return result;
     }
   }
   // Exact identity owns the complete wording; lexical morphology separately

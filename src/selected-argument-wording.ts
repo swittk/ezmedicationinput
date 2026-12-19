@@ -2,7 +2,7 @@ import { withMedicationSourceI18n } from "./locale-detection";
 import type { HpsgSiteCoordinationWording } from "./hpsg/signature";
 import { ACTION_COORDINATION_CONNECTOR_I18N } from "./hpsg/lexical-classes";
 import { composeNominalLabels } from "./hpsg/nominal-coordination";
-import type { AdviceArgument, AdviceFrame } from "./types";
+import type { AdviceArgument, AdviceFrame, CanonicalInstructionCondition } from "./types";
 import { preserveSelectedActionOrigin } from "./action-origin";
 import { realizeBodySiteRestriction, type BodySiteObjectWording } from "./body-site-grammar";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-locale-providers";
@@ -48,6 +48,16 @@ export function selectedArgumentPresenter() {
         getInstructionActionLocaleAdapter(locale).materialQualifier?.compose(noun, modifier)) ?? {};
       i18n[site.sourceLocale] = site.source;
       result = { ...rest, normalized: i18n.en ?? site.source, i18n };
+    } else if (site.kind === "counted-condition") {
+      const input = { ...rest, i18n: site.baseLabels };
+      const i18n: Record<string, string> = {};
+      for (const locale of Object.keys(site.baseLabels ?? {})) {
+        const provider = getInstructionActionLocaleAdapter(locale);
+        const text = provider.locale === locale ? provider.renderCountedAdviceSituation?.(input) : undefined;
+        if (text) i18n[locale] = text;
+      }
+      i18n[site.sourceLocale] = site.source;
+      result = { ...rest, i18n };
     } else if (site.kind === "condition-resolution") {
       const i18n = composeLocalizedRecords([site.labels], ([head], locale) => {
         const provider = getInstructionActionLocaleAdapter(locale);
@@ -100,7 +110,51 @@ export function selectedArgumentPresenter() {
     }
     return rendered ?? values;
   }
-  return { argument, frame, frames };
+  let conditions: WeakMap<CanonicalInstructionCondition, CanonicalInstructionCondition> | undefined;
+  function condition<T extends CanonicalInstructionCondition>(value: T): T {
+    if (!("operator" in value)) return argument(value) as T;
+    const selected = conditions ??= new WeakMap();
+    const previous = selected.get(value);
+    if (previous) return previous as T;
+    const agenda: Array<{ value: CanonicalInstructionCondition; next: number }> = [{ value, next: 0 }];
+    while (agenda.length) {
+      const node = agenda[agenda.length - 1], original = node.value;
+      if (!("operator" in original)) {
+        selected.set(original, argument(original) as CanonicalInstructionCondition);
+      } else if (node.next < original.operands.length) {
+        const child = original.operands[node.next++];
+        if (!selected.has(child)) agenda.push({ value: child, next: 0 });
+        continue;
+      } else {
+        let operands: CanonicalInstructionCondition[] | undefined;
+        for (let i = 0; i < original.operands.length; i++) {
+          const child = original.operands[i], current = selected.get(child)!;
+          if (!operands && child !== current) operands = original.operands.slice(0, i);
+          if (operands) operands.push(current);
+        }
+        selected.set(original, !operands ? original : original.operator === "not"
+          ? { ...original, operands: [operands[0]] }
+          : { ...original, operands });
+      }
+      agenda.pop();
+    }
+    return selected.get(value) as T;
+  }
+  function conditionRows<T extends { condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument }>(
+    values: T[]
+  ): T[] {
+    let rendered: T[] | undefined;
+    for (let i = 0; i < values.length; i++) {
+      const original = values[i], selected = original.condition ? condition(original.condition) : undefined;
+      const timing = original.conditionTiming ? argument(original.conditionTiming) : undefined;
+      const next = selected !== original.condition || timing !== original.conditionTiming
+        ? { ...original, condition: selected, conditionTiming: timing } : original;
+      if (next !== original && !rendered) rendered = values.slice(0, i);
+      if (rendered) rendered.push(next);
+    }
+    return rendered ?? values;
+  }
+  return { argument, frame, frames, condition, conditionRows };
 }
 
 
