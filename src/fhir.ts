@@ -1537,6 +1537,16 @@ function selectCanonicalSiteCoding(
     : site?.coding ?? postcoordinated;
 }
 
+/** Whole-site wording (e.g. a focus modifier) is not always a translation of the anatomical code. */
+function hasIndependentSiteLabel(site: CanonicalSite, coding: CanonicalSite["coding"]): boolean {
+  if (!site.i18n || !coding?.i18n) return false;
+  for (const locale in site.i18n) {
+    const head = localizedValue(coding.i18n, locale);
+    if (head && site.i18n[locale] && site.i18n[locale] !== head) return true;
+  }
+  return false;
+}
+
 function buildSiteCodingArray(
   siteCoding: CanonicalSite["coding"] | undefined,
   options?: FhirProjectionOptions, selectedDisplay = false
@@ -2009,7 +2019,8 @@ export function serializeCanonicalContext(
     // coding translations.
     const siteTextElement = options?.includeTranslationExtensions ||
       (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code ||
-        clause.site.source === "selection" || clause.site.source === "resolver"))
+        clause.site.source === "selection" || clause.site.source === "resolver" ||
+        hasIndependentSiteLabel(clause.site, siteCoding)))
       ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
       : undefined;
     const siteTargetCount = clause.site?.administrationTargetCount;
