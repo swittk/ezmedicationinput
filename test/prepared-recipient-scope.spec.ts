@@ -21,3 +21,18 @@ it.each([
     });
   }
 });
+
+it("does not drop a preparation when the recipient’s clock and day have no duration or indication", () => {
+  const p = parseSig("Pour 4 mL into your palm and rub onto your scalp at 07:15 on Tuesday.");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const form of [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)]) {
+    const members = importCanonicalCourse(form).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const due = nextDueDosesDetailed(form, query);
+    expect(due.map(x => [x.time, x.administration.target?.text, x.administration.amounts?.[0].quantity?.value, !!x.asNeeded]))
+      .toEqual(["2027-01-05", "2027-01-12"].map(day => [day + "T07:15:00+00:00", "scalp", 4, false]));
+    expect(calculateTotalUnits({ ...query, dosage: form })).toMatchObject({
+      totalUnits: 8, unit: "mL", quantityKind: "scheduled"
+    });
+  }
+});

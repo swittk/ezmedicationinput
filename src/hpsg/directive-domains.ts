@@ -1931,8 +1931,22 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   // The amount of an earlier preparation can reach a position only
   // through the complete prefix. A measured final directive can instead
   // distribute its own argument before it joins preceding procedures.
-  const prepared = calendar && selected.some((m, i) => i < selected.length - 1 &&
-    measuredPreparation(starts[m.start], m.origin));
+  // A selected conjunct can keep unresolved local valence on the actual
+  // recipient after the preparation has supplied its measured Amount.
+  let prepared = false;
+  let measuredLinks: Map<number, { donor: AdviceFrame; recipient: typeof selected[number] }> | undefined;
+  for (let i = 1; i < selected.length; i++) {
+    const donor = selected[i - 1], recipient = selected[i];
+    if ((recipient.conjunction || calendar && !prepared) && measuredPreparation(starts[donor.start], donor.origin)) {
+      if (calendar) prepared = true;
+      if (recipient.conjunction) (measuredLinks ??= new Map()).set(donor.start, { donor: donor.origin, recipient });
+    }
+  }
+  function pendingTransfer(start: number, end: number) {
+    if (!measuredLinks || start >= lo[end] || end > hi[start]) return;
+    const link = measuredLinks.get(start);
+    return link && end > link.recipient.start && end <= link.recipient.end ? link : undefined;
+  }
   if (calendar) for (let i = 1; i < calendar.members.length; i++) {
     const from = calendar.members[i - 1].end;
     const to = i === calendar.members.length - 1 && calendar.indication
@@ -1971,9 +1985,12 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       const { head, valence: v, cont } = sign.synsem;
       if (v.instructionActions?.length !== 1 || v.instructionActions[0] !== origin ||
           head.method || head.schedule || head.route || v.site || v.temporal || v.instructionManners || v.instructions ||
-          v.prn || cont.utterance || cont.clinicalAdjunct || cont.coordinationMarker || cont.instructionRelationMarkers ||
-          head.dose && (head.dose.actionBinding?.frame !== origin || head.dose.actionBinding.preparation !== "amount" ||
-            head.dose.actionBinding.administration || head.dose.actionBinding.nominal)) continue;
+          v.prn || cont.utterance || cont.clinicalAdjunct || cont.coordinationMarker || cont.instructionRelationMarkers) continue;
+      // A lexical preparation with a measured Amount is a donor to its
+      // selected recipient. Reexpression of its anatomical Destination
+      // proves only the Site alias, not an equivalent producing Amount.
+      // Keep this source in its original preparation-use operation.
+      if (head.dose) continue;
       // Reexpression requires the argument's own concept to agree
       // with a selected Site. If even that premise is absent no later
       // combination can witness this deferred lexical occurrence.
@@ -2172,13 +2189,25 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     }
     if (prepared && start > leading && calendar && start < calendar.members[0].end && end > calendar.members[0].end)
       return false;
-    return start >= lo[end] && end <= hi[start];
+    return start >= lo[end] && end <= hi[start] || !!pendingTransfer(start, end);
   }
   const admitsSelectedDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
     const leftLiteral = "synsem" in left ? left : left.nativeSign ?? left.sign;
     const rightLiteral = "synsem" in right ? right : right.nativeSign ?? right.sign;
     const meaning = nativeSourceMeaning(right);
     const semantic = "producing" in meaning ? undefined : meaning;
+    const transferAt = pendingTransfer(left.span.start, right.span.end);
+    if (transferAt) {
+      const prior = nativeSourceMeaning(left);
+      if (!("valence" in prior) || !prior.head.dose?.actionBinding?.preparation) return false;
+      const binding = prior.head.dose.actionBinding;
+      if (selectedActionOrigin(binding.frame) !== transferAt.donor) return false;
+      const recipient = transferAt.recipient.origin;
+      if (binding.administration) {
+        if (selectedActionOrigin(binding.administration) !== recipient) return false;
+      } else if (right.span.start !== transferAt.recipient.start || !semantic?.head.method ||
+          !selectedActionOwnsMethod(recipient, semantic.head.method)) return false;
+    }
     const rightEvents = "valence" in meaning ? meaning.cont.eventSelections?.length :
       ("procedure" in meaning ? meaning.procedure.events : meaning.events)?.length;
     // selectedEventCoordination.owns requires a two-daughter Schedule
@@ -2227,7 +2256,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       }, unique, (a, b) => combineLink(a, b));
     } : undefined,
     admits,
-    admitsDaughters: leading || pending || events ? Object.assign(admitsSelectedDaughters, { native: admitsSelectedDaughters }) : undefined,
+    admitsDaughters: leading || pending || events || measuredLinks ? Object.assign(admitsSelectedDaughters, { native: admitsSelectedDaughters }) : undefined,
 
     deferred: pending,
     // The final calendar position may take the terminal delimiter
