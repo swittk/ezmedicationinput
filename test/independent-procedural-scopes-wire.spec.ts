@@ -173,7 +173,9 @@ it("keeps both sets of guarded actions on opposite sides of a measured sentence"
 
 it.each([
   ["If irritated clean skin if redness develops wash hands if needed rinse the eye", "257553007", "redness develops"],
-  ["If flagstone clean skin if sapphire wash hands if needed rinse the eye", "stone", "gem"]
+  ["If flagstone clean skin if sapphire wash hands if needed rinse the eye", "stone", "gem"],
+  ["If irritated, clean skin if redness develops, wash hands if needed, rinse the eye", "257553007", "redness develops"],
+  ["If flagstone, clean skin if sapphire, wash hands if needed, rinse the eye", "stone", "gem"]
 ])("keeps a phrasal Site inside the guarded procedure instead of consuming the following dose: %s", (clauses, first, second) => {
   const source = clauses + ". Take 1 tablet by mouth daily";
   const p = parseSig(source, { symptomMap: {

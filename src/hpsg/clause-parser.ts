@@ -13654,7 +13654,11 @@ function groundedSentenceRegion(
       if (!requireIndependentSupport) continue;
       // An independent constituent is evidence only for its actual source.
       // The completed local root must still close every member before folding.
-      if (observeLocalProduct && i <= witnessed && sourceClosedProcedure(sign, context)) {
+      // The frontier observes supported source, not independent ownership.
+      // A registered complete procedure can fill the local guard even when
+      // its selected Site did not arrive as a separate chart daughter.
+      if (observeLocalProduct && i <= witnessed && (sourceClosedProcedure(sign, context) ||
+          observeCondition && closedProcedure(context, sign) && selectedDirectiveClosure(sign).closed)) {
         witnessed = Math.max(witnessed, sign.span.end);
         observeLocalProduct("coordination");
       }
