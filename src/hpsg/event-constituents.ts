@@ -434,7 +434,10 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     localTime = event.timing === EventTiming.Immediate && preposedProcedureTime(context, start, argument?.conceptId);
     if (!localTime && meal && start + event.length < meal.end) meal.qualifiedEventHead = true;
     if (!localTime) {
-      const position = eventPositionSource(context, start, start + event.length, event.timing);
+      // A qualified MealState competes with an exact lexical event at
+      // the same span. It does not redefine that event as a named Time.
+      const position = meal?.end === start + event.length && meal.argument?.role === AdviceArgumentRole.MealState
+        ? "lexical" : eventPositionSource(context, start, start + event.length, event.timing);
       if (position)
         result.push({ start, end: start + event.length, kind: "event", event, lead, argument,
           lexicalPosition: position === "lexical" ? true : undefined, specificity: 2 });
