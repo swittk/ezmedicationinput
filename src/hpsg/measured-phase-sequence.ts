@@ -18,7 +18,7 @@ import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-const
 import { datedReplacementPair, defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, sameConditionMarkerPrefix, terminalDelimiter } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Lexicon = readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[];
 type Production = HpsgPhraseRule<HpsgClauseContext>;
@@ -634,33 +634,39 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   return measuredPhaseProduct(context, starts, utterance, adjacent, scopeStart, false, !!conjunction, !!sequence);
 }
 
-/** Complete a previously measured recipient with an overt condition.
- * Test every actual complete suffix at the one declared indication site
- * through the native receiving relations. An opaque lexical alias alone
- * cannot contradict a completed recipient, while two different admitted
- * meanings keep their ordinary chart competition. */
-export function closedMeasuredIndication(context: HpsgClauseContext, starts: Lexicon, adjacent: Production,
+/** A postposed condition is local only when the original relation binds
+ * its exact authored source and the measured Action in this operand. */
+export function closedMeasuredCondition(context: HpsgClauseContext, starts: Lexicon, adjacent: Production,
   utterance: Production, start: number): HpsgSign | undefined {
   const end = context.limit;
-  let at: number | undefined;
+  let at: number | undefined, marked: HpsgInstructionConditionDaughter | undefined;
   for (let i = start + 1; i < end; i++) {
     for (const { sign } of starts[i] ?? []) {
       const condition = sign?.synsem.valence.instructionCondition;
       if (!sign || !condition) continue;
-      // A longer original condition is still awaiting its own decision.
       if (sign.span.end > end) return;
-      if (!condition.prnReading || sign.span.end !== end) continue;
-      if (at !== undefined && at !== i) return;
-      at = i;
+      if (sign.span.end !== end || !condition.prnReading && !(condition.clinicalGuard && condition.clinicalCondition)) continue;
+      if (at === undefined) {
+        at = i;
+        marked = condition;
+      } else if (at !== i) {
+        // A shorter lexical marker inside the full marked predicate is
+        // not another recipient. A genuinely distinct antecedent stays open.
+        const predicate = marked?.predicate;
+        if (!marked || !predicate?.span || condition.sourceStart >= predicate.span.start ||
+            condition.sourceEnd !== marked.sourceEnd || condition.relation !== marked.relation ||
+            !equalStructuredValues(condition.predicate, predicate)) return;
+      }
     }
   }
   if (at === undefined) return;
   const prefix = measuredPhaseDomains({ ...context, limit: at }, starts, utterance, adjacent, start)?.product;
+  const binding = prefix?.synsem.head.dose?.actionBinding;
   if (!prefix || prefix.span.start !== start || prefix.span.end !== at ||
-      !prefix.synsem.head.dose?.actionBinding || prefix.synsem.cont.utterance ||
-      prefix.synsem.valence.instructionConditionAntecedents?.length ||
+      !binding || prefix.synsem.cont.utterance || prefix.synsem.valence.instructionConditionAntecedents?.length ||
       prefix.synsem.valence.prn || prefix.synsem.nonlocal?.scopeRequirements?.length) return;
-  let selected: HpsgSign | undefined, ownsNeed = false;
+  const owner = selectedActionOrigin(binding.administration ?? binding.frame);
+  let selected: HpsgSign | undefined, received = false;
   const native = [orderedRightOperands(adjacent, context, "port"), orderedRightOperands(utterance, context, "port")];
   for (const receive of native) for (const { sign } of receive(prefix, starts[at])) {
     if (sign.span.end !== end) continue;
@@ -669,10 +675,22 @@ export function closedMeasuredIndication(context: HpsgClauseContext, starts: Lex
         complete.warnings?.length || complete.synsem.nonlocal?.scopeRequirements?.length) continue;
     if (selected && !equalStructuredValues(selected.synsem, complete.synsem)) return;
     if (!selected || complete.score > selected.score) selected = complete;
-    if (sign.synsem.valence.instructionCondition?.prnReading && ownsSealedIndication(sign, complete.synsem))
-      ownsNeed = true;
+    const condition = sign.synsem.valence.instructionCondition;
+    if (condition?.prnReading && ownsSealedIndication(sign, complete.synsem)) received = true;
+    if (!condition?.clinicalGuard || !condition.clinicalCondition) continue;
+    const adjunct = complete.synsem.cont.clinicalAdjunct;
+    if (adjunct?.localRanges.length !== 1 || adjunct.localRanges[0].start !== condition.sourceStart ||
+        adjunct.localRanges[0].end !== condition.sourceEnd ||
+        !equalStructuredValues(adjunct.condition, condition.clinicalCondition)) continue;
+    const antecedents = complete.synsem.valence.instructionConditionAntecedents;
+    if (antecedents?.length !== 1) continue;
+    const actual = antecedents[0];
+    if (actual.sourceStart === condition.sourceStart && actual.sourceEnd === condition.sourceEnd &&
+        actual.relation === condition.relation && actual.restrictive === condition.restrictive &&
+        actual.frames.length === 1 && selectedActionOrigin(actual.frames[0]) === owner &&
+        equalStructuredValues(actual.predicate, condition.predicate)) received = true;
   }
-  return ownsNeed ? selected : undefined;
+  return received ? selected : undefined;
 }
 
 function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,

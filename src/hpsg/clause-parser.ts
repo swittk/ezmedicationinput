@@ -34,7 +34,7 @@ import { dependentRepeatLimit, isCadenceArgument } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
-import { closedMeasuredIndication, measuredPhaseDomains } from "./measured-phase-sequence";
+import { closedMeasuredCondition, measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
@@ -14677,8 +14677,24 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const markers = only?.markers ?? timeChoiceMarkers;
     const retained = new Set<number>(), branches = new Set<number>();
     function retainsBranchQualifier(member: HpsgSynsem, proof?: HpsgSynsem) {
-      return !proof || equalStructuredValues(member.head.schedule, proof.head.schedule) &&
-        equalStructuredValues(member.valence.prn, proof.valence.prn);
+      if (!proof) return true;
+      if (!equalStructuredValues(member.head.schedule, proof.head.schedule) ||
+          !equalStructuredValues(member.valence.prn, proof.valence.prn) ||
+          !equalStructuredValues(member.cont.clinicalAdjunct?.condition, proof.cont.clinicalAdjunct?.condition)) return false;
+      for (const expected of proof.valence.instructionConditionAntecedents ?? []) {
+        if (!expected.clinicalGuard) continue;
+        let received = false;
+        for (const actual of member.valence.instructionConditionAntecedents ?? []) {
+          if (actual.sourceStart === expected.sourceStart && actual.sourceEnd === expected.sourceEnd &&
+              actual.targetStart === expected.targetStart && actual.targetEnd === expected.targetEnd &&
+              actual.relation === expected.relation && actual.restrictive === expected.restrictive) {
+            received = true;
+            break;
+          }
+        }
+        if (!received) return false;
+      }
+      return true;
     }
     for (const link of value.links) {
       if (link.kind !== "alternative" || link.condition || link.implicit) continue;
@@ -15169,7 +15185,7 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
     const local = groundedSentenceRegion(context, starts, start, end, true, true, true, true)
       ? measuredPhaseDomains(bounded, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start) : undefined;
     if (local?.openLocalNeeds) return;
-    let term = local?.product ?? closedMeasuredIndication(bounded, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start);
+    let term = local?.product ?? closedMeasuredCondition(bounded, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start);
     if (!term) {
       // This production already owns a complete measured consequent,
       // including local directional, calendar or route arguments. Pass
@@ -15181,10 +15197,19 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
     const owner = b && selectedActionOrigin(b.administration ?? b.frame);
     const indication = term?.synsem.valence.prn?.sourceRange;
     const finalSource = tokens[end - 1].sourceEnd;
+    const antecedents = term?.synsem.valence.instructionConditionAntecedents;
+    let terminalGuard = false;
+    if (owner && term?.synsem.cont.clinicalAdjunct?.condition) for (const guard of antecedents ?? []) {
+      if (guard.clinicalGuard && guard.sourceEnd === finalSource && guard.sourceStart >= owner.span.end &&
+          guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === owner) {
+        terminalGuard = true;
+        break;
+      }
+    }
     if (!term || term.span.start !== start || term.span.end !== end ||
         term.consumedTokenIndices.length !== end - start || term.warnings?.length || !owner || owners.has(owner) ||
         owner.polarity || owner.modality || b?.preparation || !b?.argument.span ||
-        owner.span.start !== tokens[start].sourceStart || owner.span.end !== finalSource &&
+        owner.span.start !== tokens[start].sourceStart || owner.span.end !== finalSource && !terminalGuard &&
           (indication?.end !== finalSource || indication.start < owner.span.end) ||
         term.synsem.cont.utterance || term.synsem.nonlocal?.scopeRequirements?.length) return;
     // A lexical relation may be the prefix of this selected indication.
@@ -15198,8 +15223,8 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
       if (coordinate) {
         if (!predicateConnectors) {
           const selected = new Map<number, { end: number; operator: "any" | "all" }>();
-          for (const condition of term.synsem.valence.instructionConditionAntecedents ?? []) {
-            if (condition.predicate && condition.prnReading)
+          for (const condition of antecedents ?? []) {
+            if (condition.predicate && (condition.prnReading || condition.clinicalGuard))
               visitConditionSyntax(condition.predicate, range => {
                 if (range.operator) selected.set(range.start, { end: range.end, operator: range.operator });
               });
@@ -15212,9 +15237,11 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
       }
       for (const marker of input.synsem.cont.instructionRelationMarkers ?? []) {
         let received = false;
-        for (const condition of term.synsem.valence.instructionConditionAntecedents ?? []) {
-          if (condition.relation === marker.kind && condition.sourceStart === marker.sourceRange.start &&
-              condition.sourceEnd >= marker.sourceRange.end && condition.prnReading) {
+        for (const condition of antecedents ?? []) {
+          if (condition.relation === marker.kind && (condition.prnReading || condition.clinicalGuard) &&
+              marker.sourceRange.start >= condition.sourceStart && marker.sourceRange.end <= condition.sourceEnd &&
+              (condition.sourceStart === marker.sourceRange.start ||
+                condition.predicate?.span && marker.sourceRange.end <= condition.predicate.span.start)) {
             received = true;
             break;
           }
