@@ -3,7 +3,7 @@ import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
 import { doseAllocationForTargets } from "../body-site-selection";
-import { publishSignedActionContinuations, requiresSharedNegativeCoordination, selectedOpaqueActionEnd } from "./action-directives";
+import { isFollowUpAction, publishSignedActionContinuations, requiresSharedNegativeCoordination, selectedOpaqueActionEnd } from "./action-directives";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
@@ -14270,9 +14270,13 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       const before = local;
       local = false;
       context.writeLiveProperty?.(domain, "local", before, local);
-      const link = (left: HpsgSign, right: HpsgSign) => {
+      const link = (left: HpsgSign, right: HpsgSign, previous?: HpsgSign) => {
         const owners = signedScopes.get(right.span.start);
-        const relation = terminalDelimiter(left) && owners && localSigned(right, owners) && !signedCadenceRun
+        // A terminal conditional follow-up can attach to the actual
+        // measured member without inheriting its dose or timing.
+        const advice = previous?.synsem.head.dose && right.synsem.valence.instructionConditionAntecedents?.[0];
+        const followUp = advice && advice.frames.length === 1 && isFollowUpAction(advice.frames[0]);
+        const relation = terminalDelimiter(left) && (followUp || owners && localSigned(right, owners) && !signedCadenceRun)
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
         return registeredNativeDaughter(relation, context, left, right);
       };

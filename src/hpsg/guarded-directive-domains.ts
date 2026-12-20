@@ -5237,6 +5237,9 @@ function composeScalarConstraintFields(
   if (left.positionedTime || right.positionedTime) {
     result = positionedCalendarSource(result);
     if (!members && !(traits & (SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"])) &&
+        // A selected Event argument belongs to its whole Event sign.
+        // Only the original Clock identity survives a compound modifier.
+        (left.localTimeIdentity ? left : right).type !== "event-complement-phrase" &&
         !!left.localTimeIdentity !== !!right.localTimeIdentity)
       result = withLocalTimeIdentity(result, (left.localTimeIdentity ?? right.localTimeIdentity)!);
   }

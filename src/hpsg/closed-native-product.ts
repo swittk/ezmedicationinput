@@ -43,7 +43,7 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   scopes: readonly T[], inventory: NativeInventory,
   compatible: (sign: HpsgSign, scope: T, terminal: boolean) => boolean,
   unique: (choices: HpsgSign[]) => HpsgSign | undefined,
-  link: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined,
+  link: (left: HpsgSign, right: HpsgSign, previous?: HpsgSign) => HpsgSign | undefined,
   reduce: typeof joinIndependentOperands = joinIndependentOperands
 ): HpsgSign | undefined {
   if (scopes.length < 2) return;
@@ -59,7 +59,7 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
       if (terminal && preceding) {
         // This terminal is the actual rightmost marked operand once
         // its local reading wins. Preserve that deduction for the fold.
-        const tail = link(preceding, sign);
+        const tail = link(preceding, sign, winners[i - 1]);
         if (!tail) continue;
         terminalTails.set(sign, tail);
       }
