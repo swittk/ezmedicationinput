@@ -36,6 +36,21 @@ describe("selected site exclusion", () => {
       }
     });
 
+  it.each(["", "."])("keeps the Manner, daily frequency and separate wound exclusion with ending %j", ending => {
+    const parsed = parseSig("Apply thin film around wound, not into wound, once daily" + ending);
+    expect(parsed.meta.leftoverText?.trim() || "").toBe("");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const rows = importCanonicalCourse(input).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        target: { text: "around wound" },
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d" } }
+      });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Apply a thin layer once daily around the wound. Do not apply into wound.");
+    }
+  });
+
   it("preserves a second exclusion and a subsequent independent action", () => {
     const source = "Apply around wound, not into wound, and not to eyes";
     const actions = parseClauseSign(source).synsem.valence.instructionActions!;

@@ -137,6 +137,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
   clinicalCache: {
+    hasSiteEllipsis?: boolean;
     /** Whether source start and end offsets each increase monotonically. */
     orderedSourceTokens?: boolean;
     sourceWidths?: {
