@@ -75,7 +75,7 @@ import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ow
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
-import { selectClauseDurationValence } from "./duration-valence";
+import { selectClauseDurationValence, selectedElapsedStart } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
@@ -15990,6 +15990,27 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
     }
     duration = sign;
     hi = sign.span.start;
+  }
+  // An elapsed start can precede the independent course bound. Keep
+  // the original measured Action in that product. A bare interval and
+  // course have no administration of their own.
+  if (!prefix && duration) for (const { sign: time } of starts[lo]) {
+    if (!time || !selectedElapsedStart(time.synsem, "scalar")) continue;
+    let course: HpsgSign | undefined = duration;
+    if (time.span.end !== hi) {
+      const marker = sole(starts[time.span.end], sign => sign.type === "connector-sign" &&
+        sign.span.end === hi && implicitCoordinationDelimiter(sign));
+      course = marker && registeredNativeDaughter(UNIFY_ADJACENT, context, marker, duration);
+    }
+    if (!course) continue;
+    const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, base, time);
+    const bound = timed && registeredNativeDaughter(UNIFY_ADJACENT, context, timed, course);
+    const schedule = bound?.synsem.head.schedule;
+    if (bound && bound.consumedTokenIndices.length === end && bound.synsem.head.dose &&
+        schedule?.administrationOffsetMinutes === time.synsem.head.schedule?.administrationOffsetMinutes &&
+        schedule?.duration === duration.synsem.head.schedule?.duration &&
+        schedule?.durationUnit === duration.synsem.head.schedule?.durationUnit)
+      return closedArgumentConstituents([bound], limit, starts);
   }
   let posterior: HpsgSign | undefined;
   const plain = closedEventCoordination(scalarEventAt, context, starts, lo, hi, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction", false,

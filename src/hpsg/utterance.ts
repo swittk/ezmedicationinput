@@ -16630,7 +16630,9 @@ function join(
   const previousElapsed = previousTime?.timingReference === "previous" &&
     !connective.condition && connective.kind !== "alternative" && !prior.choice && !next.choice &&
     !!inheritedTimeOwner(next.synsem) && !!inheritedTimeOwner(prior.synsem);
-  const bareOrigin = previousElapsed && !prior.synsem.head.schedule && !prior.synsem.valence.prn &&
+  // Only an overt ordered pair supplies an occurrence for a bare
+  // predecessor. A sentence boundary leaves its timing unspecified.
+  const bareOrigin = previousElapsed && !connective.implicit && !prior.synsem.head.schedule && !prior.synsem.valence.prn &&
     !prior.synsem.cont.guard && !prior.synsem.cont.condition;
   const needsActual = previousElapsed && (prior.synsem.valence.prn?.enabled ||
     singleDurationComplement(prior.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous");
