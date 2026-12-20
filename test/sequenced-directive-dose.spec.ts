@@ -145,3 +145,14 @@ describe("a several-dose regimen before a closing direction", () => {
     expect([last.fhir.text, last.meta.leftoverText].join(" ")).toContain(tail);
   });
 });
+
+describe("a scheduled dose before a closing direction and its final period", () => {
+  it.each([
+    "; rotate injection sites.", ". Rotate injection sites.", ", then rotate injection sites.",
+    "; wait 30 minutes.", " and lie down for 30 minutes.", "; rinse mouth.", ", then avoid alcohol."
+  ])("keeps the dose and reads the direction: %s", (tail) => {
+    const result = parseSig(`Take 1 tablet twice daily${tail}`);
+    expect(result.items.map((item) => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1]);
+    expect(result.meta.leftoverText ?? "").toBe("");
+  });
+});

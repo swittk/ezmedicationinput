@@ -25771,6 +25771,18 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
     return { ...bound, independentAdvice: true, key: bound.key + ":local-manner:" + (head.route?.code ?? head.method?.defaultRoute ?? "") };
   }
+  // A closing care step or warning keeps its own Action too. Without this observation a
+  // scheduled recipient cannot reach the terminal delimiter after it.
+  const step = owners?.length === 1 ? owners[0] : undefined;
+  if (step && (independentSafetyAdvice(step) ||
+        FOLLOWING_STEP_CLASSES.has(step.predicate.semanticClass!) && step.force === AdviceForce.Sequence) &&
+      !step.polarity && !step.modality && !valence.prn && !valence.instructionWithholding?.length &&
+      !cont.condition && !cont.guard &&
+      !(selected && (selected.condition || selected.conditionTarget || selected.withholding || selected.unresolved)) &&
+      step.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+    const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
+    return { ...bound, independentAdvice: true, key: bound.key + ":step" };
+  }
   if (head.method) return;
   if (closedRecipientAdvice(sign, 1)) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
