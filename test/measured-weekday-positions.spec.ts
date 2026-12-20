@@ -23,6 +23,7 @@ for (const [source, totalUnits, unit, wednesday] of [
   ["Do not use 1 drop in the right eye every morning on Wednesday, use 1 drop in the right eye daily.", 6, "drop", []],
   ["Do not use 1 drop in the right eye every morning on Wednesday, use 1 drop in the right eye every morning.", 6, "drop", []],
   ["Do not use 1 drop in the right eye every morning on Wednesday, use 1 drop in the right eye every evening.", 7, "drop", ["18:00"]],
+  ["Do not take 2 tablets every evening on Wednesday, take 2 tablets twice daily at 08:00 and 18:00.", 26, "tab", ["08:00"]],
   ["Do not take 1 tablet every morning on Wednesday, take 1 tablet twice daily at 08:00 and 20:00.", 13, "tab", ["20:00"]],
   ["Do not take 1 tablet every morning on Wednesday, take 2 tablets every morning.", 14, "tab", ["08:00"]],
   ["Do not use 1 drop in the right eye every morning on Wednesday, use 1 drop in the left eye every morning.", 7, "drop", ["08:00"]],

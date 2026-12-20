@@ -4116,6 +4116,21 @@ function pendingMeasuredClock(target: ScalarUnificationConstraint, time: AdviceA
   return { ...selected, calendarHold: "open", pendingWithholdClock: true, key, countFreeKey: key } as const;
 }
 
+/** The local daypart is already selected by this measured restriction.
+ * Only the final Weekday remains open, including for a coded Site. */
+function selectedMeasuredDaypart(action: AdviceFrame, target: HpsgInstructionWithholdingDaughter["target"], end: number): boolean {
+  if (!target.when?.length || !target.clockRanges?.length ||
+      action.args.length !== (target.site ? 4 : 3) ||
+      !onlyProcedureFields(target, ["dose", "site", "when", "clockRanges"])) return false;
+  const daypart = action.args.find(arg => arg.role === AdviceArgumentRole.Time && arg.span?.end === end);
+  if (!daypart?.normalized || !target.when.some(value => value === daypart.normalized)) return false;
+  if (!target.site) return true;
+  const coding = target.site.coding;
+  return !!coding?.code && action.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+    arg.coding?.code === coding.code && arg.coding?.system === coding.system && !!arg.span &&
+    arg.span.end <= daypart.span!.start);
+}
+
 /** The original signed directive can receive a clinical predicate without
  * a Dose. Require its entire selected Action to be present in this source. */
 function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | undefined {
@@ -4208,7 +4223,8 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     pendingSignedDay = !!dose && action.polarity === AdvicePolarity.Negate &&
       action.force === AdviceForce.Warning && pendingTime.relation === AdviceRelation.On &&
       isWeekdayTimeArgument(pendingTime) && !hold.adviceOnly && !hold.target.hasUnconsumedSource &&
-      action.args.length === 2 && onlyProcedureFields(hold.target, ["dose"]);
+      (action.args.length === 2 && onlyProcedureFields(hold.target, ["dose"]) ||
+        selectedMeasuredDaypart(action, hold.target, high));
     if (!pendingSignedDay && !withholding[0].target.when?.length &&
         !withholding[0].target.timeOfDay?.length) return;
   }
