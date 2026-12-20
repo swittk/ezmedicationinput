@@ -14133,7 +14133,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     const closed = closedIndependentDirective(context, starts, start, end, plan);
     if (!closed) return;
     const owner = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
-    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, localCadence: true, tail: undefined } as const;
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, tail: undefined } as const;
   };
   // A registered preposed Time can have its own local delimiter.
   // The same native modifier and Action must close before using the
@@ -14164,7 +14164,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   if (fronted) {
     const owner = selectedActionOrigin(fronted.synsem.valence.instructionActions![0]);
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]),
-      links, closed: fronted, localCadence: false, tail: undefined, frontedTime: true as const } as const;
+      links, closed: fronted, tail: undefined, frontedTime: true as const } as const;
   }
   let lexical: HpsgSign | undefined;
   const span = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
@@ -14181,10 +14181,8 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   }
   if (lexical) {
     const action = lexical.synsem.valence.instructionActions![0], owner = selectedActionOrigin(action);
-    const time = action.args[action.args.length - 1];
-    const localCadence = !!time?.authoredPhrase && isCadenceArgument(time) && time.span?.end === action.span.end;
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
-      closed: lexical, tail: undefined, localCadence } as const;
+      closed: lexical, tail: undefined } as const;
   }
   let at = start;
   for (;;) {
@@ -14221,15 +14219,14 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       if (members.length === 1) return single();
       const tail = signedSentenceTail(context, starts, cursor, end);
       return tail && { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail,
-        closed: undefined, localCadence: true } as const;
+        closed: undefined } as const;
     }
     separators.push(link);
     at = after;
   }
   if (members.length > 1) {
-    const last = members[members.length - 1], time = last.args[last.args.length - 1];
     return { members, separators, polarity: AdvicePolarity.Negate, owners, links,
-      tail: undefined, closed: undefined, localCadence: !!time?.authoredPhrase && isCadenceArgument(time) } as const;
+      tail: undefined, closed: undefined } as const;
   }
   return single();
 }
@@ -14416,8 +14413,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       edges.length === scope.separators.length && !sign.warnings?.length && !nonlocal?.scopeRequirements?.length &&
       selectedDirectiveClosure(sign).closed && ownsSignedMembers(actions, edges, scope, scope.tail);
   };
-  const signedCadenceRun = signedScopes.size === scopes.length && scopes.some(scope =>
-    scope.signed?.localCadence && scope.signed.members.length > 1);
+  // A grouped signed Action closes as a full independent body.
+  // A run of single instruction adjuncts keeps its established
+  // signed adjacency recipient; it does not need this group interface.
+  const independentSignedRun = signedScopes.size === scopes.length &&
+    scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0);
   function closesLocalConditions(sign: HpsgSign, claims: ConditionClaims, from: number, to: number): boolean {
     const received = new Set<number>();
     function receive(predicate: CanonicalInstructionCondition | undefined, start: number, end: number, marker?: number) {
@@ -14670,7 +14670,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         // measured member without inheriting its dose or timing.
         const advice = previous?.synsem.head.dose && right.synsem.valence.instructionConditionAntecedents?.[0];
         const followUp = advice && advice.frames.length === 1 && isFollowUpAction(advice.frames[0]);
-        const relation = terminalDelimiter(left) && (followUp || owners && localSigned(right, owners) && !signedCadenceRun)
+        const relation = terminalDelimiter(left) && (followUp || owners && localSigned(right, owners) && !independentSignedRun)
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
         if (!groundedObjects) return registeredNativeDaughter(relation, context, left, right);
         // Preserve this chart's already certified daughters and plan

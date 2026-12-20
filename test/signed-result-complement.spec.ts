@@ -105,3 +105,46 @@ it.each([
       .toMatchObject({ relation: "until", normalized: result });
   }
 });
+
+it.each([2, 4, 8])("keeps %i hard-delimited signed groups with their own actual Result", count => {
+  const clauses: string[] = [];
+  for (let i = 0; i < count; i++) clauses.push(i % 2
+    ? "Do not shake or dilute until first dose."
+    : "Do not chew or swallow until dissolved.");
+  const parsed = parseSig(clauses.join(" "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of representations(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(count);
+    for (let i = 0; i < count; i++) {
+      const row = rows[i];
+      expect(row.amounts).toBeFalsy();
+      expect(row.schedule).toBeFalsy();
+      const group = i % 2 ? ["shake", "dilute"] : ["chew", "swallow"];
+      const target = i % 2 ? "first dose" : "dissolved";
+      expect(row.syntax?.instructionGraph?.actions?.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === AdviceArgumentRole.Result).map(arg => arg.normalized ?? arg.text)])).toEqual([
+        [group[0], AdvicePolarity.Negate, [target]], [group[1], AdvicePolarity.Negate, [target]]
+      ]);
+    }
+  }
+});
+
+it("a real trailing recurrence is independent of the preceding complete Result", () => {
+  const parsed = parseSig("Do not chew or swallow until dissolved. Do not shake or dilute twice daily.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of representations(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows.every(row => !row.schedule && !row.amounts?.length)).toBe(true);
+    expect(rows[0].syntax?.instructionGraph?.actions?.map(action =>
+      [action.predicate.lemma, action.polarity, action.args.map(arg => [arg.role, arg.normalized])])).toEqual([
+      ["chew", AdvicePolarity.Negate, [["result", "dissolved"]]],
+      ["swallow", AdvicePolarity.Negate, [["result", "dissolved"]]]
+    ]);
+    expect(rows[1].syntax?.instructionGraph?.actions?.map(action =>
+      [action.predicate.lemma, action.polarity, action.args.map(arg => [arg.role, arg.normalized])])).toEqual([
+      ["shake", AdvicePolarity.Negate, []], ["dilute", AdvicePolarity.Negate, [["time", "BID"]]]
+    ]);
+  }
+});

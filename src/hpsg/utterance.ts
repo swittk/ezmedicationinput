@@ -2588,13 +2588,12 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
   if (links.length) {
     if (valence.instructionWithholding?.length) return false;
     const last = actions[actions.length - 1];
-    let cadence = false;
-    for (const arg of last.args) {
-      if (!arg.span || arg.span.start < last.span.start || arg.span.end > source.end) continue;
-      if (isCadenceArgument(arg)) cadence = true;
-      if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) shared.add(arg);
-    }
-    if (!cadence) return false;
+    // A qualified argument may leave an earlier Action's span only
+    // when that exact argument is selected on the terminal Action.
+    // The original typed coordination determines which roles are shared.
+    for (const argument of last.args)
+      if (argument.span && argument.span.start >= last.span.start && argument.span.end <= source.end)
+        shared.add(argument);
   }
   let previous = source.start;
   for (let i = 0; i < actions.length; i++) {
