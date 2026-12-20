@@ -214,6 +214,20 @@ describe("splitting a tablet is a registered handling verb", () => {
     }
   });
 
+  it.each(["split", "halve"])("keeps a separate tablet amount in modal %s advice", verb => {
+    const text = `1 tab daily. You may ${verb} 2 tablets.`;
+    const p = parseSig(text);
+    for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(rows[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: verb }, modality: "may" }]);
+      expect(course.instruction).toBe(text);
+    }
+  });
+
   it.each(["Split", "Halve"])("keeps the material of %s out of medication quantities", verb => {
     const result = parseSig(verb + " 1 tablet");
     const row = result.meta.canonical.course!.stages[0].administrations[0];

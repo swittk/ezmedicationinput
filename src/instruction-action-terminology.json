@@ -939,8 +939,7 @@
         "th": "แบ่ง"
       },
       "aliases": ["split"],
-      "procedural": true,
-      "acceptsAmount": true
+      "procedural": true
     },
     {
       "code": "halve",
@@ -950,8 +949,7 @@
         "th": "แบ่งครึ่ง"
       },
       "aliases": ["halve", "แบ่งครึ่ง", "หักครึ่ง"],
-      "procedural": true,
-      "acceptsAmount": true
+      "procedural": true
     },
     {
       "code": "chew",
