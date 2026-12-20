@@ -2591,9 +2591,14 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
     // A qualified argument may leave an earlier Action's span only
     // when that exact argument is selected on the terminal Action.
     // The original typed coordination determines which roles are shared.
-    for (const argument of last.args)
-      if (argument.span && argument.span.start >= last.span.start && argument.span.end <= source.end)
-        shared.add(argument);
+    let qualified = false;
+    for (const argument of last.args) {
+      if (!argument.span || argument.span.start < last.span.start || argument.span.end > source.end) continue;
+      if (isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity ||
+          argument.role === AdviceArgumentRole.Result) qualified = true;
+      shared.add(argument);
+    }
+    if (!qualified) return false;
   }
   let previous = source.start;
   for (let i = 0; i < actions.length; i++) {

@@ -14385,13 +14385,17 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   }
   if (!hasSigned && !hasProduct) return;
   let groundedObjects: Set<AdviceFrame> | undefined;
+  let precedingCadence = false;
   for (const scope of scopes) {
     const signed = scope.signed;
-    if (!signed?.closed || signed.localCadence || !independentWarnings(signed.closed.synsem, true)) continue;
-    // Without a measured Event witness, an unpositioned warning cannot
-    // establish a separate sentence product. Its ordinary registered
-    // scope on the adjacent dose remains available unchanged.
-    if (!localEvents.size) return;
+    if (signed?.closed && signed.localCadence) {
+      precedingCadence = true;
+      continue;
+    }
+    if (!signed?.closed || !independentWarnings(signed.closed.synsem, true)) continue;
+    // A preceding closed warning with its own cadence also anchors a
+    // following warning. Neither supplies a medication recipient.
+    if (!localEvents.size && !precedingCadence) return;
     (groundedObjects ??= new Set()).add(signed.members[0]);
   }
   const adjustedPhases = new Map<number, HpsgSign>(), localWarnings = new Set<AdviceFrame>();
