@@ -845,6 +845,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     };
     let count = 1;
     if (!typed(current, count)) return;
+    const plan = partners(EVENT_CONSTITUENT_PHRASE_RULE);
     while (current && current.span.end < end) {
       let link = hasKind(current.span.end, "connector");
       if (!link) return;
@@ -852,10 +853,21 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       if (ambiguous) return;
       if (next) link = composeLocalEvent(link, next);
       if (link?.synsem.cont.eventSyntax?.kind !== "connector" || link.synsem.cont.eventSyntax.coordination !== "conjunction") return;
-      const nominal = hasKind(link.span.end, "nominal");
-      const tail = nominal && composeLocalEvent(link, nominal);
-      current = tail && composeLocalEvent(current, tail);
-      if (!typed(current, ++count)) return;
+      // The registered Event marker accepts a bare nominal or an
+      // independently headed Event. Only its actual typed mother knows
+      // whether they extend the same schedule or leave distinct readings.
+      let selected: HpsgSign | undefined;
+      for (const { sign } of plan(link, starts[link.span.end])) {
+        if (sign.span.end > end) continue;
+        const marked = plan.combine(link, sign);
+        const complete = marked && plan.combine(current, marked);
+        if (!complete || !typed(complete, count + 1)) continue;
+        if (selected && !equalStructuredValues(selected.synsem, complete.synsem)) return;
+        if (!selected || complete.score > selected.score) selected = complete;
+      }
+      if (!selected) return;
+      current = selected;
+      count++;
     }
     return (measure || count > 1) && current?.span.end === end ? current : undefined;
   }
