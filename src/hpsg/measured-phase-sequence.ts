@@ -1184,7 +1184,11 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   // A caller requesting a source-local proved product cannot reuse this
   // reader's wider span restrictions for the enclosing clause.
-  if (scopeStart && !pointOnly) return;
+  // A single measured owner can close its authored indication through
+  // the same qualified phase production as a linked phase. Its outer
+  // boundary is closed only when that original proof owns the need.
+  const localNeed = single ? parts[0].need : undefined;
+  if (scopeStart && !pointOnly && !localNeed) return;
   if (alternativesAt !== undefined && (!pointOnly || localChoice || counted)) return;
   // Each alternative or administration can close its own temporal
   // coordination before it participates in any higher-scope relation.
@@ -2050,7 +2054,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return result;
   }
   function signedPointProduct(admit: HpsgMotherAcceptance): HpsgSign | undefined {
-    if (!utterance || !adjacent || !pointOnly && !multi && !boundTailReference && !boundedReplacement) return;
+    if (!utterance || !adjacent || !pointOnly && !multi && !boundTailReference && !boundedReplacement && !localNeed) return;
     const operands: HpsgSign[] = [];
     let finalDelimiter: HpsgSign | undefined;
     let waitingForMethod = false;
@@ -2425,7 +2429,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const local = localEventProduct(part);
     return !!local && local.span.start <= first && end <= local.span.end;
   }
-  if (single && (!pointOnly || localChoice || counted || parts[0].modifier || parts[0].onset || parts[0].need ||
+  if (single && (!pointOnly && !localNeed || localChoice || counted || parts[0].modifier || parts[0].onset ||
       parts[0].openNeed || parts[0].terminalGuard || !unambiguousTemporalRoles(parts[0]) ||
       (localSelection ? !hasIndependentlyBoundCalendar(parts[0]) : !closedTemporalGroup(parts[0])))) return;
   const conflict = dependent ? conflictingTarget(starts, parts, context.limit) : undefined;
@@ -2557,9 +2561,9 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       if (single) {
         if (root.span.start !== scopeStart || root.span.end !== context.limit) return false;
         const course = root.synsem.cont.utterance, part = parts[0];
-        if (!course) return phaseReading(part, root.synsem);
-        return !course.pending && !course.links.length && !course.adjuncts?.length &&
-          course.members.length === 1 && phaseReading(part, course.members[0].synsem);
+        if (course && (course.pending || course.links.length || course.adjuncts?.length || course.members.length !== 1)) return false;
+        const recipient = course?.members[0].synsem ?? root.synsem;
+        return phaseReading(part, recipient) && (!localNeed || ownsSealedIndication(localNeed, recipient));
       }
       const course = root.synsem.cont.utterance;
       if (!course || course.pending) return false;

@@ -293,3 +293,41 @@ it.each([2, 4, 8])("preserves %i independent native disjunctions without crossin
     expect(choices.size).toBe(count);
   }
 });
+
+it.each([
+  ["Take 1 tablet at 22:00 as needed or take 2 tablets at 23:00.", [true, false], ["", ""]],
+  ["Take 1 tablet at 22:00 PRN or take 2 tablets at 23:00.", [true, false], ["", ""]],
+  ["Take 1 tablet at 22:00 or take 2 tablets at 23:00 as needed.", [false, true], ["", ""]],
+  ["Take 1 tablet at 22:00 as needed for pain or take 2 tablets at 23:00 as needed for nausea.",
+    [true, true], ["pain", "nausea"]]
+] as const)("retains the original need on its own measured option: %s", (options, needs, reasons) => {
+  const parsed = parseSig("Take 3 tablets at 21:00. " + warning + options + " Take 4 tablets at 12:00.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(projection));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([3, 1, 2, 4]);
+    expect(rows.map(row => Boolean(row.asNeeded))).toEqual([false, ...needs, false]);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[3].choice).toBeUndefined();
+    expect(rows[0].syntax?.instructionGraph?.actions).toBeFalsy();
+    expect(rows[3].syntax?.instructionGraph?.actions).toBeFalsy();
+    const group = rows[1].choice!.groupId;
+    expect(rows[2].choice!.groupId).toBe(group);
+    expect(rows[1].choice!.branchId).not.toBe(rows[2].choice!.branchId);
+    for (let i = 0; i < 2; i++) {
+      const row = rows[i + 1], time = (22 + i) + ":00:00";
+      if (reasons[i]) {
+        expect(row.text).toContain("as needed for " + reasons[i]);
+        expect(row.text).not.toContain(reasons[1 - i]);
+      }
+      expect(row.schedule?.recurrence?.clocks).toEqual([time]);
+      expect(row.syntax?.instructionGraph?.actions.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])).toEqual([
+        ["crush", "negate", ["08:00:00"]], ["chew", "negate", ["08:00:00"]]
+      ]);
+      expect(nextDueDoses(wire, { ...query, limit: 3, alternativeChoices: { [group]: row.choice!.branchId } }))
+        .toEqual(["12:00:00", "21:00:00", time].map(clock => "2027-01-04T" + clock + "+00:00"));
+    }
+  }
+});

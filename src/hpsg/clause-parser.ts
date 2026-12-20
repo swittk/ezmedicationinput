@@ -13278,6 +13278,7 @@ function localMeasuredEventWitness(context: HpsgClauseContext, starts: LexicalBo
 interface ChoiceDoseSource {
   readonly owner: AdviceFrame;
   readonly amount: TextRange;
+  readonly proof?: HpsgSynsem;
 }
 
 interface LocalChoiceMarker {
@@ -14660,6 +14661,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     only?: LocalChoiceWitness) {
     const markers = only?.markers ?? timeChoiceMarkers;
     const retained = new Set<number>(), branches = new Set<number>();
+    function retainsBranchQualifier(member: HpsgSynsem, proof?: HpsgSynsem) {
+      return !proof || equalStructuredValues(member.head.schedule, proof.head.schedule) &&
+        equalStructuredValues(member.valence.prn, proof.valence.prn);
+    }
     for (const link of value.links) {
       if (link.kind !== "alternative" || link.condition || link.implicit) continue;
       const prior = value.members[link.from], next = value.members[link.to];
@@ -14673,7 +14678,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           selectedActionOrigin(successor) !== source.right.owner || retained.has(link.sourceRange.start) ||
           link.sourceRange.end !== source.end ||
           !equalStructuredValues(binding.argument.span, source.left.amount) ||
-          !equalStructuredValues(other.argument.span, source.right.amount)) return false;
+          !equalStructuredValues(other.argument.span, source.right.amount) ||
+          !retainsBranchQualifier(prior.synsem, source.left.proof) ||
+          !retainsBranchQualifier(next.synsem, source.right.proof)) return false;
       retained.add(link.sourceRange.start);
       branches.add(link.from); branches.add(link.to);
     }
@@ -15124,10 +15131,13 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
     const local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start);
     const term = local?.product, b = term?.synsem.head.dose?.actionBinding;
     const owner = b && selectedActionOrigin(b.administration ?? b.frame);
+    const indication = term?.synsem.valence.prn?.sourceRange;
+    const finalSource = tokens[end - 1].sourceEnd;
     if (!term || local?.openLocalNeeds || term.span.start !== start || term.span.end !== end ||
         term.consumedTokenIndices.length !== end - start || term.warnings?.length || !owner || owners.has(owner) ||
         owner.polarity || owner.modality || b?.preparation || !b?.argument.span ||
-        owner.span.start !== tokens[start].sourceStart || owner.span.end !== tokens[end - 1].sourceEnd ||
+        owner.span.start !== tokens[start].sourceStart || owner.span.end !== finalSource &&
+          (indication?.end !== finalSource || indication.start < owner.span.end) ||
         term.synsem.cont.utterance || term.synsem.nonlocal?.scopeRequirements?.length) return;
     // Give the original Event linker its own right-daughter check. A
     // lexical OR alias alone cannot nominate a nominal choice, and an
@@ -15173,7 +15183,7 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
     }
     owners.add(owner);
     operands.push(term);
-    branches.push({ owner, amount: b.argument.span });
+    branches.push({ owner, amount: b.argument.span, proof: term.synsem });
     stops.push(end);
     earlier = prior;
     prior = term;
