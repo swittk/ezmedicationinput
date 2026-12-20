@@ -8128,27 +8128,42 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     // Read the unique declared endpoint of each strictly local incidence.
     // No special lexical name or fixed number of daughters is assumed. A
     // dependent or differently partitioned reading leaves the cover open.
-    let body: Candidate | undefined = unique(stop, t =>
-      scalar(t).kind === "scalar-unification" && scalar(t).members === 1 &&
-      (!localMaterial || !!scalar(t).localProcedureAnchor));
-    if (!body) return;
-    while (body.end < limit) {
-      const prefix: Candidate = body;
-      const possible = production.daughterRoles?.(prefix.active).left;
-      if (!possible) return;
-      let next: Candidate | undefined;
-      for (const daughter of candidates(prefix.end)) {
-        const role = production.daughterRoles?.(daughter.active).right;
-        if (!role || !(possible & role) || scalar(daughter.active).kind !== "scalar-unification" ||
-            scalar(daughter.active).members !== 0 || scalar(daughter.active).type === "connector-sign") continue;
-        const joined = production.compose(context, prefix.active, daughter.active, stop, prefix.end, daughter.end, true);
-        if (!joined || scalar(joined).kind !== "scalar-unification" || scalar(joined).members !== 1) continue;
-        if (next && (next.end !== daughter.end || next.active.key !== joined.key)) return;
-        next = { active: joined, end: daughter.end };
+    let body: Candidate | undefined, firstSeed: Candidate | undefined, alternatives: Candidate[] | undefined;
+    for (const seed of candidates(stop)) {
+      if (scalar(seed.active).kind !== "scalar-unification" || scalar(seed.active).members !== 1 ||
+          localMaterial && !scalar(seed.active).localProcedureAnchor) continue;
+      if (firstSeed) {
+        if (firstSeed.end !== seed.end) return;
+        if (firstSeed.active.key === seed.active.key) continue;
+        if (!boundary || !context.clinicalCache.frontedDirectiveTarget?.(start, stop, seed.end)) return;
+      } else firstSeed = seed;
+      let current = seed;
+      while (current.end < limit) {
+        const possible = production.daughterRoles?.(current.active).left;
+        if (!possible) return;
+        let next: Candidate | undefined;
+        for (const daughter of candidates(current.end)) {
+          const role = production.daughterRoles?.(daughter.active).right;
+          if (!role || !(possible & role) || scalar(daughter.active).kind !== "scalar-unification" ||
+              scalar(daughter.active).members !== 0 || scalar(daughter.active).type === "connector-sign") continue;
+          const joined = production.compose(context, current.active, daughter.active, stop, current.end, daughter.end, true);
+          if (!joined || scalar(joined).kind !== "scalar-unification" || scalar(joined).members !== 1) continue;
+          if (next && (next.end !== daughter.end || next.active.key !== joined.key)) return;
+          next = { active: joined, end: daughter.end };
+        }
+        if (!next) break;
+        current = next;
       }
-      if (!next) break;
-      body = next;
+      if (!body) body = current;
+      else if (body.end !== current.end) return;
+      else if (body.active.key !== current.active.key) {
+        // Different lexical and phrasal heads can describe the same
+        // registered Action. Do not pick a derivation or equate the signs:
+        // below, every one must close to the same exterior scope interface.
+        (alternatives ??= []).push(current);
+      }
     }
+    if (!body) return;
     const closed = body.active;
     const end = body.end;
     const complete = localMaterial && scalar(closed).localProcedureAnchor && scalar(closed).independentAdvice &&
@@ -8168,20 +8183,29 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
       prefix = joined;
     } else prefix = closed;
     let frontedScope = false, localScope: NonNullable<Term> | undefined, differs = false;
+    const witnessed = alternatives && new Uint8Array(alternatives.length + 1);
+    let unwitnessed = witnessed?.length ?? 0;
     if (boundary) for (const predicate of predicates) {
       const marked = production.compose(context, predicate.active, boundary.active, start, guardEnd, boundary.end, true);
       if (!marked) continue;
       if ((marked as ScalarScopeConstraint).kind !== "scope-predicate") return;
-      const scope = production.compose(context, marked, closed, start, boundary.end, end, true);
-      if (scope && !(scope as ScalarScopeConstraint & { localProcedureScope?: true }).localProcedureScope)
-        return;
-      local ||= !!scope;
-      if (scope && (marked as ScopePredicateConstraint).clinical && (marked as ScopePredicateConstraint).localPredicate) {
-        frontedScope = true;
-        if (localScope && localScope.key !== scope.key) differs = true;
-        localScope = scope;
+      for (let i = 0; i <= (alternatives?.length ?? 0); i++) {
+        const target = i === 0 ? body : alternatives![i - 1];
+        const scope = production.compose(context, marked, target.active, start, boundary.end, end, true);
+        if (scope && !(scope as ScalarScopeConstraint & { localProcedureScope?: true }).localProcedureScope) return;
+        local ||= !!scope;
+        if (scope && (marked as ScopePredicateConstraint).clinical && (marked as ScopePredicateConstraint).localPredicate) {
+          frontedScope = true;
+          if (witnessed && !witnessed[i]) {
+            witnessed[i] = 1;
+            unwitnessed--;
+          }
+          if (localScope && localScope.key !== scope.key) differs = true;
+          localScope = scope;
+        }
       }
     }
+    if (witnessed && (differs || unwitnessed)) return;
     if (!local) return;
     // For an unmarked join, both the current scope and the accumulating
     // exterior interface must be proved by this same native production.
