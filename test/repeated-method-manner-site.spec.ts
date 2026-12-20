@@ -47,8 +47,8 @@ describe("repeated administration with a selected Manner and Site", () => {
     expect(parsed.fhir[1].doseAndRate?.[0]?.doseQuantity?.value).not.toBe(1);
   });
 
-  it("keeps the second site's need indication off the scheduled cream", () => {
-    const p = parseSig("Apply 1 g cream BID; apply thinly to affected area as needed");
+  it.each(["as needed", "at night"])("keeps %s local to the second site", qualifier => {
+    const p = parseSig("Apply 1 g cream BID; apply thinly to affected area " + qualifier);
     expect(p.meta.leftoverText).toBeFalsy();
     for (const wire of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
       const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
@@ -57,7 +57,9 @@ describe("repeated administration with a selected Manner and Site", () => {
       expect(rows[0].schedule?.recurrence?.frequency).toBe(2);
       expect(rows[0].asNeeded).toBeFalsy();
       expect(rows[1].target?.text).toBe("affected area");
-      expect(rows[1].asNeeded).toBe(true);
+      expect(rows[0].schedule?.recurrence?.anchors ?? []).toHaveLength(0);
+      if (qualifier === "as needed") expect(rows[1].asNeeded).toBe(true);
+      else expect(rows[1].schedule?.recurrence?.anchors).toEqual(["NIGHT"]);
       expect(rows[1].amounts?.length ?? 0).toBe(0);
     }
   });

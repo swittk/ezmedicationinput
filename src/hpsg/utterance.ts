@@ -26,7 +26,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -24654,20 +24654,6 @@ function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
   if (duration.kind === "duration") return duration.sourceRange;
 }
 
-/** A Manner can intervene between the selected Method and its Site.
- * Both arguments belong to the same original Action. */
-function mannerBeforeSelectedSite(owner: AdviceFrame, site?: TextRange): TextRange | undefined {
-  if (owner.args.length !== 2) return;
-  const [first, second] = owner.args;
-  const manner = first.role === AdviceArgumentRole.Manner ? first : second;
-  const recipient = manner === first ? second : first;
-  if (manner.role !== AdviceArgumentRole.Manner || !manner.span ||
-      recipient.role !== AdviceArgumentRole.Site || !recipient.span || recipient.span.end !== owner.span.end ||
-      manner.span.end > recipient.span.start ||
-      site && (recipient.span.start !== site.start || recipient.span.end !== site.end)) return;
-  return manner.span;
-}
-
 /** The Method itself can carry temporal arguments without an authored Amount.
  * This observation preserves the selected positive Action; it supplies no Dose. */
 function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, source: ScalarUnificationConstraint): ScalarAdministrationReceivingRead | undefined {
@@ -24698,16 +24684,15 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   let requiredIndication: TextRange | undefined;
   if (!closure.closed) {
     const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    const manner = source.pendingSiteHead === selectedActionOrigin(action) && mannerBeforeSelectedSite(action);
     for (const argument of action.args) {
       const range = argument.span;
       if (!range || range.end <= end) continue;
       if (argument === nominal && action.args.length === 2) continue;
-      if (argument.role === AdviceArgumentRole.Manner && source.pendingSiteHead === selectedActionOrigin(action) &&
-          mannerBeforeSelectedSite(action) === range &&
-          context.tokens[sign.span.end]?.sourceStart === range.start) continue;
-      if (range.start < end || requiredSite && (!selectedProcedureTime || argument.role !== AdviceArgumentRole.Time || requiredSite.end > range.start) || requiredIndication) return;
+      if (manner === argument && context.tokens[sign.span.end]?.sourceStart === range.start) continue;
+      if (range.start < end || requiredSite && (!selectedProcedureTime && !manner || argument.role !== AdviceArgumentRole.Time || requiredSite.end > range.start) || requiredIndication) return;
       if (argument.role === AdviceArgumentRole.Site && !valence.site && !requiredTime && !requiredCourse &&
-          (range.end === action.span.end || selectedProcedureTime)) requiredSite = range;
+          (range.end === action.span.end || selectedProcedureTime || manner)) requiredSite = range;
       else if (argument.role === AdviceArgumentRole.Time && !requiredTime) requiredTime = range;
       else if (argument.role === AdviceArgumentRole.Condition && !requiredTime && !requiredCourse &&
           range.end === action.span.end) requiredIndication = range;
@@ -25234,16 +25219,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         dimensions: left.dimensions | ScalarModifierDimension.ActivityTime,
         openDirectiveEnd: source.pendingEnd, directiveClosed: source.pendingEnd === undefined }, start, end);
   }
-  if (source.pendingSiteHead && source.type === "head-adjunct-phrase" && left?.kind === "scalar-administration" &&
-      left.unmeasured && left.requiredSite && !right && source.pendingEnd === left.requiredSite.end &&
-      source.pendingSiteHead.span.start === context.tokens[start].sourceStart) {
-    const manner = mannerBeforeSelectedSite(source.pendingSiteHead, left.requiredSite);
-    // Only the Manner was discharged. The same Site is still required.
-    if (manner?.start === context.tokens[split].sourceStart && manner.end === context.tokens[end - 1].sourceEnd)
-      return left;
-  }
   if (source.localArgument?.mode === "attached" && left?.kind === "scalar-administration" &&
-      left.doseRange && !left.guarded && !left.requiredSite && !right &&
+      !left.guarded && !right &&
+      (left.doseRange && !left.requiredSite ||
+       left.unmeasured && left.requiredSite && source.pendingSiteHead &&
+       source.pendingEnd === (left.requiredTime ?? left.requiredSite).end &&
+       source.pendingSiteHead.span.start === context.tokens[start].sourceStart &&
+       mannerBeforeSelectedSite(source.pendingSiteHead, left.requiredSite)?.span === source.localArgument.argument) &&
       source.localArgument.argument.start === context.tokens[split].sourceStart &&
       source.localArgument.argument.end === context.tokens[end - 1].sourceEnd)
     // Only the original local argument was discharged. Any remaining
@@ -25541,8 +25523,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
             terminal: false, terminalBody: false, frontedPendingRight: 0, pendingPositionChoiceEnd: openTime.end }
         }, start, end);
       }
-      if (openTime && required && site && !modifier && source.selectedProcedureSite === "closed" &&
-          source.pendingProcedureAdjunctEnd === openTime.end && source.localTimeIdentity)
+      if (openTime && required && site && !modifier &&
+          (source.selectedProcedureSite === "closed" && source.pendingProcedureAdjunctEnd === openTime.end && source.localTimeIdentity ||
+           source.pendingSiteHead && source.pendingEnd === openTime.end && mannerBeforeSelectedSite(source.pendingSiteHead, required)))
         // The Site is filled; the same original Method still awaits its Time.
         return scalarAdministrationReceiving(context, { ...prior, selectedSiteRange: site,
           requiredSite: undefined }, start, end);

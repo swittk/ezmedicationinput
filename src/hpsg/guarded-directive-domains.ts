@@ -2772,17 +2772,33 @@ export function qualifiedMaterialManner(sign: HpsgSign, context?: HpsgClauseCont
   }
 }
 
-/** A registered Method selecting only an original Manner does not owe
- * a Dose. Its exact daughter closes that occurrence, not a neighboring
- * administration's Manner or a second clinical argument. */
+/** A Manner can intervene between the selected Method and its Site.
+ * Both arguments belong to the same original Action. */
+export function mannerBeforeSelectedSite(owner: AdviceFrame, site?: TextRange): AdviceArgument | undefined {
+  if (owner.args.length !== 2 && owner.args.length !== 3) return;
+  const [first, second, time] = owner.args;
+  const manner = first.role === AdviceArgumentRole.Manner ? first : second;
+  const recipient = manner === first ? second : first;
+  if (manner.role !== AdviceArgumentRole.Manner || !manner.span ||
+      recipient.role !== AdviceArgumentRole.Site || !recipient.span ||
+      (time ? time.role !== AdviceArgumentRole.Time || !time.span || time.span.end !== owner.span.end ||
+        recipient.span.end > time.span.start : recipient.span.end !== owner.span.end) ||
+      manner.span.end > recipient.span.start ||
+      site && (recipient.span.start !== site.start || recipient.span.end !== site.end)) return;
+  return manner;
+}
+
+/** A registered Method can select a Manner without a Dose. Its exact
+ * daughter discharges that argument and leaves any Site and Time open. */
 function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext): LocalArgumentPort | undefined {
   const {head, valence} = sign.synsem, method = head.method;
   const actions = valence.instructionActions;
   if (head.dose || head.schedule || method?.headClass !== "administration" ||
       !method.procedureHead && (!method.verb || method.doseReference) || !method.sourceRange || actions?.length !== 1) return;
-  const frame = actions[0], arg = frame.args[0], span = arg?.span;
-  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality || frame.args.length !== 1 ||
-      arg.role !== AdviceArgumentRole.Manner || !span || span.end !== frame.span.end ||
+  const frame = actions[0], arg = frame.args.length === 1 ? frame.args[0] : mannerBeforeSelectedSite(frame);
+  const span = arg?.span;
+  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+      !arg || !span || arg.role !== AdviceArgumentRole.Manner || frame.args.length === 1 && span.end !== frame.span.end ||
       frame.span.start !== method.sourceRange.start || method.sourceRange.end > span.start ||
       !selectedActionOwnsMethod(frame, method)) return;
   if (context?.tokens[sign.span.end]?.sourceStart === span.start &&
@@ -2953,7 +2969,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // Leave it to selectedLocalArgumentOperand until that head is present.
   const mannerRow = sign.type === "instruction-sign" && valence.instructionManners?.[0];
   const selectedMannerOnly = mannerRow && !valence.instructionActions?.length &&
-    mannerRow.frame.args.length === 1 && mannerRow.frame.args[0] === mannerRow.argument &&
+    (mannerRow.frame.args.length === 1 && mannerRow.frame.args[0] === mannerRow.argument ||
+      mannerBeforeSelectedSite(mannerRow.frame) === mannerRow.argument) &&
     mannerRow.frame.span.start < sign.tokens[0].sourceStart;
   const unmeasuredManner = mannerPort?.mode === "attached" || !head.dose && !head.schedule &&
     !!valence.instructionManners?.length && !selectedMannerOnly &&
