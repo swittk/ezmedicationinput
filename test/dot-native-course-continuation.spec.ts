@@ -69,3 +69,43 @@ it("keeps a registered closed Course and its selected product beside the existin
     expect(calculateTotalUnits({ dosage: wire, ...q }).totalUnits).toBe(10);
   }
 });
+
+it.each([
+  ["Take 2 tablets daily. Continue for 5 days if dizziness recurs.", false, false],
+  ["Take 2 tablets daily. Continue for the next 5 days after breakfast if dizziness recurs.", true, false],
+  ["Take 2 tablets daily. Persist this medication for 5 days after breakfast if dizziness recurs.", true, false],
+  ["Take 2 tablets daily. Continue for 5 days after breakfast if dizziness recurs. Take 1 capsule nightly.", true, true]
+] as const)("keeps a selected condition on its actual continuation, not the other dose: %s", (source, timed, following) => {
+  const parsed = parseSig(source, { instructionActionMap: { persist: {
+    code: "continue-treatment", semanticClass: "course", display: "Continue treatment",
+    procedural: true, argumentParser: "result", realizer: "result"
+  } } });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(form));
+    const members = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(members.length).toBe(following ? 2 : 1);
+    const main = members[0];
+    expect(main.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(main.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(main.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(main.schedule?.recurrence?.anchors).toBeUndefined();
+    const graph = main.syntax?.instructionGraph!;
+    const target = graph.actions.findIndex(a => a.predicate.lemma === "continue-treatment");
+    expect(target).toBeGreaterThanOrEqual(0);
+    expect(graph.actions[target].args).toContainEqual(expect.objectContaining({ role: "duration",
+      quantity: { value: 5, unit: "d" } }));
+    if (timed) expect(graph.actions[target].args).toContainEqual(expect.objectContaining({ role: "time",
+      relation: "after", text: "breakfast" }));
+    expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: target,
+      condition: expect.objectContaining({ text: "dizziness recurs" }) }));
+    if (!following) {
+      const due = nextDueDosesDetailed(wire, { ...query, durationValue: 8 });
+      expect(due.map(d => d.administration.amounts?.[0].quantity.value)).toEqual(Array(8).fill(2));
+    } else {
+      expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "cap" });
+      expect(members[1].schedule?.recurrence?.anchors).toEqual(["NIGHT"]);
+      expect(members[1].syntax?.instructionGraph?.actions).toBeUndefined();
+    }
+  }
+});

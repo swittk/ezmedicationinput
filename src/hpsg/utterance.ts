@@ -48,7 +48,7 @@ import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rules";
-import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
+import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { fillLateralSite, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
@@ -17736,10 +17736,9 @@ function courseContinuationOperand(s: HpsgSynsem) {
   if (position) return courseContinuationDuration(actions[0], position);
 }
 
-/** A partial positive Course cannot outrank the actual signed Action
- * that covers its head, or discharge an unselected trailing predicate. */
-function courseScopeClosed(context: HpsgClauseContext, frame: AdviceFrame, end: number): boolean {
-  if (end < context.limit && intrinsicConditionMarkerAt(context, end)) return false;
+/** A partial positive Course cannot outrank the signed or modal Action
+ * that actually covers its head. */
+function courseHeadIsExposed(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   const head = intrinsicActionDirective(frame)?.head;
   if (!head) return false;
   for (const { frame: governor } of coveringActionValences(context, head.start, head.end)) {
@@ -17751,26 +17750,56 @@ function courseScopeClosed(context: HpsgClauseContext, frame: AdviceFrame, end: 
   return true;
 }
 
+/** This target and actual predicate participate in the ordinary selected
+ * Condition operation. The Course remains unavailable to the Utterance
+ * until the local predicate is discharged. */
+export function selectedCourseConditionDaughters(context: HpsgClauseContext,
+  target: HpsgSign, predicate: HpsgSign): boolean {
+  if (target.span.end !== predicate.span.start || !predicate.synsem.valence.instructionCondition?.predicate ||
+      !courseContinuationOperand(target.synsem)) return false;
+  const frame = target.synsem.valence.instructionActions![0];
+  if (!courseHeadIsExposed(context, frame)) return false;
+  const selected = selectedInstructionCondition(predicate, target, context.deps.sourceText, context.tokens, context.options);
+  if (!selected) return false;
+  const origin = selectedActionOrigin(frame);
+  for (const candidate of selected.frames) if (selectedActionOrigin(candidate) === origin) return true;
+  return false;
+}
+
+function awaitsCourseCondition(context: HpsgClauseContext, target: HpsgSign): boolean {
+  if (!courseContinuationOperand(target.synsem) || !intrinsicConditionMarkerAt(context, target.span.end)) return false;
+  for (const predicate of intrinsicConditionCandidatesAt(context, target.span.end))
+    if (selectedCourseConditionDaughters(context, target, predicate)) return true;
+  return false;
+}
+
 export function selectedCourseEventDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
   const a = left.synsem, b = right.synsem, actions = a.valence.instructionActions, events = b.cont.eventSelections;
   if (a.head.method || a.head.dose || a.head.schedule || a.valence.site || actions?.length !== 1 ||
       events?.length !== 1 || events[0].owner || events[0].start !== right.span.start || events[0].end !== right.span.end) return false;
   const position = coursePosition(actions[0], events[0]);
-  return !!position && !!courseContinuationDuration(actions[0], position) &&
-    courseScopeClosed(context, actions[0], right.span.end);
+  if (!position || !courseContinuationDuration(actions[0], position) ||
+      !courseHeadIsExposed(context, actions[0])) return false;
+  if (!intrinsicConditionMarkerAt(context, right.span.end)) return true;
+  // A complete actual predicate must be available to receive the locally
+  // composed Course. Do not lift bare Time out of an unfinished guard.
+  for (const predicate of intrinsicConditionCandidatesAt(context, right.span.end))
+    if (predicate.synsem.valence.instructionCondition?.predicate) return true;
+  return false;
 }
 /** The native marker and the ordinary adjunct consume the same closed
  * Course argument. A guarded continuation remains advice, never a limit. */
 function selectedDetachedCourseArgument(sign: HpsgSign, context: HpsgClauseContext) {
   const s = sign.synsem;
-  if (s.cont.utterance || s.cont.guard || s.valence.instructionCondition) return;
+  if (s.cont.utterance || s.cont.guard || s.valence.instructionCondition ||
+      s.valence.instructionConditionAntecedents?.length || intrinsicConditionMarkerAt(context, sign.span.end)) return;
   const argument = courseContinuationOperand(s);
   const marker = selectedLeadingImplicitThen(sign);
   if (!argument || !closed(sign, false, undefined, marker)) return;
   const selected = selectedDirectiveClosure(sign), frame = s.valence.instructionActions![0];
   if (selected.closed && selected.heads.length === 1 &&
       selectedActionOrigin(selected.heads[0].frame) === selectedActionOrigin(frame) &&
-      courseScopeClosed(context, frame, sign.span.end))
+      courseHeadIsExposed(context, frame))
     return { argument, marker };
 }
 
@@ -21295,7 +21324,8 @@ function scalarRecipient(item: HpsgUtteranceMember): boolean {
  * Independent pending members expose Pending to administrations and
  * BeforeIndependent to licensed modifiers, never an open modifier slot. */
 function unboundUtteranceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound) return true;
+  if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound ||
+      awaitsCourseCondition(context, sign)) return true;
   // An Action licensed by the signed list's lexical boundary, with an
   // outstanding native argument, still belongs to its local producer.
   const { head, valence } = sign.synsem;

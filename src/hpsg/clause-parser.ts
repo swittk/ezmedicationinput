@@ -149,7 +149,7 @@ import {
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText,
-  selectedDetachedCourse, selectedCourseEventDaughters,
+  selectedDetachedCourse, selectedCourseEventDaughters, selectedCourseConditionDaughters,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -21063,7 +21063,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         (procedure.predicate.semanticClass === "prepare" || procedure.predicate.semanticClass === "cleanse") &&
         procedure.span.start === left.tokens[0].sourceStart &&
         procedure.span.end === left.tokens[left.tokens.length - 1].sourceEnd;
-      if (!conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !namesOrgan && !timesVerb &&
+      if (!selectedCourseConditionDaughters(context, left, right) && !conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !namesOrgan && !timesVerb &&
           !closesDistribution && !closesMealState && !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right) &&
           !ownsAdjacentElapsedCadence(context, left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
