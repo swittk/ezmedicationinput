@@ -1562,7 +1562,10 @@ function completeGuardMaximumOperand(
 
 /** Lexical candidate endings come from the exact inventories and their owned
  * morphology. The existing selected predicate still decides every meaning. */
-function instructionConditionEndings(context: GuardConstituentContext, from: number, to: number): number[] {
+function instructionConditionEndings(
+  context: Pick<GuardConstituentContext, "source" | "lexicon" | "options" | "lexicalFacts">,
+  from: number, to: number
+): number[] {
   const facts = context.lexicalFacts;
   let cache: Map<number, number[]> | undefined;
   if (facts) {
@@ -2727,6 +2730,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   let independentMaxima: IndependentMaximumBounds | undefined;
   let signedConsequentEnd: number | undefined, measuredConsequentEnd: number | undefined;
   let sequenceAt: number | undefined, sequenceComplete = false;
+  let registeredPredicateEnds: ReadonlySet<number> | undefined;
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
@@ -2832,14 +2836,25 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       let boundary = consequent.start;
       const directive = consequent.prefix;
       if (actionDirectiveLicenseAt(context.tokens, cursor) === false) {
-        // A complete registered predicate can itself supply the boundary
-        // required by a modal advice clause. Keep longer predicate readings
-        // available, including a modal governed by its own subject.
-        if (action.definition.adviceClauseHead && directive?.requiresDirectiveBoundary &&
-            directive.modality && !directive.polarity && boundary + directive.parts.length === cursor &&
+        // A registered modal can follow a conforming lexical predicate,
+        // independently of whether its Action is a lexical advice-clause
+        // head. Index the original predicate endings once: later modal
+        // heads must not demand a fresh parse of every growing prefix.
+        // Whole-predicate alternatives remain available.
+        if (directive?.requiresDirectiveBoundary && directive.modality && !directive.polarity &&
             boundary > start + 1) {
-          const predicate = intrinsicConditionSign(context, head, context.tokens[boundary - 1].sourceEnd, "known", undefined, independentMaxima);
-          if (predicate) signs.push(predicate);
+          const end = context.tokens[boundary - 1].sourceEnd;
+          if (!action.definition.adviceClauseHead && !registeredPredicateEnds) {
+            const source = context.state.input, limit = context.tokens[context.limit - 1].sourceEnd;
+            let from = markerEnd;
+            while (from < limit && /\s/u.test(source[from])) from++;
+            registeredPredicateEnds = new Set(instructionConditionEndings({ source, lexicon, options: context.options,
+              lexicalFacts: context.clinicalCache }, from, limit));
+          }
+          if (action.definition.adviceClauseHead || registeredPredicateEnds?.has(end)) {
+            const predicate = intrinsicConditionSign(context, head, end, "known", undefined, independentMaxima);
+            if (predicate) signs.push(predicate);
+          }
         }
       // A declared nonfinite Activity belongs to this predicate unless an
       // actual directive prefix licenses it as a consequent head.

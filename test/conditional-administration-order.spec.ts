@@ -306,6 +306,12 @@ describe("conditional administration daughter order", () => {
     { source: "ควรกิน พร้อมอาหาร วันละครั้ง ถ้าคลื่นไส้.", relation: "if", condition: "คลื่นไส้", meal: "C", cadence: "QD" },
     { source: "อาจกิน ก่อนอาหารเย็น วันละครั้ง ถ้าคลื่นไส้.", relation: "if", condition: "คลื่นไส้",
       meal: "CV", cadence: "QD", modality: AdviceModality.May },
+    { source: "ถ้าคลื่นไส้ อาจกิน ก่อนอาหารเย็น วันละครั้ง.", relation: "if", condition: "คลื่นไส้",
+      meal: "CV", cadence: "QD", modality: AdviceModality.May },
+    { source: "If nausea may take before dinner twice daily.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "BID", modality: AdviceModality.May },
+    { source: "If nausea you may take before dinner twice daily.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "BID", modality: AdviceModality.May },
     { source: "Should take with food daily if nausea or vomiting.", relation: "if", condition: "nausea or vomiting",
       alternatives: ["nausea", "vomiting"], meal: "C", cadence: "QD" },
   ])("keeps independent advice, cadence and condition without generating a dose: $source", fixture => {
@@ -336,6 +342,38 @@ describe("conditional administration daughter order", () => {
       }
       expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
         timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([]);
+    }
+  });
+
+  it.each([
+    { source: "ถ้ามีผื่นอาจงดยา", action: "withhold-administration", condition: "มีผื่น", modality: AdviceModality.May },
+    { source: "If nausea may withhold the dose.", action: "withhold-administration", condition: "nausea", modality: AdviceModality.May },
+    { source: "If eye soreness may take before dinner twice daily.", action: "take", condition: "eye soreness",
+      modality: AdviceModality.May, provider: true },
+    { source: "If nausea may worsen, call the clinic.", action: "call", condition: "nausea may worsen" },
+  ])("preserves a registered predicate's exact boundary and modal owner: $source", fixture => {
+    const symptomMap = fixture.provider
+      ? { "eye soreness": { text: "eye soreness", coding: { system: "urn:clinic", code: "eye-soreness" } } }
+      : undefined;
+    const result = parseSig(fixture.source, { symptomMap });
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+      const { fhir } = projectCanonicalCourse(course);
+      expect(fhir).toHaveLength(1);
+      expect(fhir[0].doseAndRate).toBeUndefined();
+      expect(fhir[0].timing).toBeUndefined();
+      expect(fhir[0].asNeeded).not.toBe(true);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.actions).toEqual([expect.objectContaining({
+        predicate: expect.objectContaining({ lemma: fixture.action })
+      })]);
+      expect(graph?.actions[0].modality).toBe(fixture.modality);
+      expect(graph?.relations).toContainEqual(expect.objectContaining({
+        kind: "if", condition: expect.objectContaining({ text: fixture.condition,
+          ...(fixture.provider ? { coding: { system: "urn:clinic", code: "eye-soreness" } } : {}) })
+      }));
     }
   });
 
