@@ -2229,7 +2229,10 @@ export function scopedAdviceAttachment(sign: HpsgSign): "independent" | "recipie
           !independentSafetyAdvice(action)) return;
     independent ||= !isFollowUpAction(action);
   }
-  return independent ? "independent" : "recipient";
+  if (independent) return "independent";
+  // A following guard belongs to the already authored Action. Only a
+  // guard preceding its selected follow-up offers an external recipient.
+  if (scope.sourceEnd <= scope.targetStart) return "recipient";
 }
 
 /** Standalone advice must not open a recipient/clock search. Its own

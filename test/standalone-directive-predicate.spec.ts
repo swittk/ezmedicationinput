@@ -39,9 +39,12 @@ it("does not apply the follow-up condition to either neighboring dose", () => {
   for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
     const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
     expect(rows.map(row => [row.amounts?.[0]?.quantity.value, row.schedule?.recurrence?.clocks, !!row.asNeeded]))
-      .toEqual([[1, ["08:00:00"], false], [2, ["21:00:00"], false]]);
-    expect(rows[0].syntax?.instructionGraph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }]);
-    expect(rows[1].syntax?.instructionGraph?.relations ?? []).toHaveLength(0);
+      .toEqual([[1, ["08:00:00"], false], [undefined, undefined, false], [2, ["21:00:00"], false]]);
+    const graph = rows[1].syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma: "notify" } }]);
+    expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }]);
+    expect(rows[0].syntax?.instructionGraph?.relations ?? []).toHaveLength(0);
+    expect(rows[2].syntax?.instructionGraph?.relations ?? []).toHaveLength(0);
   }
 });
 

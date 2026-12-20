@@ -15359,8 +15359,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         // A terminal conditional follow-up can attach to the actual
         // measured member without inheriting its dose or timing. A new
         // measured right operand owns its own adjunct and is not one itself.
-        const advice = previous?.synsem.head.dose && !right.synsem.head.dose && right.synsem.valence.instructionConditionAntecedents?.[0];
-        const followUp = advice && advice.frames.length === 1 && isFollowUpAction(advice.frames[0]);
+        const followUp = previous?.synsem.head.dose?.actionBinding && scopedAdviceAttachment(right) === "recipient";
         const annex = annexCandidates.get(right);
         if (annex && terminalDelimiter(left) && left.span.end === right.span.start)
           return annex.marked;
