@@ -335,9 +335,11 @@ function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions): boo
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
   if (closedLiteralInstructionOperand(sign)) return true;
+  // A Site inside a larger nominal stays a complement of the preparatory
+  // instruction. A standalone location can head its own procedure.
   if (scheduledNominalAction(sign) ||
       (link.kind === "independent" && link.implicit || link.kind === "sequence") &&
-        (closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign, context.options) || closedLocalSiteQualifier(sign) ||
+        (closedSelectedProcedureSite(sign) && !sign.synsem.valence.site?.nominalRange || closedIndependentProcedure(sign, context.options) || closedLocalSiteQualifier(sign) ||
           closedElapsedProcedureStep(sign, context))) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
   if (sign.span.start !== 0) return false;
@@ -1965,9 +1967,10 @@ function standaloneStep(sign: HpsgSign): boolean {
     FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
     // A bare beverage keeps its own material construction.
     (owner.predicate.semanticClass !== "ingest" || owner.args.some(arg => arg.role === AdviceArgumentRole.Manner)) &&
-    // An untimed manipulation or cleanse can still belong to a longer procedure.
+    // A duration or a complete washing Object closes the procedure.
     ((owner.predicate.semanticClass !== "manipulate" && owner.predicate.semanticClass !== "cleanse") ||
-      owner.args.some(arg => arg.role === AdviceArgumentRole.Duration)) &&
+      owner.args.some(arg => arg.role === AdviceArgumentRole.Duration ||
+        owner.predicate.semanticClass === "cleanse" && arg.role === AdviceArgumentRole.Object)) &&
     // A measured, clocked or meal-relative step has its own schedule receiver.
     !owner.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
       arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.MealState ||
@@ -2174,9 +2177,10 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // A written conjunction can also join one complete warning of its own.
   // A conjoined rinse can still belong to the preceding instruction.
   // An implicit coordination still belongs to the procedure series.
-  // An ingestion with its own Manner can also close after a comma.
+  // A complete ingestion or washing instruction can also close after a comma.
   const ownStep = (slot === AdjunctSlot.Independent || slot === AdjunctSlot.Conjunction ||
-    right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "ingest") &&
+    right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "ingest" ||
+    right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "cleanse") &&
     standaloneStep(right) && (implicit ||
     right.synsem.valence.instructionActions![0].predicate.semanticClass !== "cleanse");
   const ownWarning = standaloneWarning(right) || ownStep;
@@ -16671,10 +16675,16 @@ function join(
     if (previous && warning) {
       const marked = markedClauseAdjunct(connector, warning, undefined, context);
       const base = memberWithSynsem(previous, predecessor.synsem);
-      const attached = marked && composeSharedAdjunct(base, marked, context);
+      // The guarded Action may itself select the only measured dose.
+      // Pass that target into ordinary scope composition with its warning.
+      const hold = pendingConditionalTarget(successor.synsem);
+      const target = hold?.conditionTarget;
+      const applies = a.members.length === 1 && target?.dose && !target.members && !target.durationBounded && !predecessor.synsem.cont.clinicalAdjunct?.condition &&
+        sameScalarTargetDose(target.dose, medication) === true && eventCalendarTargetMatches(target, predecessor, false, successor.synsem);
+      const attached = marked && composeSharedAdjunct(base, marked, context, "left", applies ? [target] : undefined);
       if (attached && closed(attached) && attached.synsem.head.dose === medication &&
           attached.synsem.head.schedule === predecessor.synsem.head.schedule &&
-          attached.synsem.cont.clinicalAdjunct?.condition === predecessor.synsem.cont.clinicalAdjunct?.condition) {
+          attached.synsem.cont.clinicalAdjunct?.condition === (applies ? hold?.condition : predecessor.synsem.cont.clinicalAdjunct?.condition)) {
         const members = a.members.slice();
         members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
         return { ...a, members };

@@ -34,7 +34,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
+import { parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, pendingRepeatIndication, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
@@ -3003,6 +3003,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const unheadedClock = !method && !head.route && !head.dose && !head.schedule && !site && !valence.prn &&
     !authoredTime && !calendarExclusion && !unmeasuredManner && sign.type !== "connector-sign";
   if (unheadedClock && !completeRelativeClockOperand(sign)) return;
+  // A displacement coordinated with an exact Clock is its sibling,
+  // not an independent relative argument of a new administration.
+  if (unheadedClock && context && sign.span.start >= 2 &&
+      coordinationConnectorKind(normalizeTokenLower(context.tokens[sign.span.start - 1])) !== "unknown" &&
+      parseClockToken(context.tokens[sign.span.start - 2])) return;
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
