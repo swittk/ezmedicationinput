@@ -94,3 +94,40 @@ it("keeps a true disjunction inside one predicate while transporting an independ
     ] });
   }
 });
+
+
+it.each([".", ""])("closes a standalone guarded alternative without needing a second sentence: final %s", punctuation => {
+  const source = clauses.join(" or ") + punctuation;
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(form)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const g = rows[0].syntax?.instructionGraph;
+    expect(g?.actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([
+      ["drive", "negate"], ["call", undefined], ["drive", "negate"], ["call", undefined]
+    ]);
+    expect(g?.relations?.map(edge => [edge.toActionIndex, edge.condition?.coding?.code]))
+      .toEqual([[0, dizzy], [1, rash], [2, drowsy], [3, dizzy]]);
+    expect(g?.connectorSpans?.map(edge => [edge.coordination, edge.actionEndpoints?.leftActionIndex,
+      edge.actionEndpoints?.rightActionIndex]))
+      .toEqual([["disjunction", 0, 1], ["disjunction", 1, 2], ["disjunction", 2, 3]]);
+  }
+});
+
+it("does not partition the words of an actual registered predicate into another imperative", () => {
+  const input = "Do not drive if dizzy or call your doctor if rash occurs.";
+  const p = parseSig(input, { symptomMap: {
+    "call your doctor if rash occurs": { text: "Ward trigger", coding: { system: "urn:ward", code: "trigger" } }
+  } });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const form of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(form)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const g = rows[0].syntax?.instructionGraph;
+    expect(g?.actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["drive", "negate"]]);
+    expect(g?.relations).toMatchObject([{ toActionIndex: 0, condition: {
+      operator: "any", operands: [{ coding: { code: dizzy } }, { coding: { system: "urn:ward", code: "trigger" } }]
+    } }]);
+  }
+});

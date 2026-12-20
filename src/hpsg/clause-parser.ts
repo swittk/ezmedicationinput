@@ -15087,10 +15087,11 @@ function licensedLocalScopeProduct(context: HpsgClauseContext, starts: LexicalBo
           }
         }
       } else if (actual?.length === 1) {
-        for (const { sign: guard } of plan()(first, starts[first.span.end]))
-          if (guard.span.end <= limit && scopePredicateConstraint(guard)?.localPredicate) {
+        // The adjacent original predicate supplies the declared port.
+        // An ordinary unguarded command does not even need a plan.
+        for (const { sign: guard } of starts[first.span.end] ?? [])
+          if (guard && guard.span.end <= limit && scopePredicateConstraint(guard)?.localPredicate)
             propose(plan().combine(first, guard));
-          }
       }
     }
     if (conflict || !body) return;
@@ -15116,6 +15117,75 @@ function licensedLocalScopeProduct(context: HpsgClauseContext, starts: LexicalBo
   if (formed && closedScopedInstruction(formed) &&
       formed.synsem.valence.instructionCoordinations?.length === connectors.length)
     return { proof: formed, scopes, join };
+}
+
+type ScopedDirectiveProduct = NonNullable<ReturnType<typeof licensedLocalScopeProduct>>;
+
+// Validate only the original independent scoped interface, not which
+// interpretation of a particular predicate or Action won locally.
+function ownsScopedGroup(sign: HpsgSign, original: HpsgSign): boolean {
+  sign = terminalInstructionBody(sign);
+  if (sign.span.start !== original.span.start || sign.span.end !== original.span.end ||
+      sign.synsem.cont.utterance || !closedScopedInstruction(sign)) return false;
+  const left = original.synsem.valence, right = sign.synsem.valence;
+  const authored = left.instructionActions!, received = right.instructionActions!;
+  if (authored.length !== received.length) return false;
+  for (let i = 0; i < authored.length; i++) {
+    if (selectedActionOrigin(authored[i]) !== selectedActionOrigin(received[i]) ||
+        authored[i].polarity !== received[i].polarity || authored[i].modality !== received[i].modality) return false;
+  }
+  const before = left.instructionConditionAntecedents!, after = right.instructionConditionAntecedents!;
+  const links = left.instructionCoordinations ?? [], selected = right.instructionCoordinations ?? [];
+  if (before.length !== after.length || links.length !== selected.length) return false;
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i], b = after[i];
+    if (a.sourceStart !== b.sourceStart || a.sourceEnd !== b.sourceEnd ||
+        a.targetStart !== b.targetStart || a.targetEnd !== b.targetEnd) return false;
+  }
+  for (let i = 0; i < links.length; i++) {
+    const a = links[i], b = selected[i];
+    if (a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end ||
+        a.coordination !== b.coordination) return false;
+  }
+  return true;
+}
+
+/** A completed local source has the same native product with or without
+ * an exterior utterance. Its scalar scopes remain the forest's operands. */
+function closedGuardedScopeProduct(context: HpsgClauseContext, group: ScopedDirectiveProduct,
+  terminal?: HpsgSign) {
+  const start = group.proof.span.start;
+  const end = terminal?.span.end ?? group.proof.span.end;
+  const localEnds = new Int32Array(end - start);
+  for (const source of group.scopes) {
+    localEnds.fill(source.end, source.start - start, source.end - start);
+    if (source.link) localEnds.fill(source.link.span.end, source.link.span.start - start,
+      source.link.span.end - start);
+  }
+  if (terminal) localEnds[terminal.span.start - start] = terminal.span.end;
+  const within = (from: number, to: number) => to <= localEnds[from - start];
+  let local = true;
+  const admits = (from: number, to: number) => !local || within(from, to);
+  function owns(sign: HpsgSign): boolean {
+    const value = terminal && sign.synsem.cont.utterance;
+    if (!value) return !terminal && ownsScopedGroup(sign, group.proof);
+    const first = value.members.length === 1 && !value.links.length && !value.adjuncts?.length && !value.pending
+      ? memberSigns.get(value.members[0]) : undefined;
+    return sign.span.end === end && !!first && ownsScopedGroup(first, group.proof);
+  }
+  const product = { acceptsLocalSelectedRequests: true as const,
+    memberEnds: start === 0 && end === context.limit ? localEnds : undefined,
+    localOperandSpans: group.scopes, admits, admitsStaged: admits, unrestricted: within, owns,
+    completeProduct(inventory: LexicalBoundaries, unique: (readings: HpsgSign[]) => HpsgSign | undefined) {
+      const prior = local;
+      local = false;
+      context.writeLiveProperty?.(product, "local", prior, local);
+      const core = completeClosedNativeProduct(group.scopes, inventory, (sign, source) =>
+        ownsScopedGroup(sign, source.proof), unique, group.join);
+      return core && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, core, terminal) : core;
+    }
+  };
+  return product;
 }
 
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -15187,6 +15257,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (!dependent) cuts[write++] = marker;
     }
     cuts.length = write;
+  }
+  if (!cuts?.length) {
+    const tail = starts[context.limit - 1]?.[0]?.sign;
+    const terminal = tail && terminalDelimiter(tail) ? tail : undefined;
+    let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+    const group = licensedLocalScopeProduct(context, starts, 0, terminal?.span.start ?? context.limit,
+      () => plan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"));
+    if (group && (!terminal || registeredNativeDaughter(UTTERANCE_RULE, context, group.proof, terminal)))
+      return closedGuardedScopeProduct(context, group, terminal);
   }
   const coordinate = !cuts;
   if (coordinate) {
@@ -15554,34 +15633,6 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   // signed adjacency recipient; it does not need this group interface.
   const independentSignedRun = signedScopes.size === scopes.length &&
     scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0);
-  // Validate only the original independent scoped interface, not which
-  // interpretation of a particular predicate or Action won locally.
-  function ownsScopedGroup(sign: HpsgSign, original: HpsgSign): boolean {
-    sign = terminalInstructionBody(sign);
-    if (sign.span.start !== original.span.start || sign.span.end !== original.span.end ||
-        sign.synsem.cont.utterance || !closedScopedInstruction(sign)) return false;
-    const left = original.synsem.valence, right = sign.synsem.valence;
-    const authored = left.instructionActions!, received = right.instructionActions!;
-    if (authored.length !== received.length) return false;
-    for (let i = 0; i < authored.length; i++) {
-      if (selectedActionOrigin(authored[i]) !== selectedActionOrigin(received[i]) ||
-          authored[i].polarity !== received[i].polarity || authored[i].modality !== received[i].modality) return false;
-    }
-    const before = left.instructionConditionAntecedents!, after = right.instructionConditionAntecedents!;
-    const links = left.instructionCoordinations ?? [], selected = right.instructionCoordinations ?? [];
-    if (before.length !== after.length || links.length !== selected.length) return false;
-    for (let i = 0; i < before.length; i++) {
-      const a = before[i], b = after[i];
-      if (a.sourceStart !== b.sourceStart || a.sourceEnd !== b.sourceEnd ||
-          a.targetStart !== b.targetStart || a.targetEnd !== b.targetEnd) return false;
-    }
-    for (let i = 0; i < links.length; i++) {
-      const a = links[i], b = selected[i];
-      if (a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end ||
-          a.coordination !== b.coordination) return false;
-    }
-    return true;
-  }
   const independentlyScoped = closedGuardGroups.size === scopes.length;
   const signedRun = independentSignedRun || independentlyScoped
     ? new Map<number, { end: number; guard?: { from: number; to: number }; independentScope?: (sign: HpsgSign) => boolean }>() : undefined;
@@ -15904,25 +15955,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   }
   const nested = factorNativeOperands(scopes, scope => {
     const group = independentlyScoped && closedGuardGroups.get(scope.start);
-    if (group) {
-      // Keep the original scalar scopes as local forest operands. A
-      // closed Action chooses its own Guard before the overt connector
-      // can combine it, instead of rebuilding every source association.
-      const localEnds = new Int32Array(scope.end - scope.start);
-      for (const source of group.scopes) {
-        localEnds.fill(source.end, source.start - scope.start, source.end - scope.start);
-        if (source.link) localEnds.fill(source.link.span.end, source.link.span.start - scope.start,
-          source.link.span.end - scope.start);
-      }
-      const admits = (start: number, end: number) => end <= localEnds[start - scope.start];
-      return { localOperandSpans: group.scopes, admits, unrestricted: admits,
-        owns: (sign: HpsgSign) => ownsScopedGroup(sign, group.proof),
-        completeProduct(inventory: LexicalBoundaries, unique: (readings: HpsgSign[]) => HpsgSign | undefined) {
-          return completeClosedNativeProduct(group.scopes, inventory, (sign, source) =>
-            ownsScopedGroup(sign, source.proof), unique, group.join);
-        }
-      };
-    }
+    if (group) return closedGuardedScopeProduct(context, group);
     if ((localConditions.get(scope.start)?.firstEnd.size ?? 0) < 2) return;
     const child = conditionalDirectives(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, scope);
     if (child && "completeProduct" in child && child.completeProduct && child.localOperandSpans && child.unrestricted)
