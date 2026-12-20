@@ -229,3 +229,58 @@ it("does not multiply equivalent closed instructions after the last governed nom
     }
   }
 }, 30_000);
+
+it.each(["receive", "precede"] as const)("folds independent registered procedures and measurements in either order (%s)", order => {
+  const actions: NonNullable<ParseOptions["instructionActionMap"]> = { inspect: {
+    code: "inspect", display: "Inspect", semanticClass: "observe", procedural: true,
+    realizer: "object-duration", argumentParser: "object-duration",
+  } };
+  for (let i = 0; i < 64; i++)
+    actions["unrelated-observation-" + i] = { ...actions.inspect, code: "unrelated-observation-" + i };
+  const counts: [number, number][] = [];
+  for (const n of [2, 4, 8]) {
+    const text: string[] = [], amounts: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const amount = 2 + (i % 2);
+      amounts.push(amount);
+      text.push(order === "receive"
+        ? "take " + amount + " tablets as needed, inspect temperature daily on Mondays at 08:00"
+        : "Observe for dizziness every 6 hours for 3 days, take " + amount + " tablets twice daily");
+    }
+    observations.length = 0;
+    const parsed = parseSig(text.join(". "), { instructionActionMap: actions });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    let visits = 0, combines = 0;
+    for (const stats of observations) { visits += stats.inputIncidenceVisits; combines += stats.constructivePairs; }
+    expect(visits).toBeGreaterThan(0);
+    expect(combines).toBeGreaterThan(0);
+    counts.push([visits, combines]);
+    for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const course = importCanonicalCourse(structuredClone(wire));
+      const rows = course.stages.flatMap(s => s.administrations);
+      const measured = rows.filter(r => r.amounts?.length);
+      expect(measured.map(r => r.amounts![0].quantity?.value)).toEqual(amounts);
+      const procedures = rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []);
+      expect(procedures).toHaveLength(n);
+      for (const frame of procedures) {
+        expect(frame.args.map(a => a.text)).toEqual(order === "receive"
+          ? ["temperature", "daily", "Mondays", "08:00"] : ["dizziness", "every 6 hours", "for 3 days"]);
+      }
+      for (const dose of measured) {
+        if (order === "receive") {
+          expect(dose.asNeeded).toBe(true);
+          expect(dose.schedule?.recurrence).toBeUndefined();
+        } else {
+          expect(dose.schedule?.recurrence?.frequency).toBe(2);
+          expect(dose.schedule?.recurrence?.courseLength).toBeUndefined();
+        }
+      }
+      if (order === "receive") {
+        const from = "2027-01-04T00:00:00Z";
+        expect(nextDueDoses(course, { from, orderedAt: from, timeZone: "UTC", limit: 4 })).toEqual([]);
+      }
+    }
+  }
+  for (let i = 0; i < 2; i++)
+    expect(counts[2][i] - counts[1][i]).toBeLessThanOrEqual(2 * (counts[1][i] - counts[0][i]) + 2);
+}, 30000);
