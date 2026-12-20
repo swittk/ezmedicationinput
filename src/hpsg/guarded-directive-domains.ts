@@ -2749,8 +2749,8 @@ export function markedScheduleObservation(sign: HpsgSign, context?: HpsgClauseCo
   return readScalarConstraint(sign, false, context, true);
 }
 
-/** A separate recurrence belongs to the original procedure. Only
- * keep the nominal open across it for an actual following Clock. */
+/** A standalone or phased Method can take its own cadence. In a separate
+ * sentence the procedure owns that cadence unless a Clock extends it. */
 function selectedMethodNominal(sign: HpsgSign, context?: HpsgClauseContext): boolean {
   const { head, valence } = sign.synsem;
   if (!context || sign.type !== "method-sign" || head.method?.requiresPreparation ||
@@ -2765,7 +2765,10 @@ function selectedMethodNominal(sign: HpsgSign, context?: HpsgClauseContext): boo
     const next = exactSourceTokenIndex(context.tokens, "ends", nominal.span.end) + 1;
     if (next <= 0 || next >= context.limit) return false;
     const at = closedCadenceNominalEnd(context, next);
-    return at !== undefined && at < context.limit && governedClocksAt(context, at).some(clock =>
+    if (at === undefined) return false;
+    if (!afterSentenceBoundary(context, sign.span.start) &&
+        !(at + 1 < context.limit && afterSentenceBoundary(context, at + 1))) return true;
+    return at < context.limit && governedClocksAt(context, at).some(clock =>
       clock.span.start === at && !clock.warnings?.length && !!clock.synsem.head.schedule?.timeOfDay?.length);
   }
   if (time.role !== AdviceArgumentRole.Time || time.relation !== AdviceRelation.On || !time.span ||
