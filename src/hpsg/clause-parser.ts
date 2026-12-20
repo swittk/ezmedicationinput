@@ -15404,7 +15404,7 @@ function lexicalCompanionTime(sign: HpsgSign): boolean {
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
-    context.clinicalCache.frontedDirectiveEnd = undefined;
+    context.clinicalCache.frontedDirectiveAt = undefined;
     context.clinicalCache.governedMarkerRelation = undefined;
     certifyAuthoredText(context, starts);
   },

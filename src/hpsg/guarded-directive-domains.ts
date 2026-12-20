@@ -5846,6 +5846,11 @@ function declaredSingleSafetyTarget(value: ScalarUnificationConstraint | Guarded
   return !!value.declaredSafetyScope && value.directiveCoordination === "ancillary";
 }
 
+function witnessedFrontedTarget(context: HpsgClauseContext, start: number, body: number, end: number): boolean {
+  const member = context.clinicalCache.frontedDirectiveAt?.[start];
+  return member?.start === start && member.body === body && member.end === end;
+}
+
 function afterSentenceBoundary(context: HpsgClauseContext, start: number): boolean {
   const before = context.tokens[start - 1];
   // A selected scalar clock owns its dotted unit. A coordinated Time
@@ -7531,7 +7536,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const target = withSequenceMember(scalarConstraint(b.type, b.traits, false, false, false, false, "administration",
           b.members, b.owned, true, b.spanEnd - b.spanStart, false), b);
         return composeScopePredicateConstraint(a, target, start === 0 || afterSentenceBoundary(context, start),
-          context.clinicalCache.frontedDirectiveEnd?.(start, _split) === end);
+          witnessedFrontedTarget(context, start, _split, end));
       }
       if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && b.localNeed)
         return composeScopePredicateConstraint(a, b.localNeed, start === 0 || afterSentenceBoundary(context, start));
@@ -8026,7 +8031,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind !== "scope-predicate" && !!leftScalar.localProcedureAnchor &&
           rightScalar.kind !== "scope-predicate" && rightScalar.localProcedureActivity === "open" &&
           independentActivityAnchor(context, start, _split),
-          leftScalar.kind === "scope-predicate" && context.clinicalCache.frontedDirectiveEnd?.(start, _split) === end);
+          leftScalar.kind === "scope-predicate" && witnessedFrontedTarget(context, start, _split, end));
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;
@@ -8133,8 +8138,14 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
   let start = origin;
   while (start < limit) {
     const predicates: Candidate[] = [];
-    let guardEnd = -1;
+    const indexed = context.clinicalCache.frontedDirectiveAt?.[start];
+    const member = indexed?.start === start ? indexed : undefined;
+    let guardEnd = member?.predicateBodyEnd ?? -1;
     for (const candidate of candidates(start)) if ((candidate.active as ScalarScopeConstraint).kind === "scope-predicate") {
+      // The partition has witnessed a longer ungrounded state reading on
+      // the terminal cell. It stays inside that cell, but exhausts the text:
+      // no following Action remains for it to select as a fronted predicate.
+      if (member && candidate.end === limit && member.end === limit && candidate.end > guardEnd) continue;
       if (guardEnd >= 0 && candidate.end !== guardEnd) return;
       guardEnd = candidate.end;
       predicates.push(candidate);
@@ -8145,7 +8156,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     const boundary = !localMaterial
       ? unique(guardEnd, t => (t as PredicateBoundaryConstraint).kind === "predicate-boundary") : undefined;
     const stop = boundary?.end ?? (localMaterial ? start : guardEnd);
-    const targetEnd = !localMaterial ? context.clinicalCache.frontedDirectiveEnd?.(start, stop) : undefined;
+    const targetEnd = !localMaterial && member?.body === stop ? member.end : undefined;
     if (!localMaterial && !boundary && targetEnd === undefined) return;
     // Read the unique declared endpoint of each strictly local incidence.
     // No special lexical name or fixed number of daughters is assumed. A
