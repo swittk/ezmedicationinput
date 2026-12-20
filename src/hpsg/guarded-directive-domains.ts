@@ -2040,7 +2040,7 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
   let result: AdviceFrame["args"][number]["span"];
   let site: TextRange | undefined;
   let firstTime = Infinity, lastTime = 0, lastAuthoredTime = 0, authoredAmountEnd = 0;
-  let authoredTime = false, explicitCourse = false;
+  let authoredTime = false, explicitCourse = false, immediate = false;
   for (const argument of action.args) {
     const span = argument.span;
     if (!span) continue;
@@ -2069,6 +2069,7 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
         break;
       case AdviceArgumentRole.Time:
         if (!expectsTime || span.start < lastTime) return false;
+        immediate = !lastTime && argument.normalized === EventTiming.Immediate;
         firstTime = Math.min(firstTime, span.start);
         lastTime = span.end;
         break;
@@ -2106,7 +2107,10 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
   const extentEnd = result?.end ?? course?.end;
   return !!course && (explicitCourse || administrationDurationValence || authoredTime || selectedCourse) &&
     (extentEnd === action.span.end || administrationDurationValence && !result && extentEnd !== undefined && extentEnd < action.span.end) &&
-    lastTime <= course.start &&
+    // An Immediate can cover the same measure as a selected administration
+    // Duration. Leave both for the original measured daughter to bind.
+    (lastTime <= course.start || administrationDurationValence && immediate && !result &&
+      firstTime === course.start && lastTime === action.span.end && course.end < lastTime) &&
     (!result || course.end <= result.start) &&
     (bound || !!amount && amount.end <= Math.min(firstTime, course.start));
 }
@@ -2186,7 +2190,7 @@ function registeredElapsedStartEndAt(context: HpsgClauseContext, at: number): nu
   if (ends?.has(at)) return ends.get(at);
   const token = context.tokens[at];
   const source = token && relativeAdministrationIntervalSign(context, at, normalizeTokenLower(token));
-  const end = source && selectedElapsedStart(source.synsem)?.sourceRange.end;
+  const end = source && selectedElapsedStart(source.synsem, "recipient")?.sourceRange.end;
   if (!ends) elapsedStartEnds.set(context, ends = new Map());
   ends.set(at, end);
   return end;
@@ -2624,7 +2628,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
         ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
-      : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(unmeasuredManner || measuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem) ? ["relativeInterval"] : []), ...(measuredFollowUp ? ["instructionReferences"] : [])]) ||
+      : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", ...(unmeasuredManner || measuredManner ? ["instructionManners"] : []), ...(hasFrontedPhase || selectedElapsedStart(sign.synsem, "scalar") ? ["relativeInterval"] : []), ...(measuredFollowUp ? ["instructionReferences"] : [])]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||

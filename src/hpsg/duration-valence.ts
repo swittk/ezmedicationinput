@@ -40,16 +40,21 @@ export function fixedElapsedStartUnit(unit: string | undefined): boolean {
   return unit === FhirPeriodUnit.Second || unit === FhirPeriodUnit.Minute || unit === FhirPeriodUnit.Hour;
 }
 
-export function selectedElapsedStart(s: HpsgSynsem): HpsgDurationComplement | undefined {
+/** An explicit treatment origin is available to the scalar taking the
+ * schedule, never to a pending Site suffix. */
+export function selectedElapsedStart(s: HpsgSynsem, owner: "scalar" | "recipient"): HpsgDurationComplement | undefined {
   const schedule = s.head.schedule, measure = schedule?.relativeAdministrationInterval;
   if (!measure || !schedule || schedule.attachmentClass === "procedure" ||
       schedule.administrationOffsetMinutes === undefined || schedule.phaseStartReference ||
-      schedule.treatmentStartOffsetDays !== undefined ||
       !fixedElapsedStartUnit(measure.unit))
     return;
+  const treatment = schedule.treatmentStartOffsetDays !== undefined;
+  if (treatment && (owner !== "scalar" || schedule.treatmentStartOffsetDays !== 0 ||
+      !s.valence.temporal?.independentPhaseOrigin)) return;
   let selected: HpsgDurationComplement | undefined;
   for (const value of s.valence.temporal?.durations ?? []) if (value.kind === "relative-interval") {
-    if (selected || value.relation !== AdviceRelation.In || value.treatmentOrigin || value.phaseOrigin) return;
+    if (selected || !!value.treatmentOrigin !== treatment || value.phaseOrigin ||
+        value.relation !== AdviceRelation.In && !(treatment && (value.relation === AdviceRelation.After || value.relation === undefined))) return;
     selected = value;
   }
   const open = s.valence.relativeInterval;

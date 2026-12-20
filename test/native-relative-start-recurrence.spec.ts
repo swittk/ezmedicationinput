@@ -38,6 +38,23 @@ describe("elapsed start and local recurrence have independent native roles", () 
     }
   });
 
+  it("inherits the infusion method while keeping the first runtime and second start local", () => {
+    const result = parseSig("Infuse 100 mL over 30 minutes now, then 200 mL in 2 hours from now");
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => [row.method?.coding?.[0]?.code, row.amounts?.[0]?.quantity?.value,
+        row.schedule?.recurrence?.occurrenceDuration, row.delayMinutes])).toEqual([
+        ["764794000", 100, 30, undefined],
+        ["764794000", 200, undefined, 120]
+      ]);
+      expect(rows[0].schedule?.recurrence?.occurrenceDurationUnit).toBe("min");
+      expect(nextDueDoses(wire, { ...settings, limit: 3 })).toEqual([
+        "2027-01-01T00:00:00+00:00", "2027-01-01T02:00:00+00:00"
+      ]);
+    }
+  });
+
   it("does not turn an infusion's duration into its delay", () => {
     const result = parseSig("Infuse 100 mL over 6 hours every 24 hours");
     for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {

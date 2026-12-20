@@ -23341,7 +23341,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     sign.type === "schedule-sign" && evidenceAt(sign, 0)?.rule === "hpsg.lex.schedule.unresolvedClock";
   const phase = civilPhaseIntervalDaughter(sign.synsem);
   const frontedPhase = phase && phase.sourceRange.start === sign.tokens[0].sourceStart ? phase : undefined;
-  const elapsedStart = selectedElapsedStart(sign.synsem);
+  const elapsedStart = selectedElapsedStart(sign.synsem, "scalar");
   return onlyDefinedFields(head, dose ? ["dose", "route", "schedule"] : ["route", "schedule"]) &&
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, ...NEXT_ORIGIN, "dayOfWeek", "timeOfDay", "when",
       "dayOfMonth", "calendarEvents", "clockWindow", "eventWindow", "unresolvedClock",
@@ -23378,7 +23378,7 @@ function scalarModifierDimensions(sign: HpsgSign): number {
   return (s.valence.temporal?.periodHeader ? ScalarModifierDimension.PeriodHeader : 0) |
     (civilPhaseIntervalDaughter(s)?.sourceRange.start === sign.tokens[0].sourceStart ? ScalarModifierDimension.PhaseOrigin : 0) |
     scalarRestrictionDimensions(schedule) |
-    (selectedElapsedStart(s) ? ScalarModifierDimension.RelativeStart : 0) | (schedule?.dayOfWeek?.length ? ScalarModifierDimension.Day : 0) |
+    (selectedElapsedStart(s, "scalar") ? ScalarModifierDimension.RelativeStart : 0) | (schedule?.dayOfWeek?.length ? ScalarModifierDimension.Day : 0) |
     (schedule?.timeOfDay?.length || schedule?.when?.length ? ScalarModifierDimension.Time : 0) |
     (scalarActivityTime(s) ? ScalarModifierDimension.ActivityTime : 0) |
     (scalarAuthoredEventTime(s) ? ScalarModifierDimension.AuthoredTime : 0) |
@@ -23925,7 +23925,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const dosePeriodMaxRange = selectedDoseLimitRange(sign, "maxDosePerPeriod");
   const doseAdminMaxRange = selectedDoseLimitRange(sign, "maxDosePerAdministration");
   const statedCount = selectedScalarCount(sign.synsem);
-  const elapsed = valence.relativeInterval && selectedElapsedStart(sign.synsem);
+  const elapsed = valence.relativeInterval && selectedElapsedStart(sign.synsem, "scalar");
   if (elapsed && statedCount && occurrenceWindowOwns(context, elapsed.sourceRange)) return;
   const authoredQualifier = authoredScalarQualifier(sign);
   const duration = valence.temporal?.durations;
@@ -23937,7 +23937,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const frontedPhase = phaseRead?.sourceRange.start === sign.tokens[0].sourceStart;
   if (coordinationMarker && !head.schedule || valence.prn && !prn ||
       Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || valence.temporal?.periodHeader || scalarRestrictionDimensions(head.schedule) || occurrenceBoundRange || openOccurrenceRange ||
-        dosePeriodMaxRange || doseAdminMaxRange || statedCount || authoredQualifier || frontedPhase || selectedElapsedStart(sign.synsem))) return;
+        dosePeriodMaxRange || doseAdminMaxRange || statedCount || authoredQualifier || frontedPhase || selectedElapsedStart(sign.synsem, "scalar"))) return;
   const dimensions = scalarModifierDimensions(sign) | (division ? ScalarModifierDimension.Division : 0) | (eventChoice ? ScalarModifierDimension.Time : 0);
   if (!dimensions && !head.route && !authoredQualifier) return;
   const relation = utteranceDaughterRelation(context);
