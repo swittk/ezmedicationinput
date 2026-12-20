@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseSig, importCanonicalCourse, nextDueDoses, toFhirR5Dosages } from "../src";
+import { parseSig, importCanonicalCourse, nextDueDoses, toFhirR5Dosages, projectCanonicalCourse } from "../src";
 
 const options = { siteCodeMap: { "unit port": { coding: {
   system: "https://example.invalid/sites", code: "UP", display: "Unit port"
@@ -50,5 +50,41 @@ it.each([
     expect(members.map(row => [row.amounts?.[0].quantity.value, row.target?.coding?.[0].code,
       row.schedule?.recurrence?.anchors?.[0], row.schedule?.recurrence?.offset])).toEqual(expected);
     expect(nextDueDoses(copy, { ...query, limit: 2 })).toEqual(times.map(hour => "2027-01-01T" + hour + ":00+00:00"));
+  }
+});
+
+it.each([
+  ["Instill 2 drops in the right eye after dinner. Stamp label.", "1290032005", "PCV", undefined, "Stamp label"],
+  [rightEye + ". Stamp label.", "1290032005", "PCV", 30, "Stamp label"],
+  ["Instill 2 drops in the unit port 30 minutes after dinner. Stamp label.", "UP", "PCV", 30, "Stamp label"],
+  ["หยอด 2 หยดในตาขวา 30 นาทีหลังอาหารเย็น. Stamp label.", "1290032005", "PCV", 30, "Stamp label"],
+  ["Instill 2 drops into both eyes at bedtime. Store at 2-9 K.", "40638003", "HS", undefined, "Store at 2-9 K"]
+] as const)("keeps the Action's Site and Time when a separate note follows: %s", (source, site, anchor, offset, note) => {
+  const parsed = parseSig(source, options);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+    const rows = projectCanonicalCourse(course).fhir;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].doseAndRate?.[0].doseQuantity?.value).toBe(2);
+    expect(rows[0].site?.coding?.[0].code).toBe(site);
+    expect(rows[0].timing?.repeat?.when).toEqual([anchor]);
+    expect(rows[0].timing?.repeat?.offset).toBe(offset);
+    expect(rows[0].additionalInstruction?.map(a => a.text)).toEqual([note]);
+  }
+});
+
+it("leaves unsupported content uncoded without losing the dose before it", () => {
+  const source = rightEye + ". Due to an unforeseen cause.";
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toMatch(/Due to an unforeseen cause/);
+  for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const copy = JSON.parse(JSON.stringify(wire));
+    const rows = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity.value).toBe(2);
+    expect(rows[0].target?.coding?.[0].code).toBe("1290032005");
+    expect(rows[0].schedule?.recurrence).toMatchObject({ anchors: ["PCV"], offset: 30 });
+    expect(nextDueDoses(copy, query)).toEqual(["2027-01-01T19:00:00+00:00"]);
   }
 });

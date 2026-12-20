@@ -3129,10 +3129,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (!pending && argument.relation !== AdviceRelation.On && isPositiveMealState(argument) && head.dose?.actionBinding &&
             hold.target.dose && span.start >= end) continue;
         if (span.start < end || span.end > action.span.end || pending &&
-            // The measured target may still owe its Site before its Time.
+            // The bound Amount may still owe this same Action’s Site before its Time.
+            // A delimiter outside the Action changes neither requirement.
             (!head.dose || pending.role !== AdviceArgumentRole.Time &&
-               !(pending.role === AdviceArgumentRole.Site && hold.target.dose && !hasFollowingAuthoredClause(context, sign.span.end) &&
-                 !action.polarity) ||
+               !(pending.role === AdviceArgumentRole.Site && hold.target.dose && !action.polarity &&
+                 binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) ||
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) {
           if (!pending || guarded || !binding || binding.preparation || binding.argument.span?.end !== end ||
               !hold.target.dose || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action) ||
