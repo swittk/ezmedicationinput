@@ -1,6 +1,5 @@
 import { getDoseQuantityUnit } from "../maps";
 import { unresolvedAuthoredTime } from "./schedule-recurrence";
-import { isCadenceArgument } from "./cadence-argument";
 import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
 import { conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
