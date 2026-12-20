@@ -1956,9 +1956,19 @@ function hasSelectedNominalEvent(context: HpsgClauseContext, at: number, argumen
     if (head.synsem.cont.eventSyntax?.kind !== "head") continue;
     for (const noun of words[head.span.end] ?? []) {
       const nominal = noun.synsem.cont.eventSyntax;
-      if (nominal?.kind !== "nominal" || nominal.nominal.argument !== argument) continue;
+      if (nominal?.kind !== "nominal") continue;
+      const selection = nominal.nominal.argument;
+      if (selection !== argument && (!selection || selection.role !== argument.role ||
+          selection.conceptId !== argument.conceptId || selection.coding?.system !== argument.coding?.system ||
+          selection.coding?.code !== argument.coding?.code)) continue;
       const result = lexicalEventComplement(context, head, noun);
-      if (result && scalarSelectedNominalEvent(result.synsem, context)) return true;
+      if (!result) continue;
+      if (selection === argument && scalarSelectedNominalEvent(result.synsem, context)) return true;
+      const args = result.synsem.cont.eventSelections?.[0]?.timing?.arguments;
+      if (args?.length === 1 && argument.role === AdviceArgumentRole.Time && args[0].normalized === argument.normalized) {
+        const demand = timeArgumentIdentity([argument], 0);
+        if (demand && demand === timeArgumentIdentity(args, 0)) return true;
+      }
     }
   }
   return false;
@@ -3890,8 +3900,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     // non-temporal argument into an independent procedural recipient.
     if (sign.type !== "instruction-sign" && !method || valence.site || directive.activityForm === "nonfinite" ||
         high !== directive.head.end || directive.head.start !== action.span.start ||
-        action.args[0].span.start < high || action.args[action.args.length - 1].span?.end !== action.span.end ||
-        !argumentEventTiming(action.args[0])) return;
+        action.args[0].span.start < high || action.args[action.args.length - 1].span?.end !== action.span.end) return;
     const time = timeArgumentIdentity(action.args, 0);
     if (!time) return;
     const head = scalarConstraint(sign.type, signTraits(sign), !!sign.synsem.head.route, false, false, false,
@@ -5284,6 +5293,12 @@ function composeScalarConstraintFields(
   const retainsScope = headSide === "left" && (kind === "head-complement" || kind === "head-adjunct" || kind === "head-marker") &&
     left.members === 1 && !left.prn && !left.preparationBinding && !right.members && !right.prn && !right.scopeCoordination &&
     !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"]));
+  // A partial native adjunct can retain its governor. It cannot discharge the
+  // complete selected Time or make the unfinished Action independently usable.
+  if (retainsScope && left.localTimeIdentity && left.pendingProcedureAdjunctEnd !== undefined &&
+      sourceEnd < left.pendingProcedureAdjunctEnd && right.localTimeIdentity &&
+      right.traits & SIGN_TRAIT_BITS["event-adjunct"])
+    result = procedureAdjunctExtent(withLocalTimeIdentity(result, left.localTimeIdentity), left.pendingProcedureAdjunctEnd);
   if (left.scopeCoordination === "leading" && (retainsScope ||
       kind === "head-marker" && headSide === "right" && left.type === "connector-sign" && right.scopeCoordination === "target"))
     result = withScopeCoordination(result, "leading");

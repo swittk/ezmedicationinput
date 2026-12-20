@@ -893,11 +893,11 @@ function timeArgumentFromParts(
     const nominal = internalArgument(canonicalParts.slice(first).join(" "), text, options);
     if (nominal?.role === AdviceArgumentRole.Time) return nominal;
   }
-  return {
-    role: AdviceArgumentRole.Time,
-    text,
-    normalized: event
-  };
+  // Keep the selected nominal and its executable timing on the same argument.
+  // Distinct registered concepts can legitimately use the same timing code.
+  if (declared?.role === AdviceArgumentRole.Time && declared.eventTiming === event)
+    return { ...argumentFromConceptDefinition(declared, text), normalized: event };
+  return { role: AdviceArgumentRole.Time, text, normalized: event };
 }
 
 function siteRelativeMarkerAt(part: Lexeme | undefined): boolean {

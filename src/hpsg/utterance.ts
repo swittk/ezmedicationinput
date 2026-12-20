@@ -27178,10 +27178,15 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
     // claiming an independent administration or a medication amount.
     return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
   const actions = sign.synsem.valence.instructionActions, method = sign.synsem.head.method;
+  // An original non-administration Method may still be assembling its
+  // own Time. Its open source is admissible; it is not an administration.
+  const openSelectedTime = scalar?.localTimeIdentity && scalar.pendingProcedureAdjunctEnd !== undefined &&
+    scalar.pendingProcedureAdjunctEnd > sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    actions?.length === 1 && !selectedDirectiveClosure(sign).closed;
   if (!scalar ||
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
         !closedLiteralActionObject(sign, context, true) &&
-        (!method || method.headClass !== "administration" ||
+        (!method || method.headClass !== "administration" && !openSelectedTime ||
           method.procedureHead && !sign.synsem.head.dose?.actionBinding && !scalar.selectedMethodNominal &&
             !(scalar.localTimeIdentity && scalar.pendingProcedureAdjunctEnd !== undefined) &&
             !(scalar.localArgument?.role === AdviceArgumentRole.Manner && scalar.localArgument.mode !== "operand") &&
