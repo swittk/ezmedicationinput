@@ -275,3 +275,27 @@ describe("an occurrence limit without a selected amount", () => {
       }
     });
 });
+
+describe("ordered indicated preparations", () => {
+  it("keeps a separate signed dose, timing, count and reason on every stage", () => {
+    const source = "Measure 2 mL with oral syringe and take via clinic route every morning PRN pain, up to 2 doses; then " +
+      "Measure 3 mL with oral syringe and take via clinic route every evening PRN fever, up to 3 doses; then " +
+      "Measure 4 mL with oral syringe and take via clinic route every morning PRN nausea, up to 4 doses";
+    const parsed = parseSig(source, { routeMap: { "clinic route": RouteCode["Oral route"] } });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const doses = [2, 3, 4], times = ["MORN", "EVE", "MORN"], reasons = ["pain", "fever", "nausea"];
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const { stages } = importCanonicalCourse(input);
+      expect(stages.map(s => s.administrations.length)).toEqual([1, 1, 1]);
+      for (let i = 0; i < doses.length; i++) {
+        const row = stages[i].administrations[0];
+        expect(row.amounts).toMatchObject([{ quantity: { value: doses[i], unit: "mL" } }]);
+        expect(row.asNeeded).toBe(true);
+        expect(row.syntax?.prn?.reasons?.map(r => r.text)).toEqual([reasons[i]]);
+        expect(row.schedule?.recurrence).toMatchObject({ anchors: [times[i]], countMax: doses[i] });
+        expect(row.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Oral route"] }));
+        expect(row.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["measure", "take"]);
+      }
+    }
+  });
+});

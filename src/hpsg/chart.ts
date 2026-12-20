@@ -2105,8 +2105,8 @@ function closedSelection(sign: HpsgSign): boolean {
   return !openSelection(sign) && !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
 }
 
-function closedRoot(sign: HpsgSign, limit: number): boolean {
-  return sign.span.start === 0 && sign.span.end === limit && sign.consumedTokenIndices.length === limit &&
+export function closedRoot(sign: HpsgSign, limit: number, start = 0): boolean {
+  return sign.span.start === start && sign.span.end === limit && sign.consumedTokenIndices.length === limit - start &&
     closedSelection(sign);
 }
 

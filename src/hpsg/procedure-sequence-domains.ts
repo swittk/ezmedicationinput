@@ -1,6 +1,6 @@
 import { selectedActionOrigin } from "../action-origin";
 import { coordinationConnectorKind } from "./lexical-classes";
-import { uniqueIndependentMaximum } from "./chart";
+import { closedRoot, uniqueIndependentMaximum } from "./chart";
 import { associativeProcedureMethod } from "./procedure-method-interface";
 import { inertProcedureSequenceTechnique, neutralProcedureTechniqueEdge } from "./administration-technique";
 import { durationProcedure } from "./unification";
@@ -2009,8 +2009,10 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
  * its own quantity first. Recurrence and indication qualify the same
  * Action in either order. A following count limits that Action. */
 function indicatedTransfer(context: HpsgClauseContext, starts: Inventory,
-  transfer: NonNullable<ReturnType<typeof preparedTransfer>>) {
+  transfer: NonNullable<ReturnType<typeof preparedTransfer>>,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>, end: number) {
   const { binding, head, edge, preparer, consumer } = transfer;
+  const start = transfer.preparation.span.start;
   if (binding.administration || transfer.dose.unresolvedAmount) return;
   const measured = sole(starts[head.span.end], s => s.type === "dose-sign" &&
     !!s.synsem.head.dose?.actionBinding);
@@ -2036,12 +2038,12 @@ function indicatedTransfer(context: HpsgClauseContext, starts: Inventory,
   const stop = later?.span.end ?? indicationEnd;
   const delimiter = sole(starts[stop], implicitCoordinationDelimiter);
   const max = sole(starts[delimiter?.span.end ?? stop], s => !!s.synsem.head.schedule?.countMax);
-  if ((max?.span.end ?? stop) !== context.limit || max &&
+  if ((max?.span.end ?? stop) !== end || max &&
       !max.synsem.valence.temporal?.constraints?.some(c => c.value.countMax === max.synsem.head.schedule!.countMax &&
         c.sourceRange === max.synsem.head.schedule!.sourceRanges?.[0])) return;
   const need = postposedNeed(starts, at, false, delimiter || later ? undefined : max);
   if (!need) return;
-  for (let i = 0; i < context.limit; i++) for (const { sign } of starts[i] ?? []) {
+  for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
     const {head: h, valence: v} = sign.synsem;
     for (const action of v.instructionActions ?? []) {
@@ -2056,71 +2058,43 @@ function indicatedTransfer(context: HpsgClauseContext, starts: Inventory,
   const times = time && !other ? [time] : [];
   if (later) times.push(later);
   if (max) times.push(max);
-  const receipt = { start: 0, end: context.limit, edge, preparer, consumer, binding, measured, times, need,
+  const receipt = { start, end, edge, preparer, consumer, binding, measured, times, need,
     extendedAmount: transfer.extendedAmount,
     route: route?.synsem.head.route ?? head.synsem.head.route };
-  // A separately measured consumer can take the complete marked
-  // schedule before joining the preparer. The transferred Amount
-  // needs both Actions before it can discharge the same qualifiers.
-  const admits = (start: number, end: number) => {
-    if (end <= edge.span.start) return true;
-    // A recurrent schedule can take a PRN directly after both
-    // Actions have selected their Amounts. A conditional predicate
-    // or a bare Event instead requires the timed consumer itself.
-    if (measured && other) {
-      const shared = temporal?.period && need.synsem.valence.prn;
-      if (!start) return end === stop || end === context.limit ||
-        (shared ? end === after || end === body : end === edge.span.end);
-      if (start === edge.span.start) return !!shared && end <= after;
-      if (start < body && end > body)
-        return !shared && start === head.span.start && (end === at || end === stop);
-      if (start === body && end === stop) return !!shared;
-    }
-    // An interval binds to the receiving Method. A preceding marker
-    // can already be part of that Method and the indication can take
-    // its occurrence limit before attaching to the timed recipient.
-    if (interval || !time) {
-      if (!start) return end === edge.span.end || end === stop || end === context.limit ||
-        !time && !later && (end === after || end === body);
-      if (start === edge.span.start || start === head.span.start)
-        return end <= body || end === at || end === indicationEnd || end === stop || end === context.limit;
-      if (start === at) return end === indicationEnd || end === stop || end === context.limit;
-    }
-    if (measured && (!start || start === edge.span.start))
-      return end === edge.span.end || end === stop || end === context.limit;
-    if ((measured || interval) && start === body && end === stop) return true;
-    if (!start || measured && start === head.span.start) return end === edge.span.end || end === after || end === body ||
-      end === time?.span.end || end === at || end === stop || end === context.limit;
-    if (start < edge.span.start) return false;
-    if (start < body) return end <= body;
-    if (start < at) return end <= at;
-    return start >= stop || end <= stop;
+  // The explicit recipient selects its own Amount and local qualifiers;
+  // the preparation supplies its Amount only through the original Action link.
+  const combine = orderedRightOperands(adjacent, context, "port").combine;
+  let recipient: HpsgSign | undefined = head;
+  for (const operand of [measured, route, time, link, other, need, later]) {
+    if (operand) recipient = combine(recipient, operand);
+    if (!recipient) return;
+  }
+  const marked = combine(edge, recipient);
+  let root = marked && combine(transfer.preparation, marked);
+  if (root && max) {
+    if (delimiter) {
+      const limit = compileDaughterPlan(markedAdjunctRule(), context).combine(delimiter, max, undefined, "port");
+      root = limit && compileDaughterPlan(utterance, context).combine(root, limit, undefined, "port");
+    } else root = combine(root, max);
+  }
+  if (!root || root.warnings?.length || !closedRoot(root, end, start)) return;
+  const u = root.synsem.cont.utterance;
+  if (u && (u.pending || u.members.length !== 1)) return;
+  const s = u ? u.members[0].synsem : root.synsem;
+  const owns = (s: HpsgSynsem) => {
+    if (!ownsPreparedProcedure(s, receipt)) return false;
+    if (!other || !time || !temporal) return true;
+    const actual = s.head.schedule, right = other.synsem.head.schedule;
+    return !!temporal.when && !!right?.when && !!actual &&
+      actual.period === temporal.period && actual.periodUnit === temporal.periodUnit &&
+      equalStructuredValues(actual.when, temporal.when.concat(right.when)) &&
+      !!actual.sourceRanges?.some(r => r.start === context.tokens[body].sourceStart &&
+        r.end === context.tokens[at - 1].sourceEnd) &&
+      !!s.cont.eventSelections?.some(e => e.start === body && e.end === at && e.coordination === "conjunction" &&
+        e.daughters.length === 2 && e.daughters[0].end === time.span.end &&
+        e.daughters[1].start === other.span.start);
   };
-  const admitsTransferDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean =>
-    left.span.end >= edge.span.start || right.span.end <= edge.span.start;
-  return {
-    admits, unrestricted: admits,
-    // A marker can have a longer lexical proof that also covers
-    // the period. This Amount has already selected that token.
-    admitsDaughters: transfer.extendedAmount ? Object.assign(admitsTransferDaughters, { native: admitsTransferDaughters }) : undefined,
-
-    owns(root: HpsgSign) {
-      const u = root.synsem.cont.utterance;
-      if (u && (u.pending || u.members.length !== 1)) return false;
-      const s = u ? u.members[0].synsem : root.synsem;
-      if (!ownsPreparedProcedure(s, receipt)) return false;
-      if (!other || !time || !temporal) return true;
-      const actual = s.head.schedule, right = other.synsem.head.schedule;
-      return !!temporal.when && !!right?.when && !!actual &&
-        actual.period === temporal.period && actual.periodUnit === temporal.periodUnit &&
-        equalStructuredValues(actual.when, temporal.when.concat(right.when)) &&
-        !!actual.sourceRanges?.some(r => r.start === context.tokens[body].sourceStart &&
-          r.end === context.tokens[at - 1].sourceEnd) &&
-        !!s.cont.eventSelections?.some(e => e.start === body && e.end === at && e.coordination === "conjunction" &&
-          e.daughters.length === 2 && e.daughters[0].end === time.span.end &&
-          e.daughters[1].start === other.span.start);
-    }
-  };
+  if (owns(s)) return { root, measured, owns };
 }
 
 /** A proved preparer and consumer close their local transfer before
@@ -2200,8 +2174,8 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     // Method and its qualifiers. A span-only restriction is not that proof.
     const single = selectedMember(initial, context.limit, undefined);
     if (single) return single.root;
-    const indicated = indicatedTransfer(context, starts, initial);
-    if (indicated) return indicated;
+    const indicated = indicatedTransfer(context, starts, initial, adjacent, utterance, context.limit);
+    if (indicated) return indicated.root;
     const choice = preparedTimeChoice(context, starts, initial, adjacent, utterance);
     if (choice) return choice;
     const modified = preparedRecipientModifiers(context, starts, initial);
@@ -2259,7 +2233,8 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     } else {
       if (transfer.head.span.end > at) return;
       const local = preparedIngestion(context, starts, transfer, adjacent, utterance, at) ??
-        selectedMember(transfer, at, delimiter);
+        selectedMember(transfer, at, delimiter) ??
+        indicatedTransfer(context, starts, transfer, adjacent, utterance, at);
       if (!local) return;
       hasTransfer = true;
       operands.push(local.root);
