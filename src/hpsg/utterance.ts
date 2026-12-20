@@ -18662,7 +18662,8 @@ function postposedAdjunctHasLocalTiming(
       adjacentTemporal?.clocks?.some(clock => clock.owner && clock.selectedScope === "procedure" &&
         selectedActionOwnsMethod(clock.owner, head.method!) && last.end <= clock.sourceRange.start &&
         clock.sourceRange.end <= localPrn.start && clock.arguments?.some(arg =>
-          arg.quantity && clock.owner!.args.indexOf(arg) >= 0))) return true;
+          arg.quantity && clock.owner!.args.some(owned => owned === arg ||
+            owned.role === AdviceArgumentRole.Time && equalStructuredValues(owned, arg))))) return true;
   if (!clinicalPredicate) return false;
   const adjacentRecurrence = adjacentTemporal?.recurrenceRanges?.some(range =>
     last.end <= range.start && range.end <= predicate!.sourceStart);
