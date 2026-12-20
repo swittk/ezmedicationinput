@@ -4427,7 +4427,9 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // A condition-capable verb can select a non-medication object instead.
   // Its registered medication effect stays unavailable absent its actual
   // withholding valence. Ordinary procedure Actions keep their existing port.
-  const independent = !!(sequence && !followUp &&
+  const lexicalWarning = frame?.force === AdviceForce.Warning && !frame.args.length &&
+    frame.predicate.semanticClass === "procedure" && frameActionDefinition(frame, options)?.procedural;
+  const independent = !!lexicalWarning || !!(sequence && !followUp &&
     (frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
       // A measured Duration keeps a material procedure in its sequence
       // so that it can still receive the next authored Action.

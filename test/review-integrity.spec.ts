@@ -7298,6 +7298,7 @@ describe("instruction quantities and typed temporal complements", () => {
       display: "Obtain a clinical assessment", aliases: ["seek assessment"], procedural: true, defaultForce: AdviceForce.Warning } };
     const parsed = parseSig("shake bottle before use and seek assessment", { instructionActionMap });
     const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["shake", "clinic-assessment"]);
     expect(graph.actions).toContainEqual(expect.objectContaining({ authoredOccurrenceId: "28:43:clinic-assessment", force: AdviceForce.Warning }));
     expect(realizeInstructionGraph(graph, "en", { onlyWarnings: true, instructionActionMap })).toContain("Obtain a clinical assessment");
   });
