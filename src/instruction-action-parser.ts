@@ -6702,21 +6702,37 @@ function appendFrameTemporalTail(
     // A selected Time can also bound an unresolved anatomical complement.
     // Require the same source interval and the actual temporal governor.
     // Keep whole registered nominals and independently governed Sites.
-    if (temporalIndex >= 0 && temporalIndex + 1 < temporalEnd) {
+    const target = parts[temporalIndex + 1];
+    let selectedTime = false;
+    if (temporalIndex >= 0 && target && temporalIndex + 1 < temporalEnd)
+      for (const time of nextTimes) if (time.role === AdviceArgumentRole.Time && time.span?.start === offset + target.sourceStart) {
+        selectedTime = true;
+        break;
+      }
+    if (selectedTime) {
+      // A measured Event starts at its displacement, not at its governor.
+      // Its exact typed left edge cannot also be part of an opaque location.
+      let split = temporalIndex;
+      if (duration?.span && !duration.relation && relationHasGrammarFeature(temporalRelation, "durationComplement") &&
+          duration.span.end === offset + parts[temporalIndex - 1]?.sourceEnd) {
+        const at = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
+        if (at !== undefined && eventOffsetQuantityAt({ tokens: parts, options, limit: temporalIndex }, at)?.next === temporalIndex)
+          split = at;
+      }
       for (let i = 0; i < args.length; i++) {
         const site = args[i];
-        if (site.role !== AdviceArgumentRole.Site || !site.span ||
+        if (site.role !== AdviceArgumentRole.Site && site.role !== AdviceArgumentRole.Object || !site.span ||
             !relationHasSemanticClass(site.relation, "locative") ||
-            site.span.start >= offset + parts[temporalIndex].sourceStart ||
-            site.span.end !== offset + parts[semanticEnd - 1].sourceEnd ||
-            hasAdviceArgumentFacts({ ...site, relation: undefined }) ||
-            !nextTimes.some(t => t.role === AdviceArgumentRole.Time &&
-              t.span?.start === offset + parts[temporalIndex + 1].sourceStart)) continue;
+            site.span.start >= offset + parts[split].sourceStart ||
+            site.span.end !== offset + parts[semanticEnd - 1].sourceEnd &&
+              !(split !== temporalIndex && site.span.end === duration?.span?.end) ||
+            hasAdviceArgumentFacts({ ...site, relation: undefined })) continue;
         const start = partIndexForAbsoluteSourceStart(parts, site.span.start, offset);
-        if (start === undefined || start >= temporalIndex) continue;
-        const nominal = argumentFromParts(parts, start, temporalIndex, input, AdviceArgumentRole.Site, options);
-        if (nominal?.role === AdviceArgumentRole.Site)
-          args[i] = { ...nominal, relation: site.relation, span: rangeFor(parts, start, temporalIndex, offset) };
+        if (start === undefined || start >= split) continue;
+        const nominal = argumentFromParts(parts, start, split, input, AdviceArgumentRole.Site, options);
+        if (nominal?.role === AdviceArgumentRole.Site &&
+            (site.role === AdviceArgumentRole.Site || hasAdviceArgumentFacts(nominal)))
+          args[i] = { ...nominal, relation: site.relation, span: rangeFor(parts, start, split, offset) };
       }
     }
     if (selectedTemporalAdjunct) pushArgument(args, selectedTemporalAdjunct);
