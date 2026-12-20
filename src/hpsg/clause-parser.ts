@@ -17,7 +17,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, timeArgumentIdentity, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, selectedEventTimeIdentity, timeArgumentIdentity, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -13559,9 +13559,8 @@ function retainsSelectedTime(s: HpsgSynsem, source: LocalTimeWitness): boolean {
       s.valence.opaqueInstruction || s.valence.instructionReferences?.length ||
       (action.args[0]?.role === AdviceArgumentRole.Site && s.valence.site?.actionOwner !== action)) return false;
   for (const event of s.cont.eventSelections ?? []) {
-    const args = event.timing?.arguments;
-    if (event.owner === action && event.representation === "schedule" && args &&
-        timeArgumentIdentity(args, 0) === source.identity) return true;
+    if (event.owner === action && event.representation === "schedule" &&
+        selectedEventTimeIdentity(event) === source.identity) return true;
   }
   for (const clock of s.valence.temporal?.clocks ?? []) {
     if (clock.owner === action && clock.arguments &&

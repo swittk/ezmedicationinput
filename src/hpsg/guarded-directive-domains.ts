@@ -3585,7 +3585,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     ? cont.eventSelections[0] : undefined;
   if (!result.members && !result.route && !result.prn && event?.timing && !event.owner && !event.condition &&
       !event.initialActivity && event.source.start === firstSource && event.source.end === lastSource) {
-    const identity = timeArgumentIdentity(event.timing.arguments, 0);
+    const identity = selectedEventTimeIdentity(event);
     if (identity) result = withLocalTimeIdentity(result, identity);
   }
   if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
@@ -3915,6 +3915,14 @@ function withSiteCoordinator(value: ScalarUnificationConstraint, siteCoordinator
 export function timeArgumentIdentity(args: readonly AdviceArgument[], start: number,
   values?: readonly string[]): string | undefined {
   if (args.length <= start || values && values.length !== args.length - start) return;
+  // A recurring Event selects the entire quantified source, not merely
+  // the nominal to the right of its governor. This key cannot match a bare
+  // position, another range, an offset, or a differently anchored Event.
+  if (!values && args.length === start + 1) {
+    const a = args[start], timing = argumentEventTiming(a);
+    if (a.authoredPhrase && !a.relation && !a.quantity && !a.components && a.span && timing)
+      return recurringTimeIdentity(a.span, timing);
+  }
   let identity = "";
   for (let i = start; i < args.length; i++) {
     const arg = args[i];
@@ -3932,6 +3940,21 @@ export function timeArgumentIdentity(args: readonly AdviceArgument[], start: num
     identity += arg.span.start + "/" + arg.span.end + "/" + literalPortKey(arg.relation) + nominal;
   }
   return identity;
+}
+
+/** Source receipt shared by initial admission and by the composed member
+ * proof. A quantified occurrence spans its determiner plus registered
+ * position, while the nominal argument alone spans only the position. */
+export function selectedEventTimeIdentity(event: HpsgEventSelection): string | undefined {
+  if (!event.timing) return;
+  const daughter = event.daughters.length === 1 && event.daughters[0];
+  const anchor = daughter && daughter.recurring && event.timing.arguments.length === 1 &&
+    event.timing.schedule.when?.length === 1 && event.timing.schedule.when[0];
+  return anchor ? recurringTimeIdentity(event.source, anchor) : timeArgumentIdentity(event.timing.arguments, 0);
+}
+
+function recurringTimeIdentity(span: TextRange, anchor: EventTiming): string {
+  return "recurring:" + span.start + "/" + span.end + "/" + anchor;
 }
 
 function withLocalTimeIdentity(value: ScalarUnificationConstraint, id: string): ScalarUnificationConstraint {

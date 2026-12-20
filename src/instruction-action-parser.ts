@@ -798,7 +798,9 @@ function timeArgumentFromParts(
   const declared = options?.instructionConceptMap &&
     (resolveMedicationInstructionConcept(canonicalParts.join(" "), options) ??
       (first ? resolveMedicationInstructionConcept(canonicalParts.slice(first).join(" "), options) : undefined));
-  if (declared?.role === AdviceArgumentRole.MealState) return undefined;
+  if (declared?.role === AdviceArgumentRole.MealState ||
+      relationHasGrammarFeature(governingRelation, "accompanimentComplement") &&
+        (declared?.role === AdviceArgumentRole.Material || declared?.role === AdviceArgumentRole.Substance)) return undefined;
   const relative = !declared
     ? eventRelativeTimeAt({ tokens: parts, options, limit: endExclusive }, start) : undefined;
   if (relative && (governingRelation === undefined || governingRelation === relative.relation)) {
@@ -6470,7 +6472,7 @@ interface FrameRelationAnalysis {
   relationTimes: AdviceArgument[] | undefined;
   accompaniment: AdviceArgument | undefined;
   amountEnd: number;
-  laterAccompaniments: AdviceArgument[] | undefined;
+  laterComplements: AdviceArgument[] | undefined;
 }
 
 /** The registered guard marker owns its entire lead, including any
@@ -6574,7 +6576,7 @@ function analyzeFrameRelations(
   }
   // The condition may also own a leading coordinator. Its boundary
   // limits every selected nominal, including the first accompaniment.
-  const relationTargetEnd = nextRelationIndex >= 0 && nextRelationIndex < semanticEnd
+  let relationTargetEnd = nextRelationIndex >= 0 && nextRelationIndex < semanticEnd
     ? nextRelationIndex : semanticEnd;
   const relation = conditionalTail ? undefined : rawRelation;
   const secondaryActivityTarget = nextRelationIndex >= 0
@@ -6585,20 +6587,40 @@ function analyzeFrameRelations(
     relationHasGrammarFeature(nextRelation, "activityFallback")
       ? nextRelation
       : undefined;
-  const relationTimes = selectedTemporalAdjunct ? [selectedTemporalAdjunct] : (directObjectValence || nominalAccompanimentValence) &&
+  let relationTimes = selectedTemporalAdjunct ? [selectedTemporalAdjunct] : (directObjectValence || nominalAccompanimentValence) &&
     relIndex >= 0 && !conditionalTail && relationHasGrammarFeature(relation, "timeComplement")
     ? timeArgumentsFromParts(parts, relIndex + 1, semanticEnd, input, offset, relation, relationTargetEnd, options,
         definition.argumentParser === "site-relation") : undefined;
-  const accompaniment = nominalAccompanimentValence && !relationTimes && relIndex >= 0
+  let accompaniment = nominalAccompanimentValence && !relationTimes && relIndex >= 0
     ? nominalAccompanimentArgument(parts, relIndex + 1, relationTargetEnd, input, offset, relation, options, duration)
     : undefined;
+  let laterComplements: AdviceArgument[] | undefined;
+  // A complete recurring Event can follow a governed nominal without
+  // another preposition. The relation selects that first nominal, not an
+  // invented Time extending from the material through the last daypart.
+  if (nominalAccompanimentValence && !selectedTemporalAdjunct && relationTimes?.length === 1 &&
+      relationHasGrammarFeature(relation, "accompanimentComplement") && !conditionalTail) {
+    const first = relIndex + 1;
+    for (let i = first + 1; i < relationTargetEnd; i++) {
+      const recurring = recurringEventTime(parts, i, relationTargetEnd, input, offset, options);
+      if (!recurring || options?.instructionConceptMap && registeredArgumentEnd(parts, first, relationTargetEnd,
+          input, options, undefined, i) > i) continue;
+      const noun = nominalAccompanimentArgument(parts, first, i, input, offset, relation, options);
+      if (!noun?.span || noun.span.end !== offset + parts[i - 1].sourceEnd ||
+          noun.role !== AdviceArgumentRole.Material && noun.role !== AdviceArgumentRole.Substance) continue;
+      accompaniment = noun;
+      laterComplements = recurring;
+      relationTimes = undefined;
+      relationTargetEnd = i;
+      break;
+    }
+  }
   const headOwnsAmount = accompaniment !== undefined && !doseDefiningAccompaniment(definition, accompaniment) ||
     directObjectValence && !relationTimes &&
       relationHasGrammarFeature(relation, "accompanimentComplement") ||
     (definition.argumentParser === "amount-material-destination" || definition.argumentParser === "mix-substance") &&
       !relationHasSemanticClass(relation, "temporal");
   let amountEnd = headOwnsAmount && relIndex >= argumentStart ? Math.min(relIndex, semanticEnd) : semanticEnd;
-  let laterAccompaniments: AdviceArgument[] | undefined;
   // Retain each selected nominal accompaniment, including WITH ... WITHOUT
   // ... . A leading Time does not transfer a later material quantity to the
   // head; every complement keeps its own relation and source extent.
@@ -6618,7 +6640,7 @@ function analyzeFrameRelations(
           !relationHasSemanticClass(current, "temporal"));
       if (ownsQuantity) {
         if (!doseDefiningAccompaniment(definition, nominal)) amountEnd = Math.min(amountEnd, index);
-        if (nominal) (laterAccompaniments ??= []).push(nominal);
+        if (nominal) (laterComplements ??= []).push(nominal);
         else if (directObjectValence) {
           const companion = current === AdviceRelation.With &&
             dependentRepeatPosition(definition, parts, argumentStart, semanticEnd, options)
@@ -6626,7 +6648,7 @@ function analyzeFrameRelations(
             : quantifiedEntityArgument(parts, index + 1, complementEnd, input, offset, AdviceArgumentRole.Substance, options);
           if (companion) {
             companion.relation = current;
-            (laterAccompaniments ??= []).push(companion);
+            (laterComplements ??= []).push(companion);
           }
         }
         if (!nominalAccompanimentValence) break;
@@ -6639,7 +6661,7 @@ function analyzeFrameRelations(
   return {
     nextRelationIndex, nextRelation, relationTargetEnd, semanticEnd,
     relation, secondaryActivityRelation, relationTimes, accompaniment,
-    amountEnd, laterAccompaniments
+    amountEnd, laterComplements
   };
 }
 
@@ -6872,7 +6894,7 @@ function appendFrameTemporalTail(
 // Only a following daughter can introduce an independent adjunct. Follow
 // the provider's lexical prefixes, including contiguous Thai surfaces.
 function registeredArgumentEnd(parts: Lexeme[], start: number, limit: number, input: string,
-  options?: ParseOptions, role?: AdviceArgumentRole): number {
+  options?: ParseOptions, role?: AdviceArgumentRole, past = start): number {
   let end = start;
   if (!options?.instructionConceptMap) return end;
   for (let cursor = start + 1; cursor <= limit; cursor++) {
@@ -6881,7 +6903,7 @@ function registeredArgumentEnd(parts: Lexeme[], start: number, limit: number, in
     const raw = registeredConceptSurfaceState(text, options);
     const normalized = text === canonical ? raw : registeredConceptSurfaceState(canonical, options);
     if (!raw && !normalized) break;
-    if (raw !== 2 && normalized !== 2) continue;
+    if (cursor <= past || raw !== 2 && normalized !== 2) continue;
     if (!role) return cursor;
     if (resolveMedicationInstructionConcept(raw === 2 ? text : canonical, options)?.role === role) end = cursor;
   }
@@ -7052,7 +7074,7 @@ function buildActionFrame(
   let relationTimes: AdviceArgument[] | undefined = selectedTemporalAdjunct ? [selectedTemporalAdjunct] : undefined;
   let accompaniment: AdviceArgument | undefined;
   let amountEnd = argumentLimit;
-  let laterAccompaniments: AdviceArgument[] | undefined;
+  let laterComplements: AdviceArgument[] | undefined;
   let duration: AdviceArgument | undefined;
   if (relIndex >= 0) {
     // Find conditional semanticEnd before duration parsing (matches original order).
@@ -7091,7 +7113,7 @@ function buildActionFrame(
     relationTimes = analysis.relationTimes;
     accompaniment = analysis.accompaniment;
     amountEnd = analysis.amountEnd;
-    laterAccompaniments = analysis.laterAccompaniments;
+    laterComplements = analysis.laterComplements;
   } else {
     duration = selectedElapsed?.duration ?? parseAnyDurationArgument(parts, measureStart, semanticEnd, input, offset);
     if (duration?.span) {
@@ -7193,7 +7215,7 @@ function buildActionFrame(
       }
     }
   }
-  if (laterAccompaniments) for (const companion of laterAccompaniments) pushArgument(args, companion);
+  if (laterComplements) for (const companion of laterComplements) pushArgument(args, companion);
   // Orthogonal temporal-event daughters are arguments of the SAME composed
   // action, not a second medication administration. A material WITH/IN
   // relation remains the head's relation while BEFORE/AFTER is owned by the
