@@ -29979,6 +29979,21 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | UtterancePositionedTail | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  function pendingKey(pending: HpsgUtterance["pending"]) {
+    return pending
+      ? ":" + pending.kind + ":" + Number(!!pending.implicit) + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end : "";
+  }
+  // A closed procedure and its following administration form one member.
+  // Retain the exterior comma for the preparation on the original left edge.
+  if (state.pending?.kind === "coordination" && state.pending.implicit && !state.pending.condition &&
+      state.members === 1 && left.stage === "implicit-delimiter" && equalStructuredValues(state.pending, left.pending) &&
+      right.stage === "scalar-source" && right.source.kind === "scalar-unification" &&
+      right.source.precedingProcedure && right.source.sourceOperation === "coordinate-actions" &&
+      right.source.members === 2 && !right.source.directiveScope && !(right.source.traits & SIGN_TRAIT_BITS.dose)) {
+    const bound = terminalDirectiveBound(right.source.features);
+    return { ...bound, outerPending: state.pending,
+      key: bound.key + ":coordinated-procedure" + pendingKey(state.pending) + ":" + right.source.key };
+  }
   if (state.pending?.kind === "independent" && state.pending.implicit && !state.pending.condition &&
       state.members === 1 && left.stage === "implicit-then-marker" &&
       equalStructuredValues(state.pending, left.pending) && right.stage === "scalar-source" &&
@@ -31731,8 +31746,6 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
           local, amount: !!local?.doseRange };
     }
   };
-  const pendingKey = (pending: HpsgUtterance["pending"]) => pending
-    ? ":" + pending.kind + ":" + Number(!!pending.implicit) + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end : "";
   const firstGroup = group(left), secondGroup = group(right);
   if (right.stage === "bound-time-choice") {
     const pending = state.pending;
@@ -32177,11 +32190,18 @@ function closedProcedureScopeReceipt(
         (left.stage === "scalar-source" && independentScopeOperand(left.source) ||
          left.stage === "independent-source" && left.source.amountFree && !left.source.incoming && !left.source.terminal)) return source;
   }
-  // A terminal procedure can receive the registered marker before
-  // its measured sibling arrives. Preserve its original Action port.
-  if (source?.kind === "scalar-unification" && source.independentAdvice &&
-      source.directiveCoordination === "marked-ancillary" && left.stage === "terminal-directive-observation" &&
-      (right.stage === "conjunction-marker" || right.stage === "implicit-delimiter")) return source;
+  // The marker may be on either side of the same terminal procedure.
+  // Preserve only the port already licensed by the original coordination.
+  if (source?.kind === "scalar-unification" && source.independentAdvice) {
+    const peer = left.stage === "terminal-directive-observation" ? right :
+      right.stage === "terminal-directive-observation" ? left : undefined;
+    if (source.directiveCoordination === "marked-ancillary" &&
+        (peer?.stage === "conjunction-marker" || peer?.stage === "implicit-delimiter" ||
+         peer?.stage === "alternative-marker")) return source;
+    if (source.directiveCoordination === "coordinated" && source.sourceOperation === "coordinate-actions" &&
+        !source.directiveScope && !(source.traits & SIGN_TRAIT_BITS.dose) &&
+        peer?.stage === "scalar-source" && peer.source.directiveCoordination === "marked-ancillary") return source;
+  }
   // A local Need or Time received by the original member is not a
   // dosage-level frequency or PRN.
   if (source?.kind === "scalar-unification" && source.independentAdvice &&
