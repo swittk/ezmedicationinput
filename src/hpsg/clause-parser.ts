@@ -19836,7 +19836,20 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            right.span.end < context.limit &&
            isVerbMealState(scalarMealStateAdvice(right.synsem, { ...context, limit: right.span.end })?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
-      if (!marked && !timed && !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
+      // A Time or cadence that completes the input also closes a measured
+      // head which already carries its meal state.
+      const closesMealState = !!left.synsem.head.dose && left.span.start === 0 &&
+        right.span.end === context.limit &&
+        (right.type === "event-complement-phrase" || right.type === "schedule-sign") &&
+        !!right.synsem.head.schedule &&
+        // A before or after alternative is a competing Time, never a meal state.
+        // Substance exclusions already compose with a following cadence.
+        !!left.synsem.cont.eventSelections?.some(event => event.representation === "instruction" &&
+          event.daughters.every(daughter =>
+            (daughter.relation === "with" || daughter.relation === "without") &&
+            (right.type === "event-complement-phrase" || daughter.nominal.kind === "event")));
+      if (!marked && !timed && !closesMealState &&
+          !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },
     project(_context, producer, active) {
