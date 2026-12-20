@@ -2419,8 +2419,11 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const measuredClock = !!hold?.target.dose && (hold.target.hasUnconsumedSource
     ? !!hold.clockWindowRange && !hold.target.clockWindow && !hold.target.timeOfDay
     : hold.target.timeOfDay?.length === 1 || !!hold.target.clockWindow);
+  const measuredAdvice = !!hold?.target.dose && hold.adviceOnly &&
+    hold.frame.predicate.semanticClass === "withhold-administration" &&
+    !hold.target.timeOfDay && !hold.target.clockWindow && !hold.clockWindowRange;
   const withholding = !coordination && !advice.cont.clinicalAdjunct &&
-    localWithholdingDirective(right, measuredClock) && (!advice.head.schedule ||
+    localWithholdingDirective(right, measuredClock || measuredAdvice) && (!advice.head.schedule ||
       advice.valence.instructionWithholding?.some(d => d.adviceOnly && d.target.dose &&
         d.target.timeOfDay?.length === 1 && actions?.length === 1 &&
         selectedActionOrigin(d.frame) === selectedActionOrigin(actions[0]) &&
