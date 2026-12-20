@@ -25494,7 +25494,8 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     // an open native conjunction or sequence marker is not a terminal or
     // another medication recipient.
     const closed = procedure === "closed";
-    const prior = closed ? UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence : 0;
+    const prior = closed ? UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence |
+      (source.kind === "guarded-scalar" && source.members === 1 && source.localProcedureScope ? UtteranceRole.BeforeConjunction : 0) : 0;
     const accepts = closed ? 1 | 4 | UtteranceRole.ImplicitIndependent : 0;
     return { key: "foreign-owned-procedure:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
