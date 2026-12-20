@@ -14303,7 +14303,20 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const localEvents = new Map<number, { end: number; witness: LocalMeasuredEventWitness | LocalTimeWitness }>();
   const timeChoices = new Map<number, LocalPositionChoiceWitness>();
   let timeChoiceMarkers = 0;
-  const scopes: { start: number; end: number; link?: HpsgSign; proof?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
+  type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly duration: TextRange };
+  type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
+    annex?: Annex; signed?: NonNullable<ReturnType<typeof localSignedSentence>> };
+  const scopes: Scope[] = [];
+  const dependentStarts = new Set<number>();
+  function detachedAnnex(marker: HpsgSign, sign: HpsgSign): Annex | undefined {
+    const duration = selectedDetachedCourse(sign, context);
+    if (!duration) return;
+    const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, sign);
+    if (!marked) return;
+    const retained = selectedDetachedCourse(marked, context);
+    if (retained?.start === duration.start && retained.end === duration.end)
+      return { source: sign, marked, duration };
+  }
   const adjustments = new Map<number, LocalAdjustmentGround>();
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
@@ -14337,6 +14350,30 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const localSignedPlan = () => signedPlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
   for (let i = 0; i <= cuts.length; i++) {
     const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
+    // A locally closed adjunct is not an independent root. Prove its
+    // original marked receiving operation and reduce that dependency before
+    // composing separate scopes. Competing complete lexical readings stay
+    // with the ordinary chart.
+    const preceding = i ? scopes[i - 1] : undefined;
+    if (!coordinate && canPlanNativeUnification(context.deps) && preceding &&
+        !preceding.signed && !preceding.annex && preceding.link && terminalDelimiter(preceding.link)) {
+      let annex: Annex | undefined;
+      for (const { sign } of starts[start] ?? []) {
+        if (!sign || sign.span.end !== end) continue;
+        if (annex) { annex = undefined; break; }
+        annex = detachedAnnex(preceding.link, sign);
+        if (!annex) break;
+      }
+      if (annex) {
+        dependentStarts.add(start);
+        scopes.push({ start, end, link: cut, annex, proof: annex.source });
+        ends.fill(end, start, end);
+        if (cut) ends[cut.span.start] = cut.span.end;
+        start = cut?.span.end ?? end;
+        hasProduct = true;
+        continue;
+      }
+    }
     const signed = localSignedSentence(context, starts, start, end, localSignedPlan, coordinate ? undefined : cuts[i - 1]);
     const adjustment = !signed && context.clinicalCache.explicitPhaseSequence
       ? adjustmentSentenceGround(context, starts, start, end) : undefined;
@@ -14676,31 +14713,68 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       const before = local;
       local = false;
       context.writeLiveProperty?.(domain, "local", before, local);
+      const marked = new Map<HpsgSign, Annex>(), annexCandidates = new Map<HpsgSign, Annex>();
+      if (dependentStarts.size) for (let i = 1; i < scopes.length; i++) {
+        const scope = scopes[i], annex = scope.annex;
+        if (!annex) continue;
+        marked.set(annex.marked, annex);
+        annexCandidates.set(annex.source, annex);
+        const marker = scopes[i - 1].link!;
+        for (const { sign } of inventory[scope.start] ?? []) {
+          if (!sign || sign.span.end !== scope.end || sign === annex.source ||
+              sign.consumedTokenIndices.length !== scope.end - scope.start) continue;
+          const candidate = detachedAnnex(marker, sign);
+          if (!candidate || candidate.duration.start !== annex.duration.start ||
+              candidate.duration.end !== annex.duration.end) return;
+          marked.set(candidate.marked, candidate);
+          annexCandidates.set(sign, candidate);
+        }
+      }
       const link = (left: HpsgSign, right: HpsgSign, previous?: HpsgSign) => {
         const owners = signedScopes.get(right.span.start);
         // A terminal conditional follow-up can attach to the actual
         // measured member without inheriting its dose or timing.
         const advice = previous?.synsem.head.dose && right.synsem.valence.instructionConditionAntecedents?.[0];
         const followUp = advice && advice.frames.length === 1 && isFollowUpAction(advice.frames[0]);
+        const annex = annexCandidates.get(right);
+        if (annex && terminalDelimiter(left) && left.span.end === right.span.start)
+          return annex.marked;
         const relation = terminalDelimiter(left) && (followUp || owners && localSigned(right, owners) && !independentSignedRun)
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
-        if (!groundedObjects) return registeredNativeDaughter(relation, context, left, right);
-        // Preserve this chart's already certified daughters and plan
-        // identity. The proof is local to this registered invocation.
-        const prior = context.clinicalCache.groundedSignedObjects;
-        context.clinicalCache.groundedSignedObjects = groundedObjects;
-        try {
-          return registeredNativeDaughter(relation, context, left, right);
-        } finally {
-          context.clinicalCache.groundedSignedObjects = prior;
+        let made: HpsgSign | undefined;
+        if (!groundedObjects) made = registeredNativeDaughter(relation, context, left, right);
+        else {
+          // Preserve this chart's already certified daughters and plan
+          // identity. The proof is local to this registered invocation.
+          const prior = context.clinicalCache.groundedSignedObjects;
+          context.clinicalCache.groundedSignedObjects = groundedObjects;
+          try {
+            made = registeredNativeDaughter(relation, context, left, right);
+          } finally {
+            context.clinicalCache.groundedSignedObjects = prior;
+          }
         }
+        const continued = marked.get(right);
+        if (!made || !continued) return made;
+        const predecessor = left.synsem.cont.utterance?.members;
+        const owner = predecessor?.[predecessor.length - 1]?.synsem ?? left.synsem;
+        const members = made.synsem.cont.utterance?.members;
+        const result = members?.[members.length - 1]?.synsem ?? made.synsem;
+        if (owner.head.dose?.actionBinding && owner.head.dose === result.head.dose)
+          for (const selected of result.valence.temporal?.durations ?? [])
+            if (selected.sourceRange.start === continued.duration.start &&
+                selected.sourceRange.end === continued.duration.end) return made;
+        return undefined;
       };
       const original: HpsgSign[] = [];
-      const root = completeClosedNativeProduct(scopes, inventory, (sign, scope) => scope.signed
+      const root = completeClosedNativeProduct(scopes, inventory, (sign, scope) => scope.annex ? annexCandidates.has(sign) : scope.signed
         ? localSigned(sign, scope.signed) : closed(sign, true) || hasSigned && !clockLinks.has(sign.span.start) && !localEvents.has(sign.tokens[0].sourceStart) &&
           !!sign.synsem.head.dose?.actionBinding && !sign.synsem.head.dose.unresolvedAmount && !sign.synsem.head.dose.defaulted &&
           !sign.synsem.nonlocal?.scopeRequirements?.length && !sign.warnings?.length &&
           !sign.synsem.head.schedule?.timingReference && selectedDirectiveClosure(sign).closed, candidates => {
+        const initial = candidates[0]?.span;
+        if (initial && dependentStarts.has(initial.start))
+          return unique(candidates) ?? rank(candidates, initial.end, undefined, initial.start);
         if (candidates.length && (signedScopes.has(candidates[0].span.start) ||
             hasSigned && !candidates[0].synsem.cont.utterance && !localEvents.has(candidates[0].tokens[0].sourceStart)))
           return unique(candidates);
@@ -14748,6 +14822,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         return closed.every(other => other === reading || refinesLocalSchedule(proof, reading, other))
           ? sources.get(reading) : undefined;
       }, link, (winners, attach) => joinLinkedOperands(winners, index => {
+        if (scopes[index + 1].annex) return "dependent";
         const signed = scopes[index].signed;
         if (!signed || !("frontedTime" in signed) || scopes[index + 1].signed) return;
         const next = winners[index + 1].synsem;

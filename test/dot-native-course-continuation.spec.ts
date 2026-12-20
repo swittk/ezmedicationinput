@@ -109,3 +109,33 @@ it.each([
     }
   }
 });
+
+it.each([["Continue", 2], ["Persist", 4]] as const)(
+  "retains every independently declared continuation before the next dose: %s", (verb, groups) => {
+    const clauses: string[] = [];
+    const expected: [number, number][] = [];
+    for (let i = 0; i < groups; i++) {
+      const amount = i + 1, duration = i + 4;
+      const time = String(i + 8).padStart(2, "0") + ":00";
+      clauses.push("Take " + amount + " tablet" + (i ? "s" : "") + " at " + time +
+        " daily. " + verb + " this medication for " + duration + " days.");
+      expected.push([amount, duration]);
+    }
+    const parsed = parseSig(clauses.join(" "), { instructionActionMap: { persist: {
+      code: "continue-treatment", semanticClass: "course", display: "Continue treatment",
+      procedural: true, argumentParser: "result", realizer: "result"
+    } } });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+      const rows = course.stages.flatMap(s => s.administrations);
+      expect(rows).toHaveLength(groups);
+      expect(rows.map(a => [a.amounts?.[0].quantity.value, a.schedule?.recurrence?.courseLength?.value]))
+        .toEqual(expected);
+      for (let i = 0; i < rows.length; i++) {
+        const instructions = rows[i].syntax?.instructionGraph?.actions ?? [];
+        const durations = instructions.flatMap(a => a.args.filter(x => x.role === "duration"));
+        expect(durations.map(d => d.quantity?.value)).toEqual([expected[i][1]]);
+      }
+    }
+  });
