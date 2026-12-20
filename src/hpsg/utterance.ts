@@ -65,7 +65,7 @@ import { bilateralBodySiteTargets } from "../body-site-target";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE, normalizeBodySiteKey } from "../maps";
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
-import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
+import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, AdviceModality, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
 import { buildDurationScheduleFeature } from "./timing-lexicon";
 import { elapsedDurationInUnit, occurrenceWindowOwns, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
@@ -20996,8 +20996,24 @@ function ownsAdviceCadence(sign: HpsgSign): boolean {
 function closedIndependentScopedAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   const actions = valence.instructionActions;
-  return actions?.length === 1 && positiveModalAdvice(actions[0]) && !head.dose && !head.method &&
-    !cont.clinicalAdjunct?.withholding && closedScopedInstruction(sign);
+  if (actions?.length !== 1 || head.dose || head.method) return false;
+  const action = actions[0], clinical = cont.clinicalAdjunct, withholding = clinical?.withholding;
+  if (!withholding) return positiveModalAdvice(action) && closedScopedInstruction(sign);
+  // The exact scope already consumed this optional Action's withholding
+  // valence. A source-only target is not a loan of a dose or schedule from
+  // an adjacent instruction; a typed recipient requirement stays open.
+  const modality = action.modality;
+  const predicate = valence.instructionConditionAntecedents?.[0], target = clinical.conditionTarget;
+  if (modality !== AdviceModality.May && modality !== AdviceModality.Can &&
+      modality !== AdviceModality.Might && modality !== AdviceModality.Could ||
+      action.polarity || head.schedule || head.route || valence.instructionReferences?.length ||
+      withholding.frames.length !== 1 || withholding.frames[0] !== action ||
+      predicate?.frames.length !== 1 || predicate.alternative || predicate.clinicalCondition !== withholding.antecedent ||
+      selectedActionOrigin(predicate.frames[0]) !== selectedActionOrigin(action) ||
+      !target || !onlyDefinedFields(target, ["sourceActionRanges"]) ||
+      target.sourceActionRanges?.length !== 1) return false;
+  const range = target.sourceActionRanges[0];
+  return action.span.start === range.start && action.span.end === range.end && closedScopedInstruction(sign);
 }
 
 /** A hard-delimited guard can be its own signed member, not an

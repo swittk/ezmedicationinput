@@ -14829,14 +14829,15 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
 }
 
 type LocalSignedScope = NonNullable<ReturnType<typeof localSignedSentence>>;
+type GuardedSentenceSource<T> = { body: T; guard: HpsgSign; from: number; to: number; delimiter?: HpsgSign };
+type GuardedSignedScope = Omit<GuardedSentenceSource<LocalSignedScope>, "body"> & { signed: LocalSignedScope };
 
-/** The predicate and the signed body each retain their own source span.
- * This registers no new scope: the original action and predicate productions
- * must still materialize this exact local dependency. */
-function guardedSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
-  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign) {
-  let witness: { signed: LocalSignedScope; guard: HpsgSign; from: number; to: number } | undefined;
-  let bodies: Map<number, LocalSignedScope | null> | undefined;
+/** The predicate and body each retain their own source span.
+ * The original action and predicate productions still construct the scope. */
+function guardedSentenceSource<T>(starts: LexicalBoundaries, start: number, end: number,
+  bodyAt: (from: number, to: number, marker: HpsgSign | undefined, guard: HpsgSign) => T | undefined, boundary?: HpsgSign) {
+  let witness: GuardedSentenceSource<T> | undefined;
+  let bodies: Map<number, T | null> | undefined;
   for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
     const predicate = sign?.synsem.valence.instructionCondition;
     if (!sign || sign.type !== "medication-guard-phrase" || !predicate?.predicate || !predicate.clinicalCondition ||
@@ -14852,22 +14853,35 @@ function guardedSignedSentence(context: HpsgClauseContext, starts: LexicalBounda
     const to = at === start ? end : at;
     if (from >= to) continue;
     const endpoint = at === start ? from : -to;
-    let signed = bodies?.get(endpoint);
-    if (signed === undefined) {
-      signed = localSignedSentence(context, starts, from, to, plan,
-        at === start ? delimiter ?? sign : boundary, sign) ?? null;
-      (bodies ??= new Map()).set(endpoint, signed);
+    let body = bodies?.get(endpoint);
+    if (body === undefined) {
+      body = bodyAt(from, to, at === start ? delimiter ?? sign : boundary, sign) ?? null;
+      (bodies ??= new Map()).set(endpoint, body);
     }
-    // A guarded medication reference still selects a prior administration.
-    // It cannot certify a self-contained warning sentence.
-    if (signed?.members.some(frame => frame.predicate.semanticClass === "administration")) continue;
-    if (!signed) continue;
+    if (!body) continue;
     const prior = witness?.guard.synsem.valence.instructionCondition;
     if (witness && (witness.from !== from || witness.to !== to || prior?.relation !== predicate.relation ||
         !equalStructuredValues(prior?.predicate, predicate.predicate))) return;
-    witness ??= { signed, guard: sign, from, to };
+    witness ??= { body, guard: sign, from, to, delimiter };
   }
   return witness;
+}
+
+function guardedIndependentModalSource(
+  context: HpsgClauseContext, guard: HpsgSign, bodies: readonly HpsgSign[], delimiter?: HpsgSign
+): HpsgSign | undefined {
+  const marked = delimiter ? registeredNativeDaughter(UNIFY_ADJACENT, context, guard, delimiter) : guard;
+  if (!marked) return;
+  let original: HpsgSign | undefined;
+  for (const body of bodies) {
+    const joined = marked.span.end === body.span.start
+      ? registeredNativeDaughter(UNIFY_ADJACENT, context, marked, body)
+      : registeredNativeDaughter(UNIFY_ADJACENT, context, body, marked);
+    if (!joined || !independentInstructionOperand(joined, context)) continue;
+    if (original && !equalStructuredValues(original.synsem, joined.synsem)) return;
+    original ??= joined;
+  }
+  return original;
 }
 
 /** A registered dependent Action cannot witness lexical coverage alone.
@@ -15081,6 +15095,19 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   type ConditionWitness = { marker: number; predicate?: CanonicalInstructionCondition };
   type ConditionClaims = { starts: Map<number, Map<number, ConditionWitness[]>>; firstEnd: Map<number, number> };
   const localConditions = new Map<number, ConditionClaims>();
+  const observeLocalCondition = (member: number, from: number, to: number, marker: number,
+    predicate?: CanonicalInstructionCondition) => {
+    let claims = localConditions.get(member);
+    if (!claims) localConditions.set(member, claims = { starts: new Map(), firstEnd: new Map() });
+    let ends = claims.starts.get(from);
+    if (!ends) claims.starts.set(from, ends = new Map());
+    let readings = ends.get(to);
+    if (!readings) ends.set(to, readings = []);
+    for (const reading of readings)
+      if (reading.marker === marker && equalStructuredValues(reading.predicate, predicate)) return;
+    readings.push({ marker, predicate });
+    if (to < (claims.firstEnd.get(marker) ?? Infinity)) claims.firstEnd.set(marker, to);
+  };
   const localEvents = new Map<number, { end: number; witness: LocalAdministrationEventWitness | LocalTimeWitness }>();
   const timeChoices = new Map<number, LocalChoiceWitness>();
   const timeChoiceMarkers = new Map<number, LocalChoiceMarker>();
@@ -15092,7 +15119,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     readonly eventArgument?: HpsgSign };
   type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
     annex?: Annex; signed?: LocalSignedScope;
-    guarded?: NonNullable<ReturnType<typeof guardedSignedSentence>> };
+    guarded?: GuardedSignedScope };
   const scopes: Scope[] = [];
   const positionedProofs = new Map<number, HpsgSign>();
   const dependentStarts = new Set<number>();
@@ -15223,7 +15250,34 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
     const boundary = coordinate ? undefined : cuts[i - 1];
     const bare = localSignedSentence(context, starts, start, end, localSignedPlan, boundary);
-    const guarded = !bare && !coordinate ? guardedSignedSentence(context, starts, start, end, localSignedPlan, boundary) : undefined;
+    const source = !bare && !coordinate
+      ? guardedSentenceSource(starts, start, end, (from, to, marker, guard) => {
+        const signed = localSignedSentence(context, starts, from, to, localSignedPlan, marker, guard);
+        // A guarded medication reference still selects a prior administration.
+        // It cannot certify a self-contained warning sentence.
+        if (signed?.members.some(frame => frame.predicate.semanticClass === "administration")) return;
+        let modal: HpsgSign[] | undefined;
+        for (const { sign } of starts[from] ?? []) {
+          if (!sign || sign.span.end !== to || sign.warnings?.length ||
+              !sign.synsem.valence.instructionWithholding?.length ||
+              !sign.synsem.valence.instructionActions?.[0]?.modality) continue;
+          (modal ??= []).push(sign);
+        }
+        return signed || modal ? { signed, modal } : undefined;
+      }, boundary)
+      : undefined;
+    let guarded: GuardedSignedScope | undefined, modalScope: HpsgSign | undefined;
+    if (source) {
+      const { body, guard, delimiter, from, to } = source;
+      const scoped = body.modal && guardedIndependentModalSource(context, guard, body.modal, delimiter);
+      if (body.signed && !scoped) guarded = { signed: body.signed, guard, delimiter, from, to };
+      if (!body.signed && scoped) {
+        modalScope = scoped;
+        const condition = guard.synsem.valence.instructionCondition!;
+        observeLocalCondition(start, condition.predicate?.span?.start ?? condition.sourceStart,
+          condition.predicate?.span?.end ?? condition.sourceEnd, condition.sourceStart, condition.predicate);
+      }
+    }
     const signed = bare ?? guarded?.signed;
     const adjustment = !signed && context.clinicalCache.explicitPhaseSequence
       ? adjustmentSentenceGround(context, starts, start, end) : undefined;
@@ -15252,7 +15306,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     let differentEvent = false, selectedTime: LocalTimeWitness | undefined, positionedProof: HpsgSign | undefined;
     // A coordinator has its own pending scope (including punctuation plus OR).
     // Closing a Time within either operand does not prove that this scope has closed.
-    if (!measuredChoice && !guarded && !groundedSentenceRegion(context, starts, start, end, true, true, true, true, (kind, event) => {
+    if (!measuredChoice && !guarded && !modalScope && !groundedSentenceRegion(context, starts, start, end, true, true, true, true, (kind, event) => {
       if (kind === "administration-event") {
         if (!event) return;
         if (nestedEvent && (nestedEvent.governor !== event.governor || nestedEvent.nested !== event.nested || nestedEvent.measured !== event.measured ||
@@ -15267,18 +15321,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           links.set(kind.sourceRange.start, kind);
         }
       }
-    }, signed, (from, to, marker, predicate) => {
-      let claims = localConditions.get(start);
-      if (!claims) localConditions.set(start, claims = { starts: new Map(), firstEnd: new Map() });
-      let ends = claims.starts.get(from);
-      if (!ends) claims.starts.set(from, ends = new Map());
-      let readings = ends.get(to);
-      if (!readings) ends.set(to, readings = []);
-      for (const reading of readings)
-        if (reading.marker === marker && equalStructuredValues(reading.predicate, predicate)) return;
-      readings.push({ marker, predicate });
-      if (to < (claims.firstEnd.get(marker) ?? Infinity)) claims.firstEnd.set(marker, to);
-    }, adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; },
+    }, signed, (from, to, marker, predicate) => observeLocalCondition(start, from, to, marker, predicate),
+    adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; },
       localMeasure ? { sign: localMeasure, receives: selectedLocalConnectives(localMeasure) } :
         coordinate ? undefined : { publish(sign) { positionedProof = sign; } })) {
       // A sibling's guarded scope can still receive this original signed
@@ -15300,11 +15344,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const witness = nestedEvent ?? selectedTime;
     if (witness) localEvents.set(context.tokens[start].sourceStart, { end: context.tokens[end - 1].sourceEnd, witness });
     if (coordinate && (signed || coordinated)) return;
-    hasProduct ||= !!localMeasure || coordinated || scalar || localConditions.has(start) || !!nestedEvent || !!timeChoice?.markers.size;
+    hasProduct ||= !!modalScope || !!localMeasure || coordinated || scalar || localConditions.has(start) || !!nestedEvent || !!timeChoice?.markers.size;
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
     if (positionedProof) positionedProofs.set(start, positionedProof);
-    scopes.push({ start, end, link: cut, signed, guarded, proof: bare?.closed ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
+    scopes.push({ start, end, link: cut, signed, guarded, proof: bare?.closed ?? modalScope ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;
@@ -15331,8 +15375,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   }
   if (terminal) ends[terminal.span.start] = terminal.span.end;
   const signedScopes = new Map<number, LocalSignedScope>();
-  const guardedScopes = new Map<number, NonNullable<ReturnType<typeof guardedSignedSentence>>>();
-  const guardedSources = new Map<number, NonNullable<ReturnType<typeof guardedSignedSentence>>>();
+  const guardedScopes = new Map<number, GuardedSignedScope>();
+  const guardedSources = new Map<number, GuardedSignedScope>();
   const signedOwners = new Set<AdviceFrame>();
   for (const scope of scopes) if (scope.signed) {
     signedScopes.set(scope.start, scope.signed);
@@ -15343,7 +15387,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     for (const owner of scope.signed.members) signedOwners.add(owner);
   }
   function sameGuard(guard: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number],
-    required: NonNullable<ReturnType<typeof guardedSignedSentence>>): boolean {
+    required: GuardedSignedScope): boolean {
     const expected = required.guard.synsem.valence.instructionCondition!;
     const delimiterEnd = required.from > required.guard.span.end
       ? context.tokens[required.from - 1].sourceEnd : expected.sourceEnd;
