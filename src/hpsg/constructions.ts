@@ -1664,6 +1664,30 @@ function instructionConditionEndings(
   return result;
 }
 
+/** Candidate endpoints of a named predicate chain use the original
+ * registered predicates and their actual Boolean lexical daughters. Walk
+ * the disjoint terms once; the native Guard still decides each attachment. */
+function namedPredicateChainEndings(
+  context: Pick<GuardConstituentContext, "source" | "lexicon" | "options" | "lexicalFacts">,
+  from: number, to: number
+): ReadonlySet<number> | undefined {
+  const terms = conditionSourceLexemes(context.source, from, to, context.lexicon);
+  if (terms.length < 3) return;
+  let eligible: Set<number> | undefined;
+  for (let index = 0; index < terms.length; index += 2) {
+    const term = terms[index];
+    if (term.operator) break;
+    const endings = instructionConditionEndings(context, term.start, term.end);
+    let complete = false;
+    for (const end of endings) {
+      if (index) (eligible ??= new Set()).add(end);
+      if (end === term.end) complete = true;
+    }
+    if (!complete || !terms[index + 1]?.operator) break;
+  }
+  return eligible;
+}
+
 function guardPredicateConstituent(
   context: GuardConstituentContext, tokens: Token[], start: number, end: number
 ): HpsgSign | undefined {
@@ -2731,6 +2755,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   let signedConsequentEnd: number | undefined, measuredConsequentEnd: number | undefined;
   let sequenceAt: number | undefined, sequenceComplete = false;
   let registeredPredicateEnds: ReadonlySet<number> | undefined;
+  let modalPredicateEnds: Map<number, IndependentMaximumBounds | undefined> | undefined;
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
@@ -2854,6 +2879,9 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
           if (action.definition.adviceClauseHead || registeredPredicateEnds?.has(end)) {
             const predicate = intrinsicConditionSign(context, head, end, "known", undefined, independentMaxima);
             if (predicate) signs.push(predicate);
+          } else {
+            const candidates = modalPredicateEnds ??= new Map();
+            if (!candidates.has(end)) candidates.set(end, independentMaxima && { ...independentMaxima });
           }
         }
       // A declared nonfinite Activity belongs to this predicate unless an
@@ -2937,6 +2965,17 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       }
     }
     if (cursor === context.limit - 1) ends.add(token.sourceEnd);
+  }
+  if (modalPredicateEnds) {
+    let last = markerEnd;
+    for (const end of modalPredicateEnds.keys()) if (end > last) last = end;
+    const selected = namedPredicateChainEndings({ source: context.state.input, lexicon, options: context.options,
+      lexicalFacts: context.clinicalCache }, markerEnd, last);
+    if (selected) for (const [end, maxima] of modalPredicateEnds) {
+      if (!selected.has(end)) continue;
+      const predicate = intrinsicConditionSign(context, head, end, "known", undefined, maxima);
+      if (predicate) signs.push(predicate);
+    }
   }
   // Opaque predicates can also close before an actual following head.
   // Keep their intrinsic extents; the selected predicate and action daughters

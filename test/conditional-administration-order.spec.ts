@@ -308,6 +308,10 @@ describe("conditional administration daughter order", () => {
       meal: "CV", cadence: "QD", modality: AdviceModality.May },
     { source: "ถ้าคลื่นไส้ อาจกิน ก่อนอาหารเย็น วันละครั้ง.", relation: "if", condition: "คลื่นไส้",
       meal: "CV", cadence: "QD", modality: AdviceModality.May },
+    { source: "If nausea or vomiting may take before dinner twice daily.", relation: "if", condition: "nausea or vomiting",
+      alternatives: ["nausea", "vomiting"], meal: "CV", cadence: "BID", modality: AdviceModality.May },
+    { source: "ถ้าคลื่นไส้หรืออาเจียน อาจกิน ก่อนอาหารเย็น วันละครั้ง.", relation: "if", condition: "คลื่นไส้หรืออาเจียน",
+      alternatives: ["คลื่นไส้", "อาเจียน"], meal: "CV", cadence: "QD", modality: AdviceModality.May },
     { source: "If nausea may take before dinner twice daily.", relation: "if", condition: "nausea",
       meal: "CV", cadence: "BID", modality: AdviceModality.May },
     { source: "If nausea you may take before dinner twice daily.", relation: "if", condition: "nausea",
@@ -342,6 +346,32 @@ describe("conditional administration daughter order", () => {
       }
       expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
         timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([]);
+    }
+  });
+
+  it("retains the original registered findings in a conjunctive fronted modal predicate", () => {
+    const symptomMap = { "eye soreness": { text: "eye soreness",
+      coding: { system: "urn:clinic", code: "eye-soreness" } } };
+    const result = parseSig("If eye soreness and nausea you may take before dinner twice daily.",
+      { locale: "en", symptomMap });
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+      const { fhir } = projectCanonicalCourse(course);
+      expect(fhir).toHaveLength(1);
+      expect(fhir[0].timing).toBeUndefined();
+      expect(fhir[0].doseAndRate).toBeUndefined();
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.actions[0].modality).toBe(AdviceModality.May);
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if",
+        condition: expect.objectContaining({
+          operator: "all", operands: [
+            expect.objectContaining({ text: "eye soreness",
+              coding: { system: "urn:clinic", code: "eye-soreness" } }),
+            expect.objectContaining({ text: "nausea" })
+          ]
+        }) }));
     }
   });
 
