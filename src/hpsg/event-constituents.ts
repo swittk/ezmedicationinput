@@ -3759,37 +3759,41 @@ function negatesMeal(context: HpsgClauseContext, start: number): boolean {
     (EVENT_PREPOSITIONS.has(word) || !!EVENT_TIMING_TOKENS[word]);
 }
 
+/** A receiving argument can select an exact nominal extent or a grammatical
+ * nominal kind. The existing rule still decides if its head and noun combine. */
 export function eventComplementCandidatesAt(
-  context: HpsgClauseContext, start: number, selectedDurationEnd?: number, materialEnd?: number
+  context: HpsgClauseContext, start: number, selectedDurationEnd?: number,
+  selectedNominal?: number | HpsgEventNominal["kind"]
 ): HpsgSign[] {
   if (!quantityTokenAvailable(context, start)) return [];
   const lower = normalizeTokenLower(context.tokens[start]);
-  const prepositionalTime = !mealRelationFromToken(lower) && materialEnd === undefined;
-  const measured = selectedDurationEnd !== undefined && isEventOffsetQualifiedLead(context, start, lower);
+  const prepositionalTime = !mealRelationFromToken(lower) && selectedNominal === undefined;
+  const measured = selectedDurationEnd !== undefined && (selectedNominal !== undefined || isEventOffsetQualifiedLead(context, start, lower));
   if (prepositionalTime && !EVENT_PREPOSITIONS.has(lower) && !measured) return [];
   const lexical = eventConstituentLexicalRule();
   const initial = lexical.match(context, start);
   const heads = initial.filter(sign => sign.synsem.cont.eventSyntax?.kind === "head");
-  // A qualified measure and its registered unresolved connector are actual
-  // head daughters. Reuse the ordinary phrase rule before selecting a nominal.
+  // A selected nominal supplies its own type constraint on the measured
+  // relation. Without that selection only the original unresolved head opens.
   if (measured) for (const measure of initial) {
     if (measure.synsem.cont.eventSyntax?.kind !== "measure" ||
         context.tokens[measure.span.end - 1].sourceEnd !== selectedDurationEnd) continue;
     for (const connector of lexical.match(context, measure.span.end)) {
       const syntax = connector.synsem.cont.eventSyntax;
-      if (syntax?.kind !== "head" || syntax.heads.length !== 1 || !syntax.heads[0].unresolved) continue;
+      if (syntax?.kind !== "head" || syntax.heads.length !== 1 || selectedNominal === undefined && !syntax.heads[0].unresolved) continue;
       const head = eventPlan(context).combine(measure, connector);
       if (head) heads.push(head);
     }
   }
   const candidates: HpsgSign[] = [];
   for (const head of heads) for (const nominal of lexical.match(context, head.span.end)) {
-    if (materialEnd !== undefined && nominal.span.end !== materialEnd) continue;
+    if (typeof selectedNominal === "number" && nominal.span.end !== selectedNominal) continue;
     const syntax = nominal.synsem.cont.eventSyntax;
     const selectedHead = head.synsem.cont.eventSyntax;
     const unresolved = selectedHead?.kind === "head" &&
       selectedHead.heads.every(value => value.unresolved && value.quantity);
-    if (syntax?.kind !== "nominal" || prepositionalTime && !unresolved && !syntax.nominal.event) continue;
+    if (syntax?.kind !== "nominal" || typeof selectedNominal === "string" && syntax.nominal.kind !== selectedNominal ||
+        prepositionalTime && !unresolved && !syntax.nominal.event) continue;
     const phrase = lexicalEventComplement(context, head, nominal);
     if (!phrase) continue;
     candidates.push(phrase);

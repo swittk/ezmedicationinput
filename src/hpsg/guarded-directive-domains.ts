@@ -38,7 +38,7 @@ import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, 
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
-import { alternateNegativeMealNominal, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
+import { alternateNegativeMealNominal, eventComplementCandidatesAt, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, pendingRepeatIndication, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
@@ -2357,6 +2357,18 @@ function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, en
         clock.synsem.cont.coordinationMarker) continue;
     const finish = context.tokens[clock.span.end - 1].sourceEnd;
     if (finish === end || finish < end && courseEndsAt(clock.span.end)) return true;
+  }
+  // A named external Activity has its own timing but no calendar time.
+  // The same native Event can carry a displaced or bounded quantity; only
+  // its complete positive, still-unowned daughter supplies this suffix.
+  const quantity = eventOffsetQuantityAt(context, at);
+  const measuredEnd = quantity && context.tokens[quantity.next - 1].sourceEnd;
+  for (const phrase of eventComplementCandidatesAt(context, at, measuredEnd, "activity")) {
+    if (!phrase.synsem.head.schedule?.activityTiming?.length ||
+        context.tokens[phrase.span.end - 1].sourceEnd !== end && !courseEndsAt(phrase.span.end)) continue;
+    const event = scalarActivityTime(phrase.synsem);
+    if (event && !event.owner && !event.administration ||
+        localProcedureActivity(phrase)?.localProcedureActivity === "open") return true;
   }
   return false;
 }

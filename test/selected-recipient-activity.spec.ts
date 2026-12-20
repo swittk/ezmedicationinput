@@ -1,0 +1,54 @@
+import { expect, it } from "vitest";
+import { AdviceArgumentRole, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+
+const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+const at = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+const provider: ParseOptions = {instructionConceptMap: {
+  "station round": {code: "round", display: "station round", role: AdviceArgumentRole.Activity,
+    coding: {system: "urn:clinic", code: "visit-round"}}
+}};
+function publications(source: string, options?: ParseOptions) {
+  const parsed = parseSig(source, options);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  return [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext), fresh(toFhirR5Dosages(parsed.fhir, parsed.course))];
+}
+it.each([
+  ["Apply 1 g to skin on right knee after showering.", undefined, "right knee", "after", "showering", undefined, undefined],
+  ["Apply 1 g to skin on right knee 30 minutes after bathing.", undefined, "right knee", "after", "129002005", 30, undefined],
+  ["Apply 1 g to skin on right knee within 30 minutes before showering for 3 days.", undefined, "right knee", "before", "showering", undefined, 30],
+  ["ทา 1 กรัม ที่ผิวหนัง บน แขนขวา หลังอาบน้ำ", {locale: "th"}, "right arm", "after", "showering", undefined, undefined],
+  ["Apply 1 g to skin on right knee before station round.", provider, "right knee", "before", "visit-round", undefined, undefined]
+] as const)("keeps the measured recipient with its own named Activity: %s", (source, options, site, relation, code, exact, max) => {
+  for (const wire of publications(source, options)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({value: 1, unit: "g"});
+    expect(rows[0].siteSpatialRelation?.targetText).toBe(site);
+    const activity = rows[0].schedule?.recurrence?.activityTiming;
+    expect(activity).toHaveLength(1);
+    expect(activity![0]).toMatchObject({relation, activity: {coding: {code}}});
+    expect(activity![0].offset).toBe(exact);
+    expect(activity![0].offsetMax).toBe(max);
+    expect(nextDueDoses(wire, at)).toEqual([]); // No calendar time was authored for the Activity.
+  }
+});
+it("does not distribute one Activity across two independently qualified Actions", () => {
+  for (const wire of publications("Apply 1 g to skin on the right knee before showering. Apply 2 g to skin on the left foot after bathing.")) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => [r.amounts?.[0]?.quantity?.value, r.siteSpatialRelation?.targetText,
+      r.schedule?.recurrence?.activityTiming?.map(a => [a.relation, a.activity?.coding?.code])])).toEqual([
+      [1, "right knee", [["before", "showering"]]], [2, "left foot", [["after", "129002005"]]]
+    ]);
+    expect(nextDueDoses(wire, at)).toEqual([]);
+  }
+});
+it("keeps a shared Activity on a real anatomical disjunction without manufacturing two doses", () => {
+  for (const wire of publications("Apply 1 g to skin on left arm or to skin on right knee after bathing.")) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts[0].quantity?.value).toBe(1);
+    expect(rows[0].target?.text).toBe("skin on left arm or skin on right knee");
+    expect(rows[0].schedule?.recurrence?.activityTiming).toMatchObject([{relation: "after", activity: {coding: {code: "129002005"}}}]);
+    expect(nextDueDoses(wire, at)).toEqual([]);
+  }
+});
