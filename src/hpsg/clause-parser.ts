@@ -14,6 +14,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   procedureMethodPayload, procedureEventPayload, nativePreparedTransferSource, markedPreparedTransferSource,
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
+  independentModalAdviceAction, permissiveSafetyAdvice,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
@@ -15258,10 +15259,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (signed?.members.some(frame => frame.predicate.semanticClass === "administration")) return;
         let modal: HpsgSign[] | undefined;
         for (const { sign } of starts[from] ?? []) {
-          if (!sign || sign.span.end !== to || sign.warnings?.length ||
-              !sign.synsem.valence.instructionWithholding?.length ||
-              !sign.synsem.valence.instructionActions?.[0]?.modality) continue;
-          (modal ??= []).push(sign);
+          if (!sign || sign.span.end !== to || sign.warnings?.length) continue;
+          const action = independentModalAdviceAction(sign.synsem, true);
+          if (action && permissiveSafetyAdvice(action)) (modal ??= []).push(sign);
         }
         return signed || modal ? { signed, modal } : undefined;
       }, boundary)

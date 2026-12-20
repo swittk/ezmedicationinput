@@ -2470,7 +2470,7 @@ export function selectEventDaughters(
 
 /** The declaration belongs to the selected lexical directive. Other actions
  * may share its code or display without sharing its conditional scope. */
-function isSafetyScopeTarget(frame: AdviceFrame): boolean {
+export function isSafetyScopeTarget(frame: AdviceFrame): boolean {
   return frame.polarity === AdvicePolarity.Negate ||
     frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
     intrinsicActionDirective(frame)?.safetyScopeTarget === true;

@@ -1,7 +1,7 @@
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
-import { unmeasuredProcedureRecipient, closedIndependentProcedure } from "./operand-closure";
+import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
 import { unresolvedAuthoredTime } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
@@ -35,7 +35,7 @@ import { standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalAc
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, independentModalAdviceAction, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, independentModalAdviceAction, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -6025,12 +6025,18 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   const adviceCadence = cadence && localUnboundAdviceCadence(cadence.action, cadence.range) &&
     cadence.action.span.start === sign.tokens[0].sourceStart &&
     Math.max(cadence.action.span.end, cadence.range.end) === sign.tokens[sign.tokens.length - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
-  const modal = open && !head.schedule && independentModalAdviceAction(sign.synsem);
+  const modal = open && !head.schedule && independentModalAdviceAction(sign.synsem, true);
   const endSource = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   const headAction = sign.type === "instruction-sign" && modal &&
     modal.span.start === sign.tokens[0]?.sourceStart && modal;
-  const bareAdvice = headAction && !headAction.args.length && headAction.span.end === endSource &&
-    selectedDirectiveClosure(sign).closed;
+  // A fully owned Object, Site or Event does not make this lexical
+  // Action ineligible for the original predicate. Open complements still
+  // use their own receiving operations below.
+  const lexicalAdvice = headAction && headAction.span.end === endSource && selectedDirectiveClosure(sign).closed;
+  const bareAdvice = lexicalAdvice && !headAction.args.length;
+  const ownSafetyAdvice = lexicalAdvice && permissiveSafetyAdvice(headAction) && closedOperand(sign) &&
+    !valence.instructionWithholding?.length && !valence.instructionReferences?.length &&
+    !selectedActionDoseArgument(headAction);
   // A lexical Action may nominate its Time before the Event daughter arrives.
   // Expose exactly that outstanding author-selected Time, not a closed Action.
   const pendingArgument = headAction && endSource !== undefined && solePendingTimeArgument(headAction, endSource);
@@ -6038,7 +6044,7 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   const localEvent = modal && cont.eventSelections?.length === 1 && cont.eventSelections[0];
   const closedAdvice = modal && localEvent && localEvent.owner === modal && localEvent.representation === "instruction" &&
     localEvent.source.end === endSource && modal.span.end === endSource && selectedDirectiveClosure(sign).closed;
-  if (!adviceCadence && !bareAdvice && !pendingTime && !closedAdvice && !unmeasuredProcedureRecipient(sign, context)) return;
+  if (!adviceCadence && !bareAdvice && !ownSafetyAdvice && !pendingTime && !closedAdvice && !unmeasuredProcedureRecipient(sign, context)) return;
   // Offer the predicate recipient only at an actual condition boundary.
   // An unguarded Action keeps its original coordination and Activity ports.
   const { start, end } = sign.span;
@@ -6064,9 +6070,13 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
     false, cont.clauseKind, 1, owned, false, sign.tokens.length, false);
   if (pendingTime && headAction)
     return procedureAdjunctExtent(withLocalTimeIdentity(state, pendingTime), headAction.span.end);
-  if (!bareAdvice) return localProcedureRecipient(state, !!adviceCadence && cadence.range.end >= cadence.action.span.end);
-  const key = state.key + "|bare-modal-advice";
-  return { ...state, key, countFreeKey: key, bareModalAdvice: true };
+  const recipient = bareAdvice && !ownSafetyAdvice ? state
+    : localProcedureRecipient(state, !!adviceCadence && cadence.range.end >= cadence.action.span.end);
+  if (!bareAdvice) return recipient;
+  // The same saturated bare Action can close this scope directly or
+  // take the original cadence refinement before closing it.
+  const key = recipient.key + "|bare-modal-advice";
+  return { ...recipient, key, countFreeKey: key, bareModalAdvice: true };
 }
 
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
