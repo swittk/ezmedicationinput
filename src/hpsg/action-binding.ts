@@ -2628,15 +2628,23 @@ export function bindReferencedActionDose(
     actionBinding: { ...binding, administration: reference.frame } };
 }
 
-/** A selected administration Clock can own the locative governor of a
- * provisional Object. Discharge it only when actual Time and Site daughters
- * exhaust the argument, leaving no independent nominal or qualifier. */
+/** Discharge a provisional locative Object only when it is exhausted by
+ * a selected anatomical constituent or by the actual Clock and Site. */
 export function bindSelectedLocativeArgument(
-  actions: AdviceFrame[], method: HpsgMethodFeature, clocks: readonly HpsgClockDaughter[],
+  actions: AdviceFrame[], method: HpsgMethodFeature, clocks: readonly HpsgClockDaughter[] | undefined,
   site: HpsgSiteFeature, sourceText: (start: number, end: number) => string
 ): AdviceFrame[] {
   const range = site.range;
-  if (!range || !site.coding?.code || site.actionOwner || site.attachmentClass === "procedure") return actions;
+  if (!range || site.actionOwner || site.attachmentClass === "procedure") return actions;
+  // A complete, governed anatomical constituent fills the same provisional
+  // Object as one complete Time+Site pair. Do not discharge a Container,
+  // a selected Material, or a partly recognized nominal.
+  let locus = Boolean(site.coding?.code);
+  if (!locus && site.locativeGovernor && site.coordination?.targets.length) {
+    locus = true;
+    for (const target of site.coordination.targets) if (!target.coding?.code) { locus = false; break; }
+  }
+  if (!(locus && site.locativeGovernor || clocks?.length && site.coding?.code)) return actions;
   for (let index = 0; index < actions.length; index++) {
     const owner = actions[index];
     if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
@@ -2645,22 +2653,26 @@ export function bindSelectedLocativeArgument(
     for (const object of owner.args) {
       const span = object.span;
       if (object.role !== AdviceArgumentRole.Object || !span || span.end !== range.end ||
-          span.start >= range.start || !relationHasSemanticClass(object.relation, "locative") ||
+          span.start > range.start || !relationHasSemanticClass(object.relation, "locative") ||
           object.authoredPhrase || object.sourceId || object.sourceExtensions?.length ||
           hasAdviceArgumentFacts({ ...object, relation: undefined })) continue;
-      for (const clock of clocks) {
+      let complete = locus && span.start === range.start && object.relation === site.locativeGovernor;
+      if (!complete && clocks && site.coding?.code && span.start < range.start) for (const clock of clocks) {
         const time = clock.arguments?.length === 1 ? clock.arguments[0] : undefined;
         if (clock.selectedScope !== "administration" || clock.owner && clock.owner !== owner ||
             time?.role !== AdviceArgumentRole.Time || time.relation !== object.relation ||
             time.span?.start !== span.start || time.span.end !== clock.sourceRange.end ||
             time.span.end > range.start || sourceText(time.span.end, range.start).trim()) continue;
-        let frame = selectActionArguments(owner, [object]);
-        if (frame.relation === object.relation && !frame.args.some(arg => arg.relation === frame.relation))
-          frame = preserveSelectedActionOrigin(frame, { ...frame, relation: undefined });
-        const selected = actions.slice();
-        selected[index] = frame;
-        return selected;
+        complete = true;
+        break;
       }
+      if (!complete) continue;
+      let frame = selectActionArguments(owner, [object]);
+      if (frame.relation === object.relation && !frame.args.some(arg => arg.relation === frame.relation))
+        frame = preserveSelectedActionOrigin(frame, { ...frame, relation: undefined });
+      const selected = actions.slice();
+      selected[index] = frame;
+      return selected;
     }
   }
   return actions;

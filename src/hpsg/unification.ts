@@ -55,12 +55,12 @@ import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preserve
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
-import { formBodySiteRestriction, resolveBodySiteLexemeMeaning } from "../body-site-grammar";
+import { formBodySiteRestriction, lookupBodySiteDefinition, resolveBodySiteLexemeMeaning } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { cadenceArgumentLabels, joinLocalizedTokens, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
-import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
+import { ROUTE_SNOMED, routeAdjunctLabels, normalizeBodySiteKey } from "../maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../snomed";
-import { registeredBilateralBodySiteDefinition } from "../body-site-target";
+import { registeredBilateralBodySiteDefinition, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
 import { terminalClockStop, ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
@@ -369,13 +369,45 @@ function atomicSite(site: HpsgSiteFeature): HpsgAdministrationTargetFeature {
   return target;
 }
 
+/** A registered anatomical side takes its nominal head from the other
+ * conjunct. Keep the actual side token as provenance, not the donor's span. */
+export function fillLateralSite(
+  lateral: HpsgSiteFeature, source: HpsgSiteFeature, options: HpsgUnificationContext["options"]
+): HpsgSiteFeature | undefined {
+  if (!lateral.lateralComplement || lateral.coding || lateral.spatialRelation || lateral.restrictions?.length ||
+      !lateral.range || source.lateralComplement || source.coordination ||
+      source.attachmentClass === "procedure") return;
+  const anatomical = lateralBodySiteDefinition(source, lateral.lateralComplement, options?.siteCodeMap);
+  if (!anatomical) return;
+  const key = normalizeBodySiteKey(anatomical.text ?? lateral.text ?? "");
+  const configured = lookupBodySiteDefinition(options?.siteCodeMap, key);
+  const local = configured && resolveBodySiteLexemeMeaning(key, options?.siteCodeMap);
+  if (configured && !local) return;
+  const definition = local?.definition ?? anatomical;
+  const { lateralComplement: _side, lateralComplementRequired: _required, ...selected } = lateral;
+  return { ...selected, text: local?.displayText ?? definition.text, i18n: local?.siteI18n ?? definition.i18n,
+    coding: local ? local.coding : definition.coding, nominalWording: local?.nominalWording,
+    spatialRelation: local?.spatialRelation, restrictions: local?.restrictions,
+    routeHint: definition.routeHint, treatmentLocus: definition.treatmentLocus ? true : undefined,
+    administrationTargetCount: definition.administrationTargetCount ?? getBodySiteAdministrationTargetCount(definition),
+    lookupRequest: lateral.lookupRequest && { ...lateral.lookupRequest, canonical: key } };
+}
+
 function coordinatedSite(
   left: HpsgSiteFeature,
   right: HpsgSiteFeature,
   marker: "conjunction" | "disjunction",
   context: HpsgUnificationContext
 ): HpsgSiteFeature | undefined {
-  if (left.lateralComplement || right.lateralComplement) return undefined;
+  if (left.lateralComplement) {
+    const filled = fillLateralSite(left, right, context.options);
+    if (!filled) return;
+    left = filled;
+  } else if (right.lateralComplement) {
+    const filled = fillLateralSite(right, left, context.options);
+    if (!filled) return;
+    right = filled;
+  }
   const preferred = preferredAttachment(left, right);
   if (preferred || left.actionOwner && right.actionOwner &&
       selectedActionOrigin(left.actionOwner) !== selectedActionOrigin(right.actionOwner) ||
@@ -440,6 +472,8 @@ function coordinatedSite(
     source: "text",
     range,
     coordination: { coordination, sourceText, range, targets, wording },
+    locativeGovernor: !right.locativeGovernor || right.locativeGovernor === left.locativeGovernor
+      ? left.locativeGovernor : undefined,
     actionOwner: left.actionOwner ?? right.actionOwner,
     administrationOwner: left.administrationOwner ?? right.administrationOwner,
     treatmentLocus: left.treatmentLocus && right.treatmentLocus ? true : undefined,
@@ -8175,7 +8209,7 @@ export function unifySynsem(
   let site: HpsgSynsem["valence"]["site"];
   if (left.valence.site || right.valence.site || eventSelections?.length) {
     const recipient = left.valence.site ?? right.valence.site;
-    if (recipient && !(left.valence.site && right.valence.site) && clocks?.length &&
+    if (recipient && !(left.valence.site && right.valence.site) && (clocks?.length || recipient.locativeGovernor) &&
         method?.headClass === "administration" && instructionActions?.length && context.sourceText)
       instructionActions = bindSelectedLocativeArgument(instructionActions, method, clocks, recipient, context.sourceText);
     const selectedSite = unifySelectedSite(

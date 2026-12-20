@@ -51,7 +51,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { fillLateralSite, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -59,7 +59,7 @@ import { acceptsElidedRepeatDose, isRepeatedAdministrationAction, isMedicationWi
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
   isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
-import { bilateralBodySiteTargets, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
+import { bilateralBodySiteTargets } from "../body-site-target";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE, normalizeBodySiteKey } from "../maps";
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
@@ -15471,22 +15471,9 @@ function applyJoinLateralSite(
       !lateralSiteFragment(memberSigns.get(successor)!) || !lateral.range ||
       predecessor.sourceRange.end > connective.sourceRange.start ||
       lateral.range.start < connective.sourceRange.end) return undefined;
-  const definition = lateralBodySiteDefinition(source, lateral.lateralComplement!, context.options?.siteCodeMap);
-  if (!definition) return undefined;
+  const nextSite = fillLateralSite(lateral, source, context.options);
+  if (!nextSite) return;
   const recipientDomain = coordinatedRecipientDomain(predecessor, successor, connector!);
-  const nextSite: NonNullable<HpsgSynsem["valence"]["site"]> = Object.assign({}, lateral, {
-    text: definition.text,
-    i18n: definition.i18n,
-    coding: definition.coding,
-    routeHint: definition.routeHint,
-    treatmentLocus: definition.treatmentLocus ? true as const : undefined,
-    administrationTargetCount: definition.administrationTargetCount ?? getBodySiteAdministrationTargetCount(definition),
-    lookupRequest: lateral.lookupRequest
-      ? Object.assign({}, lateral.lookupRequest, { canonical: normalizeBodySiteKey(definition.text ?? lateral.text ?? "") })
-      : undefined
-  });
-  delete nextSite.lateralComplement;
-  delete nextSite.lateralComplementRequired;
   const nextSynsem = Object.assign({}, successor.synsem, {
     valence: Object.assign({}, successor.synsem.valence, { site: nextSite })
   });
