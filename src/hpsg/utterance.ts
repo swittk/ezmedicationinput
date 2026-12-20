@@ -2573,6 +2573,11 @@ function closedSignedSentenceRun(body: HpsgUtterance, context: HpsgClauseContext
   return body.members.length > 0;
 }
 
+export function signedSentenceQualifier(argument: AdviceArgument): boolean {
+  return isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity ||
+    argument.role === AdviceArgumentRole.Result;
+}
+
 /** A hard sentence starts one independent directive. Its later signed
  * peers only belong to it when the original overt links retain them. */
 export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange, context: HpsgClauseContext): boolean {
@@ -2594,8 +2599,7 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
     let qualified = false;
     for (const argument of last.args) {
       if (!argument.span || argument.span.start < last.span.start || argument.span.end > source.end) continue;
-      if (isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity ||
-          argument.role === AdviceArgumentRole.Result) qualified = true;
+      if (signedSentenceQualifier(argument)) qualified = true;
       shared.add(argument);
     }
     if (!qualified) return false;

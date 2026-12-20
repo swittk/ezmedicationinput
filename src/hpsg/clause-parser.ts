@@ -148,7 +148,7 @@ import {
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, closedSignedSentenceMember, certifyAuthoredText, postposedAuthoredText,
+  beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -14227,6 +14227,11 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     at = after;
   }
   if (members.length > 1) {
+    // A delimiter by itself does not turn an attached signed list into
+    // an independent sentence. Its final Action must supply the same
+    // qualifier required by the closed sentence receiver.
+    if (!beginsIndependentDirective(context, start) &&
+        !members[members.length - 1].args.some(signedSentenceQualifier)) return;
     return { members, separators, polarity: AdvicePolarity.Negate, owners, links,
       tail: undefined, closed: undefined } as const;
   }
