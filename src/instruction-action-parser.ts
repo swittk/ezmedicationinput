@@ -895,8 +895,10 @@ function timeArgumentFromParts(
   }
   // Keep the selected nominal and its executable timing on the same argument.
   // Distinct registered concepts can legitimately use the same timing code.
-  if (declared?.role === AdviceArgumentRole.Time && declared.eventTiming === event)
-    return { ...argumentFromConceptDefinition(declared, text), normalized: event };
+  const selected = declared ?? (!options?.instructionConceptMap
+    ? resolveMedicationInstructionConcept(canonicalParts.slice(first).join(" "), options) : undefined);
+  if (selected?.role === AdviceArgumentRole.Time && selected.eventTiming === event)
+    return { ...argumentFromConceptDefinition(selected, text), normalized: event };
   return { role: AdviceArgumentRole.Time, text, normalized: event };
 }
 

@@ -117,6 +117,11 @@ export interface MaterialValencePort {
   readonly start: number;
   readonly end: number;
 }
+export function selectedMaterialParticipant(context: HpsgClauseContext, argument: AdviceArgument): MaterialValencePort | undefined {
+  if (!argument.span || argument.relation !== AdviceRelation.With ||
+      argument.role !== AdviceArgumentRole.Material && argument.role !== AdviceArgumentRole.Substance) return;
+  return { value: participantValue(context, argument), start: argument.span.start, end: argument.span.end };
+}
 const terminalMaterial = new WeakMap<AdviceFrame, AdviceArgument | false>();
 export function pendingMaterialParticipant(context: HpsgClauseContext, frame: AdviceFrame,
   through: number): MaterialValencePort | undefined {
@@ -132,7 +137,7 @@ export function pendingMaterialParticipant(context: HpsgClauseContext, frame: Ad
     terminalMaterial.set(frame, argument);
   }
   if (argument && argument.span && through < argument.span.start)
-    return { value: participantValue(context, argument), start: argument.span.start, end: argument.span.end };
+    return selectedMaterialParticipant(context, argument);
 }
 function only(value: object, fields: readonly string[]): boolean {
   for (const key of Object.keys(value))

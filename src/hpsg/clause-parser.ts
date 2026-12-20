@@ -13029,7 +13029,7 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
  * separator is not itself proof that a selected dependent cannot cross. */
 function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
   includeTerminal = false, keepClosedDependents = false,
-  includeClosedSequence: boolean | ((previous: HpsgSign | undefined, link: HpsgSign) => boolean) = false
+  includeClosedSequence: boolean | ((previous: HpsgSign | undefined, link: HpsgSign, measured?: AdviceFrame) => boolean) = false
 ): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
@@ -13047,10 +13047,11 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
       // Between two distinct measured heads the overt linker is a phase
       // boundary even without punctuation. A single dose has no such cut.
       const expected = successors?.get(i - 1)?.origin;
-      if (expected && previousMeasured && expected !== previousMeasured) {
+      if (previousMeasured && (expected && expected !== previousMeasured || typeof includeClosedSequence === "function")) {
         const sequence = alignedSequenceLink(starts, i);
         if (sequence && sequence.span.end < limit && !sequence.synsem.cont.instructionRelationMarkers![0].implicit &&
-            selectedMeasuredAction(starts, sequence) === expected) {
+            (expected && expected !== previousMeasured && selectedMeasuredAction(starts, sequence) === expected ||
+             typeof includeClosedSequence === "function" && includeClosedSequence(marks[marks.length - 1], sequence, previousMeasured))) {
           marks.push(sequence);
           previousMeasured = undefined;
           i = sequence.span.end - 1;
@@ -13065,7 +13066,7 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
       if (sequence && sequence.span.end > i + 1 && sequence.span.end < limit &&
           !sequence.synsem.cont.instructionRelationMarkers![0].implicit) {
         const expected = previousMeasured && successors?.get(i - 1)?.origin;
-        if (includeClosedSequence(marks[marks.length - 1], sequence) ||
+        if (includeClosedSequence(marks[marks.length - 1], sequence, previousMeasured) ||
             expected && expected !== previousMeasured && selectedMeasuredAction(starts, sequence) === expected) {
           marks.push(sequence);
           previousMeasured = undefined;
@@ -13536,6 +13537,16 @@ interface LocalTimeWitness {
   readonly identity: string;
 }
 
+/** A lexical Method nominates only its own registered Time. The actual
+ * composed Action must retain that same Event before the chart can use it. */
+function selectedLocalTime(context: HpsgClauseContext, sign: HpsgSign | undefined) {
+  const action = sign?.synsem.valence.instructionActions?.[0];
+  if (!sign?.synsem.head.method || !action) return;
+  const source = scalarScopeConstraint(sign, context.options, context);
+  if (source?.kind === "scalar-unification" && source.pendingProcedureAdjunctEnd === action.span.end && source.localTimeIdentity)
+    return { owner: selectedActionOrigin(action), identity: source.localTimeIdentity };
+}
+
 function retainsSelectedTime(s: HpsgSynsem, source: LocalTimeWitness): boolean {
   let action: AdviceFrame | undefined;
   for (const frame of s.valence.instructionActions ?? []) {
@@ -13881,9 +13892,8 @@ function groundedSentenceRegion(
     for (const { sign } of starts[start] ?? []) {
       const action = sign?.synsem.valence.instructionActions?.[0];
       if (!sign || !action || !sign.synsem.head.method || action.span.start !== sourceStart || action.span.end > sourceEnd) continue;
-      const selector = scalarScopeConstraint(sign, context.options, context);
-      if (selector?.kind !== "scalar-unification" || selector.pendingProcedureAdjunctEnd !== action.span.end ||
-          !selector.localTimeIdentity) continue;
+      const time = selectedLocalTime(context, sign);
+      if (!time) continue;
       let endpoint = end;
       if (action.span.end !== sourceEnd) {
         // The subsequent typed Need licenses a local boundary, not the
@@ -13897,12 +13907,11 @@ function groundedSentenceRegion(
         }
         if (!need) continue;
       }
-      const owner = selectedActionOrigin(action);
-      if (selected && (selected.owner !== owner || selected.identity !== selector.localTimeIdentity || timeEnd !== endpoint)) return false;
+      if (selected && (selected.owner !== time.owner || selected.identity !== time.identity || timeEnd !== endpoint)) return false;
       timeEnd = endpoint;
       // This only nominates the original source interval. The materialized local
       // mother must discharge the same Time on this actual owner before folding.
-      selected = { owner, identity: selector.localTimeIdentity };
+      selected = time;
     }
     if (selected) {
       observeTime(selected);
@@ -14883,7 +14892,17 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
  * operand once before the original utterance relation folds them. */
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const attachedAnnexes = new Map<HpsgSign, Annex>();
-  let cuts = authoredSentenceDelimiters(context, starts, false, true, (preceding, sequence) => {
+  let cuts = authoredSentenceDelimiters(context, starts, false, true, (preceding, sequence, measured) => {
+    // An independently headed Action can own a Time but no Amount. The
+    // marker nominates a cut only; groundedSentenceRegion and ownsLocalEvent
+    // still prove the original owner and Time on the actually composed member.
+    if (measured && measured.span.end <= context.tokens[sequence.span.start].sourceStart) {
+      for (const { sign } of starts[sequence.span.end] ?? []) {
+        const timing = selectedLocalTime(context, sign);
+        if (timing && timing.owner !== measured && timing.owner.span.start === context.tokens[sequence.span.end].sourceStart)
+          return true;
+      }
+    }
     // An overt delimiter is not by itself a license to split dependent
     // phases. This product can expose its original marker after the
     // preceding locally grounded annex, whose actual receipt it owns.

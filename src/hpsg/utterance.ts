@@ -26,7 +26,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -26724,7 +26724,7 @@ function procedureMaterialObservation(active: HpsgActiveConstraint | undefined):
   return { stage: "procedure-material-observation", source, key: "utterance-material-observation:" + source.key };
 }
 
-type OpenPreparedRecipient = PreparedTransferConstraint & { stage: "recipient"; pendingEnd: number };
+type OpenPreparedRecipient = Extract<PreparedUnificationInput, PreparedTransferConstraint> & { stage: "recipient"; pendingEnd: number };
 
 /** Carry the registered Method's pending extent without reclassifying its Action. */
 function openPreparedRecipient(active: HpsgActiveConstraint | undefined): OpenPreparedRecipient | undefined {
@@ -31813,6 +31813,22 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   split: number, end: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
+  if (source?.kind === "scalar-unification" && source.selectedProcedureSite === "closed" &&
+      source.materialValence && !source.materialValence.amount && left.stage === "recipient" &&
+      right.stage === "scalar-source" && right.receiving?.kind === "scalar-recipient") {
+    const opened = left.scalar;
+    if (opened?.kind === "scalar-unification" && opened.selectedProcedureSite === "pending" && opened.materialValence?.value === source.materialValence.value &&
+        opened.siteBoundary && source.siteBoundary && opened.siteBoundary.originStart === source.siteBoundary.originStart &&
+        opened.siteBoundary.originEnd === source.siteBoundary.originEnd && right.receiving.siteRange?.end === opened.pendingEnd) return source;
+  }
+  // The original located Method receives its actual selected material
+  // without adopting the material Event as a second administration.
+  if (source?.kind === "scalar-unification" && source.selectedProcedureSite === "closed" &&
+      left.stage === "scalar-source" && left.source.selectedProcedureSite === "closed" &&
+      left.source.materialValence && !left.source.materialValence.amount &&
+      right.stage === "instruction-text" && right.textEvidence?.start === context.tokens[split].sourceStart &&
+      right.textEvidence.end === left.source.materialValence.end && right.textEvidence.end === context.tokens[end - 1].sourceEnd)
+    return source;
   if (source?.kind === "guarded-scalar" && source.precedingProcedure &&
       (left.stage === "scalar-source" && left.source.precedingProcedure &&
         (right.stage === "scope-predicate" || right.stage === "scalar-source" && !right.source.members) ||
