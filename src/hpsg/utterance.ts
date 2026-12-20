@@ -21056,7 +21056,7 @@ interface NativeUtteranceConstraints {
   measuredProhibition?: boolean;
   localAlternateDirective?: true;
   conditionedCalendar?: true;
-  readonly selectedCalendarTarget?: true;
+  readonly selectedCalendarTarget?: "sequence" | "coordination";
   administration: boolean; juxtaposition: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
   adjunct: boolean; terminal: boolean; terminalBody: boolean;
@@ -25022,7 +25022,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
-        adjunct: selected, selectedCalendarTarget: selected || undefined,
+        adjunct: selected, selectedCalendarTarget: selected ? source.calendarSequence ? "sequence" : "coordination" : undefined,
         terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
       nativeRoles: { left: selected ? UtteranceRole.BeforePhrase : 0,
         right: selected ? UtteranceRole.AfterPhrase | UtteranceRole.Following : 0 } };
@@ -31921,9 +31921,10 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         adjunctActions : undefined,
       preservesDose ? body.literalDoseRun : undefined,
       preservesDose && Boolean(body.hasLiteralClock || adjunctHead?.schedule?.timeOfDay?.length), position,
-      // One hold can close its own recipient. A group still needs
-      // independent target selection for its other members.
-      undefined, body.members === 1 ? adjunctConstraints.selectedCalendarTarget : undefined);
+      // A coordinated hold closes its group. A later separate hold needs
+      // individual selection when more than one recipient is present.
+      undefined, adjunctConstraints.selectedCalendarTarget &&
+        (body.members === 1 || adjunctConstraints.selectedCalendarTarget === "coordination") ? true : undefined);
   }
 };
 
