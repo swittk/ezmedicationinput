@@ -128,3 +128,24 @@ it.each([
     }
   }
 });
+
+it.each([
+  ["Take 1 tablet at noon and 2 tablets at bedtime, if dizzy wardpage the clinic.", "wardpage", true],
+  ["Take 1 tablet at noon and 2 tablets at bedtime, notify your doctor if dizzy.", "notify", true],
+  ["Take 1 tablet at noon and 2 tablets at bedtime, call the clinic.", "call", false],
+  ["กิน 1 เม็ดตอนเช้า และ 2 เม็ดก่อนนอน, ถ้าเวียนศีรษะโทรหาคลินิก.", "call", true],
+] as const)("keeps a complete follow-up after the last measured clause: %s", (source, lemma, guarded) => {
+  const p = parseSig(source, provider);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
+    expect(rows.every(row => !row.asNeeded)).toBe(true);
+    expect(rows[0].syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
+    const graph = rows[1].syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma } }]);
+    if (guarded) expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0,
+      condition: { coding: { code: "404640003" } } }]);
+    else expect(graph?.relations ?? []).toHaveLength(0);
+  }
+});

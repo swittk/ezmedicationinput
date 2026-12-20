@@ -2130,10 +2130,10 @@ function adjunctLink(sign: HpsgSign): HpsgUtterance["pending"] {
 }
 
 /** The marker supplies a syntactic slot. Only the implicit conjunction
- * sharing its source with Then can also introduce an occurrence count.
+ * sharing its source with Then can receive a local sequence adjunct or a count.
  * The concrete left edge still owns punctuation and source evidence. */
 const enum AdjunctSlot {
-  Independent = 1, Implicit = 2, Counted = 4, Conjunction = 8, Sequence = 16
+  Independent = 1, Implicit = 2, ImplicitSequence = 4, Conjunction = 8, Sequence = 16
 }
 
 function adjunctSlot(sign: HpsgSign): AdjunctSlot | 0 {
@@ -2142,7 +2142,7 @@ function adjunctSlot(sign: HpsgSign): AdjunctSlot | 0 {
   if (link.kind === "sequence") return AdjunctSlot.Sequence;
   if (link.kind === "independent") return AdjunctSlot.Independent;
   if (!link.implicit) return AdjunctSlot.Conjunction;
-  return implicitCoordinationDelimiter(sign) ? AdjunctSlot.Counted : AdjunctSlot.Implicit;
+  return implicitCoordinationDelimiter(sign) ? AdjunctSlot.ImplicitSequence : AdjunctSlot.Implicit;
 }
 
 interface MarkedAdjunctSelection {
@@ -2243,7 +2243,7 @@ function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bo
 /** A selected, closed Scope whose consequent is advice, not an
  * administration or an open withholding target. The actual caution stays
  * on the advice Action after joining an adjacent medication. */
-export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseContext): "independent" | "recipient" | undefined {
+export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseContext, localSequence = false): "independent" | "recipient" | undefined {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   const conditions = valence.instructionConditionAntecedents;
   const procedure = head.method?.headClass === "procedure" && !head.method.doseReference ? head.method : undefined;
@@ -2283,7 +2283,7 @@ export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseConte
   if (boundary?.sentence && (boundary.followsProcedure ||
       boundaries?.get(sign.span.end + 1)?.predicate && !actions.some(action => action.args.some(arg =>
         arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration)))) return;
-  if (scope.sourceEnd <= scope.targetStart || boundary?.sentence === false) return "recipient";
+  if (localSequence || scope.sourceEnd <= scope.targetStart || boundary?.sentence === false) return "recipient";
 }
 
 /** Standalone advice must not open a recipient/clock search. Its own
@@ -2321,7 +2321,7 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.In
         directive.dependent || directive.complementRelation) return false;
   }
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    (slot === AdjunctSlot.Independent && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action, context?.options)) &&
+    ((slot === AdjunctSlot.Independent || slot === AdjunctSlot.ImplicitSequence) && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action, context?.options)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
@@ -2364,10 +2364,12 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
-  const scoped = implicit && adjacent && right.type !== "utterance-adjunct-phrase" && scopedAdviceAttachment(right, context);
+  const localSequence = slot === AdjunctSlot.ImplicitSequence;
+  const scoped = implicit && adjacent && right.type !== "utterance-adjunct-phrase" && scopedAdviceAttachment(right, context, localSequence);
   if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" &&
-      (scoped === "independent" || scoped === "recipient" && slot === AdjunctSlot.Independent || localMannerAdvice(right)))
-    return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
+      (scoped === "independent" || scoped === "recipient" && (localSequence || slot === AdjunctSlot.Independent) || localMannerAdvice(right)))
+    return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
+      standaloneAdvice: scoped === "recipient" };
   if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
   if (implicit && adjacent && coordination && !right.synsem.valence.instructionActions?.length &&
@@ -2470,7 +2472,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const clock = coordination && implicit && clockFragment(right);
   // A complete maximum occurrence count owns its local delimiter. The
   // selected constraint and schedule share the actual lexical range.
-  const cap = schedule && slot === AdjunctSlot.Counted && selectedOccurrenceCount(right);
+  const cap = schedule && slot === AdjunctSlot.ImplicitSequence && selectedOccurrenceCount(right);
   // A lexical anchor and a phrasal event can both supply a complete
   // schedule dependent. A lexical anchor must cover this very daughter
   // and still be available for attachment to an administration.
@@ -2541,9 +2543,8 @@ function markedAdjunctDaughterRelation(context: HpsgClauseContext): HpsgDaughter
         if (sequenceAdvice(independent)) slots |= AdjunctSlot.Sequence;
       }
       if (selectedAdjunctOperand(sign, AdjunctSlot.Implicit, true, context))
-        slots |= AdjunctSlot.Implicit | AdjunctSlot.Counted;
-      else if (sign.synsem.head.schedule && selectedOccurrenceCount(sign) &&
-          selectedAdjunctOperand(sign, AdjunctSlot.Counted, true, context)) slots |= AdjunctSlot.Counted;
+        slots |= AdjunctSlot.Implicit | AdjunctSlot.ImplicitSequence;
+      else if (selectedAdjunctOperand(sign, AdjunctSlot.ImplicitSequence, true, context)) slots |= AdjunctSlot.ImplicitSequence;
       if (selectedAdjunctOperand(sign, AdjunctSlot.Conjunction, true, context)) slots |= AdjunctSlot.Conjunction;
       return slots;
     },
@@ -2845,7 +2846,8 @@ export function markedAdjunctRule(
       const body = input as UtteranceCurrentConstraint;
       if (body.stage !== "scalar-source") return undefined;
       const source = body.source;
-      const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice);
+      const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice ||
+        source.followUp && source.members === 1 && localAdjunctStarts.get(context)?.has(start));
       const manner = source.kind === "scalar-unification" && source.localArgument;
       if (producer === independentActions && source.key === active.key && !source.signedNegative && !source.directiveScope &&
           manner && manner.mode === "attached" && manner.role === AdviceArgumentRole.Manner && source.members === 1 &&
@@ -20021,7 +20023,7 @@ function extendCore(
         selectedCalendar = local;
     }
   }
-  const localAdvice = headSide === "left" && (selectedCalendar || localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
+  const localAdvice = headSide === "left" && (selectedCalendar || selectedMarkedAdvice.has(adjunct) || localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
     closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0, AdjunctSlot.Independent, context));
   const distribute = !localAdvice && (earlier !== undefined || preparation || markedCalendar && anatomical || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
@@ -21512,6 +21514,7 @@ const closedAuthoredSource = new WeakMap<HpsgClauseContext, {
   signs: WeakSet<HpsgSign>; endings: Map<number, HpsgSign | null>;
 }>();
 type DirectiveBoundary = { sentence: boolean; predicate: boolean; followsProcedure: boolean };
+const localAdjunctStarts = new WeakMap<HpsgClauseContext, Set<number>>();
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, DirectiveBoundary>>();
 /** A single original separator can carry a registered independent Then even
  * when it is a scope delimiter rather than sentence-ending punctuation. */
@@ -21534,14 +21537,19 @@ export function certifyAuthoredText(
   context: HpsgClauseContext, starts: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]
 ): void {
   let sawCandidate = false;
-  let independent: Map<number, DirectiveBoundary> | undefined;
+  let independent: Map<number, DirectiveBoundary> | undefined, local: Set<number> | undefined;
   let previousStart = 0;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     const sentence = isSentenceBoundaryChar(token.original, 0);
-    if (!sentence && !hardConditionDelimiter(token)) continue;
+    const hard = sentence || hardConditionDelimiter(token);
     for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
+      // A projected guarded daughter is offered to MARKED only where the
+      // same original connector can receive it, not at a hard sentence.
+      if (sign.type === "connector-sign" && adjunctSlot(sign) === AdjunctSlot.ImplicitSequence)
+        (local ??= new Set()).add(sign.span.end);
+      if (!hard) continue;
       if (sentence && !sawCandidate && postposedTextCandidate(sign)) sawCandidate = true;
       if (sign.span.end === i + 1 && utteranceLink(sign)?.kind === "independent" &&
           (isSentenceBoundaryChar(context.state.input, token.sourceStart) || !sentence && implicitSequenceDelimiter(sign))) {
@@ -21561,6 +21569,8 @@ export function certifyAuthoredText(
       }
     }
   }
+  if (local) localAdjunctStarts.set(context, local);
+  else localAdjunctStarts.delete(context);
   if (independent) independentDirectiveStarts.set(context, independent);
   else independentDirectiveStarts.delete(context);
   if (!sawCandidate) { closedAuthoredSource.delete(context); return; }
