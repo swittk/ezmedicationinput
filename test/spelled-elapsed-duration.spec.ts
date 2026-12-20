@@ -164,3 +164,54 @@ describe("a selected Activity following a location", () => {
     }
   });
 });
+
+describe("a selected Time and an independently authored Course on the same Action", () => {
+  const fresh = (parsed: ReturnType<typeof parseSig>) => [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext)),
+    JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course)))];
+
+  it.each([
+    ["Instill 3 drops in left eye 15 minutes after bathing for 3 days.", 3, 15, "left eye", "129002005"],
+    ["หยอด 2 หยด ในตาขวา 30 นาที หลังอาบน้ำ เป็นเวลา 3 วัน.", 2, 30, "right eye", "showering"]
+  ] as const)("keeps the offset separate from the course: %s", (source, dose, offset, site, activity) => {
+    for (const input of fresh(parseSig(source))) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity.value).toBe(dose);
+      expect(rows[0].target?.text).toBe(site);
+      const recurrence = rows[0].schedule?.recurrence;
+      expect(recurrence?.courseLength?.value).toBe(3);
+      expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
+      expect(recurrence?.activityTiming).toHaveLength(1);
+      expect(recurrence?.activityTiming?.[0]).toMatchObject({ relation: "after", offset,
+        activity: { coding: { code: activity } } });
+    }
+  });
+
+  it("preserves the procedure duration and following course on either side of a registered Activity", () => {
+    const parsed = parseSig("Rinse mouth with saline for 5 minutes after round for review for 2 weeks.", {
+      instructionConceptMap: { "round for review": { code: "round-review", display: "round for review", role: "activity",
+        coding: { system: "urn:clinic", code: "round-review" } } }
+    });
+    for (const input of fresh(parsed)) {
+      const [row] = importCanonicalCourse(input).stages[0].administrations;
+      const args = row.syntax?.instructionGraph?.actions?.[0].args ?? [];
+      expect(args.filter(arg => arg.role === "duration").map(arg => arg.quantity))
+        .toEqual([{ value: 5, unit: "min" }, { value: 2, unit: "wk" }]);
+      expect(args.find(arg => arg.role === "activity")).toMatchObject({ text: "round for review",
+        relation: "after", coding: { code: "round-review" } });
+    }
+  });
+
+  it("does not divide a whole registered concept just because its last words resemble a course", () => {
+    const parsed = parseSig("Apply 1 g to skin 30 minutes before bathing for 3 days.", {
+      instructionConceptMap: { "bathing for 3 days": { code: "whole", display: "bathing for 3 days", role: "activity",
+        coding: { system: "urn:clinic", code: "whole" } } }
+    });
+    for (const input of fresh(parsed)) {
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.activityTiming?.[0]).toMatchObject({ offset: 30, activity: { coding: { code: "whole" } } });
+      expect(recurrence?.courseLength).toBeUndefined();
+    }
+  });
+});

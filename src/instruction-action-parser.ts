@@ -2504,10 +2504,10 @@ function repeatDateAt(parts: Lexeme[], start: number, limit: number,
 
 /** The selected duration and its argument must cover the same
  * phrase. An offset and a course have different governors. */
-function repeatCourseArgument(parts: Lexeme[], start: number, end: number, input: string): AdviceArgument | undefined {
-  const duration = durationArgumentAt(parts, start, end, input, 0);
-  if (!duration || duration.span?.start !== parts[start].sourceStart ||
-      duration.span.end !== parts[end - 1].sourceEnd) return;
+function completeCourseArgument(parts: Lexeme[], start: number, end: number, input: string, offset = 0): AdviceArgument | undefined {
+  const duration = durationArgumentAt(parts, start, end, input, offset);
+  if (!duration || duration.span?.start !== offset + parts[start].sourceStart ||
+      duration.span.end !== offset + parts[end - 1].sourceEnd) return;
   duration.relation = actionArgumentRelation(key(parts[start]));
   if (repeatCourse(duration)) return duration;
 }
@@ -2635,7 +2635,7 @@ function boundedRepeatTiming(
     if (courseSign && (window || later?.kind === "occurrence" && later.headStart === nextStart &&
         later.period && "period" in later.period) &&
         registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) === start) {
-      const duration = repeatCourseArgument(parts, courseSign.span.start, courseSign.span.end, input);
+      const duration = completeCourseArgument(parts, courseSign.span.start, courseSign.span.end, input);
       if (duration) {
         const from = later ? nextStart : at, stop = later ? nextStart + later.tokens.length : after;
         const args: AdviceArgument[] = [{ role: AdviceArgumentRole.Time, authoredPhrase: true,
@@ -2676,7 +2676,7 @@ function boundedRepeatTiming(
   }
   if (!value) {
     if (!time) return;
-    const duration = repeatCourseArgument(parts, at, after, input);
+    const duration = completeCourseArgument(parts, at, after, input);
     return duration && { start, end, args: [time, duration] };
   }
   const unit = key(parts[after - 1]);
@@ -2758,7 +2758,7 @@ function qualifiedRecurrenceTiming(
     const duration = !course && durationNominalAt(parts, end, limit);
     if (duration) {
       const next = duration.span.end;
-      course = repeatCourseArgument(parts, end, next, input);
+      course = completeCourseArgument(parts, end, next, input);
       if (!course) return;
       end = next;
       continue;
@@ -6697,12 +6697,33 @@ function appendFrameTemporalTail(
   // A choice is one complete Time daughter even when it spans two overt
   // temporal relations. Its covered relation cannot add another clock.
   const selectedTimeSpan = relationTimes?.length === 1 ? relationTimes[0].span : undefined;
-  const nextTimes = relationTimes && (selectedTemporalAdjunct || relationTimes.length > 1 || selectedTimeSpan && temporalIndex >= 0 &&
+  let nextTimes = relationTimes && (selectedTemporalAdjunct || relationTimes.length > 1 || selectedTimeSpan && temporalIndex >= 0 &&
       offset + parts[temporalIndex].sourceStart >= selectedTimeSpan.start &&
       offset + parts[temporalIndex].sourceStart < selectedTimeSpan.end) ? relationTimes
     : temporalIndex >= 0 && relationHasGrammarFeature(temporalRelation, "timeComplement")
       ? timeArgumentsFromParts(parts, temporalIndex + 1, temporalEnd, input, offset, temporalRelation, temporalEnd, options,
           false, definition.semanticClass === "course" || temporalRelation === AdviceRelation.Until) : undefined;
+  // The Action can select both a Time and a separately governed Course.
+  // Retain both original daughters, not one Activity spanning both intervals.
+  let followingCourse: AdviceArgument | undefined;
+  if (!nextTimes && nextTemporal && temporalIndex + 2 < temporalEnd) {
+    const start = temporalIndex + 1;
+    // A relation inside the selected provider nominal belongs to that nominal.
+    const declared = registeredArgumentEnd(parts, start, temporalEnd, input, options, AdviceArgumentRole.Activity);
+    const split = relationIndex(parts, declared, temporalEnd, options);
+    if (split > start && relationHasGrammarFeature(actionArgumentRelation(key(parts[split])), "durationLead") &&
+        (!options?.instructionConceptMap || !resolveMedicationInstructionConcept(
+          canonicalTokenRange(parts, start, temporalEnd), options))) {
+      const course = durationNominalAt(parts, split, temporalEnd);
+      if (course?.span.end === temporalEnd && course.synsem.head.schedule?.duration) {
+        const argument = completeCourseArgument(parts, split, temporalEnd, input, offset);
+        if (argument) {
+          nextTimes = timeArgumentsFromParts(parts, start, split, input, offset, nextTemporal, split, options, false, true);
+          if (nextTimes) followingCourse = argument;
+        }
+      }
+    }
+  }
   // An explicit clock can sit between the recurring position
   // and its governed material. Both remain on the same Repeat.
   const timedMaterial = !nextTimes && temporalRelation === AdviceRelation.With && temporalIndex > 0 &&
@@ -6764,6 +6785,7 @@ function appendFrameTemporalTail(
       appendSelectedTemporalArguments(args, nextTimes, temporalRelation, displacement,
         first && last ? { start: offset + first.sourceStart, end: offset + last.sourceEnd } : undefined);
     }
+    if (followingCourse) pushArgument(args, followingCourse);
   } else if (courseCompanion && (courseCompanion.conceptId ||
       timedMaterial && (courseCompanion.role === AdviceArgumentRole.Substance && courseCompanion.components?.length ||
         courseCompanion.role === AdviceArgumentRole.Object && !courseCompanion.quantity)) &&
