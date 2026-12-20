@@ -296,7 +296,7 @@ function opaqueDirectiveTerminal(frame: AdviceFrame, head: HpsgInstructionDirect
   });
 }
 
-function unresolvedCoordinatedNominal(frame: AdviceFrame, directive: HpsgInstructionDirective) {
+export function unresolvedCoordinatedNominal(frame: AdviceFrame, directive: HpsgInstructionDirective) {
   return directive.directObjectCoordinations?.find(value => frame.args.indexOf(value.argument) >= 0 &&
     !(directive.unresolvedCoordinationTail?.closed && directive.unresolvedCoordinationTail.argument === value.right) &&
     !value.argument.relation && hasAdviceArgumentFacts(value.left) && !hasMultipleAdviceArgumentHeads(value.left) &&

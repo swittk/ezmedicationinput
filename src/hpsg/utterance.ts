@@ -72,7 +72,7 @@ import { signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, disp
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
-import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
+import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -25892,6 +25892,23 @@ function observedFrontedPreparation(sign: HpsgSign, context: HpsgClauseContext):
   return { ...bound, positiveProcedure: true, key: bound.key + ":procedure" };
 }
 
+/** A closed opaque coordinate owns its authored tail without adding
+ * a second coded Action. Use the same selected row as the signed list. */
+function terminalActionExtent(sign: HpsgSign, action: AdviceFrame): boolean {
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const { head, valence } = sign.synsem, directives = valence.instructionDirectives;
+  if (head.method) {
+    // The same source also offers a single Object with an unresolved
+    // conjunct. Its actual directive still decides which reading survives.
+    return head.method.headClass === "procedure" && action.span.end === end &&
+      directives?.length === 1 && directives[0].frame === action &&
+      selectedActionOwnsMethod(action, head.method) && !!unresolvedCoordinatedNominal(action, directives[0]);
+  }
+  if (action.span.end === end) return true;
+  return directives?.length === 1 && directives[0].frame === action &&
+    !!selectedOpaqueActionEnd(valence, directives[0], end);
+}
+
 function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext): TerminalDirectiveObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (closedScopedAdvice(sign))
@@ -25907,9 +25924,9 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   if (cont.clinicalAdjunct?.conditionTarget && valence.instructionWithholding?.length &&
       unmarkedCalendarAdjunct(sign))
     return terminalDirectiveBound(2 * sign.tokens.length + 4, undefined, undefined, undefined, undefined, true);
-  if (closedTerminalInstruction(sign) || context && closedLocalProcedureBody(sign, context) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
+  if (closedTerminalInstruction(sign) || context && closedLocalProcedureBody(sign, context) || localTerminalAlternative(sign) || !head.route && !head.schedule &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-      action.span.start === sign.tokens[0]?.sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
+      action.span.start === sign.tokens[0]?.sourceStart && terminalActionExtent(sign, action) &&
       onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) &&
       onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []) &&
       sign.consumedTokenIndices.length === sign.span.end - sign.span.start && selectedDirectiveClosure(sign).closed)
