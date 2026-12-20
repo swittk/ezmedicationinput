@@ -10110,8 +10110,14 @@ export function instructionActionLexicalCandidates(
             // boundary. The ensuing Course has its own lexical operation.
             const exactClockPair = firstClock && lead + 1 + firstClock.tokens.length === index &&
               registeredArgumentEnd(parts, right + 1, end, sourceText, options, AdviceArgumentRole.Time) <= localEnd;
+            // Any two locally closed registered Time daughters establish
+            // this same boundary. A daypart is not an opaque Object around
+            // the next measured Amount merely because no Course follows it.
+            const closedTimePair = localEnd === end &&
+              governedTimeOperand(parts, lead, index, sourceText, options)?.end === index &&
+              governedTimeOperand(parts, right, end, sourceText, options)?.end === end;
             if (selectedTimes(lead + 1, index, leftRelation) &&
-                ((qualifier || exactClockPair) && selectedTimes(right + 1, localEnd, rightRelation) ||
+                ((qualifier || exactClockPair || closedTimePair) && selectedTimes(right + 1, localEnd, rightRelation) ||
                   punctuated && selectedTimes(right + 1, end, rightRelation))) {
               end = index;
               break;
