@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
 for (const [source, locale, action, condition, recipients] of [
+  ["Do not take 2 tablets every evening on Wednesday then call the clinic unless dizzy.", "en", "take", "unless", [1]],
   ["Do not use 1 drop in the right eye every morning on Wednesday, call the clinic if dizzy.", "en", "use", "if", [1]],
   ["Do not use 1 drop in the right eye every morning on Wednesday, call the clinic unless dizzy.", "en", "use", "unless", [1]],
   ["Do not use 1 drop in the right eye every morning on Wednesday then call the clinic if dizzy.", "en", "use", "if", [1]],

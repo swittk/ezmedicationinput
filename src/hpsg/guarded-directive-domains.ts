@@ -2429,6 +2429,17 @@ function withAdministrationMeasure(source: ScalarUnificationConstraint, status: 
   return { ...source, key, countFreeKey: key, administrationMeasure: status };
 }
 
+function measuredCalendarRecipient(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return value.kind === "scalar-unification" && value.calendarHold === "closed" &&
+    !!value.signedNegative && value.measuredProhibition === (ProhibitionSlot.Head | ProhibitionSlot.Time) &&
+    value.members === 1 && signedConjunct(value);
+}
+
+function guardedCalendarRecipient(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return value.kind === "guarded-scalar" && value.calendarHold === "closed" &&
+    value.directiveScope === "postposed" && value.signedNegative === true && value.members === 1;
+}
+
 function boundedRecurrenceBody(source: ScalarUnificationConstraint): boolean {
   const measured = SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.dose;
   return source.members === 1 && source.scopeOwner && source.pendingStart === undefined &&
@@ -4663,16 +4674,22 @@ function scopedProcedureJoin(a: IndependentActionInput, b: IndependentActionInpu
   // A bare Method inside an Activity cannot by itself supply a medication
   // alternative to the guarded Action. Keep the OR on the two actual scopes.
   const marker = markedFirst ? a : markedLast ? b : undefined;
-  if (measured?.kind === "scalar-unification" && positiveAdministrationRecipient(measured) &&
-      !(marker?.kind === "guarded-scalar" && marker.siteCoordinator === "disjunction" && measured.type === "method-sign") &&
-      (a.kind === "guarded-scalar" || a.kind === "scalar-unification") &&
+  // A condition already closed on the calendar restriction stays on
+  // that action when a separately marked Follow-up joins it.
+  const followUp = a.kind === "guarded-scalar" && guardedCalendarRecipient(a) &&
+    b.kind === "scalar-unification" && b.directiveCoordination === "marked-ancillary" &&
+    b.pendingActionOperator === "conjunction" && b.followUp && b.members === 1 && !b.schedule && !b.prn;
+  const recipient = followUp ? a :
+    measured?.kind === "scalar-unification" && positiveAdministrationRecipient(measured) &&
+    !(marker?.kind === "guarded-scalar" && marker.siteCoordinator === "disjunction" && measured.type === "method-sign") ? measured : undefined;
+  if (recipient && (a.kind === "guarded-scalar" || a.kind === "scalar-unification") &&
       (b.kind === "guarded-scalar" || b.kind === "scalar-unification")) {
     const mark = SIGN_TRAIT_BITS["marked-action"];
-    const schema = selectSchema(a.traits | (markedFirst ? mark : 0), b.traits | (markedLast ? mark : 0));
+    const schema = selectSchema(a.traits | (markedFirst ? mark : 0), b.traits | (markedLast || followUp ? mark : 0));
     if (schema?.construction.operation !== "coordinate-actions") return;
     const result = scalarConstraint(schema, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
-      measured.route, measured.schedule, measured.prn, measured.cycle, measured.clause,
-      a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false);
+      recipient.route, recipient.schedule, recipient.prn, recipient.cycle, recipient.clause,
+      a.members + b.members, a.owned + b.owned, !followUp, a.sourceWidth + b.sourceWidth, false);
     return markedFirst ? retainProceduralAdministration(result) : result;
   }
   const rightMarker = actionOperatorSign(b);
@@ -6150,6 +6167,8 @@ export function composeScopePredicateConstraint(
   // Scoping a measured prohibition keeps its signed Amount in either order.
   // The clinical predicate and directive remain the selected daughters.
   if (directive && target.measuredProhibition) {
+    if (!leftPredicate && measuredCalendarRecipient(target))
+      return guardedScalarDescriptor(closedSignedCalendar(original));
     const key = original.key + "|measured-prohibition:" + target.measuredProhibition;
     return guardedScalarDescriptor(retainRegisteredFollowUp(
       { ...original, key, countFreeKey: key, measuredProhibition: target.measuredProhibition }, !!target.followUp));
@@ -7570,7 +7589,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.calendarHold === "fronted") return { left: 0, right: HoldBoundary };
         if (state.calendarDay === "delimited") return { left: SignedTimeScopeRole, right: 0 };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
-        if (state.calendarHold === "dated") return { left: scalar, right: 0 };
+        if (state.calendarHold === "dated") return { left: scalar | ScheduledDirectiveRecipient, right: 0 };
         if (state.calendarHold === "direct-target" && state.signedAlternative !== "closed-action") return { left: 0, right: ScheduledDirectiveRecipient };
         if (state.calendarHold === "conditioned" || state.calendarHold === "unmarked") return { left: 0, right: 0 };
         if (state.calendarHold === "marked") return { left: SignedTimeScopeRole, right: 0 };
@@ -7614,7 +7633,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // A marked independent Action admits a scalar host on its left;
         // a measured host already advertises ordinary scalar unification.
         const markedAdvice = state.directiveCoordination === "marked-ancillary" && state.independentAdvice;
-        return { left: signedClock | (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
+        return { left: signedClock | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
+            (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (independentScopeOperand(state) ? DirectiveConjunctLeft : 0) |
@@ -7809,7 +7829,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (measureDelimiter?.relation === AdviceRelation.Then &&
           (b.kind === "scalar-unification" || b.kind === "guarded-scalar") &&
           (!measureDelimiter.implicit && markedSafetyOperand(b) ||
-            measureDelimiter.implicit && guardedSequenceAdvice(b))) {
+            guardedSequenceAdvice(b) && (measureDelimiter.implicit || b.followUp))) {
         const mark = selectSchema(measureDelimiter.traits, b.traits);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "right") return;
         const body = scalarConstraint(mark.motherType, b.traits | SIGN_TRAIT_BITS.marked, false, false,
@@ -7817,9 +7837,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const sequencedDirective = !measureDelimiter.implicit ? "explicit" as const :
           measureDelimiter.coordinates && b.followUp ? "coordinated" as const : "guarded" as const;
         const key = body.key + "|sequenced-directive:" + sequencedDirective;
-        return { ...body, sequencedDirective, key, countFreeKey: key };
+        return retainRegisteredFollowUp({ ...body, sequencedDirective, key, countFreeKey: key }, !!b.followUp);
       }
-      if (a.kind === "scalar-unification" && b.kind === "scalar-unification" && b.sequencedDirective) {
+      // A directly adjacent guarded Follow-up requires no invented linker.
+      const adjacentFollowUp = a.kind === "scalar-unification" && b.kind === "guarded-scalar" &&
+        b.followUp && guardedSequenceAdvice(b) && measuredCalendarRecipient(a);
+      if (a.kind === "scalar-unification" &&
+          (b.kind === "scalar-unification" && b.sequencedDirective || adjacentFollowUp)) {
         // A course endpoint still needs its dose. It cannot host a sequenced
         // instruction before that measured recipient has selected it.
         if (a.directCourseResult && !a.members) return;
@@ -7830,7 +7854,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const interval = a.members === 1 && slots && (counted || slots & RepeatFields.ClosedInterval) &&
           !(slots & (RepeatFields.Marked | RepeatFields.Attached)) ? slots : undefined;
         const standing = b.sequencedDirective !== "explicit" && a.schedule && !a.directiveScope;
-        if (interval || (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
+        // The signed calendar remains on its own Action. Only the
+        // registered Follow-up carries the separate local predicate.
+        const calendar = b.followUp && (measuredCalendarRecipient(a) ||
+          a.calendarHold === "dated" && signedConjunct(a));
+        if (calendar && b.kind === "scalar-unification" && b.sequencedDirective === "coordinated")
+          return composeDirectiveCoordination(a, withDirectiveCoordination(b, "marked-ancillary"));
+        if (calendar || interval || (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
           // Only an actual coordinated Action restores the marker bit
           // omitted from scalar traits. Preserve the selected operation
           // through execution, including when both readings carry Then.
@@ -8022,6 +8052,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "scalar-unification" && a.calendarHold === "targeted" &&
           !context.clinicalCache.conditionLookahead?.get(end)?.some(sign =>
             sign.synsem.valence.instructionCondition?.clinicalCondition)) {
+        // The original Hold still owns its governed weekday before a
+        // marked Follow-up. The marker and guard must close separately.
+        if (!start && end + 1 < context.limit && !a.calendarSiteReference &&
+            b.kind === "scalar-unification" && b.calendarDay === "governed" &&
+            a.pendingEnd === context.tokens[end - 1].sourceEnd &&
+            framesStartingAt(context, context.tokens[end + 1].sourceStart).some(isFollowUpAction))
+          return composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, a.pendingEnd);
         // A positioned Calendar has already selected both the Day and
         // the Time. Only a bare weekday tail still needs nominal closure.
         if (!start || end !== context.limit && !(end + 1 === context.limit && afterSentenceBoundary(context, end + 1)) ||

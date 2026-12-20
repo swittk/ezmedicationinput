@@ -26373,7 +26373,8 @@ function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   if (source.sequencedDirective !== "explicit")
     return (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
       guardedSequenceAdvice(right.source) ? source : undefined;
-  return left.stage === "sequence-marker" && !left.pending.implicit && right.source.declaredSafetyScope ? source : undefined;
+  return left.stage === "sequence-marker" && !left.pending.implicit &&
+    (right.source.declaredSafetyScope || source.followUp && guardedSequenceAdvice(right.source)) ? source : undefined;
 }
 
 /** A local explicit coordinator selects an elapsed Action, not a new
