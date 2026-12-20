@@ -29,3 +29,24 @@ it.each([" and ", "; ", ". ", ", "])("retains each procedure and its own nested 
     expect(dosage[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   }
 });
+
+it.each([["or", "disjunction"], ["and", "conjunction"]])("keeps %s between independently guarded procedures with their own materials", (word, relation) => {
+  const body = "Rinse with clean water before shake bottle";
+  const parsed = parseSig("When redness develops " + body + " " + word + " " + body);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions).toHaveLength(2);
+    for (const action of graph.actions) {
+      expect(action.predicate.lemma).toBe("rinse");
+      expect(action.args).toMatchObject([{ role: "substance", text: "clean water" },
+        { role: "activity", text: "shake bottle" }]);
+    }
+    expect(graph.relations).toMatchObject([{ kind: "when", condition: { text: "redness develops" } },
+      { kind: "when", condition: { text: "redness develops" } }]);
+    expect(graph.connectorSpans).toMatchObject([{ coordination: relation,
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }]);
+  }
+});

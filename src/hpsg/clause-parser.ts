@@ -15871,6 +15871,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // Name that lexical candidate before Event ports are interned.
     // Keep admission, competing governors and suffix checks in apply.
     const nominees = new Map<number, ActivityNomination | null>();
+    let byAction: Map<number, ActivityNomination | null> | undefined;
     for (const { span: { start } } of workflows) {
       if (nominees.has(start)) continue;
       let head: HpsgSign | undefined;
@@ -15882,10 +15883,17 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
       const syntax = head?.synsem.cont.eventSyntax;
       const relation = syntax?.kind === "head" && syntax.heads.length === 1 ? syntax.heads[0].relation : undefined;
-      nominees.set(start, head && (relation === "before" || relation === "after")
-        ? { head, relation, candidate: uniqueLexicalProcedure(context, limit, starting(head.span.end)) } : null);
+      const nomination: ActivityNomination | null = head && (relation === "before" || relation === "after")
+        ? { head, relation, candidate: uniqueLexicalProcedure(context, limit, starting(head.span.end)) } : null;
+      nominees.set(start, nomination);
+      if (nomination?.candidate) {
+        const at = nomination.candidate.span.start;
+        const index = byAction ??= new Map();
+        index.set(at, index.has(at) ? null : nomination);
+      }
     }
     context.clinicalCache.activityNominees = nominees;
+    context.clinicalCache.activityNomineeAt = byAction;
   },
   apply(modifiers, limit, starting, ending, offer, context) {
     lexicalSubstanceClosure.apply(modifiers, limit, starting, ending, offer, context);

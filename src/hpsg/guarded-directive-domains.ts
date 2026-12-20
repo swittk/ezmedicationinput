@@ -15,11 +15,11 @@ import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartin
 import { closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, directRepeatNominal } from "./action-scope";
 import { modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
-import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
+import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
-import { bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
+import { conditionalDirectiveBoundaryAt, bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, sealOrderedPrefix, refineLocalSequenceMember, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, inertThenSiteArity, spansSitePair,
@@ -4791,7 +4791,7 @@ function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: Te
 }
 
 function composeScalarConstraintFields(
-  left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
+  left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
   if (right.eventTail === "required" || left.eventTail === "required" &&
       (left.pendingEnd !== sourceEnd || right.eventTail !== "whole")) return;
@@ -4868,10 +4868,10 @@ function composeScalarConstraintFields(
     }
     // A Method's original Event is a schedule, not an ancillary Activity.
     if (scheduled) return result;
-    // The local procedure anchor is only constructed for a selected finite
-    // Action. Attaching a second Activity cannot erase the same owner.
-    const ownsProcedureActivities = selectedTimeEvent && !left.siteBoundary?.nonfinite || timedProcedure || !!left.ownsProcedureActivities ||
-      !!left.localProcedureAnchor || !!left.siteBoundary && !left.siteBoundary.nonfinite;
+    // A material or target closes its local Action even inside an Event.
+    // Only a separately licensed directive owns the Activity at this level.
+    const ownsProcedureActivities = selectedTimeEvent && !left.siteBoundary?.nonfinite || timedProcedure || !!left.ownsProcedureActivities || independentlyLicensed ||
+      !!left.siteBoundary && !left.siteBoundary.nonfinite;
     const key = result.key + "|local-procedure-activity-bound" +
       (left.procedurePeriod === "bound" ? "|procedure-period-bound" : "") +
       (left.localProcedureAnchor ? "|bound-material" : "") + (ownsProcedureActivities ? "|owned-activities" : "");
@@ -5320,9 +5320,9 @@ function composeScalarConstraintFields(
  * The guarded continuation below shares its body without erasing a guard
  * from an actual semantic source or constructing a replacement Sign. */
 export function composeScalarUnificationConstraint(
-  left: ScalarUnificationConstraint, right: ScalarUnificationConstraint, sourceStart: number, sourceEnd: number
+  left: ScalarUnificationConstraint, right: ScalarUnificationConstraint, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
-  return composeScalarConstraintFields(left, right, sourceStart, sourceEnd);
+  return composeScalarConstraintFields(left, right, sourceStart, sourceEnd, independentlyLicensed);
 }
 
 /** An actual bare intrinsic predicate is an input of the original scope
@@ -5898,10 +5898,10 @@ export function inheritsLocalProcedureScope(
 export function composeGuardedScalarConstraint(
   left: ScalarUnificationConstraint | GuardedScalarConstraint,
   right: ScalarUnificationConstraint | GuardedScalarConstraint,
-  sourceStart: number, sourceEnd: number
+  sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): GuardedScalarConstraint | undefined {
   if (left.kind !== "guarded-scalar" && right.kind !== "guarded-scalar") return;
-  const value = composeScalarConstraintFields(left, right, sourceStart, sourceEnd);
+  const value = composeScalarConstraintFields(left, right, sourceStart, sourceEnd, independentlyLicensed);
   if (!value) return;
   const scalar = left.measuredClinicalScope || right.measuredClinicalScope ? measuredClinicalScalar(value) : value;
   // This original scalar refinement cannot drop its single closed
@@ -5918,7 +5918,7 @@ export function composeGuardedScalarConstraint(
 /** One schema-only dispatch for the existing producer to bind. No role
  * bits, new producer identity or semantic execution are installed here. */
 export function composeScalarScopeConstraint(
-  left: ScalarScopeConstraint, right: ScalarScopeConstraint, sourceStart: number, sourceEnd: number, sentenceInitial = false
+  left: ScalarScopeConstraint, right: ScalarScopeConstraint, sourceStart: number, sourceEnd: number, sentenceInitial = false, independentlyLicensed = false
 ): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   if (left.kind === "scope-predicate" || right.kind === "scope-predicate") {
     return composeScopePredicateConstraint(left, right, sentenceInitial);
@@ -5937,8 +5937,8 @@ export function composeScalarScopeConstraint(
       !(left.traits & SIGN_TRAIT_BITS.dose) || !left.scopeOwner || left.preparationBinding || left.signedNegative ||
       left.pendingEnd !== undefined || left.directiveScope || left.traits & (SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const result = left.kind === "guarded-scalar" || right.kind === "guarded-scalar"
-    ? composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd)
-    : composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd);
+    ? composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed)
+    : composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed);
   if (result && direct && right.courseResult)
     return retainCourseResult(result, right.courseResult, true);
   return result && right.courseResult && left.kind === "scalar-unification" &&
@@ -7122,6 +7122,16 @@ function hasSelectedConsequent(context: HpsgClauseContext, end: number): boolean
   return boundary && prefix.start <= end || !!framesStartingAt(context, next.sourceStart).length;
 }
 
+/** The same finite Action may be nominated as the grammatical Activity of
+ * an earlier governor. A material argument closes its local valence; it does
+ * not itself give that embedded occurrence an independent directive scope. */
+function independentActivityAnchor(context: HpsgClauseContext, start: number, split: number): boolean {
+  const nomination = context.clinicalCache.activityNomineeAt?.get(start);
+  if (nomination?.candidate?.span.end !== split ||
+      !context.clinicalCache.localProcedureArguments?.get(nomination.head.span.start)) return true;
+  return directiveSurfaceLicensed(context.tokens, start, at => conditionalDirectiveBoundaryAt(context, at));
+}
+
 /** Existing native factor declaration. compose receives only open
  * constraints. Realization still invokes the registered ordinary rule on
  * its selected actual daughter edge; it never constructs from this key. */
@@ -7387,7 +7397,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scalar-unification" &&
           b.localProcedureActivity === "open" && !a.markerSide && a.members === 1 && !a.events &&
           a.sourceEnd === context.tokens[_split - 1].sourceEnd) {
-        return composeScalarConstraintFields(a.localNeed, b, a.sourceStart, context.tokens[end - 1].sourceEnd);
+        return composeScalarConstraintFields(a.localNeed, b, a.sourceStart, context.tokens[end - 1].sourceEnd,
+          !!a.localNeed.localProcedureAnchor && independentActivityAnchor(context, start, _split));
       }
       const receiver = a.kind === "procedure-sequence" ? b.kind === "scalar-unification" &&
         (b.procedureCadence || position) && a.localNeed || undefined : a;
@@ -7862,7 +7873,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
               !!condition.conditionalIndication, context.tokens)) return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd,
-          leftScalar.kind === "scope-predicate" && (start === 0 || afterSentenceBoundary(context, start)));
+          leftScalar.kind === "scope-predicate" && (start === 0 || afterSentenceBoundary(context, start)),
+          leftScalar.kind !== "scope-predicate" && !!leftScalar.localProcedureAnchor &&
+          rightScalar.kind !== "scope-predicate" && rightScalar.localProcedureActivity === "open" &&
+          independentActivityAnchor(context, start, _split));
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;

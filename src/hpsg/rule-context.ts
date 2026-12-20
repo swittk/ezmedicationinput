@@ -216,6 +216,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Fallback daughters awaiting the actual native Activity construction. */
     temporalWorkflows?: HpsgSign[];
     activityNominees?: Map<number, ActivityNomination | null>;
+    /** The same unambiguous registered temporal nomination, keyed by the nominated Action’s start. */
+    activityNomineeAt?: Map<number, ActivityNomination | null>;
     /** Actual fallback rows with competing anatomical governors. */
     pendingTemporalFragments?: Map<HpsgPatientInstructionFeature, PendingActivity>;
     pendingActivities?: Map<HpsgSign, PendingActivity>;
