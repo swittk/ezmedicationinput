@@ -370,3 +370,46 @@ it("keeps fronted predicates with their own procedure across independently measu
     }
   }
 }, 30000);
+
+it("preserves every selected Boolean operand and the independent dose as the antecedent grows", () => {
+  const actions: NonNullable<ParseOptions["instructionActionMap"]> = { inspect: {
+    code: "inspect", display: "Inspect", semanticClass: "observe", procedural: true,
+    realizer: "object-duration", argumentParser: "object-duration"
+  } };
+  const baseline: number[][] = [];
+  for (const expanded of [false, true]) {
+    if (expanded) for (let i = 0; i < 64; i++) {
+      const name = "unrelated-finding-action-" + i;
+      actions[name] = { ...actions.inspect, code: name };
+    }
+    const runs: number[][] = [];
+    for (const n of [2, 4, 8]) {
+      const terms: string[] = [];
+      for (let i = 0; i < n; ++i) terms.push(i % 2 ? "nauseous" : "dizzy");
+      const src = "If " + terms.join(" OR if ") + ", inspect temperature daily. Take 1 tablet twice daily.";
+      observations.length = 0;
+      const parsed = parseSig(src, { instructionActionMap: actions });
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      let visits = 0, pairs = 0;
+      for (const stats of observations) { visits += stats.inputIncidenceVisits; pairs += stats.constructivePairs; }
+      runs.push([visits, pairs]);
+      for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+        const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(s => s.administrations);
+        const graph = rows.find(r => r.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "inspect"))?.syntax?.instructionGraph;
+        expect(graph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0, condition: {
+          operator: "any", operands: terms.map(text => ({ text }))
+        } });
+        const meds = rows.filter(row => row.amounts?.length);
+        expect(meds).toHaveLength(1);
+        expect(meds[0].amounts?.[0].quantity?.value).toBe(1);
+        expect(meds[0].schedule?.recurrence?.frequency).toBe(2);
+        expect(meds[0].predicate || meds[0].asNeeded).toBeFalsy();
+      }
+    }
+    if (expanded) expect(runs).toEqual(baseline); else baseline.push(...runs);
+    for (let i = 0; i < 2; ++i) {
+      expect(runs[0][i]).toBeGreaterThan(0);
+      expect(runs[2][i] - runs[1][i]).toBeLessThanOrEqual(2 * (runs[1][i] - runs[0][i]) + 2);
+    }
+  }
+}, 30000);

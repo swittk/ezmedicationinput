@@ -50,7 +50,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
 import { implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
-import { visitConditionChoices } from "./guard-support";
+import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
@@ -13137,13 +13137,13 @@ function groundedSentenceRegion(
   proveSplitHead: boolean, requireIndependentSupport: boolean,
   allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination") => void,
   signed?: ReturnType<typeof localSignedSentence>,
-  observeCondition?: (start: number, end: number, predicate?: CanonicalInstructionCondition) => boolean
+  observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => boolean
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
   let anchored = !!signed, covered = start, witnessed = signed?.closed ? end : start, localInstructionStart = end;
-  let predicateChoices: Map<number, number> | undefined;
+  let predicateChoices: Map<number, number> | undefined, innerPredicateEnds: Map<number, number> | undefined;
   let localDay = false, localDayConjunction = false, hasLocalReference = false;
   if (requireIndependentSupport && allowSelectedLocalInstruction && retainPhaseDependencies) {
     scan: for (let i = start; i < end; i++) {
@@ -13292,9 +13292,15 @@ function groundedSentenceRegion(
       if (observeCondition && condition && i <= witnessed && scopePredicateConstraint(sign)?.localPredicate &&
           condition.sourceStart === tokens[i].sourceStart && condition.sourceEnd === tokens[sign.span.end - 1].sourceEnd) {
         const selected = condition.predicate?.span;
-        if (!observeCondition(selected?.start ?? condition.sourceStart, selected?.end ?? condition.sourceEnd, condition.predicate)) return false;
-        if (condition.predicate && "operator" in condition.predicate)
-          visitConditionChoices(condition.predicate, range => (predicateChoices ??= new Map()).set(range.start, range.end));
+        if (!observeCondition(selected?.start ?? condition.sourceStart, selected?.end ?? condition.sourceEnd, condition.sourceStart, condition.predicate)) return false;
+        // The outer proof has already published every connective below its
+        // own marked daughters. Do not walk overlapping suffix proofs again.
+        if (condition.predicate && "operator" in condition.predicate &&
+            (innerPredicateEnds?.get(condition.sourceStart) ?? -1) < condition.sourceEnd)
+          visitConditionSyntax(condition.predicate, range => {
+            if (range.marker) (innerPredicateEnds ??= new Map()).set(range.start, condition.sourceEnd);
+            else (predicateChoices ??= new Map()).set(range.start, range.end);
+          });
         witnessed = Math.max(witnessed, sign.span.end);
       }
       const syntax = cont.eventSyntax;
@@ -13784,8 +13790,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   if (!cuts?.length) return;
   const ends = new Int32Array(context.limit + 1);
   const scalarEnds = new Map<number, number>();
-  type ConditionWitness = { predicate?: CanonicalInstructionCondition };
-  type ConditionClaims = { starts: Map<number, Map<number, ConditionWitness>>; count: number };
+  type ConditionWitness = { end: number; predicate?: CanonicalInstructionCondition };
+  type ConditionClaims = { starts: Map<number, Map<number, ConditionWitness>>; markers: Map<number, ConditionWitness[]>; count: number };
   const localConditions = new Map<number, ConditionClaims>();
   const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
   let start = 0, hasProduct = false, hasSigned = false;
@@ -13800,14 +13806,18 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, kind => {
       if (kind === "scalar") scalar = true;
       else coordinated = true;
-    }, signed, (from, to, predicate) => {
+    }, signed, (from, to, marker, predicate) => {
       let claims = localConditions.get(start);
-      if (!claims) localConditions.set(start, claims = { starts: new Map(), count: 0 });
+      if (!claims) localConditions.set(start, claims = { starts: new Map(), markers: new Map(), count: 0 });
       let ends = claims.starts.get(from);
       if (!ends) claims.starts.set(from, ends = new Map());
       const previous = ends.get(to);
       if (previous) return equalStructuredValues(previous.predicate, predicate);
-      ends.set(to, { predicate });
+      const witness = { end: to, predicate };
+      ends.set(to, witness);
+      let heads = claims.markers.get(marker);
+      if (!heads) claims.markers.set(marker, heads = []);
+      heads.push(witness);
       claims.count++;
       return true;
     })) return;
@@ -13868,10 +13878,18 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (!witness || !equalStructuredValues(witness.predicate, root)) continue;
         received.add(witness);
         if (!root || !("operator" in root) || received.size === claims.count) continue;
+        // The original registered marker/predicate product owns that exact
+        // nested marker. Its local alternatives do not demand an independent
+        // consequent, unless they reach beyond the selected outer predicate.
+        if (range) visitConditionSyntax(root, syntax => {
+          if (!syntax.marker) return;
+          for (const child of claims.markers.get(syntax.start) ?? [])
+            if (child.end <= range.end) received.add(child);
+        });
         // Shorter lexical predicates may be actual operands of this selected
         // compound, not separately owed consequents. Identical source alone
         // does not discharge them: the selected typed meaning must agree too.
-        const pending = [root as CanonicalInstructionCondition];
+        const pending: CanonicalInstructionCondition[] = [root];
         while (pending.length) {
           const current = pending.pop()!;
           if ("operator" in current) for (const child of current.operands) {

@@ -57,23 +57,24 @@ function coverage(edge: Edge): Token[] {
   return result.sort((a, b) => a.index - b.index);
 }
 
-// A closed Boolean predicate owns its original lexical operators, not every
-// coordinator in its printed extent. Retain only their source ranges.
-type GuardChoices = TextRange | { left: GuardChoices; right: GuardChoices };
-const choiceSources = new WeakMap<HpsgSign["fs"] | CanonicalInstructionCondition, GuardChoices>();
-function choiceSupport(sign: HpsgSign): GuardChoices | undefined {
+// A closed Boolean predicate owns its registered coordinators and attached
+// conditional markers, not every lexical alternative in its printed extent.
+type GuardSyntax = TextRange & { marker?: true };
+type GuardSyntaxTree = GuardSyntax | { left: GuardSyntaxTree; right: GuardSyntaxTree };
+const guardSyntaxSources = new WeakMap<HpsgSign["fs"] | CanonicalInstructionCondition, GuardSyntaxTree>();
+function syntaxSupport(sign: HpsgSign): GuardSyntaxTree | undefined {
   if (sign.type === "guard-operator-sign" && sign.synsem.cont.guard?.operator === "any") {
     const tokens = sign.tokens;
     if (tokens.length) return { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd };
   }
-  return choiceSources.get(sign.fs);
+  return guardSyntaxSources.get(sign.fs);
 }
-export function retainConditionChoices(predicate: CanonicalInstructionCondition, sign: HpsgSign): void {
-  const source = choiceSources.get(sign.fs);
-  if (source) choiceSources.set(predicate, source);
+export function retainConditionSyntax(predicate: CanonicalInstructionCondition, sign: HpsgSign): void {
+  const source = guardSyntaxSources.get(sign.fs);
+  if (source) guardSyntaxSources.set(predicate, source);
 }
-export function visitConditionChoices(predicate: CanonicalInstructionCondition, visit: (range: TextRange) => void): void {
-  const root = choiceSources.get(predicate);
+export function visitConditionSyntax(predicate: CanonicalInstructionCondition, visit: (range: GuardSyntax) => void): void {
+  const root = guardSyntaxSources.get(predicate);
   if (!root) return;
   const pending = [root];
   while (pending.length) {
@@ -100,8 +101,16 @@ export function guardSupport(left: HpsgSign, right: HpsgSign, rule: string,
     get consumedTokenIndices() { return edge.contribution.tokenIndices; },
     get evidence() { return history.read(); }
   };
-  const lChoice = choiceSupport(left), rChoice = choiceSupport(right);
-  if (lChoice || rChoice) choiceSources.set(result.fs, lChoice && rChoice ? { left: lChoice, right: rChoice } : (lChoice ?? rChoice)!);
+  // The original head-marker mother already attached this overt conditional
+  // to the selected inner predicate. A suffix beginning at that same marker
+  // is a local alternative, not a second external consequent obligation.
+  const boundMarker = mother.type === "head-marker-phrase" && mother.synsem === right.synsem &&
+    left.type === "guard-marker-sign" && left.synsem.cont.guard?.marker && right.synsem.cont.guard?.expression;
+  const leftSyntax: GuardSyntaxTree | undefined = boundMarker && left.tokens.length
+    ? { start: left.tokens[0].sourceStart, end: left.tokens[left.tokens.length - 1].sourceEnd, marker: true }
+    : syntaxSupport(left);
+  const rightSyntax = syntaxSupport(right);
+  if (leftSyntax || rightSyntax) guardSyntaxSources.set(result.fs, leftSyntax && rightSyntax ? { left: leftSyntax, right: rightSyntax } : (leftSyntax ?? rightSyntax)!);
   edges.set(result, edge);
   return history.attach(result);
 }
