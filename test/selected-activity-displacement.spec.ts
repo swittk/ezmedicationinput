@@ -38,3 +38,42 @@ it("does not invent a named Activity or firing time for unregistered text", () =
     expect(nextDueDoses(wire, query)).toEqual([]);
   }
 });
+
+const apply = "Apply 1 g to skin 30 minutes before station round";
+const instill = "Instill 2 drops in the right eye within 15 minutes after bathing";
+const noon = "Take 3 tablets at noon";
+const skin = [1, "181469002", "before", "round", 30, undefined, undefined];
+const eye = [2, "1290032005", "after", "129002005", undefined, 15, undefined];
+const oral = [3, undefined, undefined, undefined, undefined, undefined, "NOON"];
+it.each([
+  [apply + ". " + instill + ".", [skin, eye], []],
+  [instill + ". " + apply + ".", [eye, skin], []],
+  [apply + ". " + instill + ". " + noon + ".", [skin, eye, oral], ["2027-01-01T12:00:00+00:00"]],
+  [noon + ". " + instill + ". " + apply + ".", [oral, eye, skin], ["2027-01-01T12:00:00+00:00"]],
+  ["หยอด 2 หยด ในตาขวา 30 นาที หลังอาบน้ำ. รับประทาน 1 เม็ดตอนเที่ยง.", [
+    [2, "1290032005", "after", "showering", 30, undefined, undefined], [1, undefined, undefined, undefined, undefined, undefined, "NOON"]
+  ], ["2027-01-01T12:00:00+00:00"]]
+] as const)("keeps each independently measured Activity and clock on its own administration: %s", (text, expected, due) => {
+  const parsed = parseSig(text, options);
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const original of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(original));
+    const members = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    const rows = members.map(row => {
+      const recurrence = row.schedule?.recurrence;
+      const activity = recurrence?.activityTiming?.[0];
+      return [row.amounts[0]?.quantity?.value, row.target?.coding?.[0]?.code, activity?.relation, activity?.activity?.coding?.code,
+        activity?.offset, activity?.offsetMax, recurrence?.anchors?.[0]];
+    });
+    expect(rows).toEqual(expected);
+    expect(nextDueDoses(wire, {...query, limit: 1})).toEqual(due);
+  }
+});
+it("retains a following condition rather than admitting an unconditional noon dose", () => {
+  const parsed = parseSig(apply + ". " + noon + " if dizzy.", options);
+  for (const original of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(original))).stages.flatMap(s => s.administrations);
+    const timed = rows.find(row => row.amounts?.[0]?.quantity?.value === 3);
+    expect(timed?.asNeeded).toBe(true);
+  }
+});

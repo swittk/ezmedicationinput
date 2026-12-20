@@ -2200,6 +2200,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   // the two facing members. No argument, modifier or choice can cross
   // it. The native rule can therefore join independent intervals in
   // source order without repeatedly materializing the whole prefix.
+  const sourceClosed = atClauseEnd(starts, at, limit);
   const independent = !!unify && relation === "independent" && !begin && !mixed &&
     !openAttachments &&
     members.every((m, i) => m.owner && !m.owner.polarity && !m.owner.modality &&
@@ -2207,7 +2208,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       !m.groupBound && m.time && m.daughters.some(d => d.synsem.head.dose?.actionBinding) &&
       m.daughters.every(d => !d.synsem.head.schedule ||
         (d === m.time || d.synsem.head.schedule.calendarEvents?.length) &&
-        !d.synsem.head.schedule.activityTiming && !d.synsem.valence.temporal?.constraints?.length));
+        (!d.synsem.head.schedule.activityTiming || sourceClosed && d === m.time && selectedActivityTiming(m)) &&
+        !d.synsem.valence.temporal?.constraints?.length));
   // An intervening administration instruction is local only if each
   // independent member binds its own Amount and the Event's nominal
   // to its own Action. Clock attachment, extra governors and shared
@@ -2831,24 +2833,23 @@ export function measuredConsequent(
   return { assemble, end, delimiter };
 }
 
-/** Each measured member binds its own lexical arguments. When the
- * native rules discharge every obligation directly, no other interval
- * needs publishing. Otherwise the same boundaries admit competing local
- * derivations and the selected utterance must still own every argument.
- * Implicit links are determined by the actual juxtaposition production. */
-/** The singleton uses the same selected native daughter proof as
- * separately measured commands. An owned relative Event cannot be
- * downgraded to text just because there is no outer coordinator. */
+/** The selected Event must supply one resolved, originally registered Activity.
+ * The independent clause receiver and the standalone receiver both validate
+ * the actual measured owner after the same native daughter unifications. */
+function selectedActivityTiming(member: Administration) {
+  const source = member.time?.synsem;
+  const events = source?.cont.eventSelections, schedule = source?.head.schedule?.activityTiming;
+  if (schedule?.length !== 1 || events?.length !== 1 || events[0].daughters.length !== 1) return;
+  const daughter = events[0].daughters[0];
+  return daughter.nominal.temporalActivity && !daughter.unresolved ? schedule : undefined;
+}
+
 function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
   unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   member: Administration, end: number): HpsgSign | undefined {
   if (!atClauseEnd(starts, end, context.limit)) return;
-  const source = member.time, events = source?.synsem.cont.eventSelections;
-  const schedule = source?.synsem.head.schedule?.activityTiming;
-  const owner = member.owner;
-  if (!owner || owner.polarity || owner.modality || member.prn || member.instruction || member.postposed ||
-      !schedule || schedule.length !== 1 || events?.length !== 1 || events[0].daughters.length !== 1 ||
-      !events[0].daughters[0].nominal.temporalActivity || events[0].daughters[0].unresolved) return;
+  const schedule = selectedActivityTiming(member), owner = member.owner;
+  if (!schedule || !owner || owner.polarity || owner.modality || member.prn || member.instruction || member.postposed) return;
   let sign: HpsgSign | undefined;
   for (const daughter of member.daughters) {
     sign = sign ? registeredNativeDaughter(unify, context, sign, daughter) : daughter;
