@@ -2590,7 +2590,7 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
 }
 
 function signedSentenceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  return !!sign.synsem.valence.instructionCoordinations?.length &&
+  return (!!sign.synsem.valence.instructionCoordinations?.length || independentWarnings(sign.synsem, true)) &&
     !sign.synsem.cont.utterance && !sign.synsem.cont.clinicalAdjunct &&
     closedSignedSentenceMember(sign.synsem, sourceRange(sign), context) &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
@@ -16896,9 +16896,9 @@ function join(
   // Ellipsis asks only for the incoming member. A following measured
   // member cannot reopen the signed directive at the hard boundary.
   const independentWarning = connective.implicit && connective.kind === "independent" && !condition &&
-    isSentenceBoundaryChar(context.state.input, connective.sourceRange.start) && (closedSignedSentenceRun(b, context) ||
-      !b.members[0].choice && !!b.members[0].synsem.valence.instructionCoordinations?.length &&
-      closedSignedSentenceMember(b.members[0].synsem, b.members[0].sourceRange, context));
+    isSentenceBoundaryChar(context.state.input, connective.sourceRange.start) &&
+    (!next.choice && (next.synsem.valence.instructionCoordinations?.length || independentWarnings(next.synsem, true)) &&
+      closedSignedSentenceMember(next.synsem, next.sourceRange, context) || closedSignedSentenceRun(b, context));
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
     !timedLocalProcedure && !independentLimit && !independentWarning &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
@@ -20714,14 +20714,20 @@ function pendingSlots(link: NonNullable<HpsgUtterance["pending"]>): number {
   return UtteranceRole.BeforeCalendar | (link.kind === "coordination" ? UtteranceRole.BeforeConjunction :
     link.implicit ? 0 : UtteranceRole.BeforeSequence);
 }
-/** Only complete negative instructions with no measured argument
- * can share an implicit delimiter with a following positive dose. */
-function independentWarnings({ head, valence, cont }: HpsgSynsem): boolean {
+/** Only complete negative instructions with no measured argument can
+ * share an implicit delimiter. An independent unpositioned sentence must
+ * also have no authored scope for a receiving Action. */
+export function independentWarnings({ head, valence, cont }: HpsgSynsem, unpositioned = false): boolean {
   const actions = valence.instructionActions;
-  return !head.method && !head.dose && !head.schedule && !valence.site && !valence.prn &&
-    !cont.guard && !cont.condition && !valence.instructionCondition && !!actions?.length &&
-    actions.every(action => action.force === AdviceForce.Warning && action.polarity === AdvicePolarity.Negate &&
-      !action.modality && !action.args.some(arg => arg.quantity));
+  if (head.method || head.dose || head.schedule || valence.site || valence.prn ||
+      cont.guard || cont.condition || valence.instructionCondition || !actions?.length) return false;
+  for (const action of actions) {
+    if (action.force !== AdviceForce.Warning || action.polarity !== AdvicePolarity.Negate || action.modality) return false;
+    for (const arg of action.args)
+      if (arg.quantity || unpositioned && (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration ||
+          arg.role === AdviceArgumentRole.Condition || arg.role === AdviceArgumentRole.Amount)) return false;
+  }
+  return true;
 }
 function frontedIndependentWarnings(sign: HpsgSign): boolean {
   return !sign.synsem.cont.clinicalAdjunct && independentWarnings(sign.synsem) && terminalInstruction(sign);
@@ -31539,7 +31545,7 @@ export function utteranceCurrentQuery(
       if (lexical) return lexical;
       const reference = head.method?.doseReference;
       if (reference?.unit && !head.dose && !valence.prn && !cont.guard &&
-          valence.instructionActions?.length === 1 && reference.frame.args.length > 1 &&
+          valence.instructionActions?.length === 1 && administration(sign) &&
           selectedActionOrigin(reference.frame) === selectedActionOrigin(valence.instructionActions[0]) &&
           reference.frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
           closed(sign) && selectedDirectiveClosure(sign).closed)

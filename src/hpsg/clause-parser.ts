@@ -146,7 +146,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
-  sourceClosedProcedure, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
+  sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, certifyAuthoredText, postposedAuthoredText,
 } from "./utterance";
@@ -13279,6 +13279,7 @@ function groundedSentenceRegion(
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
   let measuredProcedure = false, directionalEnd = -1;
   let anchored = !!signed, covered = start, witnessed = signed?.closed ? end : start, localInstructionStart = end;
+  const signedAction = signed?.closed?.synsem.valence.instructionActions?.[0];
   let predicateChoices: Map<number, number> | undefined, innerPredicateEnds: Map<number, number> | undefined;
   let localDay = false, localDayConjunction = false, hasLocalReference = false;
   if (requireIndependentSupport && allowSelectedLocalInstruction && retainPhaseDependencies) {
@@ -13410,7 +13411,19 @@ function groundedSentenceRegion(
       // day domain and its explicit receiving coordination in this interval.
       const localComplement = hasLocalReference && localDay && localDayConjunction &&
         timing?.timingReference === "previous-weekday-complement";
-      if (sign.span.end > end || head.method?.doseReference || timing?.timingReference && !localComplement ||
+      const reference = head.method?.doseReference;
+      // A reference with its exact Object already selected by this closed
+      // signed Action is internal, not a separate cross-sentence dependency.
+      let containedReference = false;
+      if (reference && signedAction && !reference.frame.polarity && !reference.frame.modality &&
+          reference.frame.span.start > signedAction.span.start && reference.frame.span.end <= signedAction.span.end &&
+          equalStructuredValues(signedAction.predicate, reference.frame.predicate))
+        for (const argument of signedAction.args) {
+          if (!equalStructuredValues(argument, reference.argument)) continue;
+          containedReference = true;
+          break;
+        }
+      if (sign.span.end > end || reference && !containedReference || timing?.timingReference && !localComplement ||
           valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
           cont.regimenAdjustment && !adjustment?.operands.has(sign) ||
           !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
@@ -13890,16 +13903,18 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
         sign.synsem.valence.instructionActions?.length !== 1 || sign.synsem.valence.instructionReferences?.length ||
         sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.utterance || !selectedDirectiveClosure(sign).closed ||
         !closedSignedSentenceMember(sign.synsem, span, context)) continue;
-    const action = sign.synsem.valence.instructionActions[0];
-    const time = action.args[action.args.length - 1];
-    if (!time?.authoredPhrase || !isCadenceArgument(time) || time.span?.end !== action.span.end) continue;
+    const action = sign.synsem.valence.instructionActions[0], time = action.args[action.args.length - 1];
+    const cadence = !!time?.authoredPhrase && isCadenceArgument(time) && time.span?.end === action.span.end;
+    if (!cadence && !independentWarnings(sign.synsem, true)) continue;
     if (lexical && !equalStructuredValues(lexical.synsem, sign.synsem)) return;
     if (!lexical || lexical.score < sign.score) lexical = sign;
   }
   if (lexical) {
-    const owner = selectedActionOrigin(lexical.synsem.valence.instructionActions![0]);
+    const action = lexical.synsem.valence.instructionActions![0], owner = selectedActionOrigin(action);
+    const time = action.args[action.args.length - 1];
+    const localCadence = !!time?.authoredPhrase && isCadenceArgument(time) && time.span?.end === action.span.end;
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
-      closed: lexical, tail: undefined, localCadence: true } as const;
+      closed: lexical, tail: undefined, localCadence } as const;
   }
   let at = start;
   for (;;) {
@@ -14151,7 +14166,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     for (const member of sign.synsem.cont.utterance?.members ?? []) accept(member.synsem);
     return received.size === claims.firstEnd.size;
   }
-  const ownsMeasuredEvent = (s: HpsgSynsem, witness: LocalMeasuredEventWitness) => {
+  const ownsMeasuredEvent = (s: HpsgSynsem, witness: LocalMeasuredEventWitness, afterFold = false) => {
     const frames = s.valence.instructionActions, head = s.head;
     const binding = head.dose?.actionBinding, owner = binding?.administration ?? binding?.frame;
     if (!frames?.length || !owner || binding?.preparation || owner.polarity || owner.modality ||
@@ -14172,7 +14187,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           measured = true;
           if (origin === primary) administration = true;
         } else if (origin === primary && !administration) administration = true;
-        else return false;
+        // The original utterance join can attach an independently certified
+        // signed adjunct; it does not change which Actions own this Event.
+        else if (!afterFold || !signedOwners.has(origin)) return false;
       }
       return governor && measured && administration;
     }
@@ -14288,7 +14305,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       for (const recipient of value.members) {
         const required = localEvents.get(recipient.sourceRange.start);
         if (required) {
-          if (recipient.sourceRange.end < required.end || !ownsMeasuredEvent(recipient.synsem, required.witness)) return false;
+          if (recipient.sourceRange.end < required.end || !ownsMeasuredEvent(recipient.synsem, required.witness, true)) return false;
           retainedEvents++;
         }
         for (const action of recipient.synsem.valence.instructionActions ?? []) {

@@ -64,3 +64,33 @@ it("keeps independent native Event dependencies local across increasing sentence
     expect(large[i] - medium[i], JSON.stringify(measurements)).toBeLessThanOrEqual(2.2 * (medium[i] - small[i]) + 3);
   }
 }, 30_000);
+
+it("does not reopen measured Event products across independently closed signed Objects", () => {
+  const counts: number[][] = [];
+  for (const width of [2, 4, 8]) {
+    const clauses: string[] = [];
+    for (let i = 0; i < width; i++) clauses.push(
+      "Do not crush the tablet. Wash hands before applying " + (i + 1) +
+      " g to skin apply " + (i + 2) + " g to skin at 20:00.");
+    observations.length = 0;
+    const parsed = parseSig(clauses.join(" "));
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    const members = importCanonicalCourse(parsed.meta.canonical.course!).stages.flatMap(stage => stage.administrations);
+    expect(members.flatMap(member => member.amounts ?? []).map(amount => amount.quantity.value))
+      .toEqual(Array.from({ length: width }, (_, i) => i + 2));
+    expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+      .filter(action => action.predicate.lemma === "crush").map(action => action.polarity))
+      .toEqual(Array(width).fill("negate"));
+    let reads = 0, pairs = 0;
+    for (const stats of observations) {
+      reads += stats.requestActivationReads;
+      pairs += stats.constructivePairs;
+    }
+    counts.push([reads, pairs]);
+  }
+  const [small, medium, large] = counts;
+  for (let i = 0; i < small.length; i++) {
+    expect(small[i]).toBeGreaterThan(0);
+    expect(large[i] - medium[i], JSON.stringify(counts)).toBeLessThanOrEqual(2.2 * (medium[i] - small[i]) + 3);
+  }
+}, 30_000);
