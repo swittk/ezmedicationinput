@@ -994,6 +994,8 @@ export interface HpsgSign {
   /** Lexically governed disjunct inside a complete opaque prohibition.
    * Its own positive lexical form cannot stand alone as a fragment. */
   prohibitedAlternative?: AdviceFrame;
+  /** Exact lexical extent of a closed, unsigned non-executable administration adjunct. */
+  administrationNote?: TextRange;
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];

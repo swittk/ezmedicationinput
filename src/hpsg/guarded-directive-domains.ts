@@ -1506,8 +1506,8 @@ function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): bool
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** The plain target can receive a new marker; a leading one still needs its left operand. */
   readonly scopeCoordination?: "target" | "leading";
-  readonly closedInstructionAdjunct?: "event" | "purpose";
-  readonly attachedInstructionAdjunct?: "event" | "purpose";
+  readonly closedInstructionAdjunct?: "event" | "purpose" | "note";
+  readonly attachedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly eventTail?: EventTail;
   readonly nestedAdministration?: { readonly bound?: true; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
@@ -4878,7 +4878,7 @@ function composeScalarConstraintFields(
   }
   if (right.closedInstructionAdjunct) {
     const attached = right.closedInstructionAdjunct;
-    const key = result.key + (attached === "event" ? "|attached-instruction-adjunct" : "|attached-purpose-nominal");
+    const key = result.key + "|attached-instruction-adjunct:" + attached;
     return { ...result, attachedInstructionAdjunct: attached, key, countFreeKey: key };
   }
   if (required) return withLocalArgumentPort(result, { ...required, mode: "attached" });
@@ -5060,19 +5060,20 @@ function nestedAdministrationOperand(sign: HpsgSign): ScalarUnificationConstrain
 }
 
 function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
-  // The noun was admitted by the registered purpose production, not by
-  // arbitrary free text. Only its exact lexical extent is this adjunct.
+  // The original lexical production owns the whole administration adjunct.
+  // It is either a selected purpose or an explicitly uncoded wording row.
   const row = sign.synsem.valence.instructions?.[0], span = row?.evidence?.[0]?.spans?.[0];
-  if (sign.type === "instruction-sign" && row && span && !row.frames?.length &&
+  const selected = sign.administrationNote ? "note" :
+    evidenceAt(sign, 0)?.rule === MEDICATION_PURPOSE_RULE ? "purpose" : undefined;
+  if (selected && sign.type === "instruction-sign" && row && span && !row.frames?.length &&
       sign.synsem.valence.instructions?.length === 1 && row.attachment === "administration" &&
-      evidenceAt(sign, 0)?.rule === MEDICATION_PURPOSE_RULE && span.start === sign.tokens[0].sourceStart &&
-      span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+      span.start === sign.tokens[0].sourceStart && span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
     const owned = scalarSourceOwned(sign);
     if (owned === undefined) return;
     const body = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       sign.synsem.cont.clauseKind, 0, owned, true, sign.tokens.length, false);
-    const key = body.key + "|closed-instruction-adjunct:purpose";
-    return { ...body, closedInstructionAdjunct: "purpose", key, countFreeKey: key };
+    const key = body.key + "|closed-instruction-adjunct:" + selected;
+    return { ...body, closedInstructionAdjunct: selected, key, countFreeKey: key };
   }
   const event = closedInstructionEvent(sign);
   if (!event) return;

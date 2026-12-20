@@ -3752,6 +3752,16 @@ function matchLicensedInstructionBody(
       // The selected action already owns a complete argument boundary.
       // Leave a following coordinator to its ordinary chart daughter.
       if (selectedFrame && token.sourceStart >= selectedFrame.span.end) break;
+      // An explicitly measured peer belongs to its actual coordinator.
+      // A signed nominal still owns its internal disjunction.
+      if (opaqueBody && !opaqueNegative && bodyTokens.length) {
+        const peer = coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction"
+          ? cursor + 1 : sequenceConnectorEnd(context.tokens, cursor);
+        if (peer !== undefined && peer < context.limit) {
+          const action = actionMatchAt(context.tokens, peer, context.options);
+          if (action?.definition.administrationMethod && startsTypedAdministrationComplement(context, peer + action.length)) break;
+        }
+      }
       // The opaque body cannot consume a complete independent Action or its
       // conjunction. A disjoined head remains inside the authored opaque scope.
       if (opaqueBody && bodyTokens.length &&
@@ -4066,6 +4076,12 @@ function matchLicensedInstructionBody(
       },
       score: 8 + instructions.length
     });
+    // Only the selected unframed, unsigned adjunct owns this note. A residual
+    // conjunct, open guard, negative command or temporal nominal is not one.
+    if (unresolvedTail && opaqueBody && !consumed.length && !opaqueNegative && !disjunct &&
+        !opaqueCoordinated && !owned && !selectedFrame && !bodyRelation && !hasStructuredInstruction &&
+        instructions.length === 1 && instructions[0].attachment === "administration" &&
+        !instructions[0].frames?.length) head.administrationNote = range;
     if (disjunct && !hasStructuredInstruction) head.prohibitedAlternative = disjunct;
     // A separately licensed modal head has the same actual tail valence as
     // the procedural head. Preserve both lexical alternatives and close the
