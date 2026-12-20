@@ -92,8 +92,8 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   reduce: typeof joinIndependentOperands = joinIndependentOperands,
   alternatives?: {
     accepts(choices: HpsgSign[]): boolean;
-    /** Classifies an adjacent dependency from its actual local right operand. */
-    readonly dependency?: (after: number, right: HpsgSign) => string | undefined;
+    /** Classifies an adjacent dependency from both actual local operands. */
+    readonly dependency?: (after: number, left: HpsgSign, right: HpsgSign) => string | undefined;
     publish(roots: HpsgSign[]): void;
   }
 ): HpsgSign | undefined {
@@ -158,8 +158,10 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   const attach = (left: HpsgSign, j: number, right: HpsgSign, previous?: HpsgSign) => {
     const marker = scopes[j - 1].link;
     if (!marker) return;
+    // A locally normalized operand can have its own dependencies. Use
+    // the actual donor for this branch if its predecessor is still open.
     const marked = terminalTails.get(right) ?? link(marker, right,
-      open?.index === predecessor && right === terminal ? previous : undefined);
+      open?.index === predecessor && right === terminal ? previous : left);
     return marked && link(left, marked);
   };
   if (!open) return reduce(winners, attach);
@@ -173,11 +175,16 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   if (dependency) {
     kinds = [];
     for (let i = 0; i + 1 < scopes.length; i++) {
-      if (i + 1 !== open.index) { kinds.push(dependency(i, winners[i + 1])); continue; }
+      if (i !== open.index && i + 1 !== open.index) {
+        kinds.push(dependency(i, winners[i], winners[i + 1]));
+        continue;
+      }
       // Every genuine rival must give the same original exterior plan.
       // Neither equivalent source bounds nor tied scores establish this.
-      const kind = dependency(i, source[0]);
-      for (let j = 1; j < source.length; j++) if (dependency(i, source[j]) !== kind) return;
+      const classify = (sign: HpsgSign) => i === open.index
+        ? dependency(i, sign, winners[i + 1]) : dependency(i, winners[i], sign);
+      const kind = classify(source[0]);
+      for (let j = 1; j < source.length; j++) if (classify(source[j]) !== kind) return;
       kinds.push(kind);
     }
   }

@@ -153,7 +153,7 @@ import { displacedEventConflict,
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
-  selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, closedScopedAdvice,
+  selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -14647,7 +14647,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   function annexObservation(sign: HpsgSign): AnnexObservation | undefined {
     const duration = selectedDetachedCourse(sign, context);
     if (duration) return { kind: "course", duration };
-    if (sign.synsem.nonlocal?.scopeRequirements?.length || !closedScopedAdvice(sign)) return;
+    if (sign.synsem.nonlocal?.scopeRequirements?.length || scopedAdviceAttachment(sign) !== "independent") return;
     const { valence, cont } = sign.synsem;
     const condition = valence.instructionConditionAntecedents![0], frame = condition.frames?.length === 1 && condition.frames[0];
     if (frame && condition.predicate && !cont.clinicalAdjunct?.conditionTarget && valence.instructionActions?.length === 1 &&
@@ -15081,7 +15081,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         return ownsLocalEvent(sign.synsem, localEvent.witness) && selectedDirectiveClosure(sign).closed;
       const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
       const frames = valence.instructionActions;
-      if (ranges && independentInstructionOperand(sign, context)) return true;
+      // A locally closed follow-up is a possible adjunct, not an independent
+      // instruction. Only the exterior join can supply its actual recipient.
+      if (ranges && (independentInstructionOperand(sign, context) ||
+          localScope && scopedAdviceAttachment(sign) === "recipient")) return true;
       if (!head.dose && frames?.length === 1) {
         if (ranges && independentNominalDirective(sign.synsem, context.options, true)?.args.length)
           return selectedDirectiveClosure(sign).closed;
@@ -15341,9 +15344,24 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         return undefined;
       };
       const original: HpsgSign[] = [];
+      // Independent alternatives keep their original packed reduction.
+      // A follow-up needs a local link only if its actual complete source
+      // is present, not simply because some clause carried a condition.
+      let scopedLinks = hasSigned || dependentStarts.size > 0;
+      for (let i = 1; !scopedLinks && i < scopes.length; i++) {
+        const scope = scopes[i];
+        if (!localConditions.has(scope.start)) continue;
+        for (const { sign } of inventory[scope.start] ?? []) {
+          if (sign?.span.end === scope.end && scopedAdviceAttachment(sign) === "recipient") {
+            scopedLinks = true;
+            break;
+          }
+        }
+      }
       let contextual: HpsgSign[] | undefined;
-      const dependency = (index: number, right: HpsgSign) => {
+      const dependency = (index: number, left: HpsgSign, right: HpsgSign) => {
         if (scopes[index + 1].annex) return "dependent";
+        if (left.synsem.head.dose?.actionBinding && scopedAdviceAttachment(right) === "recipient") return "recipient";
         const signed = scopes[index].signed;
         if (!signed || !("frontedTime" in signed) || scopes[index + 1].signed) return;
         const next = right.synsem;
@@ -15354,9 +15372,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (owner && !owner.polarity && !owner.modality && !binding?.preparation &&
             dose?.unit && !dose.defaulted && !dose.unresolvedAmount) return "fronted";
       };
-      const linked = !hasSigned && !dependentStarts.size ? undefined :
+      const linked = !scopedLinks ? undefined :
         (winners: HpsgSign[], attach: Parameters<typeof joinLinkedOperands>[2]) =>
-          joinLinkedOperands(winners, index => dependency(index, winners[index + 1]), attach);
+          joinLinkedOperands(winners, index => dependency(index, winners[index], winners[index + 1]), attach);
       const root = completeClosedNativeProduct(scopes, inventory, (sign, scope) => scope.annex ? annexCandidates.has(sign) : scope.signed
         ? localSigned(sign, scope.signed) : closed(sign, true) || hasSigned && !clockLinks.has(sign.span.start) && !localEvents.has(sign.tokens[0].sourceStart) &&
           !!sign.synsem.head.dose?.actionBinding && !sign.synsem.head.dose.unresolvedAmount && !sign.synsem.head.dose.defaulted &&

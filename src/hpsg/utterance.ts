@@ -2199,16 +2199,16 @@ function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bo
 /** A selected, closed Scope whose consequent is advice, not an
  * administration or an open withholding target. The actual caution stays
  * on the advice Action after joining an adjacent medication. */
-export function closedScopedAdvice(sign: HpsgSign): boolean {
+export function scopedAdviceAttachment(sign: HpsgSign): "independent" | "recipient" | undefined {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   const conditions = valence.instructionConditionAntecedents;
   const procedure = head.method?.headClass === "procedure" && !head.method.doseReference ? head.method : undefined;
   if (head.method && !procedure || head.dose || head.schedule || head.route || valence.prn ||
       !actions?.length || !cont.scopeClosed || cont.utterance || cont.clinicalAdjunct?.withholding ||
       valence.instructionWithholding?.length || conditions?.length !== 1 || !closed(sign) ||
-      !selectedDirectiveClosure(sign).closed) return false;
+      !selectedDirectiveClosure(sign).closed) return;
   const scope = conditions[0];
-  if (!scope.clinicalCondition || !scope.predicate || scope.alternative || scope.frames.length !== actions.length) return false;
+  if (!scope.clinicalCondition || !scope.predicate || scope.alternative || scope.frames.length !== actions.length) return;
   const owners = selectedActionOccurrences(actions);
   let independent = false;
   for (let i = 0; i < actions.length; i++) {
@@ -2226,17 +2226,17 @@ export function closedScopedAdvice(sign: HpsgSign): boolean {
         !literalAdvice && !(procedure && selectedActionOwnsMethod(action, procedure)) ||
         action.polarity || action.modality ||
         action.force !== AdviceForce.Sequence && action.force !== AdviceForce.Instruction &&
-          !independentSafetyAdvice(action)) return false;
+          !independentSafetyAdvice(action)) return;
     independent ||= !isFollowUpAction(action);
   }
-  return independent;
+  return independent ? "independent" : "recipient";
 }
 
 /** Standalone advice must not open a recipient/clock search. Its own
  * closed Object, Amount, Duration and Activity stay on the actual Action;
  * any additional selection port keeps the original recipient domain. */
 function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
-  if (!closedScopedAdvice(sign)) return false;
+  if (scopedAdviceAttachment(sign) !== "independent") return false;
   for (const action of sign.synsem.valence.instructionActions!) {
     for (const argument of action.args) {
       const role = argument.role;
@@ -2310,8 +2310,9 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
+  const scoped = implicit && adjacent && right.type !== "utterance-adjunct-phrase" && scopedAdviceAttachment(right);
   if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" &&
-      (closedScopedAdvice(right) || localMannerAdvice(right)))
+      (scoped === "independent" || scoped === "recipient" && slot === AdjunctSlot.Independent || localMannerAdvice(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
   if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
@@ -26831,7 +26832,7 @@ function terminalActionExtent(sign: HpsgSign, action: AdviceFrame): boolean {
 
 function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext): TerminalDirectiveObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
-  if (closedScopedAdvice(sign))
+  if (scopedAdviceAttachment(sign) === "independent")
     return terminalScopedProcedure(2 * sign.tokens.length + 4);
   if (head.dose && closedIndependentProcedure(sign)) {
     const bound = terminalDirectiveBound(2 * sign.tokens.length + 4);
