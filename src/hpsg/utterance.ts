@@ -4354,10 +4354,18 @@ function sequenceExtension(value: HpsgUtterance, context: HpsgClauseContext) {
   return extension && extension.scope === completeMemberProjections.get(context)?.completed ? extension : undefined;
 }
 
+const cadencedMembers = new WeakMap<object, 1 | false>();
+
 function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
   if (value.pending) return value;
   const extension = sequenceExtension(value, context);
-  let phases: Map<number, number[]> | undefined, offsets: number[] | undefined;
+  // An actual cadence closes every offer this operation can make, including
+  // the independent ordered-point case. Fold the unchanged member prefix
+  // once; scope edits produce different members, not a reused decision.
+  if (!extension && value.members.length > 1 && foldPhaseRow(value.members, cadencedMembers,
+      (_, member) => hasScheduleKeys(member.synsem.head.schedule, CADENCE) ? 1 : false,
+      (left, right) => left && right)) return value;
+  let phases: Map<number, number[]> | undefined, open: Map<number, number[]> | undefined, offsets: number[] | undefined;
   let replacements: Set<number> | undefined;
   let changed: HpsgUtteranceMember[] | undefined;
   for (const link of extension ? materialize(extension.links.right) : value.links) {
@@ -4381,17 +4389,29 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
     if (!extension && !phases) {
       const members = changed ?? value.members;
       offsets = new Array<number>(members.length);
-      phases = phaseOrdinals(members, offsets);
+      phases = new Map();
+      open = new Map();
+      // Every possible offer below contains CADENCE, and an ordered point
+      // cannot already have cadence. A filled recipient therefore cannot
+      // change under this operation, regardless of its predecessor.
+      for (let i = 0; i < members.length; i++) {
+        const item = members[i], phase = item.phase;
+        indexPhaseMember(phases, phase, i);
+        offsets[i] = open.get(phase)?.length ?? 0;
+        if (!hasScheduleKeys(item.synsem.head.schedule, CADENCE)) indexPhaseMember(open, phase, i);
+      }
       for (const edge of value.links) if (edge.replacedPosition)
         (replacements ??= new Set()).add(members[edge.to].phase);
     }
     const donor = extension?.donor ?? (changed ?? value.members)[link.from];
     const phase = (extension?.target ?? (changed ?? value.members)[link.to]).phase;
     const donors = extension ? [link.from] : phases!.get(donor.phase)!;
-    const targets = extension ? [link.to] : phases!.get(phase)!;
+    const targets = extension ? [link.to] : open!.get(phase);
+    if (!targets) continue;
     // Only the suffix at and after this actual daughter may inherit.
     for (let pos = extension ? 0 : offsets![link.to]; pos < targets.length; pos++) {
       const index = targets[pos], target = extension?.target ?? (changed ?? value.members)[index];
+      if (hasScheduleKeys(target.synsem.head.schedule, CADENCE)) continue;
       // A reference to the preceding phase cannot select the nearest
       // conjunct's cadence when its peers prescribe different recurrences.
       if (target.synsem.head.schedule?.timingReference === "previous") {
@@ -16706,12 +16726,18 @@ function join(
   let successor = civilPhase ?? b.members[0];
   if (relativePoint || recurringElapsed) {
     const local = successor.synsem, schedule = local.head.schedule!;
-    const clocks = schedule.timeOfDay, origin = predecessor.synsem.head.schedule?.timeOfDay;
+    const originSchedule = predecessor.synsem.head.schedule;
+    const clocks = schedule.timeOfDay, origin = originSchedule?.timeOfDay;
+    // A recurring predecessor shares its base times, not its displaced
+    // timestamps. The new endpoint must include both actual elapsed gaps.
+    const inheritedDelay = recurringElapsed ? originSchedule?.administrationOffsetMinutes : undefined;
+    const endpoint = schedule.administrationOffsetMinutes === undefined ? undefined :
+      (inheritedDelay ?? 0) + schedule.administrationOffsetMinutes;
     const own = local.valence.temporal?.clocks;
     let bound: HpsgScheduleFeature | undefined;
     if (clocks?.length && own?.length) {
-      const coincides = clocks.length === 1 && origin?.length === 1 && schedule.administrationOffsetMinutes !== undefined &&
-        (civilMillisecond(origin[0]) + schedule.administrationOffsetMinutes * 60000) % 86400000 === civilMillisecond(clocks[0]);
+      const coincides = clocks.length === 1 && origin?.length === 1 && endpoint !== undefined &&
+        (civilMillisecond(origin[0]) + endpoint * 60000) % 86400000 === civilMillisecond(clocks[0]);
       // The stated target Clock constrains the same endpoint. Never apply
       // the elapsed interval to that Clock a second time. A conflicting
       // target remains reviewable with its two original timing daughters.
@@ -16722,6 +16748,8 @@ function join(
     } else if (!hasAnchors(schedule) && !schedule.timingReference)
       bound = recurringElapsed || local.valence.prn ? { ...schedule, timingReference: "previous" } : schedule;
     if (bound) {
+      if (inheritedDelay !== undefined && endpoint !== undefined && !bound.unresolvedClock)
+        bound = { ...bound, administrationOffsetMinutes: endpoint };
       if (bound !== schedule) successor = changedMember(successor, { ...local, head: { ...local.head, schedule: bound } });
       if (recurringElapsed && !bound.unresolvedClock) {
         successor = shareSchedule(successor, predecessor, CONTINUATION_TIME, context);
@@ -17403,25 +17431,27 @@ function join(
       frontedPrimaryCondition(next.synsem, g)) && (choiceBoundary ? lastMeasuredCommand(a) : frontedMeasuredGroup(a));
   let cadenceDonor: number | undefined;
   if (!localGuards && !separate && connective.kind !== "independent") {
-    const leftMembers = editLeft();
     // The connected daughter may contain later phases; its trailing schedule
     // can share backward only from this conjunction's own phase.
     let donorIndex = rightMembers.length - 1;
     while (rightMembers[donorIndex].phase !== phaseOffset) donorIndex--;
     const donor = rightMembers[donorIndex];
-    const tokenIndices = evidenceIndices(context, [connective.sourceRange]);
-    const courseProof = { rule: "hpsg.cx.coordination.trailing-shared-course-duration", tokenIndices };
-    for (let index = 0; index < leftMembers.length; index++) {
-      if (leftMembers[index].phase !== predecessor.phase) continue;
-      if (index === leftMembers.length - 1 && !donorIndex && connective.kind === "coordination" &&
-          connective.implicit && donor.synsem.head.schedule && (preparationBeforeAdministration(leftMembers[index], donor) ||
-            preparationSource(leftMembers[index].synsem) && localProcedureEvent(donor))) continue;
-      // A local procedure does not share a Dose domain with the
-      // alternative administration. Its Course remains local.
-      if (activityChoice || preparationChoice || connective.kind === "alternative" &&
-          (durationProcedure(leftMembers[index].synsem) || timedRepeatProcedure(leftMembers[index].synsem))) continue;
-      if (connective.kind === "coordination" && courseAfterChoice(leftMembers[index], donor)) continue;
-      leftMembers[index] = shareSchedule(leftMembers[index], donor, COURSE, context, courseProof);
+    if (hasScheduleKeys(donor.synsem.head.schedule, COURSE)) {
+      const leftMembers = editLeft();
+      const tokenIndices = evidenceIndices(context, [connective.sourceRange]);
+      const courseProof = { rule: "hpsg.cx.coordination.trailing-shared-course-duration", tokenIndices };
+      for (let index = 0; index < leftMembers.length; index++) {
+        if (leftMembers[index].phase !== predecessor.phase) continue;
+        if (index === leftMembers.length - 1 && !donorIndex && connective.kind === "coordination" &&
+            connective.implicit && donor.synsem.head.schedule && (preparationBeforeAdministration(leftMembers[index], donor) ||
+              preparationSource(leftMembers[index].synsem) && localProcedureEvent(donor))) continue;
+        // A local procedure does not share a Dose domain with the
+        // alternative administration. Its Course remains local.
+        if (activityChoice || preparationChoice || connective.kind === "alternative" &&
+            (durationProcedure(leftMembers[index].synsem) || timedRepeatProcedure(leftMembers[index].synsem))) continue;
+        if (connective.kind === "coordination" && courseAfterChoice(leftMembers[index], donor)) continue;
+        leftMembers[index] = shareSchedule(leftMembers[index], donor, COURSE, context, courseProof);
+      }
     }
     // The selected calendar predicate already closes the preceding day domain;
     // this newly bound Amount and its own Clock keep a later cadence local.
@@ -17530,10 +17560,6 @@ function join(
       return phaseSequence(projection.completed, members, links, predecessor, target);
     }
   }
-  // The ordinary link only reads earlier selected members. If it did
-  // not change their last recipient, copy those cells once into the
-  // resulting utterance, not first into an untouched working prefix.
-  let leftMembers = finalLeft !== a.members[predecessorIndex] ? editLeft() : edited ?? a.members;
   let continuedAlternative: HpsgUtteranceAdjunct | undefined;
   if (a.adjuncts) {
     const lastIdx = a.members.length - 1;
@@ -17555,7 +17581,6 @@ function join(
   }
   if (connective.kind === "alternative") {
     const branchMembers = editLeft();
-    leftMembers = branchMembers;
     const dates = !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
       dateAlternativeDomain(branchMembers, rightMembers, connective.sourceRange, context);
     let first = dates ? dates.first : !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
@@ -17626,7 +17651,10 @@ function join(
       utteranceAdjunctSigns.set(alternativeScope, predicate);
     }
   }
+  const leftMembers = edited ?? (finalLeft === siteDonor ? a.members : editLeft());
   const members = leftMembers.concat(rightMembers);
+  if (leftMembers === a.members && connective.kind === "sequence" && !a.adjuncts && !b.adjuncts)
+    phasePrefixes.set(members, leftMembers);
   const links = new Array<HpsgUtteranceLink>(a.links.length + 1 + b.links.length);
   for (let i = 0; i < a.links.length; i++) links[i] = a.links[i];
   links[a.links.length] = link;

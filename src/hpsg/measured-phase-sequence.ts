@@ -1952,7 +1952,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   }
 
   function joinPhases(operands: HpsgSign[], rule: Production, admit?: HpsgMotherAcceptance) {
-    if (boundedReplacement) {
+    // Each posterior interval needs its actual preceding recurrence before
+    // the next interval can bind. These are ordered dependencies, not
+    // independently closed operands that permit reassociation.
+    let ordered = !!boundedReplacement;
+    for (const part of parts) if (part.priorPoint) { ordered = true; break; }
+    if (ordered) {
       let current: HpsgSign | undefined = operands[0];
       for (let i = 1; i < operands.length && current; i++) {
         const next = registeredNativeDaughter(rule, context, links[i - 1], operands[i]);
