@@ -29,7 +29,7 @@ import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, ha
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { closedProcedureTimeFrame, selectedMaterialAdvice, selectedWarningSite, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -26652,11 +26652,7 @@ function independentSafetyAdvice(action: AdviceFrame): boolean {
       !(action.polarity === AdvicePolarity.Negate && !action.modality ||
         !action.polarity && (action.predicate.semanticClass === "avoidance" ||
           !!action.modality && (action.predicate.semanticClass === "effect" || action.predicate.semanticClass === "course")))) return false;
-  for (const arg of action.args) {
-    if (arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time ||
-        arg.role === AdviceArgumentRole.Site && selectedWarningSite(action) !== arg) return false;
-  }
-  return true;
+  return standaloneWarningArguments(action);
 }
 
 function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {

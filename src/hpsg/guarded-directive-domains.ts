@@ -30,7 +30,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -4688,8 +4688,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   const warning = !!(directive?.safetyScopeTarget && directive.explicit &&
     frame?.force === AdviceForce.Warning && !valence.instructionWithholding?.length &&
     frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "withhold-administration" &&
-    !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
-      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Site));
+    standaloneWarningArguments(frame));
   const safety = warning || !!(sequence && !followUp && directive?.safetyScopeTarget);
   if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp || safety))) ||
       !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp && !safety || frame.polarity || frame.modality ||
@@ -6279,11 +6278,12 @@ export function composeScopePredicateConstraint(
   // away from the preceding medication's already typed predicate.
   // A registered local predicate selects this existing unmeasured member. It
   // does not turn its local cadence into an administration-level guard.
+  const localSuffix = !leftPredicate && !predicate.marked && predicate.clinical && predicate.localPredicate;
   const nominalNeed = !predicate.leadingDelimiter &&
     (leftPredicate ? predicate.clinical && (predicate.marked || fronted) && predicate.localPredicate :
       !predicate.marked && (!predicate.clinical || predicate.localPredicate)) &&
     target.kind === "scalar-unification" && target.members === 1 &&
-    (target.independentAdvice || isolatedTarget && leftPredicate && target.followUp) &&
+    (target.independentAdvice || target.followUp && (isolatedTarget && leftPredicate || localSuffix)) &&
     (target.procedureCadence === "owner" || target.procedureCadence === "bound");
   const localFollowUp = target.followUp && (localAntecedent ||
     !leftPredicate && predicate.clinical && predicate.localPredicate && !predicate.marked && !predicate.leadingDelimiter &&
@@ -6291,7 +6291,7 @@ export function composeScopePredicateConstraint(
     !target.schedule && !target.prn && !target.signedNegative);
   if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !localFollowUp &&
       !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
-  if (target.warningPredicateTarget && !predicate.executable) return;
+  if (target.warningPredicateTarget && !predicate.executable && !localSuffix) return;
   if (!nominalNeed && (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable)) return;
   const markerPrecedes = target.scopeCoordination === "leading" && predicate.localPredicate ? !leftPredicate : undefined;
   const scopePossible = conditionCanCloseMarker(!predicate.clinical, markerPrecedes);

@@ -5698,6 +5698,16 @@ export function selectedWarningSite(frame: AdviceFrame): AdviceArgument | undefi
   return directive?.explicit && directive.safetyScopeTarget ? site : undefined;
 }
 
+/** Selected anatomical complements of a warning stay on that directive;
+ * an Amount, Time or unowned Site still requires a separate recipient. */
+export function standaloneWarningArguments(frame: AdviceFrame): boolean {
+  for (const arg of frame.args) {
+    if (arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time ||
+        arg.role === AdviceArgumentRole.Site && selectedWarningSite(frame) !== arg) return false;
+  }
+  return true;
+}
+
 export function selectedActionEventsCompatible(
   actions: readonly AdviceFrame[] | undefined, events: readonly HpsgEventSelection[] | undefined,
   dose?: HpsgDoseFeature, method?: HpsgMethodFeature,
