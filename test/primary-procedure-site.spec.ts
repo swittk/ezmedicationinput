@@ -84,3 +84,25 @@ it.each([
     expect(rows[0].schedule?.recurrence?.frequency).toBeUndefined();
   }
 });
+
+it("keeps both independently measured temporal bounds on their own eye administrations", () => {
+  const first = "Instill 1 drop in right eye 15 minutes after 08:30.";
+  const second = "Instill 2 drops in left eye 5 minutes before 10:15.";
+  for (const reverse of [false, true]) {
+    const p = parseSig(reverse ? second + " " + first : first + " " + second);
+    const expected = [[1, "right eye", "after", 15, "08:30:00"], [2, "left eye", "before", 5, "10:15:00"]];
+    if (reverse) expected.reverse();
+    for (const w of [p.meta.canonical.course!, JSON.parse(JSON.stringify(p.fhir)), JSON.parse(JSON.stringify(p.fhirNext)),
+      JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course)))]) {
+      const rows = importCanonicalCourse(w).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => {
+        const actions = row.syntax?.instructionGraph?.actions;
+        expect(actions).toHaveLength(1);
+        const times = actions?.[0].args.filter(arg => arg.role === AdviceArgumentRole.Time);
+        expect(times).toHaveLength(1);
+        expect(row.schedule?.recurrence?.timeOfDay).toBeUndefined();
+        return [row.amounts?.[0].quantity.value, row.target?.text, times?.[0].relation, times?.[0].quantity?.value, times?.[0].normalized];
+      })).toEqual(expected);
+    }
+  }
+});

@@ -26,7 +26,7 @@ import type { IndependentActionSource, NativeUnificationSource } from "./unifica
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan, DaughterRelationIndex } from "./daughter-relation";
 import { uniqueIndependentMaximum } from "./chart";
-import { requiresExtensionType } from "./type-system";
+import { HPSG_TYPE_SYSTEM, requiresExtensionType } from "./type-system";
 import type { HpsgUtterance } from "./utterance-model";
 import { amountDaughterRelation } from "./amount-relation";
 import { eventPositionRelation, scheduleDaughterRelation } from "./schedule-relation";
@@ -13772,6 +13772,7 @@ function groundedSentenceRegion(
       competingTime = true;
     } else eventOwner = joined;
   }
+  let measuredEvents: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   let measuredProcedure = false, directionalEnd = -1;
   const witnessedLocal = complete?.sign?.span.start === start && complete.sign.span.end === end &&
     complete.sign.consumedTokenIndices.length === end - start;
@@ -14129,19 +14130,25 @@ function groundedSentenceRegion(
         }
       }
       if (syntax?.kind === "measure") {
+        // Use the Event production’s own indexed partner relation. Its completed
+        // mother, not the lexical type or wire representation of the anchor,
+        // witnesses this region. Open event heads and ambiguous scopes do not.
+        const partners = measuredEvents ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "port");
         let joined: HpsgSign | undefined;
-        for (const { sign: tail } of starts[sign.span.end] ?? []) {
-          if (!tail || tail.span.end > end || tail.synsem.cont.eventSyntax?.kind !== "phrase") continue;
-          const combined = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, tail);
-          const selected = combined?.synsem.cont.eventSyntax;
-          if (!combined || selected?.kind !== "phrase" || selected.selection.representation !== "schedule" ||
-              selected.selection.daughters.length !== 1 || !selected.selection.daughters[0].quantity ||
-              !selected.selection.daughters[0].nominal.event) continue;
-          if (joined && !equalStructuredValues(joined.synsem, combined.synsem)) return false;
-          joined = combined;
+        for (const { sign: tail } of partners(sign, starts[sign.span.end])) {
+          if (tail.span.end > end) continue;
+          const mother = partners.combine(sign, tail);
+          if (!mother || !HPSG_TYPE_SYSTEM.isSubtype(mother.type, "event-complement-phrase") || mother.warnings?.length ||
+              mother.synsem.nonlocal?.scopeRequirements?.length) continue;
+          const selected = mother.synsem.cont.eventSelections?.[0];
+          if (selected && (selected.kind !== "complement" || selected.daughters.length !== 1 ||
+              selected.daughters[0].unresolved || selected.daughters[0].nominal.kind === "opaque")) continue;
+          if (joined && !equalStructuredValues(joined.synsem, mother.synsem)) return false;
+          joined = mother;
         }
         if (joined) {
           witnessed = Math.max(witnessed, joined.span.end);
+          observeLocalProduct?.("scalar");
           bindLocalEvent(joined);
         }
       }
