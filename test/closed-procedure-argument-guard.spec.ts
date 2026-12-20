@@ -32,8 +32,9 @@ it.each([
   }
 });
 
-it("keeps successive guarded procedures and the next measured recipient", () => {
-  const parsed = parseSig("If pain, rinse the mouth with saline. If dizzy, clean skin. Take 1 tablet daily.");
+it.each(["If pain, rinse the mouth with saline", "Rinse the mouth with saline if pain"])(
+  "keeps successive guarded procedures and the next measured recipient: %s", first => {
+  const parsed = parseSig(first + ". If dizzy, clean skin. Take 1 tablet daily.");
   expect(parsed.meta.leftoverText).toBeUndefined();
   for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
     const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);

@@ -2658,7 +2658,8 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
         // Decide only after the real preceding clause has joined the delimiter.
         const members = left.synsem.cont.utterance?.members;
         const before = members?.length ? memberSigns.get(members[members.length - 1]) : left;
-        if (!before?.synsem.valence.instructionConditionAntecedents?.length || !independentDirectiveSentence(before, context)) return true;
+        if (!before?.synsem.valence.instructionConditionAntecedents?.length ||
+            !(independentDirectiveSentence(before, context) || closedIndependentProcedure(before, context))) return true;
       }
     }
   }
