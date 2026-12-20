@@ -34,3 +34,22 @@ describe("a preparation instruction after a verbless regimen", () => {
     expect(fhir.text).toContain("shake thoroughly");
   });
 });
+
+describe("modal handling advice after a conjunction", () => {
+  it.each([
+    ["may crush the tablet", "may", undefined],
+    ["you may crush the tablet", "may", undefined],
+    ["you should not crush the tablet", "should", "negate"]
+  ] as const)("keeps the scheduled dose and force of %s", (advice, modality, polarity) => {
+    const batch = parseSig(`1 tab bid and ${advice}`);
+    expect(batch.count).toBe(1);
+    const item = batch.items[0];
+    expect(item.meta.leftoverText).toBeUndefined();
+    expect(item.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(item.fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(item.fhir.text?.toLowerCase()).toContain(polarity ? "should not crush tablet" : "may crush tablet");
+    const actions = item.meta.canonical.clauses[0]?.instructionGraph?.actions;
+    expect(actions?.map(action => [action.predicate.lemma, action.modality, action.polarity]))
+      .toEqual([["crush", modality, polarity]]);
+  });
+});

@@ -2890,7 +2890,8 @@ export function markedAdjunctRule(
     { left: sign => {
       const link = adjunctLink(sign);
       return link?.kind === "coordination" && !link.implicit;
-    }, right: sign => overtAdjunctOperand(sign) || standaloneWarning(sign) || standaloneStep(sign) }
+    }, right: sign => overtAdjunctOperand(sign) || standaloneWarning(sign) || standaloneStep(sign) ||
+      standaloneHandlingAdvice(sign) }
   ],
   daughterRelation: markedAdjunctDaughterRelation,
   daughterPorts: markedAdjunctPorts,
