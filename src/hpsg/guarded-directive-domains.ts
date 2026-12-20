@@ -5629,7 +5629,7 @@ export function composeScopePredicateConstraint(
   const target = left.kind === "scope-predicate" ? right : left;
   if (predicate.kind !== "scope-predicate" || target.kind === "scope-predicate" ||
       predicate.indicationCoordination === "marked" ||
-      predicate.leadingDelimiter && (leftPredicate || !target.members || !(target.traits & SIGN_TRAIT_BITS.dose) ||
+      predicate.leadingDelimiter && (leftPredicate || !target.unmeasuredLimit && (!target.members || !(target.traits & SIGN_TRAIT_BITS.dose)) ||
         target.directiveScope || target.signedNegative)) return;
   const roles = scalarScopeReceivingRoles(target);
   // The preparation does not acquire generalized guard scope. Only the
@@ -7458,13 +7458,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // A selected local consequent delimiter can close either predicate
       // reading, without converting an indication into a restrictive guard.
       if (a.kind === "scope-predicate" && !a.marked && b.kind === "predicate-boundary" &&
-          (a.clinical || !a.medicationOccurrence && b.localDelimiter && hasSelectedConsequent(context, end))) {
+          (a.clinical || !a.medicationOccurrence && b.localDelimiter &&
+            (a.conditionalIndication || hasSelectedConsequent(context, end)))) {
         const mark = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
         const traits = a.traits | SIGN_TRAIT_BITS.marked;
         const sourceWidth = a.sourceWidth + b.sourceWidth, owned = a.owned + b.owned;
         const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.clinical),
-          Number(!!a.executable), Number(!!a.occurrenceAdvice), Number(a.localPredicate)].join("|");
+          Number(!!a.executable), Number(!!a.occurrenceAdvice), Number(a.localPredicate), Number(!!a.conditionalIndication)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
       }
       // A selected weekday can close directly against the preceding
