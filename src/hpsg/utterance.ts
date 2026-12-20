@@ -25163,8 +25163,8 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
           (open ? UtteranceRole.Pending | UtteranceRole.Warning : UtteranceRole.BeforeConjunction),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | (open ? 2 : 0) } };
   }
-  if (source.calendarHold === "marked" || source.calendarHold === "selected") {
-    const selected = source.calendarHold === "selected";
+  if (source.calendarHold === "marked" || source.calendarHold === "selected" || source.calendarHold === "unmarked") {
+    const selected = source.calendarHold !== "marked";
     return { key: "foreign-calendar-target:" + source.key, members: 1, rankMode: 12,
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,

@@ -1581,7 +1581,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly activityDay?: "operand" | "selected";
   readonly treatmentInterruption?: { state: "local" | "marked" | "coordinated" | "bound"; range: TextRange };
   readonly procedureCadence?: "owner" | "operand" | "bound";
-  readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
+  readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "unmarked" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
   readonly calendarNominalStart?: number;
@@ -6530,7 +6530,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
         if (state.calendarHold === "direct-target" && state.signedAlternative !== "closed-action") return { left: 0, right: ScheduledDirectiveRecipient };
-        if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
+        if (state.calendarHold === "conditioned" || state.calendarHold === "unmarked") return { left: 0, right: 0 };
         if (state.calendarHold === "marked") return { left: SignedTimeScopeRole, right: 0 };
         if (state.calendarHold === "selected") return { left: 0, right: state.calendarSiteReference ? 0 : ScheduledDirectiveRecipient };
         if (state.calendarHold === "attached" || state.calendarHold === "direct-attached") return { left: 0, right: 0 };
@@ -6859,14 +6859,20 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           Number(!!a.executable), Number(!!a.occurrenceAdvice), Number(a.localPredicate)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
       }
-      // The unmarked calendar is an argument of a following clinical predicate.
-      // Without that daughter it cannot license a standalone hold.
+      // A selected weekday can close directly against the preceding
+      // administration. A following predicate still owns its dated reading.
       if (a.kind === "scalar-unification" && a.calendarHold === "marked" &&
           a.calendarNominalStart !== undefined && context.tokens[_split].sourceStart < a.calendarNominalStart &&
           b.kind === "scalar-unification" && b.calendarDay !== "governed") return;
       if (a.kind === "scalar-unification" && a.calendarHold === "targeted" &&
           !context.clinicalCache.conditionLookahead?.get(end)?.some(sign =>
-            sign.synsem.valence.instructionCondition?.clinicalCondition)) return;
+            sign.synsem.valence.instructionCondition?.clinicalCondition)) {
+        if (!start || end !== context.limit || a.calendarSiteReference || b.kind !== "scalar-unification" ||
+            !b.schedule || b.members || a.pendingEnd !== context.tokens[end - 1].sourceEnd ||
+            !closedWeekdayPositionTail(context, _split, end)) return;
+        const dated = composeScalarUnificationConstraint(a, b, context.tokens[start].sourceStart, a.pendingEnd);
+        return dated?.calendarHold === "dated" ? calendarState(dated, "unmarked") : undefined;
+      }
       if (a.kind === "scalar-unification" && a.calendarHold === "dated" && b.kind === "scope-predicate") {
         if (!b.clinical || b.marked) return;
         const guarded = composeScopePredicateConstraint(a, b);
