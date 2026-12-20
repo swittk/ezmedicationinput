@@ -12,7 +12,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
-import { scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
+import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
   type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, selectedLocalArgumentOperand, closedInstructionEvent, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
@@ -13352,7 +13352,7 @@ function groundedSentenceRegion(
         sign.span.end === measuredNominal.amount && isPerDoseMarker(normalizeTokenLower(tokens[i]));
       // The grammar has already selected this exact terminal as unsigned,
       // administration-local wording. It supplies no cross-sentence argument.
-      if (i === witnessed && sign.administrationNote && sign.span.end === end) witnessed = end;
+      if (i === witnessed && ownsAdministrationNote(sign, context) && sign.span.end === end) witnessed = end;
       if (!valence.patientInstruction && !valence.opaqueInstruction &&
           (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
@@ -14745,6 +14745,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // Only the interior shared by all licensed predicate readings can
     // exclude a competing opaque object. A consequent starts outside
     // that interior and retains its own original lexical action.
+    let noteOwnerEnd: Int32Array | undefined, typedThrough = 0;
     let protectedEnd: Int32Array | undefined, through = 0;
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
@@ -14762,10 +14763,16 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
       }
       if (protectedEnd && through > start) protectedEnd[start] = through;
+      let hasNote = false;
       let shared = Infinity;
       for (const entry of starting(start) ?? []) {
         if (entry.agendaIndex >= limit) break;
         const sign = entry.sign, condition = sign?.synsem.valence.instructionCondition;
+        // An opaque tail wholly inside a lexical schedule, event or
+        // connective cannot also close an independent administration note.
+        if (sign?.administrationNote) hasNote = true;
+        else if (sign && (sign.type === "schedule-sign" || sign.type === "event-complement-phrase" ||
+            sign.type === "connector-sign")) typedThrough = Math.max(typedThrough, sign.span.end);
         // An opening application Method can take an adjacent complement
         // until another Method, connective or sentence opens a new step.
         if (sign?.type === "method-sign" && sign.synsem.head.method?.applicationVerb)
@@ -14850,11 +14857,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         if (!sign || !condition?.clinicalGuard && !sign.synsem.cont.clinicalAdjunct?.calendarDayCondition) continue;
         shared = Math.min(shared, sign.span.end);
       }
+      if (hasNote && typedThrough > start)
+        (noteOwnerEnd ??= new Int32Array(context.limit))[start] = typedThrough;
       if (shared !== Infinity && shared > start + 1) {
         protectedEnd ??= new Int32Array(context.limit);
         through = Math.max(through, shared);
       }
     }
+    context.clinicalCache.noteOwnerEnd = noteOwnerEnd;
     context.clinicalCache.lexicalPredicateEnd = protectedEnd;
     context.clinicalCache.lexicalAmountEnd = amounts;
     context.clinicalCache.lexicalAmountAlternativeEnds = alternativeAmountEnds;

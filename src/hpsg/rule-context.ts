@@ -287,6 +287,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;
+    /** Typed lexical constituents that cover a candidate uncoded note. */
+    noteOwnerEnd?: Int32Array;
     /** Shared interior of the registered predicate alternatives starting at each lexical head. */
     lexicalPredicateEnd?: Int32Array;
     /** Endpoints of actual Immediate signs and their adjacent sequence links. */

@@ -5084,11 +5084,15 @@ function nestedAdministrationOperand(sign: HpsgSign): ScalarUnificationConstrain
   return { ...value, nestedAdministration: { source: event.source, actions, schedule }, key, countFreeKey: key };
 }
 
-function closedInstructionOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+export function ownsAdministrationNote(sign: HpsgSign, context?: HpsgClauseContext): boolean {
+  return !!sign.administrationNote && (context?.clinicalCache.noteOwnerEnd?.[sign.span.start] ?? 0) < sign.span.end;
+}
+
+function closedInstructionOperand(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   // The original lexical production owns the whole administration adjunct.
   // It is either a selected purpose or an explicitly uncoded wording row.
   const row = sign.synsem.valence.instructions?.[0], span = row?.evidence?.[0]?.spans?.[0];
-  const selected = sign.administrationNote ? "note" :
+  const selected = ownsAdministrationNote(sign, context) ? "note" :
     evidenceAt(sign, 0)?.rule === MEDICATION_PURPOSE_RULE ? "purpose" : undefined;
   if (selected && sign.type === "instruction-sign" && row && span && !row.frames?.length &&
       sign.synsem.valence.instructions?.length === 1 && row.attachment === "administration" &&
@@ -5238,7 +5242,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
   }
   return explicitProhibitionSource(sign, context) ?? selectedProhibitionPeer(sign, context) ??
     ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
-    selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign) ??
+    selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign, context) ??
     signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context);
 }
 

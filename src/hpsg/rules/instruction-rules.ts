@@ -82,8 +82,6 @@ import {
   COMPACT_LIST_SEPARATORS,
   INSTRUCTION_DURATION_UNITS,
   INSTRUCTION_LEADING_SEPARATORS,
-  ALTERNATE_INTERVAL_QUANTITIES,
-  EVERY_INTERVAL_TOKENS_DATA,
   INSTRUCTION_NOMINAL_ARTICLES,
   INSTRUCTION_START_WORDS,
   LIST_SEPARATORS,
@@ -4089,11 +4087,7 @@ function matchLicensedInstructionBody(
     if (unresolvedTail && opaqueBody && !consumed.length && !opaqueNegative && !disjunct &&
         !opaqueCoordinated && !owned && !selectedFrame && !bodyRelation && !hasStructuredInstruction &&
         instructions.length === 1 && instructions[0].attachment === "administration" &&
-        !instructions[0].frames?.length &&
-        // The quantity of a recurring interval belongs to its cadence.
-        !(start > 0 && ALTERNATE_INTERVAL_QUANTITIES.has(firstBodyLower) &&
-          EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(context.tokens[start - 1]))))
-      head.administrationNote = range;
+        !instructions[0].frames?.length) head.administrationNote = range;
     if (disjunct && !hasStructuredInstruction) head.prohibitedAlternative = disjunct;
     // A separately licensed modal head has the same actual tail valence as
     // the procedural head. Preserve both lexical alternatives and close the
