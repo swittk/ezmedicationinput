@@ -410,3 +410,55 @@ it("keeps conjunctive appointments on one procedure", () => {
     expect(rows[0].target?.text).toBe("wound");
   }
 });
+
+it.each(["Rinse", "Lavagex"])("retains the measured %s limits before an independent noon tablet", verb => {
+  const lavagex = { ...getMedicationInstructionAction("rinse")!, code: "lavagex", display: "Lavagex", i18n: { en: "lavagex" } };
+  const text = verb + " 10 mL for 30 seconds twice daily before 08:00 or after 20:00. Take 1 tablet at noon.";
+  for (const input of views(text, verb === "Lavagex" ? { instructionActionMap: { lavagex } } : undefined)) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+    expect(rows[0].syntax?.instructionGraph?.primaryOwnership).toMatchObject({
+      administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 }
+    });
+    expect(rows[0].syntax?.instructionGraph?.actions[0].predicate.lemma).toBe(verb.toLowerCase());
+    expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+    expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+    expect(nextDueDoses(input, { ...rounds(["07:00", "21:00"]), limit: 3 }).map(t => t.slice(11, 16)))
+      .toEqual(["07:00", "12:00", "21:00"]);
+    expect(() => nextDueDoses(input, rounds(["08:00", "21:00"])))
+      .toThrow(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("retains distinct local clock limits through independent measured sentences", () => {
+  const source = "Rinse 10 mL for 30 seconds twice daily before 08:00 or after 20:00. Take 1 tablet at noon. " +
+    "Rinse 5 mL for 30 seconds twice daily after 06:00 and before 22:00. Take 2 tablets at bedtime.";
+  for (const input of views(source)) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([10, 1, 5, 2]);
+    expect(rows[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+    expect(rows[3].schedule?.recurrence?.anchors).toEqual(["HS"]);
+    const times = (index: number) => rows[index].syntax!.instructionGraph!.actions[0].args
+      .filter(arg => arg.role === AdviceArgumentRole.Time);
+    expect(times(0)).toMatchObject([{ clockAlternatives: [
+      { relation: AdviceRelation.Before, time: "08:00:00" },
+      { relation: AdviceRelation.After, time: "20:00:00" }
+    ] }]);
+    expect(times(2)).toMatchObject([
+      { relation: AdviceRelation.After, normalized: "06:00:00" },
+      { relation: AdviceRelation.Before, normalized: "22:00:00" }
+    ]);
+  }
+});
+
+it("leaves a medication choice outside the preceding procedure", () => {
+  for (const input of views("Rinse 10 mL twice daily. Take 1 tablet at noon or 2 tablets at bedtime.")) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([10, 1, 2]);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[1].choice!.groupId).toBe(rows[2].choice!.groupId);
+    expect(rows[1].choice!.branchId).not.toBe(rows[2].choice!.branchId);
+  }
+});

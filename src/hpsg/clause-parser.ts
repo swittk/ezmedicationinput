@@ -49,7 +49,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
+import { unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -58,7 +58,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -13135,13 +13135,14 @@ function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundar
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
-  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination") => void,
+  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>) => void,
   signed?: ReturnType<typeof localSignedSentence>,
   observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => boolean
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
+  let measuredProcedure = false, directionalEnd = -1;
   let anchored = !!signed, covered = start, witnessed = signed?.closed ? end : start, localInstructionStart = end;
   let predicateChoices: Map<number, number> | undefined, innerPredicateEnds: Map<number, number> | undefined;
   let localDay = false, localDayConjunction = false, hasLocalReference = false;
@@ -13161,8 +13162,10 @@ function groundedSentenceRegion(
     if (!dose?.unit || dose.defaulted || dose.attachmentClass === "procedure" || dose.unresolvedAmount) continue;
     const owner = dose.actionBinding?.administration ?? dose.actionBinding?.frame;
     if (owner?.polarity || owner?.modality || sign.span.end > end) continue;
-    if (owner && method && selectedActionOwnsMethod(owner, method) ||
-        requireIndependentSupport && ownedSentenceMeasure(sign, sourceStart, sourceEnd)) anchored = true;
+    if (owner && method && selectedActionOwnsMethod(owner, method)) anchored = true;
+    if (requireIndependentSupport && ownedSentenceMeasure(sign, sourceStart, sourceEnd)) {
+      measuredProcedure = anchored = true;
+    }
     for (const { sign: recipient } of starts[sign.span.end] ?? [])
       if (recipient?.type === "site-sign" && recipient.synsem.valence.site?.coding && recipient.span.end <= end)
         anchored = true;
@@ -13170,13 +13173,15 @@ function groundedSentenceRegion(
   // A split lexical head is enough to attempt a full local proof, not
   // to restrict the surrounding chart before that proof has succeeded.
   if (!anchored && proveSplitHead) for (const { sign: method } of starts[start] ?? []) {
-    if (!method || method.span.end >= end || method.synsem.head.method?.headClass !== "administration" ||
-        method.synsem.head.method.doseReference) continue;
+    const head = method?.synsem.head.method;
+    if (!method || method.span.end >= end || !head || head.doseReference) continue;
+    const procedure = head.headClass === "procedure" && requireIndependentSupport && !!observeLocalProduct && head.procedureHead;
+    if (!procedure && head.headClass !== "administration") continue;
     const frames = method.synsem.valence.instructionActions;
     if (frames?.length !== 1 || frames[0].polarity || frames[0].modality) continue;
     const owner = selectedActionOrigin(frames[0]);
     for (const { sign: amount } of starts[method.span.end] ?? []) {
-      if (amount?.synsem.valence.patientInstruction?.selectedBy && amount.span.end <= end) {
+      if (!procedure && amount?.synsem.valence.patientInstruction?.selectedBy && amount.span.end <= end) {
         const slot = qualifiedMaterialManner(amount, context);
         if (slot?.mode === "operand" && slot.owner.start === owner.span.start && slot.owner.end === owner.span.end) {
           const product = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
@@ -13190,7 +13195,8 @@ function groundedSentenceRegion(
       }
       const dose = amount?.synsem.head.dose, binding = dose?.actionBinding;
       if (!amount || amount.span.end > end || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
-          dose.attachmentClass === "procedure" || !binding || binding.preparation ||
+          dose.attachmentClass === "procedure" || !binding ||
+          (procedure ? binding.preparation !== "amount" || binding.administration : binding.preparation) ||
           selectedActionOrigin(binding.administration ?? binding.frame) !== owner) continue;
       // A lexical Method need not already contain its Amount. The
       // binding and the native daughter must both establish the
@@ -13200,7 +13206,15 @@ function groundedSentenceRegion(
       const governor = selected?.administration ?? selected?.frame;
       if (governor && selected && selected.argument === binding.argument &&
           selectedActionOrigin(governor) === owner && measured?.synsem.head.method &&
-          selectedActionOwnsMethod(governor, measured.synsem.head.method)) { anchored = true; break; }
+          selectedActionOwnsMethod(governor, measured.synsem.head.method) &&
+          (!procedure || measured.synsem.head.method.headClass === "administration")) {
+        if (procedure) {
+          measuredProcedure = true;
+          observeLocalProduct?.("scalar");
+        }
+        anchored = true;
+        break;
+      }
     }
     if (anchored) break;
   }
@@ -13315,7 +13329,21 @@ function groundedSentenceRegion(
         signed.links.has(cont.coordinationMarker);
       const choiceRange = cont.coordinationMarker?.sourceRange;
       const localPredicateLink = !!choiceRange && predicateChoices?.get(choiceRange.start) === choiceRange.end;
-      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink && !localPredicateLink ||
+      // A possible interior link has to join two actual directional
+      // Clocks. Only the closed product below can certify its owner.
+      let clockLink = false;
+      if (measuredProcedure && observeLocalProduct && !signed && i <= witnessed) {
+        const clocks = valence.temporal?.clocks, link = cont.coordinationMarker;
+        if (clocks?.length === 1 && unownedRelativeClock(clocks[0])) directionalEnd = sign.span.end;
+        if (i === directionalEnd && i === witnessed && sign.type === "connector-sign" && link?.sourceRange &&
+            !link.implicit && (link.coordination === "disjunction" || link.coordination === "conjunction") &&
+            sign.span.end < end && starts[sign.span.end]?.some(({ sign: next }) => next && next.span.end <= end &&
+              next.synsem.valence.temporal?.clocks?.length === 1 && unownedRelativeClock(next.synsem.valence.temporal.clocks[0]))) {
+          observeLocalProduct(link);
+          clockLink = true;
+        }
+      }
+      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink && !localPredicateLink && !clockLink ||
           head.schedule?.eventAlternatives?.length ||
           syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return false;
       let ownedEvent = !syntax;
@@ -13416,7 +13444,7 @@ function groundedSentenceRegion(
           (head.method || head.dose || explicitRoute || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
            connective || cont.coordinationMarker?.implicit || localConjunction ||
-           introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context) || localSignedLink ||
+           introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context) || localSignedLink || clockLink ||
            signed && valence.instructionActions?.[0] && signed.owners.has(selectedActionOrigin(valence.instructionActions[0]))))
         witnessed = Math.max(witnessed, sign.span.end);
     }
@@ -13792,6 +13820,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   }
   if (!cuts?.length) return;
   const ends = new Int32Array(context.limit + 1);
+  const clockLinks = new Map<number, Map<number, NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>>>();
   const scalarEnds = new Map<number, number>();
   type ConditionWitness = { end: number; predicate?: CanonicalInstructionCondition };
   type ConditionClaims = { starts: Map<number, Map<number, ConditionWitness>>; markers: Map<number, ConditionWitness[]>; count: number };
@@ -13807,8 +13836,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const signed = localSignedSentence(context, starts, start, end, localSignedPlan);
     let scalar = false, coordinated = false;
     if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, kind => {
-      if (kind === "scalar") scalar = true;
-      else coordinated = true;
+      if (kind === "coordination") coordinated = true;
+      else {
+        scalar = true;
+        if (kind !== "scalar" && kind.sourceRange) {
+          let links = clockLinks.get(start);
+          if (!links) clockLinks.set(start, links = new Map());
+          links.set(kind.sourceRange.start, kind);
+        }
+      }
     }, signed, (from, to, marker, predicate) => {
       let claims = localConditions.get(start);
       if (!claims) localConditions.set(start, claims = { starts: new Map(), markers: new Map(), count: 0 });
@@ -13920,6 +13956,21 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const utterance = sign.synsem.cont.utterance;
     if (utterance?.pending || sign.warnings?.length ||
         sign.synsem.nonlocal?.scopeRequirements?.length) return false;
+    const links = sign.span.end === ends[sign.span.start] && clockLinks.get(sign.span.start);
+    if (links) {
+      const { head, valence } = sign.synsem, actions = valence.instructionActions;
+      const clocks = valence.temporal?.clocks, edges = valence.temporal?.coordinationRanges;
+      if (utterance || !clocks || !edges || edges.length !== links.size || actions?.length !== 1 ||
+          head.dose?.actionBinding?.frame !== actions[0] ||
+          !clocks.every(clock => clock.owner === actions[0] && clock.selectedScope === "procedure")) return false;
+      let choice = false;
+      for (const edge of edges) {
+        const link = links.get(edge.start);
+        if (edge.implicit || link?.sourceRange?.end !== edge.end || link.coordination !== edge.coordination) return false;
+        if (edge.coordination === "disjunction") choice = true;
+      }
+      if (choice && !actions[0].args.some(arg => selectedRelativeClockChoice(arg, clocks))) return false;
+    }
     if (!utterance) {
       const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
       const frames = valence.instructionActions;
@@ -13938,6 +13989,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         return scalarEnds.get(sign.span.start) === sign.span.end && !frame.polarity && !frame.modality &&
           selectedActionOwnsMethod(frame, head.method) && selectedDirectiveClosure(sign).closed &&
           (measuredDose && selectedActionOrigin(owner) === selectedActionOrigin(frame) ||
+            !!head.method.procedureHead && binding?.preparation === "amount" && !binding.administration &&
+              binding.frame === frame && !!valence.temporal?.independentCadence && !!head.dose?.unit &&
+              !head.dose.defaulted && !head.dose.unresolvedAmount ||
             !head.dose && hasSelectedQualifiedProduct(sign.synsem));
       }
       if (!measuredDose) return false;
@@ -14008,7 +14062,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       };
       const original: HpsgSign[] = [];
       const root = completeClosedNativeProduct(scopes, inventory, (sign, scope) => scope.signed
-        ? localSigned(sign, scope.signed) : closed(sign) || hasSigned &&
+        ? localSigned(sign, scope.signed) : closed(sign) || hasSigned && !clockLinks.has(sign.span.start) &&
           !!sign.synsem.head.dose?.actionBinding && !sign.synsem.head.dose.unresolvedAmount && !sign.synsem.head.dose.defaulted &&
           !sign.synsem.nonlocal?.scopeRequirements?.length && !sign.warnings?.length &&
           !sign.synsem.head.schedule?.timingReference && selectedDirectiveClosure(sign).closed, candidates => {

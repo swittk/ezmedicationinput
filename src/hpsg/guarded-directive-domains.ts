@@ -2888,7 +2888,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const binding = head.dose?.actionBinding;
   const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
-  const localPreparation = !prepared && !method && binding?.preparation === "amount" && !binding.administration &&
+  // selectedMethodScopePair promotes the procedural Method when its own
+  // Action selects the Amount. Keep that original Method on the same
+  // local owner through independent cadence and directional clocks.
+  const localPreparation = !prepared && binding?.preparation === "amount" && !binding.administration &&
+    (!method || method.procedureHead && method.headClass === "administration" &&
+      selectedActionOwnsMethod(binding.frame, method)) &&
     actions?.length === 1 && actions[0] === binding.frame && directives?.length === 1 &&
     selectedActionOrigin(directives[0].frame) === selectedActionOrigin(actions[0]) &&
     actions[0].force === AdviceForce.Sequence && !actions[0].polarity && !actions[0].modality &&

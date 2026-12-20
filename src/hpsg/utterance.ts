@@ -26633,12 +26633,21 @@ function amountUnitCannotOwnSite(context: HpsgClauseContext, active: HpsgActiveC
   return owns;
 }
 
+/** The selected procedural Method and its own Amount have one owner.
+ * A transferred preparation still needs its separate consuming Action. */
+function measuredProcedureHead(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  const required = SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"];
+  return source.kind === "scalar-unification" && source.preparationBinding && source.scopeOwner &&
+    source.members === 1 && !source.directiveScope && !source.route && (source.traits & required) === required &&
+    source.pendingStart === undefined && source.pendingEnd === undefined;
+}
+
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
       (source.kind === "scalar-unification" && (source.positionedTime || source.calendarExclusion) &&
         measuredPreparationRecipient(source) || source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
-        source.kind === "guarded-scalar" && source.localProcedureScope || independentProcedureCoordination(source) ||
+        source.kind === "guarded-scalar" && source.localProcedureScope || independentProcedureCoordination(source) || measuredProcedureHead(source) ||
         source.scopeOwner && !source.preparationBinding &&
           (source.calendarHold === "attached" || source.calendarHold === "direct-attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "guarded-scalar" && source.members === 1 && !!(source.traits & SIGN_TRAIT_BITS.dose) &&
@@ -26779,6 +26788,14 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   }
   if (source?.materialAttachment && left.stage === "scalar-source" && left.source.materialValence &&
       right.stage === "instruction-text") return measuredMaterialReceiving(context, source, start, end);
+  // A complete directional Clock list restricts the existing rounds.
+  // It supplies no absolute position and cannot start a new member.
+  if (source?.positionedTime && measuredProcedureHead(source) && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.doseRange &&
+      left.receiving.boundCadence && left.receiving.directiveClosed && !left.receiving.guarded &&
+      right.stage === "scalar-source" && !right.receiving && right.source.type === "clause-sign" &&
+      right.source.displacedClock === "argument" && right.source.positionedTime)
+    return scalarAdministrationReceiving(context, left.receiving, start, end);
   if (source?.preparationBinding && left.stage === "scalar-source" && left.pendingPreparation && right.stage === "scalar-source") {
     const { amount, time } = left.pendingPreparation, read = right.receiving;
     if (read?.kind === "scalar-recipient" && right.source.lexicalSiteTarget && read.siteRange &&
