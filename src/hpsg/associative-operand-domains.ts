@@ -415,6 +415,9 @@ export function closedArgumentConstituents(signs: readonly HpsgSign[], limit: nu
   const admits = (i: number, j: number) => !interior[i] && !interior[j];
   return Object.assign(admits, {sealed: {constituents: signs, admits,
     end: (i: number) => interior[i] ? i : limit,
+    // A selected non-adjacent daughter can start beyond the left operand.
+    admitsOperands: (left: Pick<HpsgSign, "span">, right: Pick<HpsgSign, "span">) =>
+      admits(left.span.start, left.span.end) && admits(right.span.start, right.span.end),
     admitsOperation: (_rule: object, i: number, split: number, j: number) => !interior[split] && admits(i, j)
   }});
 }

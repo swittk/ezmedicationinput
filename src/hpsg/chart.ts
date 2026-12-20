@@ -3305,6 +3305,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // actually needs them. Observed grammars retain publication order.
   const deferPostings = inventory || !observe && grammar.phraseRules.some(rule =>
     rule.restricted?.ranking && !rule.restricted.seed);
+  let exposedDaughter: ((start: number, end: number) => boolean) | undefined;
   let postings = deferPostings ? undefined : daughterPostings(grammar.phraseRules, byStart, byEnd, projectRootRanks);
   const lexicalCoverage = grammar.phraseRules.some(rule => !rule.selectedDaughters && rule.acrossUnparsed) ? new Uint8Array(limit) : undefined;
   const nextAfterUnparsed = new Map<number, number>();
@@ -4080,7 +4081,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         indexed.set(hash, groupMeanings(bucket, meaningHashes, true));
       }
     }
-    postings?.publish(sign, entry);
+    if (!exposedDaughter || exposedDaughter(sign.span.start, sign.span.end)) postings?.publish(sign, entry);
     agenda.push(entry);
     publishRow(byStart, sign.span.start, entry);
     publishRow(byEnd, sign.span.end, entry);
@@ -4346,8 +4347,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   lexicalClosure?.prepare?.(context, agenda.length, start => byStart[start]);
   const dependencyCut = options.bestOnly && !grammar.observedFeatureStructure
     ? lexicalClosure?.nativeDependencyCut?.(context, grammar, byStart) : undefined;
-  if (dependencyCut?.sealed?.constituents)
+  if (dependencyCut?.sealed?.constituents) {
+    // Only a fully discharged argument has no remaining ordinary daughter
+    // interface inside it. Keep all lexical evidence and agenda positions.
+    exposedDaughter = dependencyCut.sealed.admits;
     for (const sign of dependencyCut.sealed.constituents) enqueue(sign);
+  }
 
   let forestRelations: ForestDaughterRelations<TContext> | undefined;
   if (!postings) {
@@ -4364,7 +4369,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     });
     postings = daughterPostings(active, byStart, byEnd, projectRootRanks);
     // A replacement retired during packing has no remaining incidence.
-    for (const entry of agenda) if (entry.sign) postings.publish(entry.sign, entry);
+    for (const entry of agenda) if (entry.sign && (!exposedDaughter ||
+        exposedDaughter(entry.sign.span.start, entry.sign.span.end))) postings.publish(entry.sign, entry);
   }
   const { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules, activate: activateDaughter } = postings;
   // Compile after lexical coverage has fixed the gap relation. Selected
@@ -5446,7 +5452,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       continue;
     }
     const current = agenda[agendaCursor++], currentSign = current.sign;
-    if (current.slot < 0 || !currentSign) continue;
+    if (current.slot < 0 || !currentSign ||
+        exposedDaughter && !exposedDaughter(currentSign.span.start, currentSign.span.end)) continue;
     processing = currentSign; processingPhase = 0; processingSerial = 0;
 
     // A selected head requests an exact daughter span once. Later daughters

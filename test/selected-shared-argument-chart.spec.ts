@@ -3,6 +3,7 @@ import {
   AdviceArgumentRole, EventTiming, getMedicationInstructionAction, importCanonicalCourse, parseSig, toFhirR5Dosages
 } from "../src";
 import * as chartParser from "../src/hpsg/chart";
+import { DaughterRelationIndex } from "../src/hpsg/daughter-relation";
 import { closedArgumentConstituents } from "../src/hpsg/associative-operand-domains";
 
 import type { constraintForest } from "../src/hpsg/constraint-forest";
@@ -143,4 +144,32 @@ it("keeps both independent native arguments and refuses a new lexeme crossing ei
     parseSig("Wash the face at yardbell and at shiftbell", options);
     expect(observed).toBe(true);
   } finally { hook.mockRestore(); }
+});
+
+it("does not index ordinary partners inside an argument the same grammar has already closed", () => {
+  let bounds: {start: number; end: number} | undefined;
+  const factor = vi.spyOn(DaughterRelationIndex.prototype, "factor");
+  const original = chartParser.parseHpsgChart;
+  const hook = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation((ctx, g, o, closure, ranks) =>
+    original(ctx, g, o, { ...closure, nativeDependencyCut(context, grammar, rows) {
+      const cut = closure?.nativeDependencyCut?.(context, grammar, rows);
+      bounds = cut?.sealed?.constituents?.[0]?.span;
+      return cut;
+    } }, ranks));
+  try {
+    const text = "Wash the face at yardbell and at shiftbell and at wardbell";
+    const result = parseSig(text, options);
+    expect(result.meta.leftoverText).toBeFalsy();
+    expect(bounds).toBeDefined();
+    const { start, end } = bounds!;
+    let exterior = 0, interior = 0;
+    for (const [entry] of factor.mock.calls) {
+      if (!("leftVisitedUntil" in entry) || !entry.sign) continue;
+      const s = entry.sign.span;
+      if (s.start > start && s.start < end || s.end > start && s.end < end) interior++;
+      else exterior++;
+    }
+    expect(exterior).toBeGreaterThan(0);
+    expect(interior).toBe(0);
+  } finally { hook.mockRestore(); factor.mockRestore(); }
 });
