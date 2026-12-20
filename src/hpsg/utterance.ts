@@ -9242,7 +9242,10 @@ function hasSelectedCalendarRecipient(sign: HpsgSign): boolean {
   // medication target instead selects the entire administration.
   const actions = sign.synsem.valence.instructionActions;
   return selectedMedicationCalendarTarget(target, sign.synsem) ||
-    (!target.dose && !!target.when?.length && !!target.excludedWeekdays?.length ||
+    // A bare daypart takes an independent recipient only across a sequence.
+    // A coordinated hold stays with the existing weekday alternatives.
+    (!target.dose && !!target.when?.length && !!target.excludedWeekdays?.length &&
+      sign.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then ||
       measuredWeekdayPoint(target) || !!(target.clockWindow && target.dose && target.excludedWeekdays?.length &&
       calendarDaughter(sign.synsem.valence.instructionWithholding, target.dose)?.clockWindowRange)) &&
     actions?.length === 1 && ownsCalendarTargets(sign.synsem, actions[0], targets);
