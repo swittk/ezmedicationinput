@@ -5,7 +5,8 @@ it.each([
   ["Do not crush, chew, open, or dissolve.", ["crush", "chew", "open", "dissolve"]],
   ["Do not crush, chew, open or dissolve.", ["crush", "chew", "open", "dissolve"]],
   ["Do not crush, chew, and dissolve.", ["crush", "chew", "dissolve"]],
-  ["Do not crush, chew or dissolve.", ["crush", "chew", "dissolve"]]
+  ["Do not crush, chew or dissolve.", ["crush", "chew", "dissolve"]],
+  ["Do not crush, open, cut, or split.", ["crush", "open", "cut", "split"]]
 ] as const)("keeps each coded prohibition in %s", (warning, expected) => {
   for (const source of [warning, "Take 1 tablet daily. " + warning]) {
     const p = parseSig(source);
@@ -26,7 +27,7 @@ it.each([
 
 it.each([
   ["Do not crush, chew, cut, or break.", ["crush", "chew", "cut"], ", or break"],
-  ["Do not crush, open, cut, or split.", ["crush", "open", "cut"], ", or split"],
+  ["Do not crush, open, cut, or snap.", ["crush", "open", "cut"], ", or snap"],
   ["Do not crush, chew or break.", ["crush", "chew"], "or break"],
   ["Do not crush or chew, or break.", ["crush", "chew"], ", or break"],
   ["ห้ามบด, เคี้ยว หรือ break", ["crush", "chew"], "หรือ break"]
