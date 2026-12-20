@@ -4413,7 +4413,7 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   // The original construction still chooses and closes the actual peer.
   if (!observed) for (const peer of framesStartingAt(context!, peerStart!)) {
     if (peer.span.start === peerStart && (operator === "disjunction" && acceptsInheritedNegation(peer) ||
-        explicitAffirmativeDirective(peer))) {
+        explicitIndependentDirective(peer))) {
       observed = true;
       break;
     }
@@ -4423,6 +4423,25 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   if (owned === undefined) return;
   return signedAlternativeScope(scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     sign.synsem.cont.clauseKind, 1, owned, false, sign.tokens.length, false), "governor");
+}
+
+/** Projection observes a discharged selected Event, not a second potential
+ * action or schedule. Positive and negative directive receivers use the
+ * same native argument identity. */
+function ownsLocalDirectiveEvents(events: HpsgSynsem["cont"]["eventSelections"],
+  frame: AdviceFrame, directive: NonNullable<HpsgSynsem["valence"]["instructionDirectives"]>[number] | undefined, end: number): boolean {
+  if (!events?.length || !directive) return false;
+  let argumentsByOwner: Set<AdviceArgument> | undefined;
+  for (const event of events) {
+    const args = event.arguments;
+    if (event.representation !== "instruction" || event.owner !== frame || !args?.length ||
+        event.administration || event.timing || event.condition || event.initialActivity ||
+        event.source.start < directive.head.end || event.source.end > end) return false;
+    if (args.length === 1 && events.length === 1) return frame.args.indexOf(args[0]) >= 0;
+    const selected = argumentsByOwner ??= new Set(frame.args);
+    for (const arg of args) if (!selected.has(arg)) return false;
+  }
+  return true;
 }
 
 /** The selected negative head exists independently of an OR or an Amount.
@@ -4439,7 +4458,8 @@ function completeExplicitProhibition(sign: HpsgSign): number | undefined {
       selectedActionOrigin(directive.frame) !== selectedActionOrigin(frame) ||
       !onlyProcedureFields(head, ["method", "route"]) || head.method && head.method.headClass !== "procedure" ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions", "instructionWithholding"]) ||
-      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      !onlyProcedureFields(cont, ownsLocalDirectiveEvents(cont.eventSelections, frame, directive, last.sourceEnd)
+        ? ["clauseKind", "eventSelections"] : ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !selectedDirectiveClosure(sign).closed) return;
   // Some native negative Methods also carry their own empty latent
   // withholding target. It does not own an independent dose, time or guard.
@@ -4479,9 +4499,10 @@ function acceptsInheritedNegation(frame: AdviceFrame): boolean {
     !frame.polarity && !frame.modality;
 }
 
-function explicitAffirmativeDirective(frame: AdviceFrame): boolean {
+function explicitIndependentDirective(frame: AdviceFrame): boolean {
   const head = intrinsicActionDirective(frame);
-  return !!head?.explicit && !head.dependent && !head.complementRelation && !frame.polarity && !frame.modality;
+  return !!head?.explicit && !head.dependent && !head.complementRelation &&
+    (!frame.polarity && !frame.modality || frame.polarity === AdvicePolarity.Negate && frame.force === AdviceForce.Warning);
 }
 
 /** A peer is selected by the original negative governor and coordinator. */
@@ -4518,31 +4539,7 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
     pending.targetSource[0].start === frame.span.start && pending.targetSource[0].end === frame.span.end;
   const frames = valence.instructionActions, heads = valence.instructionDirectives;
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  // The selected Event is an argument of this very Action, not another
-  // directive or medication schedule. Its receipt remains part of the
-  // original sign when that closed Action receives inherited polarity.
-  const events = cont.eventSelections;
-  let locallySelected = false;
-  if (events?.length && heads?.length === 1) {
-    let argumentsByOwner: Set<AdviceArgument> | undefined;
-    locallySelected = true;
-    for (const event of events) {
-      const args = event.arguments;
-      if (event.representation !== "instruction" || event.owner !== frame || !args?.length ||
-          event.administration || event.timing || event.condition || event.initialActivity ||
-          event.source.start < heads[0].head.end || event.source.end > end) {
-        locallySelected = false;
-        break;
-      }
-      if (args.length === 1 && events.length === 1) {
-        locallySelected = frame.args.indexOf(args[0]) >= 0;
-      } else {
-        const selected = argumentsByOwner ??= new Set(frame.args);
-        for (const arg of args) if (!selected.has(arg)) { locallySelected = false; break; }
-        if (!locallySelected) break;
-      }
-    }
-  }
+  const locallySelected = ownsLocalDirectiveEvents(cont.eventSelections, frame, heads?.[0], end);
   // The lexical Action can end before its own registered Result. Only
   // that actual outstanding argument allows an open peer; it cannot
   // inherit polarity before the ordinary Result complement closes it.
@@ -4585,8 +4582,15 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
   const frame = valence.instructionActions?.length === 1 && valence.instructionActions[0];
   const connector = context?.tokens[sign.span.start - 1];
   const operator = connector && coordinationConnectorKind(normalizeTokenLower(connector));
-  if (!frame || !explicitAffirmativeDirective(frame) || operator !== "disjunction" && operator !== "conjunction" ||
-      !onlyProcedureFields(head, ["method", "route"]) || head.method && head.method.headClass !== "procedure" ||
+  if (!frame || !explicitIndependentDirective(frame) || operator !== "disjunction" && operator !== "conjunction") return;
+  if (frame.polarity === AdvicePolarity.Negate) {
+    const owned = completeExplicitProhibition(sign);
+    if (owned === undefined) return;
+    return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false,
+      false, false, cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, undefined,
+      "target", true), "explicit-peer");
+  }
+  if (!onlyProcedureFields(head, ["method", "route"]) || head.method && head.method.headClass !== "procedure" ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       valence.instructionDirectives?.length !== 1 || valence.instructionDirectives[0].frame !== frame ||
@@ -4641,13 +4645,15 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   let traits = (a.traits | b.traits) & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose |
     SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS["method-specialization"]);
   if (cadencedPeer) traits |= b.traits & SIGN_TRAIT_BITS["administration-head"];
-  const explicit = b.signedAlternative === "explicit-peer";
+  const positivePeer = b.signedAlternative === "explicit-peer" && !b.signedNegative;
   const coordinated = withDirectiveCoordination(scalarConstraint(selected, traits,
     false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, true,
-    a.sourceWidth + b.sourceWidth, false, undefined, undefined, explicit ? undefined : "target",
-    explicit ? undefined : true), "coordinated");
-  // Independently authored polarity ends the shared negative domain.
-  if (explicit) return retainIndependentAdvice(coordinated, true);
+    a.sourceWidth + b.sourceWidth, false, undefined, undefined, positivePeer ? undefined : "target",
+    positivePeer ? undefined : true), "coordinated");
+  // An affirmative peer ends the negative group. An explicit negative
+  // peer starts its own scope, but its original Action still receives the
+  // next selected coordinator in the now complete signed group.
+  if (positivePeer) return retainIndependentAdvice(coordinated, true);
   // The selected measured peer is a conjunct just like an unmeasured peer.
   // The completed coordination can receive the next original coordinator.
   const signed = signedAlternativeScope(withSignedRoute(coordinated, b.signedRouteCode), "closed-action");
@@ -5979,7 +5985,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     // numeric port as an administration. The signed list can receive its
     // original Action without reclassifying it as an executable dose.
     if (scalar.signedAlternative || scalar.expectsOwnAmount || scalar.members !== 1) return scalar;
-    const explicitPeer = raw && !raw.polarity && signedExplicitPeer(sign, context, scalar);
+    const explicitPeer = raw && signedExplicitPeer(sign, context, scalar);
     if (explicitPeer) return explicitPeer;
     if (scalar.pendingEnd !== undefined) {
       // An actual signed peer owns its declared result even when its
@@ -6013,8 +6019,8 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
       return signedAlternativeScope(withSignedRoute(scalar, peer.signedRouteCode), peer.signedAlternative);
     return raw?.polarity === AdvicePolarity.Negate && signedClockArgumentOwner(sign, scalar) || scalar;
   }
-  return explicitProhibitionSource(sign, context) ?? selectedProhibitionPeer(sign, context) ??
-    signedExplicitPeer(sign, context) ??
+  return signedExplicitPeer(sign, context) ?? explicitProhibitionSource(sign, context) ??
+    selectedProhibitionPeer(sign, context) ??
     ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
     selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign, context) ??
     signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context) ?? originalProcedureRecipient(sign, context);

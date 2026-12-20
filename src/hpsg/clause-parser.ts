@@ -14470,9 +14470,15 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       if (!sign || directives?.length !== 1) continue;
       const d = directives[0], frame = d.frame;
       if (frame.span.start !== context.tokens[at].sourceStart || frame.modality) continue;
-      if (d.dependent || d.complementRelation || (at === first
-        ? !d.explicit || frame.polarity !== AdvicePolarity.Negate
-        : d.explicit || frame.polarity)) return;
+      if (d.dependent || d.complementRelation) return;
+      if (at === first) {
+        if (!d.explicit || frame.polarity !== AdvicePolarity.Negate) return;
+      } else if (d.explicit || frame.polarity) {
+        // A new authored negation starts its own scope. Use its native
+        // peer incidence rather than assuming every list member inherits.
+        const peer = scalarScopeConstraint(sign, context.options, context);
+        if (peer?.kind !== "scalar-unification" || peer.signedAlternative !== "explicit-peer" || !peer.signedNegative) return;
+      }
       const actual = selectedActionOrigin(frame);
       if (owner && owner !== actual) return;
       owner = actual;
@@ -14819,17 +14825,17 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   }
   if (!hasSigned && !hasProduct) return;
   let groundedObjects: Set<AdviceFrame> | undefined;
-  let precedingCadence = false;
+  let precedingClosedWarning = false;
   for (const scope of scopes) {
     const signed = scope.signed;
-    if (signed?.closed && signed.localCadence) {
-      precedingCadence = true;
+    if (signed && (signed.closed && signed.localCadence || signed.separators.length > 0)) {
+      precedingClosedWarning = true;
       continue;
     }
     if (!signed?.closed || !independentWarnings(signed.closed.synsem, true)) continue;
-    // A preceding closed warning with its own cadence also anchors a
+    // A preceding closed group or local warning with its own cadence anchors a
     // following warning. Neither supplies a medication recipient.
-    if (!localEvents.size && !precedingCadence) return;
+    if (!localEvents.size && !precedingClosedWarning) return;
     (groundedObjects ??= new Set()).add(signed.members[0]);
   }
   const adjustedPhases = new Map<number, HpsgSign>(), localWarnings = new Set<AdviceFrame>();

@@ -2591,10 +2591,15 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
   const actions = valence.instructionActions, directives = valence.instructionDirectives;
   const links = valence.instructionCoordinations ?? [];
   if (!actions?.length || directives?.length !== actions.length || links.length && links.length !== actions.length - 1 ||
-      head.dose || head.method || valence.prn || valence.instructionCondition ||
+      valence.prn || valence.instructionCondition ||
       valence.instructionConditionAntecedents?.length || cont.guard || cont.condition ||
       nonlocal?.scopeRequirements?.length || actions[0].span.start !== source.start || actions[actions.length - 1].span.end !== source.end ||
       !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", source.start))) return false;
+  if (head.dose || head.method) {
+    const owner = localSignedMeasure(synsem, true);
+    if (!owner || head.method && (head.method.headClass !== "procedure" || !selectedActionOwnsMethod(owner, head.method)))
+      return false;
+  }
   const fronted = head.schedule && frontedSignedClockArguments(synsem, source.start);
   if (head.schedule && !fronted) return false;
   const members = links.length ? selectedActionOccurrences(actions) : undefined;
@@ -2605,13 +2610,10 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
     // A qualified argument may leave an earlier Action's span only
     // when that exact argument is selected on the terminal Action.
     // The original typed coordination determines which roles are shared.
-    let qualified = !!fronted;
     for (const argument of last.args) {
       if (!argument.span || argument.span.start < last.span.start || argument.span.end > source.end) continue;
-      if (signedSentenceQualifier(argument)) qualified = true;
       (shared ??= new Set()).add(argument);
     }
-    if (!qualified) return false;
   }
   let previous = source.start;
   for (let i = 0; i < actions.length; i++) {
@@ -2619,9 +2621,14 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
     if (directive.frame !== action || directive.dependent || directive.complementRelation ||
         action.polarity !== AdvicePolarity.Negate || action.modality || action.span.start < previous) return false;
     if (link) {
-      if (directive.explicit || directive.unresolvedCoordinationTail || action.polaritySource !== "shared" || link.implicit ||
-          link.coordination !== "disjunction" || members?.current(link.left) !== actions[i - 1] ||
-          members.current(link.right) !== action || link.sourceRange.start < previous || action.span.start < link.sourceRange.end) return false;
+      // The selected Action edge already owns the actual operator. Its
+      // right directive either inherits the current scope or contributes
+      // an independent explicit negation. Both can close this sentence.
+      if (directive.unresolvedCoordinationTail || !!directive.explicit === (action.polaritySource === "shared") ||
+          link.implicit || (link.coordination !== "disjunction" &&
+            (!directive.explicit || link.coordination !== "conjunction")) ||
+          members?.current(link.left) !== actions[i - 1] || members.current(link.right) !== action ||
+          link.sourceRange.start < previous || action.span.start < link.sourceRange.end) return false;
     } else if (!directive.explicit || i &&
         !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", action.span.start))) return false;
     previous = action.span.end;
