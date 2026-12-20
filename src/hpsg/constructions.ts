@@ -1494,10 +1494,10 @@ function guardMeasurementNominal(
 /** A finite head and its own Amount before another guard are an administration
  * operand. Keep the actual selected tokens for both leading and sequenced heads. */
 function finiteGuardAdministration(
-  context: GuardConstituentContext, members: Token[], start: number, markerIndex: number, markerEnd: number
+  context: GuardConstituentContext, members: Token[], start: number, markerIndex: number, markerEnd: number,
+  markerStart = members[markerIndex]?.sourceStart
 ): NonNullable<HpsgGuardFeature["nominalComplements"]>[number] | undefined {
-  if (start >= markerIndex) return undefined;
-  const markerStart = members[markerIndex].sourceStart;
+  if (start >= markerIndex || markerStart === undefined) return undefined;
   const head = actionMatchAt(members, start, context.options, false, undefined, false, false, markerIndex);
   const definition = head?.definition;
   if (!head || head.separableParticleIndex !== undefined || !definition?.acceptsAmount ||
@@ -1758,13 +1758,10 @@ function guardPredicateConstituent(
               if (next?.amount.lexeme.end !== markerIndex) continue;
             } else if (!completeGuardMedicationOperand(members, context.options, index + 1, markerIndex)) {
               // A measured consequent can have its own Time and Duration.
-              // Between two measurements it cannot be part of the second
+              // After a selected condition it cannot be part of the next
               // variable name. Registered names were resolved above.
               if (comparison?.kind !== "predicate" || comparison.value.kind !== "measurement" ||
                   !finiteGuardAdministration(context, members, index + 1, markerIndex, from + marker.end)) continue;
-              const prior = atom(from, delimiter)?.synsem.cont.guard?.expression;
-              if (prior?.kind === "predicate" && prior.value.kind === "measurement") return undefined;
-              continue;
             }
             const previous = atom(from, delimiter)?.synsem.cont.guard?.expression;
             if (previous && guardFinalPredicateScope(previous, context.lexicon, context.options) !== "unresolved")
@@ -2011,6 +2008,25 @@ function guardPredicateConstituent(
         const sign = listOperator ? listAtom(term.start, term.end, operators.length > 0) ??
           atom(term.start, term.end, operators.length > 0) : atom(term.start, term.end, operators.length > 0);
         if (!sign) return undefined;
+        // A repeated measurement may follow a complete command without
+        // punctuation. Only a selected finding and its own finite Method
+        // and Amount establish that boundary. Keep whole registered names.
+        const following = sign.synsem.cont.guard?.expression;
+        if (operators.length && following?.kind === "predicate" && following.value.kind === "measurement" &&
+            markedPredicates?.has(following)) {
+          const prior = nodes[nodes.length - 1], body = prior?.synsem.cont.guard?.expression;
+          if (body?.kind === "predicate" && body.value.kind === "state" && !body.instruction &&
+              prior.tokens.length >= 3 && guardFinalPredicateScope(body, context.lexicon, context.options) === "unresolved") {
+            const from = prior.tokens[0].sourceStart, to = prior.tokens[prior.tokens.length - 1].sourceEnd;
+            for (const ending of instructionConditionEndings(context, from, to)) {
+              const last = tokenBoundaryAtOrAfter(prior.tokens, "sourceEnd", ending);
+              if (last + 2 >= prior.tokens.length || prior.tokens[last].sourceEnd !== ending ||
+                  !knownLeaf(from, ending)) continue;
+              if (finiteGuardAdministration(context, prior.tokens, last + 1, prior.tokens.length,
+                  sign.tokens[0].sourceEnd, sign.tokens[0].sourceStart)) return undefined;
+            }
+          }
+        }
         // A state selected after a weekday may close that position.
         // A second signed weekday can then select its own predicate.
         // Keep coordinated day conditions and registered terms intact.

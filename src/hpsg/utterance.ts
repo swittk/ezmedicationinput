@@ -7007,8 +7007,11 @@ function lastMeasuredCommand(value: HpsgUtterance): boolean {
         other !== scope && other.to >= scope.from)) return false;
     return frontedMeasuredGroup(value, scope.from, scope);
   }
-  const item = value.members[index], sign = memberSigns.get(item);
-  const amount = sign && doseSource(sign);
+  return frontedMeasuredMember(value.members[index]);
+}
+
+function frontedMeasuredMember(item: HpsgUtteranceMember): boolean {
+  const sign = memberSigns.get(item), amount = sign && doseSource(sign);
   return !!sign && !!amount && sign.synsem === item.synsem && frontedMeasuredCommand(sign, amount);
 }
 
@@ -7762,8 +7765,8 @@ function indicatedBareAmount(sign: HpsgSign): boolean {
   return indicatedBareAmountRange(selected, doseSource(sign), sourceRange(sign), !!selected);
 }
 
-function frontedMeasurementOperand(sign: HpsgSign): true | undefined {
-  if (sign.synsem.cont.clinicalAdjunct?.condition?.kind !== "measurement") return;
+function frontedCommandOperand(sign: HpsgSign): true | undefined {
+  if (sign.synsem.cont.clinicalAdjunct?.condition?.kind !== "measurement" && !sign.synsem.valence.prn?.conditional) return;
   const amount = doseSource(sign);
   return amount && frontedMeasuredCommand(sign, amount) ? true : undefined;
 }
@@ -19285,9 +19288,18 @@ function extendCore(
     const pairedSite = headSide === "left" && target && pairedConditionalSite(adjunct);
     const siteGroup = headSide === "left" && anatomical &&
       (anatomical.length > 1 || anatomical[0].site!.administrationTargetCount === 2);
+    const opening = headSide === "right" && adjunct.synsem.valence.instructionCondition;
+    const measurement = opening && opening.clinicalGuard && opening.clinicalCondition?.kind === "measurement";
     const phaseLocal = siteGroup || phaseLocalScheduleAdjunct(adjunct, headSide === "left" ? adjacent : undefined);
     for (let i = 0; i < value.links.length; i++) {
       const link = value.links[i];
+      // A new fronted indication selects its own measured command.
+      // A postfix need on a shared measurement does not close this scope.
+      if (measurement && !link.condition && (link.kind === "coordination" || link.kind === "alternative") &&
+          measuredIndication(value.members[link.to].synsem) && frontedMeasuredMember(value.members[link.to])) {
+        domainEnd = link.from;
+        break;
+      }
       if ((siteGroup || pairedSite) && link.kind === "independent" && link.implicit) continue;
       if (!(phaseLocal && link.kind === "sequence" && link.phaseBoundary) &&
           (conditionalPair ? link.kind !== "sequence" || !link.phaseBoundary : link.kind !== "independent")) continue;
@@ -21077,7 +21089,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   if (n.terminalBody) left |= UtteranceRole.Terminal;
   if (n.administration) {
     left |= UtteranceRole.Pending | UtteranceRole.TreatmentIndex;
-    if (n.juxtaposition || n.durationBoundRate || n.frontedMeasurement) left |= UtteranceRole.Juxtaposition;
+    if (n.juxtaposition || n.durationBoundRate || n.frontedCommand) left |= UtteranceRole.Juxtaposition;
   } else if (!a.span.start && a.synsem.valence.instructionActions?.length === 1) {
     left |= UtteranceRole.Pending;
   }
@@ -21092,7 +21104,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
-  readonly frontedMeasurement?: true;
+  readonly frontedCommand?: true;
   /** Original Method and dimensional Rate closed with their own run time. */
   readonly durationBoundRate?: TextRange;
   readonly dependentManner?: true;
@@ -23257,7 +23269,8 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
   start: number, end: number): ScalarAdministrationReceivingRead {
   const range = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
   const cadence = read.boundCadence, prn = read.boundPrn, course = read.boundCourse, dose = read.doseRange;
-  const juxtaposition = !read.followUp && !!dose && (read.timed || ownsPreposedMeasuredIndication(read, range.start, range.end) ||
+  const indication = ownsPreposedMeasuredIndication(read, range.start, range.end);
+  const juxtaposition = !read.followUp && !!dose && (read.timed || indication ||
     !!read.bound && (!!cadence && dose.end <= cadence.start && cadence.end <= range.end ||
       !!prn && dose.end <= prn.start && prn.end <= range.end)) ||
     indicatedBareAmountRange(read.indicationRange, dose, range,
@@ -23268,12 +23281,14 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     !!((read.unmeasured || read.completedPreparation) && read.constraints.juxtaposition);
   const right = read.followUp ? read.right :
     (read.right & ~administrationTimePorts.possible) | administrationTimePorts.read(read);
-  const constraints = read.followUp || read.constraints.juxtaposition === juxtaposition ? read.constraints
-    : { ...read.constraints, juxtaposition };
+  const frontedCommand: true | undefined = read.constraints.frontedCommand || (indication ? true : undefined);
+  const constraints = read.followUp || read.constraints.juxtaposition === juxtaposition &&
+      read.constraints.frontedCommand === frontedCommand ? read.constraints
+    : { ...read.constraints, juxtaposition, frontedCommand };
   const key = [read.dimensions, Number(read.timed), Number(read.hasClock), Number(!!read.unmeasured), read.doseRange?.start,
     read.doseRange?.end, Number(read.indicationEligible), Number(read.guarded),
     read.indicationRange?.start, read.indicationRange?.end, read.left, right, Number(juxtaposition)].join("|") +
-    (read.constraints.frontedMeasurement ? "|fronted-measurement" : "") +
+    (constraints.frontedCommand ? "|fronted-command" : "") +
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
     (read.clinicalQuantity ? "|clinical-quantity" : "") +
     (read.constraints.durationBoundRate ? "|rate-owner:" + read.constraints.durationBoundRate.start + ":" + read.constraints.durationBoundRate.end : "") +
@@ -24275,7 +24290,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       const fronted = left === predicate && predicate.measurement && scopeTarget.bound && scopeTarget.directiveClosed &&
         scopeTarget.doseRange && !scopeTarget.guarded && !scopedMarker && !scopeTarget.incoming && !scopeTarget.outgoing;
       const body = scalarAdministrationReceiving(context, { ...scopeTarget, guarded: true,
-        constraints: fronted ? { ...scopeTarget.constraints, frontedMeasurement: true } : scopeTarget.constraints,
+        constraints: fronted ? { ...scopeTarget.constraints, frontedCommand: true } : scopeTarget.constraints,
         localPrnOnly: undefined }, start, end);
       // Predicate closure does not consume the body's outgoing link.
       return scopedMarker ? markedBoundModifier(body, scopedMarker.marker, start) : body;
@@ -27226,7 +27241,7 @@ function signedGovernorUsesAlternativeScope(context: HpsgClauseContext, start: n
 /** Both projection and materialization carry the same selected member.
  * An unmeasured conjunction can still select a series without a scalar
  * body (undefined). Only false declines the marker. */
-function selectedMeasuredMember(context: HpsgClauseContext, start: number, split: number, end: number,
+function selectedMeasuredMember(context: HpsgClauseContext, start: number, split: number,
   marker: UtteranceTimeMarkerCurrent | UtteranceTimeMarkerQuery,
   body: UtteranceCurrent | UtteranceCurrentConstraint): UtterancePendingScalarsCurrent["measured"] | false {
   if (marker.stage === "conjunction-marker")
@@ -27237,8 +27252,7 @@ function selectedMeasuredMember(context: HpsgClauseContext, start: number, split
   if (read.bound) {
     if (body.source.members !== 1 || body.source.directiveScope || body.source.signedNegative ||
         body.source.preparationBinding || !read.doseRange || read.incoming || read.outgoing ||
-        read.guarded && !ownsPreposedMeasuredIndication(read, context.tokens[split].sourceStart,
-          context.tokens[end - 1].sourceEnd)) return false;
+        read.guarded && !read.constraints.frontedCommand) return false;
   } else {
     // An independently timed Amount can await its Method on the original
     // coordination. A Site requires its own recipient binding, which
@@ -31097,7 +31111,7 @@ export function utteranceCurrentQuery(
               retainsScalarMemberMarker(active, right.marker)) return right;
           if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") &&
               retainsPendingTimeMarker(active, left.receiving?.marker)) {
-            const measured = selectedMeasuredMember(context, start, split, end, left, right);
+            const measured = selectedMeasuredMember(context, start, split, left, right);
             if (measured !== false)
               return pendingScalarsQuery(left, true, undefined, pendingMeasuredMemberQuery(measured));
           }
@@ -31367,7 +31381,7 @@ export function utteranceCurrentQuery(
               retainsScalarMemberMarker(active, right.marker)) return right;
           if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") &&
               retainsPendingTimeMarker(active, left.receiving.marker)) {
-            const measured = selectedMeasuredMember(context, start, split, end, left, right);
+            const measured = selectedMeasuredMember(context, start, split, left, right);
             if (measured !== false)
               return { stage: "pending-scalars", marker: left, hasAmountSource: true, measured };
           }
@@ -31754,7 +31768,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       administration: isAdministration, postposedText: postposedText ? true : undefined,
       postposedMaterialAdjunct: closedMaterialProcedure(sign, context.options) || undefined,
       durationBoundRate: durationBoundRateOwner(sign)?.span,
-      frontedMeasurement: frontedMeasurementOperand(sign),
+      frontedCommand: frontedCommandOperand(sign),
       juxtaposition: juxtapositionOperand(sign) ||
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
       terminalBody: isAdministration || closedTerminalInstruction(sign) || closedLiteralInstructionOperand(sign),
@@ -31926,7 +31940,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (context.clinicalCache.explicitConjunction && proceduralOperand(b) ||
           context.clinicalCache.displacedEventGaps?.has(b.span.start) && eventFragment(b))) &&
         (ac?.durationBoundRate && bc?.durationBoundRate && ac.durationBoundRate.end <= bc.durationBoundRate.start ||
-          ac?.frontedMeasurement && bc?.frontedMeasurement ||
+          ac?.frontedCommand && bc?.frontedCommand ||
           (!ac || ac.juxtaposition) && (!bc || bc.juxtaposition) ||
           a && b && (frontedTreatmentIndex(b) || b.synsem.valence.temporal?.periodHeader)) &&
         (a && b ? juxtaposed(a, b, context) : true))
