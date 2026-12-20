@@ -2534,7 +2534,7 @@ function combineEventNonHeadNominal(
           immediate === r && index < immediatePhrase.selection.daughters.length - 1 ? daughter : {
             ...daughter, quantity,
             immediateSource: sourceRange(context, immediate.nominal.start, immediate.nominal.end),
-            ...(immediate === r ? { end: right.span.end } : !index ? { start: left.span.start } : {})
+            ...(immediate === r ? { end: right.span.end } : {})
           }));
       // Scope may later be selected by the actual prepared consumer. Retain
       // the real child, rather than reconstructing an unqualified alternative.
