@@ -84,3 +84,57 @@ it("each independent pair retains its own dose, cadence, Site and distinct nativ
     }
   }
 });
+
+const samePosition = {
+  quorin: {role: AdviceArgumentRole.Material, code: "Q1", display: "Quorin"},
+  restbell: {role: AdviceArgumentRole.Time, code: "BR", display: "Rest bell", eventTiming: EventTiming["Before Sleep"],
+    coding: {system: "urn:test:clinic-position", code: "R"}, i18n: {th: "ระฆังพัก"}},
+  "handoff bell": {role: AdviceArgumentRole.Time, code: "BH", display: "Handoff bell", eventTiming: EventTiming["Before Sleep"],
+    coding: {system: "urn:test:clinic-position", code: "H"}, i18n: {th: "ระฆังส่งเวร"}}
+};
+
+it.each([
+  ["every restbell", "BR", "Rest bell", "ระฆังพัก"],
+  ["each handoff bell", "BH", "Handoff bell", "ระฆังส่งเวร"]
+])("selects and names the registered recurring position, not just its shared clock: %s", (suffix, code, name, thai) => {
+  const p = parseSig("Rinse the mouth with quorin " + suffix + ".", {instructionConceptMap: samePosition});
+  for (const rows of readings(p)) {
+    expect(rows).toHaveLength(1);
+    const [r] = rows;
+    expect(r.target?.text).toBe("mouth");
+    expect(r.schedule?.recurrence).toMatchObject({period:1,periodUnit:"d",anchors:["HS"]});
+    expect(r.syntax?.instructionGraph?.actions[0].args[1]).toMatchObject({conceptId:"Q1", text:"quorin"});
+    expect(r.syntax?.instructionGraph?.actions[0].args[2]).toMatchObject({
+      conceptId:code, text:suffix, normalized:"HS", i18n:{en:"every " + name,th:"ทุก" + thai}
+    });
+  }
+});
+
+it("a configured position can override even an existing daypart; an unanchored nominal cannot fabricate that schedule", () => {
+  for (const typed of [true, false]) {
+    const entry = typed ? samePosition.restbell : {role:AdviceArgumentRole.Object, code:"OBJ", display:"Device"};
+    const p = parseSig("Rinse the mouth with quorin every morning.", {instructionConceptMap:{...samePosition,morning:entry}});
+    for (const [r] of readings(p)) {
+      if (typed) {
+        expect(r.schedule?.recurrence?.anchors).toEqual(["HS"]);
+        expect(r.syntax?.instructionGraph?.actions[0].args[2].conceptId).toBe("BR");
+      } else expect(r.schedule?.recurrence).toBeUndefined();
+    }
+  }
+});
+
+it("two separately measured peers keep separate nominal identities, including repeated custom positions", () => {
+  const p = parseSig("Take 1 tablet twice daily then rinse the mouth with quorin every restbell. " +
+    "Take 2 tablets twice daily then rinse the mouth with quorin each handoff bell.", {instructionConceptMap:samePosition});
+  for (const rows of readings(p)) {
+    expect(rows).toHaveLength(4);
+    for (const [pair, code] of [[0,"BR"],[1,"BH"]] as const) {
+      const dose = rows[2*pair], care = rows[2*pair+1];
+      expect(dose.amounts?.[0].quantity.value).toBe(pair+1);
+      expect(dose.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(care.target?.text).toBe("mouth");
+      expect(care.schedule?.recurrence?.anchors).toEqual(["HS"]);
+      expect(care.syntax?.instructionGraph?.actions[0].args[2].conceptId).toBe(code);
+    }
+  }
+});

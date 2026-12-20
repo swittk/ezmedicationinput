@@ -3921,7 +3921,7 @@ export function timeArgumentIdentity(args: readonly AdviceArgument[], start: num
   if (!values && args.length === start + 1) {
     const a = args[start], timing = argumentEventTiming(a);
     if (a.authoredPhrase && !a.relation && !a.quantity && !a.components && a.span && timing)
-      return recurringTimeIdentity(a.span, timing);
+      return recurringTimeIdentity(a.span, timing, a);
   }
   let identity = "";
   for (let i = start; i < args.length; i++) {
@@ -3950,11 +3950,12 @@ export function selectedEventTimeIdentity(event: HpsgEventSelection): string | u
   const daughter = event.daughters.length === 1 && event.daughters[0];
   const anchor = daughter && daughter.recurring && event.timing.arguments.length === 1 &&
     event.timing.schedule.when?.length === 1 && event.timing.schedule.when[0];
-  return anchor ? recurringTimeIdentity(event.source, anchor) : timeArgumentIdentity(event.timing.arguments, 0);
+  return anchor ? recurringTimeIdentity(event.source, anchor, daughter.nominal.argument) : timeArgumentIdentity(event.timing.arguments, 0);
 }
 
-function recurringTimeIdentity(span: TextRange, anchor: EventTiming): string {
-  return "recurring:" + span.start + "/" + span.end + "/" + anchor;
+function recurringTimeIdentity(span: TextRange, anchor: EventTiming, noun?: AdviceArgument): string {
+  return "recurring:" + span.start + "/" + span.end + "/" + anchor +
+    (noun?.conceptId ? "/" + literalPortKey(noun.conceptId) + literalPortKey(noun.coding?.system) + literalPortKey(noun.coding?.code) : "");
 }
 
 function withLocalTimeIdentity(value: ScalarUnificationConstraint, id: string): ScalarUnificationConstraint {

@@ -2816,7 +2816,10 @@ function recurringEventTime(
 
 /** Wording for an already selected recurring weekday or list. */
 export function recurringWeekdayLabels(days: readonly string[], choice?: Record<string, string>) {
-  const names = choice ?? weekdayListLabels(days);
+  return recurringNominalLabels(choice ?? weekdayListLabels(days));
+}
+
+function recurringNominalLabels(names: Record<string, string>) {
   return composeLocalizedRecords([names], ([name], locale) => {
     const every = registeredTimeArgument("recurrence-interval", locale);
     return every && joinLocalizedTokens(locale, [every, name]);
@@ -2877,6 +2880,31 @@ function recurringWeekdayAt(
   return { end: extent, args: clocks ? [time, ...clocks.args] : [time] };
 }
 
+/** A recurring head selects a complete authored position. A caller may
+ * define a multiword position, or replace a stock word with a non-Time
+ * nominal; neither case can be decided by the stock daypart table. */
+function recurringPositionAt(parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions) {
+  if (start >= end) return;
+  if (options?.instructionConceptMap) {
+    const stop = registeredArgumentEnd(parts, start, end, input, options, undefined, start, true);
+    if (stop > start) {
+      const text = sourceFor(parts, start, stop, input);
+      const definition = resolveMedicationInstructionConcept(text, options) ??
+        resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, stop), options);
+      if (definition?.role !== AdviceArgumentRole.Time || !definition.eventTiming) return;
+      return { length: stop - start, timing: definition.eventTiming, definition,
+        labels: recurringNominalLabels({ en: definition.display, ...definition.i18n }) };
+    }
+  }
+  const event = eventTimingExpressionAt(parts, start);
+  if (!event || start + event.length > end) return;
+  const text = sourceFor(parts, start, start + event.length, input);
+  const known = resolveMedicationInstructionConcept(text) ??
+    resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, start + event.length));
+  return { length: event.length, timing: event.timing, definition: known?.role === AdviceArgumentRole.Time ? known : undefined,
+    labels: recurringEventLabels(event.timing) };
+}
+
 /** A local Repeat can govern a homogeneous coordination under one
  * quantifier. Retain the actual connective on that single Time, since
  * promoting its daughters would license independent administrations. */
@@ -2886,11 +2914,11 @@ function recurringEventAt(
 ): { end: number; args: AdviceArgument[] } | undefined {
   if (repeat && weeklyWeekdayFromSurface(key(parts[start]))) return recurringWeekdayAt(parts, start, end, input, offset, options);
   if (!EVERY_INTERVAL_TOKENS.has(key(parts[start])) || start + 1 >= end) return;
-  const event = eventTimingExpressionAt(parts, start + 1);
+  const event = recurringPositionAt(parts, start + 1, end, input, options);
   if (!event && repeat) return recurringWeekdayAt(parts, start, end, input, offset, options);
   if (!event || event.timing === EventTiming.Immediate) return;
   let boundary = start + 1 + event.length;
-  let labels = recurringEventLabels(event.timing);
+  let labels = event.labels;
   let components: AdviceArgument["components"];
   if (repeat && boundary < end && ACTION_COORDINATION_CONNECTORS.has(key(parts[boundary]))) {
     const kind = coordinationConnectorKind(key(parts[boundary]));
@@ -2917,16 +2945,15 @@ function recurringEventAt(
   if (clocks && (clocks.extent > end || clocks.alternative || clocks.args.some(value => !value.normalized))) return;
   const extent = clocks?.extent ?? boundary;
   if (options?.instructionConceptMap) {
-    const head = canonicalTokenRange(parts, start + 1, start + 1 + event.length);
     if (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, extent), options) ||
         repeat && resolveMedicationInstructionConcept(sourceFor(parts, start, boundary, input), options) ||
         (clocks || components) && (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, boundary), options) ||
           resolveMedicationInstructionConcept(canonicalTokenRange(parts, start + 1, extent), options) ||
-          resolveMedicationInstructionConcept(sourceFor(parts, start + 1, extent, input), options)) ||
-        resolveMedicationInstructionConcept(head, options) !== resolveMedicationInstructionConcept(head)) return;
+          resolveMedicationInstructionConcept(sourceFor(parts, start + 1, extent, input), options))) return;
   }
   const text = trimSemanticText(sourceFor(parts, start, boundary, input));
-  const time: AdviceArgument = { role: AdviceArgumentRole.Time, text,
+  const nominal = !components && event.definition ? argumentFromConceptDefinition(event.definition, text) : undefined;
+  const time: AdviceArgument = { ...nominal, role: AdviceArgumentRole.Time, text,
     span: rangeFor(parts, start, boundary, offset), normalized: components ? labels?.en ?? text : event.timing,
     authoredPhrase: true, ...(labels ? { i18n: labels } : {}), ...(components ? { components } : {}) };
   return { end: extent, args: clocks ? [time, ...clocks.args] : [time] };
@@ -6598,7 +6625,8 @@ function analyzeFrameRelations(
   // A complete recurring Event can follow a governed nominal without
   // another preposition. The relation selects that first nominal, not an
   // invented Time extending from the material through the last daypart.
-  if (nominalAccompanimentValence && !selectedTemporalAdjunct && relationTimes?.length === 1 &&
+  if (nominalAccompanimentValence && !selectedTemporalAdjunct && (relationTimes?.length === 1 ||
+      accompaniment && !accompaniment.conceptId && !accompaniment.quantity) &&
       relationHasGrammarFeature(relation, "accompanimentComplement") && !conditionalTail) {
     const first = relIndex + 1;
     for (let i = first + 1; i < relationTargetEnd; i++) {
@@ -6894,7 +6922,7 @@ function appendFrameTemporalTail(
 // Only a following daughter can introduce an independent adjunct. Follow
 // the provider's lexical prefixes, including contiguous Thai surfaces.
 function registeredArgumentEnd(parts: Lexeme[], start: number, limit: number, input: string,
-  options?: ParseOptions, role?: AdviceArgumentRole, past = start): number {
+  options?: ParseOptions, role?: AdviceArgumentRole, past = start, longest = role !== undefined): number {
   let end = start;
   if (!options?.instructionConceptMap) return end;
   for (let cursor = start + 1; cursor <= limit; cursor++) {
@@ -6904,8 +6932,9 @@ function registeredArgumentEnd(parts: Lexeme[], start: number, limit: number, in
     const normalized = text === canonical ? raw : registeredConceptSurfaceState(canonical, options);
     if (!raw && !normalized) break;
     if (cursor <= past || raw !== 2 && normalized !== 2) continue;
-    if (!role) return cursor;
-    if (resolveMedicationInstructionConcept(raw === 2 ? text : canonical, options)?.role === role) end = cursor;
+    if (role && resolveMedicationInstructionConcept(raw === 2 ? text : canonical, options)?.role !== role) continue;
+    if (!longest) return cursor;
+    end = cursor;
   }
   return end;
 }
