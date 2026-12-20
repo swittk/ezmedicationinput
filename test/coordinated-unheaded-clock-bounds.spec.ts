@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { formatSig, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 it.each([
   ["Take 1 tablet at 14:00 and 2 tablets after 20:00.", "after 20:00", false],
@@ -62,6 +62,34 @@ it.each(["and", "or"])("keeps every measured %s position with one registered Met
       expect(rows.every(r => !!r.choice && r.choice.groupId === rows[0].choice!.groupId)).toBe(true);
     } else expect(rows.every(r => !r.choice)).toBe(true);
   }
+});
+
+it.each([
+  ["3 g to left elbow 5 minutes after 09:00.", "5 minutes after 09:00:00", "5 นาทีหลัง09:00:00"],
+  ["2 drops in left eye 1 hour before 10:15.", "1 hour before 10:15:00", "1 ชั่วโมงก่อน10:15:00"],
+  ["2 หยด ตาซ้าย 10 นาที ก่อน 08:00", "10 minutes before 08:00:00", "10 นาทีก่อน08:00:00"]
+])("preserves the measured clock bound without making it an exact dosing time: %s", (source, en, th) => {
+  const p = parseSig(source);
+  for (const wire of [p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const fresh = JSON.parse(JSON.stringify(wire));
+    const row = importCanonicalCourse(fresh).stages[0].administrations[0];
+    expect(row.schedule?.recurrence?.clocks).toBeUndefined();
+    expect(row.syntax?.additionalInstructions?.[0].i18n).toMatchObject({ en, th });
+    expect(formatSig(fresh, "long", { locale: "en" })).toContain(en);
+    expect(formatSig(fresh, "long", { locale: "th" })).toContain(th);
+  }
+});
+
+it("uses the registered time renderer for an unheaded measured bound", () => {
+  const stock = getInstructionActionLocaleAdapter("en");
+  try {
+    registerInstructionActionLocaleAdapter({ ...stock, directTime: (text, argument, relation, locale) =>
+      argument?.quantity ? text + " " + relation + " " + argument.normalized + " per chart" :
+        stock.directTime?.(text, argument, relation, locale) });
+    const p = parseSig("3 g to left elbow 5 minutes after 09:00.");
+    expect(formatSig(JSON.parse(JSON.stringify(p.fhirNext)), "long", { locale: "en" }))
+      .toContain("5 minutes after 09:00:00 per chart");
+  } finally { registerInstructionActionLocaleAdapter(stock); }
 });
 
 it.each([

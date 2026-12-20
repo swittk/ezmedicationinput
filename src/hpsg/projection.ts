@@ -31,6 +31,7 @@ import {
   AdviceArgumentRole,
   AdviceForce,
   type AdviceFrame,
+  type AdviceArgument,
   AdvicePolarity,
   AdviceRelation,
   EventTiming,
@@ -79,6 +80,7 @@ export interface HpsgProjectionPresentation {
   renderSelectedInstruction: (frame: AdviceFrame, locale?: string, useAdviceWording?: boolean) => string;
   renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => string | undefined;
   localizeSelectedSource: (text: string) => Record<string, string> | undefined;
+  renderSelectedTime: (arg: AdviceArgument, locale: string) => string | undefined;
   renderDefaultAccompaniment: (frame: AdviceFrame) => string | undefined;
   renderSelectedModality: (text: string, frame: AdviceFrame) => string;
   renderUnresolvedCycle: (reason: string) => string;
@@ -1125,8 +1127,12 @@ export function projectHpsgSignToState(
     if (!unownedMeasuredClockBound(clock)) continue;
     const { start, end } = clock.sourceRange;
     const text = state.input.slice(start, end);
+    // The completed Clock already contains the selected interval. A label
+    // made only from its governor and point discards that authored measure.
+    const arg = clock.arguments?.length === 1 ? clock.arguments[0] : undefined;
     const i18n = composeLocalizedRecords([getAdviceRelationRealizations(clock.relation)],
-      ([relation], locale) => joinLocalizedTokens(locale, [relation, clock.values[0]]));
+      ([relation], locale) => arg?.quantity ? presentation.renderSelectedTime(arg, locale) :
+        joinLocalizedTokens(locale, [relation, clock.values[0]]));
     qualifiers.push({ text, i18n, attachment: "administration", frames: [],
       evidence: [{ rule: "hpsg.lex.schedule.relativeClock", lexicalCategory: "instruction",
         spans: [{ start, end, text }] }] });

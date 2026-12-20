@@ -1,3 +1,4 @@
+import { realizeTimeArgument } from "./instruction-action-locale-adapter";
 import { selectedArgumentPresenter } from "./selected-argument-wording";
 import type { InstructionActionProgram } from "./instruction-action-parser";
 import { withMedicationSourceI18n } from "./locale-detection";
@@ -24,7 +25,7 @@ import {
   normalizeBodySiteKey
 } from "./maps";
 import { ParserState, Token } from "./parser-state";
-import { buildInstructionGraph, defaultAccompanimentWording, realizeSelectedInstructionAction } from "./instruction-graph";
+import { buildInstructionGraph, defaultAccompanimentWording, realizeSelectedInstructionAction, translatedArgument } from "./instruction-graph";
 import { resolveMedicationAdministrationMethod } from "./hpsg/method-lexicon";
 export {
   applyPrnReasonCoding,
@@ -417,6 +418,11 @@ export function clauseProjectionPresentation(options?: ParseOptions, state?: Par
     renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([argumentWording.frame(frame)], "en",
       argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel }),
     localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
+    renderSelectedTime: (argument, locale) => {
+      const selected = argumentWording.argument(argument);
+      return realizeTimeArgument({ locale, selectedTime: selected, timeRelation: selected.relation,
+        time: translatedArgument(selected, locale) });
+    },
     renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(argumentWording.frame(frame), "en"),
     renderSelectedModality: (text: string, frame: AdviceFrame) =>
       getInstructionActionLocaleAdapter("en").applyPositiveModality(text, argumentWording.frame(frame)),
