@@ -15997,7 +15997,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
       const closedTail = (start: number, end: number) =>
         groundedSentenceRegion(context, starts, start, end, true, true, false, true);
-      return witnessedSiteArgument(context, starts, UNIFY_ADJACENT, lexicalCompanionTime, eventRule) ?? anchoredSiteCoverage(context, starts, UNIFY_ADJACENT, closedTail) ??
+      return witnessedSiteArgument(context, starts, UNIFY_ADJACENT, scalarEventAt, terminalDelimiter, eventRule) ?? anchoredSiteCoverage(context, starts, UNIFY_ADJACENT, closedTail) ??
         serialProcedureCoverage(context, starts, closedTail, UNIFY_ADJACENT) ??
         scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??

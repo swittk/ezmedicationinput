@@ -1,8 +1,10 @@
 import { AdviceArgumentRole, EventTiming, type AdviceFrame, type TextRange } from "../types";
+import { lexicalCompanionTime } from "./schedule-recurrence";
 import { selectedActionOrigin } from "../action-origin";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { joinIndependentOperands } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
+import { selectHpsgConstruction } from "./constructions";
 import { eventDaughterRelation, fixedMealOperand, lexicalEventComplement, localPositionBoundary } from "./event-constituents";
 import { unboundConjunctiveClockPositions } from "./action-scope";
 import type { scalarEventAt as scalarEventLookup } from "./utterance";
@@ -174,7 +176,7 @@ export function witnessedPositionArgument(context: HpsgClauseContext, starts: Ro
  * island. Numeric alternatives, instructions and mixed operator scope keep
  * their original chart. Marking and joining remain registered deductions. */
 export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
-  rule: HpsgPhraseRule<HpsgClauseContext>, isSchedule: (sign: HpsgSign) => boolean,
+  rule: HpsgPhraseRule<HpsgClauseContext>, scalarEventAt: typeof scalarEventLookup, terminalDelimiter: (sign: HpsgSign) => boolean,
   eventRule?: HpsgPhraseRule<HpsgClauseContext>): ForestSpanAdmission | undefined {
   let owner: AdviceFrame | undefined, range: TextRange | undefined;
   for (const { sign } of rows[0] ?? []) {
@@ -208,6 +210,7 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
   const lo = first.span.start, governor = first.synsem.valence.site?.locativeGovernor;
   const shortSource = first.synsem.valence.site?.range?.end === range.end;
   const islandEnd = shortSource ? owner.span.end : range.end;
+  let adjunct: HpsgSign | undefined;
   let at = lo, kind: "conjunction" | "disjunction" | undefined;
   function localAtom(start: number, allowEventHead: boolean) {
     let atom: HpsgSign | undefined;
@@ -255,10 +258,13 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
       // still depend on the final operand rather than the whole list.
       let clock = false;
       for (const { sign } of rows[at] ?? []) {
-        if (sign && isSchedule(sign) && context.tokens[sign.span.end - 1].sourceEnd === islandEnd) clock = true;
+        if (sign && lexicalCompanionTime(sign) && context.tokens[sign.span.end - 1].sourceEnd === islandEnd) clock = true;
+        else if (eventRule && sign?.type === "event-complement-phrase" &&
+            context.tokens[sign.span.end - 1].sourceEnd === islandEnd &&
+            closedPlainEvent(scalarEventAt, context, rows, at, sign.span.end, "terminal")?.term === sign) adjunct = sign;
         else if (sign?.type !== "event-head-sign") return;
       }
-      if (!clock) return;
+      if (!clock && !adjunct) return;
       break;
     }
     const marker = link?.synsem.cont.coordinationMarker;
@@ -323,15 +329,59 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
     return joined;
   });
   const targets = group?.synsem.valence.site?.coordination?.targets;
-  if (!targets || targets.length !== terms.length) return;
+  if (!group || !targets || targets.length !== terms.length) return;
   for (let i = 0; i < terms.length; i++) {
     const site = terms[i].synsem.valence.site!;
     if (!equalStructuredValues(targets[i], site)) return;
+  }
+  if (adjunct) {
+    const rest = rows[adjunct.span.end];
+    if (adjunct.span.end !== limit && (rest?.length !== 1 || !rest[0].sign || rest[0].sign.span.end !== limit ||
+        !terminalDelimiter(rest[0].sign))) return;
+    if (!independentTerminalAdjunct(context, rows, rule, terms, links, group, owner, adjunct)) return;
   }
   const admits = (a: number, b: number) =>
     b <= lo || a >= hi || a <= lo && b >= hi || a >= lo && b <= hi && !!spans[a]?.has(b);
   return Object.assign(admits, { sealed: { admits, end: (a: number) => a > lo && a < hi ? hi : limit,
     splits: (a: number, b: number) => spans[a]?.get(b) } });
+}
+
+/** A terminal modifier stays outside an associative argument only if the
+ * original rule proves that the modifier does not change its final member,
+ * the marked result cannot feed that coordination, and both remaining
+ * bracketings discharge the same adjunct against the same measured owner. */
+function independentTerminalAdjunct(context: HpsgClauseContext, rows: Rows, rule: HpsgPhraseRule<HpsgClauseContext>,
+  terms: readonly HpsgSign[], links: readonly HpsgSign[], group: HpsgSign, owner: AdviceFrame, adjunct: HpsgSign): boolean {
+  let method: HpsgSign | undefined, dose: HpsgSign | undefined;
+  for (let i = 0; i < group.span.start; i++) for (const {sign} of rows[i] ?? []) {
+    if (!sign || sign.warnings?.length || sign.selectedScheduleDaughters?.length) return false;
+    if (!i && sign.type === "method-sign" && !method) method = sign;
+    else if (sign.type === "dose-sign" && !dose) dose = sign;
+    else if (sign.synsem.cont.eventSyntax?.kind !== "nominal" || !only(sign.synsem.head) || !only(sign.synsem.valence) ||
+        !only(sign.synsem.cont, "eventSyntax")) return false;
+  }
+  if (!method || !dose || method.span.end !== dose.span.start || dose.span.end !== group.span.start) return false;
+  const join = (a?: HpsgSign, b?: HpsgSign) => a && b && registeredNativeDaughter(rule, context, a, b);
+  const last = terms[terms.length - 1];
+  const event = adjunct.synsem.cont.eventSelections?.[0];
+  const attached = join(last, adjunct);
+  if (!event || event.owner || event.administration || attached?.synsem.valence.site !== last.synsem.valence.site ||
+      attached?.synsem.cont.eventSelections?.[0] !== event) return false;
+  const marked = join(links[links.length - 1], attached);
+  if (!marked || marked.synsem.cont.eventSelections?.[0] !== event) return false;
+  // A generic unification can at most carry an existing Site; it cannot
+  // discharge this authored conjunction into an additional target. Read
+  // the immutable schema, never a negative result from a live chart join.
+  for (let i = 0; i < terms.length; i++) {
+    const selection = selectHpsgConstruction(i + 1 === terms.length ? group : terms[i], marked);
+    if (selection && selection.construction.kind !== "generic") return false;
+  }
+  const governor = join(method, dose), complete = join(join(governor, group), adjunct), other = join(governor, join(group, adjunct));
+  const selected = complete?.synsem.cont.eventSelections;
+  return !!complete && !!other && selected?.length === 1 && !!selected[0].owner &&
+    selectedActionOrigin(selected[0].owner) === owner && !!selected[0].administration &&
+    selected[0].daughters === event.daughters && complete.synsem.valence.site?.coordination === group.synsem.valence.site?.coordination &&
+    equalStructuredValues(complete.synsem, other.synsem);
 }
 
 /** Mark and join groups through the actual registered production; a scope
@@ -349,7 +399,9 @@ function closedCoordination(context: HpsgClauseContext, rule: HpsgPhraseRule<Hps
 }
 
 /** A bare registered Event and its actual exclusive head/nominal leaves. */
-function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, at: number, hi: number, localPosition = false) {
+function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, at: number, hi: number, mode?: "position" | "terminal") {
+  const localPosition = mode === "position";
+  const allowUnowned = mode === "terminal";
   const row = rows[at];
   if (!row || row.length < 2 || !localPosition && row.length !== 2) return;
   let head: HpsgSign | undefined, term: HpsgSign | undefined, noun: HpsgSign | undefined;
@@ -357,7 +409,8 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
     if (!sign) return;
     const syntax = sign.synsem.cont.eventSyntax;
     if (syntax?.kind === "head" && syntax.heads.length === 1 && !head) head = sign;
-    else if (syntax?.kind === "phrase" && syntax.selection.kind === "complement" && syntax.selection.representation === "schedule" &&
+    else if (syntax?.kind === "phrase" && syntax.selection.kind === "complement" &&
+        (syntax.selection.representation === "schedule" || allowUnowned && syntax.selection.representation === "instruction") &&
         syntax.selection.daughters.length === 1 && syntax.selection.timing?.arguments.length === 1 && !term) term = sign;
     else if (!localPosition || sign.type !== "instruction-sign" && sign.type !== "connector-sign") return;
   }
@@ -366,7 +419,7 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
   const argument = event?.timing?.arguments[0];
   if (head.warnings?.length || term.warnings?.length || head.span.start !== at || term.span.end > hi ||
       !argument?.span ||
-      !event?.daughters[0].nominal.event || event.daughters[0].bare || event.daughters[0].quantity ||
+      (!event || !event.daughters[0].nominal.event && !(allowUnowned && event.daughters[0].nominal.argument)) || event.daughters[0].bare || event.daughters[0].quantity ||
       event.daughters[0].nominal.adjuncts?.length || event.daughters[0].nominal.locations?.length) return;
   if (localPosition) for (const { sign } of row) {
     if (sign === head || sign === term) continue;
@@ -432,7 +485,7 @@ function closedMeasuredEvent(scalarEventAt: typeof scalarEventLookup, context: H
         !only(sign.synsem.head) || !only(sign.synsem.valence) || !only(sign.synsem.cont, "eventSyntax") ||
         sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
   }
-  const plain = closedPlainEvent(scalarEventAt, context, rows, end, hi, localPosition);
+  const plain = closedPlainEvent(scalarEventAt, context, rows, end, hi, localPosition ? "position" : undefined);
   const head = plain?.head.synsem.cont.eventSyntax;
   if (!plain || head?.kind !== "head" || head.heads[0].relation !== "before" && head.heads[0].relation !== "after") return;
   let live = false;
@@ -463,7 +516,7 @@ function closedImmediateEvent(scalarEventAt: typeof scalarEventLookup, context: 
     else return;
   }
   if (!immediate || schedule?.span.end !== immediate.span.end) return;
-  const term = closedPlainEvent(scalarEventAt, context, rows, immediate.span.end, hi, true)?.term;
+  const term = closedPlainEvent(scalarEventAt, context, rows, immediate.span.end, hi, "position")?.term;
   if (!term) return;
   let live = false;
   const accept: HpsgMotherAcceptance = Object.assign(() => true, { observeLive() { live = true; } });
@@ -495,7 +548,7 @@ export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup,
         if (sign !== measure && (!sign || !inactiveMeasureReading(sign, measure))) return;
     }
     const term = measure ? closedMeasuredEvent(scalarEventAt, context, rows, at, hi, rule, measure, unmarked)
-      : closedPlainEvent(scalarEventAt, context, rows, at, hi, unmarked)?.term ??
+      : closedPlainEvent(scalarEventAt, context, rows, at, hi, unmarked ? "position" : undefined)?.term ??
         (unmarked ? closedImmediateEvent(scalarEventAt, context, rows, at, hi, rule) : undefined);
     if (!term) return;
     terms.push(term);

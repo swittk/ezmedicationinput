@@ -52,3 +52,40 @@ it("keeps a shared Activity on a real anatomical disjunction without manufacturi
     expect(nextDueDoses(wire, at)).toEqual([]);
   }
 });
+
+
+it("keeps every ordered alternative when one registered external Activity times a shared dose", () => {
+  const sites = ["left arm", "right knee", "left foot", "right arm", "left knee", "right foot", "left arm", "right knee"];
+  const text = sites.map(site => "to skin on " + site).join(" or ");
+  const parsed = parseSig("Apply 1 g " + text + " before roundbell.", { instructionConceptMap: {
+    roundbell: {code: "round", display: "ward round", role: AdviceArgumentRole.Activity,
+      coding: {system: "urn:clinic", code: "visit-round"}}
+  } });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  const group = parsed.meta.canonical.clauses[0].administrationTargetGroup!;
+  expect(group.coordination).toBe("disjunction");
+  expect(group.targets.map(t => t.spatialRelation?.targetText)).toEqual(sites);
+  for (const t of group.targets) expect(t.spatialRelation?.targetCoding?.code).toBeTruthy();
+  for (const wire of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext),
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course))]) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts[0].quantity).toMatchObject({value: 1, unit: "g"});
+    expect(rows[0].target?.text).toBe(sites.map(site => "skin on " + site).join(" or "));
+    expect(rows[0].schedule?.recurrence?.activityTiming).toMatchObject([
+      {relation: "before", activity: {coding: {system: "urn:clinic", code: "visit-round"}}}
+    ]);
+    expect(nextDueDoses(wire, at)).toEqual([]);
+  }
+});
+
+it("keeps different measured alternatives and attaches the external Activity only to its own branch", () => {
+  const source = "Apply 1 g to skin on left arm or apply 2 g to skin on right knee after bathing.";
+  for (const wire of publications(source)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.map(row => [row.amounts[0].quantity?.value, row.siteSpatialRelation?.targetText,
+      row.schedule?.recurrence?.activityTiming?.map(t => t.activity?.coding?.code) ?? []])).toEqual([
+      [1, "left arm", []], [2, "right knee", ["129002005"]]
+    ]);
+  }
+});
