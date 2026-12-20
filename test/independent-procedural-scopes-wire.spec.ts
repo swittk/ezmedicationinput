@@ -54,3 +54,32 @@ it("keeps authored AND and OR on their own guarded Actions across all wire views
     expect(rows[0].amounts).toBeUndefined();
   }
 });
+
+it("retains each follow-up recipient and its own provider condition", () => {
+  const result = parseSig("If flagstone, call the clinic or if sapphire, call your doctor", { symptomMap: {
+    first: { text: "stone", aliases: ["flagstone"], coding: { system: "urn:test:scope", code: "stone" } },
+    second: { text: "gem", aliases: ["sapphire"], coding: { system: "urn:test:scope", code: "gem" } }
+  } });
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)]) {
+    const row = importCanonicalCourse(structuredClone(wire)).stages[0].administrations[0];
+    const graph = row.syntax?.instructionGraph;
+    expect(graph?.actions.map(action => [action.predicate.lemma, action.args[0]?.text]))
+      .toEqual([["call", "the clinic"], ["call", "your doctor"]]);
+    expect(graph?.relations?.map(edge => [edge.kind, edge.toActionIndex, edge.condition?.coding?.code]))
+      .toEqual([["if", 0, "stone"], ["if", 1, "gem"]]);
+    expect(graph?.connectorSpans?.[0]).toMatchObject({ coordination: "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } });
+    expect(row.amounts).toBeUndefined();
+    expect(row.asNeeded).toBeFalsy();
+  }
+});
+
+it("does not let a following call steal a medication's postposed indication", () => {
+  const parsed = parseSig("Take 1 tablet if dizzy, call your doctor.");
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toContainEqual(expect.objectContaining({ amounts: [expect.objectContaining({
+      quantity: expect.objectContaining({ value: 1, unit: "tab" }) })], asNeeded: true }));
+  }
+});

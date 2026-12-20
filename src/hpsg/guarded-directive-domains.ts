@@ -5883,7 +5883,7 @@ export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
  * and wider Action scopes remain unfinished native families outside this
  * measured scalar induction; they are not assumed to have this head state. */
 export function composeScopePredicateConstraint(
-  left: ScalarScopeConstraint, right: ScalarScopeConstraint, sentenceInitial = false
+  left: ScalarScopeConstraint, right: ScalarScopeConstraint, sentenceInitial = false, isolatedTarget = false
 ): GuardedScalarConstraint | undefined {
   const leftPredicate = left.kind === "scope-predicate", rightPredicate = right.kind === "scope-predicate";
   if (leftPredicate === rightPredicate) return;
@@ -5902,7 +5902,7 @@ export function composeScopePredicateConstraint(
   const directive = target.directiveScope === "target";
   // A consequent comma alone does not prove fronted scope. A suffix
   // medication predicate can precede a separate alternative instruction.
-  const fronted = sentenceInitial && leftPredicate && predicate.clinical && predicate.localPredicate;
+  const fronted = (sentenceInitial || isolatedTarget) && leftPredicate && predicate.clinical && predicate.localPredicate;
   const safety = (!leftPredicate || fronted) && declaredSingleSafetyTarget(target);
   const advice = independentAdviceOperand(target) || safety;
   const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !!predicate.occurrenceAdvice;
@@ -5918,7 +5918,8 @@ export function composeScopePredicateConstraint(
   const nominalNeed = !predicate.leadingDelimiter &&
     (leftPredicate ? predicate.clinical && (predicate.marked || fronted) && predicate.localPredicate :
       !predicate.marked && (!predicate.clinical || predicate.localPredicate)) &&
-    target.kind === "scalar-unification" && target.members === 1 && target.independentAdvice &&
+    target.kind === "scalar-unification" && target.members === 1 &&
+    (target.independentAdvice || isolatedTarget && leftPredicate && target.followUp) &&
     (target.procedureCadence === "owner" || target.procedureCadence === "bound");
   if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !(fronted && target.followUp) &&
       !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
@@ -5972,7 +5973,8 @@ export function composeScopePredicateConstraint(
   }
   const scoped = !directive && !advice && !procedure && predicate.executable ? measuredClinicalScalar(original) : original;
   if (nominalNeed) return guardedScalarDescriptor(retainLocalProcedureScope(
-    procedureCadenceState(retainIndependentAdvice(scoped, true), target.procedureCadence!, target.localCalendarSlots)));
+    procedureCadenceState(retainRegisteredFollowUp(retainIndependentAdvice(scoped, !!target.independentAdvice), !!target.followUp),
+      target.procedureCadence!, target.localCalendarSlots)));
   if (procedure) return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(scoped, true)));
   const received = retainRegisteredFollowUp(scoped, !!target.followUp);
   return guardedScalarDescriptor(retainDeclaredSafetyScope(retainIndependentAdvice(received, !!advice &&
@@ -6029,10 +6031,10 @@ export function composeGuardedScalarConstraint(
 /** One schema-only dispatch for the existing producer to bind. No role
  * bits, new producer identity or semantic execution are installed here. */
 export function composeScalarScopeConstraint(
-  left: ScalarScopeConstraint, right: ScalarScopeConstraint, sourceStart: number, sourceEnd: number, sentenceInitial = false, independentlyLicensed = false
+  left: ScalarScopeConstraint, right: ScalarScopeConstraint, sourceStart: number, sourceEnd: number, sentenceInitial = false, independentlyLicensed = false, isolatedTarget = false
 ): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   if (left.kind === "scope-predicate" || right.kind === "scope-predicate") {
-    return composeScopePredicateConstraint(left, right, sentenceInitial);
+    return composeScopePredicateConstraint(left, right, sentenceInitial, isolatedTarget);
   }
   // A completed independent measured head and a later safety consequent
   // are distinct participants of the original procedure-sequence. The
@@ -8002,7 +8004,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind === "scope-predicate" && (start === 0 || afterSentenceBoundary(context, start)),
           leftScalar.kind !== "scope-predicate" && !!leftScalar.localProcedureAnchor &&
           rightScalar.kind !== "scope-predicate" && rightScalar.localProcedureActivity === "open" &&
-          independentActivityAnchor(context, start, _split));
+          independentActivityAnchor(context, start, _split),
+          leftScalar.kind === "scope-predicate" && context.clinicalCache.frontedDirectiveTarget?.(start, _split, end));
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;

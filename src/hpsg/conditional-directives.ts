@@ -386,13 +386,20 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   // to close its own signed target before appending the next.
   let localProduct = !!production && (members.every(member => member.activity || member.measured) ||
     members.every(member => !member.marker));
-  const bodies = localProduct ? new Int32Array(limit) : undefined;
+  const byStart: Array<Member | undefined> = [];
   const nested = localProduct ? new Int32Array(limit) : undefined;
-  if (bodies) for (const member of members) {
-    bodies[member.start] = member.body;
-    if (member.marker) bodies[member.start - 1] = member.body;
-    if (member.activity) nested!.fill(member.activity.onset, member.body, member.activity.onset);
+  for (const member of members) {
+    byStart[member.start] = member;
+    if (member.marker) byStart[member.start - 1] = member;
+    if (member.activity) nested?.fill(member.activity.onset, member.body, member.activity.onset);
   }
+  // The same incidence that bounds chart visits also establishes where a
+  // fronted predicate begins. A suffix indication before a different Action
+  // has no such witness. Do not infer direction from neighboring words.
+  context.clinicalCache.frontedDirectiveTarget = (start, target, end) => {
+    const member = byStart[start];
+    return member?.start === start && member.body === target && member.end === end;
+  };
   return {
     admits(start: number, end: number) {
       // A fronted predicate selects this body through its complete
@@ -401,7 +408,7 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
       if (localProduct && end < localEnd[start]) {
         // A selector crossing into the nested Action must first see its
         // complete typed owner, including its local Manner if declared.
-        const onset = nested?.[start] || bodies?.[start];
+        const onset = nested?.[start] || byStart[start]?.body;
         if (onset && end > onset) return false;
       }
       return end <= localEnd[start] || !localProduct && start === 0 && Boolean(complete[end]);
