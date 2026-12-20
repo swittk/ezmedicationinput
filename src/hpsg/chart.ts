@@ -4618,6 +4618,19 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     readonly witnesses: WeakMap<HpsgSign, AgendaOrder>;
   }
   type Issuance = "lexical" | ResolverIssuance;
+  /** An already admitted release advances both actual publishers, even
+   * when the ordinary reader resumes with a previously observed frontier. */
+  function releasedOrder(owner: AgendaOrder, partner: AgendaOrder, rule: number, serial: number): AgendaOrder {
+    const admitted = lastOrder;
+    if (admitted?.kind === "phrase" && admitted.phase === RELEASE_PHASE && admitted.owner === owner)
+      return { kind: "phrase", owner, phase: RELEASE_PHASE, partner, rule, serial: Math.max(serial, admitted.serial + 1) };
+    const pending = { kind: "phrase", owner, phase: RELEASE_PHASE, partner, rule, serial } as const;
+    if (!admitted || compareAgendaOrder(pending, admitted) >= 0) return pending;
+    return admitted.kind === "phrase" && admitted.phase === RELEASE_PHASE
+      ? { ...pending, owner: admitted.owner, serial: admitted.serial + 1 }
+      : { ...pending, owner: admitted };
+  }
+
   const deduceRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, issuance?: Issuance) => {
     if (!canCombine(rule, left, right)) return;
     const immutable = rule.immutableDaughters && !observe && !stagedRules.has(rule);
@@ -4687,17 +4700,18 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         const partner = issuance.witnesses.get(right) ?? orders.get(right)?.created;
         if (!after || !partner)
           throw new TypeError("Deferred resolver witness has no actual release or daughter event");
-        const created: AgendaOrder = { kind: "phrase", owner: after, phase: RELEASE_PHASE,
-          partner, rule: rulePositions.get(rule)!, serial: issuance.serial++ };
+        const created = releasedOrder(after, partner, rulePositions.get(rule)!, issuance.serial++);
         // A selected native witness can survive only in this local proof.
         // Its rejected chart admission does not publish a live source slot.
         issuance.witnesses.set(combined, created);
         enqueue(combined, admission, created);
       } else if (recordingOrder && issuance !== "lexical") {
-        const owner = processing!, partner = owner === left ? right : left;
-        enqueue(combined, admission, { kind: "phrase", owner: releasedAfter ?? orders.get(owner)!.created,
-          phase: processingPhase, partner: orders.get(partner)!.created,
-          rule: rulePositions.get(rule)!, serial: processingSerial });
+        const processingOwner = processing!, partner = processingOwner === left ? right : left;
+        const owner = releasedAfter ?? orders.get(processingOwner)!.created;
+        const partnerOrder = orders.get(partner)!.created, ordinal = rulePositions.get(rule)!;
+        enqueue(combined, admission, processingPhase === RELEASE_PHASE
+          ? releasedOrder(owner, partnerOrder, ordinal, processingSerial)
+          : { kind: "phrase", owner, phase: processingPhase, partner: partnerOrder, rule: ordinal, serial: processingSerial });
       // Lexical closure issues actual native sources before the agenda.
       // Enqueue assigns each accepted source its next lexical event.
       } else enqueue(combined, admission);
