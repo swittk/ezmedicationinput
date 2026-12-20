@@ -2369,7 +2369,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
-  const localSequence = slot === AdjunctSlot.ImplicitSequence && !!localAdjunctStarts.get(context)?.has(right.span.start);
+  const localSequence = slot === AdjunctSlot.ImplicitSequence && !!context && !!localAdjunctStarts.get(context)?.has(right.span.start);
   const scoped = implicit && adjacent && right.type !== "utterance-adjunct-phrase" && scopedAdviceAttachment(right, context, localSequence);
   if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" &&
       (scoped === "independent" || scoped === "recipient" && (localSequence || slot === AdjunctSlot.Independent) || localMannerAdvice(right)))
