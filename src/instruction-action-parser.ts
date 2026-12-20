@@ -10427,6 +10427,7 @@ export function instructionActionLexicalCandidates(
           const complete = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
             options, prefix, undefined, undefined, elapsed, match);
           let ownsHeads = Boolean(complete);
+          let localResult: typeof completedValence;
           if (complete) for (const other of heads) {
             if (!other || other.actionStart <= actionStart || other.start >= boundary) continue;
             // A nominal head already selected inside the direct Object
@@ -10440,29 +10441,49 @@ export function instructionActionLexicalCandidates(
               object.span.start <= parts[other.start].sourceStart &&
               object.span.end === parts[other.argumentStart - 1].sourceEnd &&
               actionCandidateIsNominalComplement(parts, other.start, definition, options, argumentStart, sourceText, end);
-            // A separately timed, measured administration also licenses
-            // a shorter opaque Until complement. Keep the whole reading
-            // in competition. A bare amount may describe ability.
-            if (other === nextHead && primaryAmount?.unit && !prefix?.modality &&
-                prefix?.polarity !== AdvicePolarity.Negate && !other.prefix &&
-                activityRelationStart !== undefined && activityRelationStart + 2 < index &&
-                coordinationConnectorKind(key(parts[index - 1])) === "disjunction" &&
-                definitionCanRepresentPrimaryAdministration(other.match.definition)) {
+            // An opaque Result may cross the original disjunct's Action
+            // head. A selected Result cannot consume that conjunct's
+            // separately governed endpoint unless a registered nominal
+            // actually includes it. By contrast a measured alternative
+            // can still describe ability: keep its whole reading too.
+            if (other === nextHead && !other.prefix && activityRelationStart !== undefined &&
+                activityRelationStart + 2 < index && coordinationConnectorKind(key(parts[index - 1])) === "disjunction") {
               const resultStart = parts[activityRelationStart + 1].sourceStart;
-              const result = complete.frame.args.find(arg => arg.role === AdviceArgumentRole.Result &&
-                arg.relation === AdviceRelation.Until && arg.span?.start === resultStart);
-              if (result?.span && result.span.end >= parts[other.argumentStart - 1].sourceEnd &&
-                  result.conceptId === undefined && !result.coding && !result.codings?.length &&
-                  !result.components?.length && !result.quantity && !result.i18n) {
-                const doseEnd = explicitDoseLexicalEnd(parts, other.argumentStart, options, boundary);
-                if (doseEnd !== undefined && doseEnd < boundary &&
-                    (result.span.end === parts[doseEnd - 1].sourceEnd &&
-                       detachedTimeAt(parts, doseEnd, boundary, sourceText, options) ||
-                     recurringEventTime(parts, doseEnd, boundary, sourceText, 0, options))) {
-                  alternativeResultEnd = index - 1;
+              for (const result of complete.frame.args) {
+                if (result.role !== AdviceArgumentRole.Result || result.relation !== AdviceRelation.Until ||
+                    result.span?.start !== resultStart || result.span.end < parts[other.argumentStart - 1].sourceEnd ||
+                    result.conceptId !== undefined || result.coding || result.codings?.length ||
+                    result.components?.length || result.quantity || result.i18n) continue;
+                const right = other.argumentStart;
+                if (right + 1 < boundary && result.span.end === parts[right - 1].sourceEnd &&
+                    actionArgumentRelation(key(parts[right])) === AdviceRelation.Until &&
+                    !completeConcept(activityRelationStart + 1, boundary)) {
+                  if (prefix?.polarity !== AdvicePolarity.Negate) {
+                    alternativeResultEnd = index - 1;
+                  } else {
+                    const local = buildActionFrame(parts, start, index - 1, argumentStart, sourceText, 0, 0,
+                      options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+                    for (const arg of local?.frame.args ?? []) {
+                      if (arg.role === AdviceArgumentRole.Result && arg.relation === AdviceRelation.Until &&
+                          arg.span?.start === resultStart && arg.span.end === parts[index - 2].sourceEnd) {
+                        localResult = local;
+                        break;
+                      }
+                    }
+                  }
+                } else if (primaryAmount?.unit && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+                    definitionCanRepresentPrimaryAdministration(other.match.definition)) {
+                  const doseEnd = explicitDoseLexicalEnd(parts, right, options, boundary);
+                  if (doseEnd !== undefined && doseEnd < boundary &&
+                      (result.span.end === parts[doseEnd - 1].sourceEnd &&
+                         detachedTimeAt(parts, doseEnd, boundary, sourceText, options) ||
+                       recurringEventTime(parts, doseEnd, boundary, sourceText, 0, options)))
+                    alternativeResultEnd = index - 1;
                 }
+                break;
               }
             }
+            if (localResult) break;
             const owned = ownsObjectHead ||
               governedResultOwnsHead(complete.frame, parts, argumentStart,
                 other.start, other.argumentStart, other.prefix, sourceText, options, definition.argumentParserConfig?.objectResult) ||
@@ -10470,6 +10491,11 @@ export function instructionActionLexicalCandidates(
                 governedNominalOwnsHead(complete.frame, definition, parts,
                   other.start, other.argumentStart, sourceText, options, Boolean(other.prefix));
             if (!owned) { ownsHeads = false; break; }
+          }
+          if (localResult) {
+            completedValence = localResult;
+            end = index - 1;
+            break;
           }
           if (ownsHeads && complete) {
             if (definition.argumentParser === "mix-substance") governedNominal = complete;

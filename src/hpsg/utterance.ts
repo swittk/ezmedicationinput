@@ -2593,7 +2593,8 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
       valence.instructionConditionAntecedents?.length || cont.guard || cont.condition ||
       nonlocal?.scopeRequirements?.length || actions[0].span.start !== source.start || actions[actions.length - 1].span.end !== source.end ||
       !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", source.start))) return false;
-  const shared = new Set<AdviceArgument>();
+  const members = links.length ? selectedActionOccurrences(actions) : undefined;
+  let shared: Set<AdviceArgument> | undefined;
   if (links.length) {
     if (valence.instructionWithholding?.length) return false;
     const last = actions[actions.length - 1];
@@ -2604,7 +2605,7 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
     for (const argument of last.args) {
       if (!argument.span || argument.span.start < last.span.start || argument.span.end > source.end) continue;
       if (signedSentenceQualifier(argument)) qualified = true;
-      shared.add(argument);
+      (shared ??= new Set()).add(argument);
     }
     if (!qualified) return false;
   }
@@ -2615,13 +2616,13 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
         action.polarity !== AdvicePolarity.Negate || action.modality || action.span.start < previous) return false;
     if (link) {
       if (directive.explicit || directive.unresolvedCoordinationTail || action.polaritySource !== "shared" || link.implicit ||
-          link.coordination !== "disjunction" || link.left !== actions[i - 1] || link.right !== action ||
-          link.sourceRange.start < previous || action.span.start < link.sourceRange.end) return false;
+          link.coordination !== "disjunction" || members?.current(link.left) !== actions[i - 1] ||
+          members.current(link.right) !== action || link.sourceRange.start < previous || action.span.start < link.sourceRange.end) return false;
     } else if (!directive.explicit || i &&
         !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", action.span.start))) return false;
     previous = action.span.end;
     for (const arg of action.args) if (!arg.span || (arg.span.start < action.span.start || arg.span.end > action.span.end) &&
-        !shared.has(arg)) return false;
+        !shared?.has(arg)) return false;
   }
   return true;
 }

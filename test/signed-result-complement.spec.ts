@@ -148,3 +148,87 @@ it("a real trailing recurrence is independent of the preceding complete Result",
     ]);
   }
 });
+
+it.each([
+  ["Do not chew until soft or swallow until dissolved.", "chew", "soft", "swallow", "dissolved"],
+  ["Avoid chewing until soft or swallowing until dissolved.", "chew", "soft", "swallow", "dissolved"],
+  ["Do not rinse until every particle softens or spit until it is clear.", "rinse", "every particle softens", "spit", "it is clear"],
+  ["ห้ามเคี้ยวจนนิ่มหรือกลืนจนละลายหมด", "chew", "นิ่ม", "swallow", "dissolved"],
+  ["Do not chew until soft or sipx until dissolved.", "chew", "soft", "sipx", "dissolved"]
+] as const)("keeps independently governed Results on each disjunct: %s", (source, first, a, second, b) => {
+  const parsed = parseSig(source, second === "sipx" ? { instructionActionMap: { sipx: {
+    display: "Sipx", code: "sipx", semanticClass: "ingest", argumentParser: "object-duration",
+    procedural: true, adviceClauseHead: true
+  } } } : undefined);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of representations(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule).toBeFalsy();
+    expect(rows[0].amounts).toBeFalsy();
+    expect(rows[0].syntax?.instructionGraph?.actions.map(action => [
+      action.predicate.lemma, action.polarity, action.args.map(arg => [arg.role, arg.relation, arg.normalized])
+    ])).toEqual([
+      [first, AdvicePolarity.Negate, [[AdviceArgumentRole.Result, "until", a]]],
+      [second, AdvicePolarity.Negate, [[AdviceArgumentRole.Result, "until", b]]]
+    ]);
+  }
+});
+
+it.each([2, 4, 8])("retains each independent Result group across %i hard sentences", count => {
+  const clauses: string[] = [];
+  for (let i = 0; i < count; i++) clauses.push(i % 2
+    ? "Do not rinse until every particle softens or spit until it is clear."
+    : "Do not chew until soft or swallow until dissolved.");
+  const parsed = parseSig(clauses.join(" "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of representations(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(count);
+    for (let i = 0; i < count; i++) {
+      const row = rows[i];
+      expect(row.schedule).toBeFalsy();
+      expect(row.amounts).toBeFalsy();
+      const expected = i % 2 ? [["rinse", "every particle softens"], ["spit", "it is clear"]]
+        : [["chew", "soft"], ["swallow", "dissolved"]];
+      expect(row.syntax?.instructionGraph?.actions.map(action => [
+        action.predicate.lemma, action.args[0]?.normalized, action.polarity
+      ])).toEqual(expected.map(([name, result]) => [name, result, AdvicePolarity.Negate]));
+    }
+  }
+});
+
+it("does not absorb a separately prescribed dose into either Result", () => {
+  const parsed = parseSig("Take 1 tablet daily; do not chew until soft or swallow until dissolved. Take 2 capsules at night.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of representations(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 2]);
+    expect(rows[0].schedule?.recurrence?.frequency).toBe(1);
+    expect(rows[0].syntax?.instructionGraph?.actions.map(action => [
+      action.predicate.lemma, action.polarity, action.args[0]?.normalized
+    ])).toEqual([["chew", AdvicePolarity.Negate, "soft"], ["swallow", AdvicePolarity.Negate, "dissolved"]]);
+    expect(rows[1].syntax?.instructionGraph?.actions).toBeFalsy();
+  }
+});
+
+it("keeps a registered Result nominal when its words also resemble a second directive", () => {
+  const parsed = parseSig("Do not chew until soft or swallow until dissolved.", {
+    instructionConceptMap: { "soft or swallow": {
+      role: AdviceArgumentRole.Result, display: "Local endpoint", code: "endpoint",
+      coding: { system: "urn:example:test", code: "e1" }
+    } }
+  });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of representations(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].syntax?.instructionGraph?.actions).toHaveLength(1);
+    expect(rows[0].syntax?.instructionGraph?.actions[0]).toMatchObject({
+      predicate: { lemma: "chew" }, polarity: AdvicePolarity.Negate,
+      args: [{ role: AdviceArgumentRole.Result, coding: { code: "e1" } }, {
+        role: AdviceArgumentRole.Result, normalized: "dissolved"
+      }]
+    });
+  }
+});
