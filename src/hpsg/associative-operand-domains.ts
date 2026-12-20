@@ -3,12 +3,13 @@ import { selectedActionOrigin } from "../action-origin";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { joinIndependentOperands } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
-import { eventDaughterRelation } from "./event-constituents";
+import { eventDaughterRelation, lexicalEventComplement } from "./event-constituents";
 import { unboundConjunctiveClockPositions } from "./action-scope";
 import type { ForestSpanAdmission } from "./constraint-forest";
 import type { PredicateBoundaryConstraint, PreparedConjunctionConstraint, ScalarUnificationConstraint } from "./guarded-directive-domains";
+import { scalarEventAt } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
-import { ProhibitionSlot, type HpsgActiveConstraint, type HpsgDaughterJoin, type HpsgRestrictedProduction, type HpsgPhraseRule, type HpsgSign } from "./signature";
+import { ProhibitionSlot, type HpsgActiveConstraint, type HpsgDaughterJoin, type HpsgMotherAcceptance, type HpsgRestrictedProduction, type HpsgPhraseRule, type HpsgSign } from "./signature";
 
 type Rows = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -263,4 +264,81 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
     b <= lo || a >= hi || a <= lo && b >= hi || a >= lo && b <= hi && !!spans[a]?.has(b);
   return Object.assign(admits, { sealed: { admits, end: (a: number) => a > lo && a < hi ? hi : limit,
     splits: (a: number, b: number) => spans[a]?.get(b) } });
+}
+
+/** Mark and join groups through the actual registered production; a scope
+ * that observes mutable state cannot certify a permanent chart interior. */
+function closedCoordination(context: HpsgClauseContext, rule: HpsgPhraseRule<HpsgClauseContext>,
+  terms: HpsgSign[], links: HpsgSign[]): HpsgSign | undefined {
+  let live = false;
+  const accept: HpsgMotherAcceptance = Object.assign(() => true, { observeLive() { live = true; } });
+  const group = joinIndependentOperands(terms, (left, firstRight, right) => {
+    const marked = registeredNativeDaughter(rule, context, links[firstRight - 1], right, accept);
+    return marked && registeredNativeDaughter(rule, context, left, marked, accept);
+  });
+  return live ? undefined : group;
+}
+
+/** Return the actual closed homogeneous Event built by the original registered
+ * rule, not permission to hide its interior from the rest of the grammar.
+ * A consumer must separately establish that it owns this entire frontier. */
+export function closedEventCoordination(context: HpsgClauseContext, rows: Rows, lo: number, hi: number,
+  rule: HpsgPhraseRule<HpsgClauseContext>, mode: "conjunction" | "disjunction"): HpsgSign | undefined {
+  const terms: HpsgSign[] = [], links: HpsgSign[] = [];
+  let at = lo;
+  while (at < hi) {
+    const row = rows[at];
+    if (!row || row.length !== 2) return;
+    let head: HpsgSign | undefined, term: HpsgSign | undefined, noun: HpsgSign | undefined;
+    for (const {sign} of row) {
+      if (!sign) return;
+      const syntax = sign.synsem.cont.eventSyntax;
+      if (syntax?.kind === "head" && syntax.heads.length === 1) head = sign;
+      else if (syntax?.kind === "phrase" && syntax.selection.kind === "complement" && syntax.selection.representation === "schedule" &&
+          syntax.selection.daughters.length === 1 && syntax.selection.timing?.arguments.length === 1) term = sign;
+      else return;
+    }
+    if (!head || !term || head.span.end >= term.span.end) return;
+    const event = term.synsem.cont.eventSelections?.[0];
+    const argument = event?.timing?.arguments[0];
+    if (head.warnings?.length || term.warnings?.length || head.span.start !== at || term.span.end > hi ||
+        !argument?.span ||
+        !event?.daughters[0].nominal.event || event.daughters[0].bare || event.daughters[0].quantity ||
+        event.daughters[0].nominal.adjuncts?.length || event.daughters[0].nominal.locations?.length) return;
+    for (let i = at + 1; i < term.span.end; i++) for (const {sign} of rows[i] ?? []) {
+      if (!sign || i !== head.span.end || sign.span.end !== term.span.end) return;
+      const syntax = sign.synsem.cont.eventSyntax;
+      if (syntax?.kind === "nominal" && !noun) noun = sign;
+      // A stock nominal can also supply an ungoverned schedule. The existing
+      // scalar operand proof checks that exact bare anchor against this noun.
+      else if (sign.type === "schedule-sign" && scalarEventAt(rows, at, true, true) === term) continue;
+      else if (syntax?.kind !== "modifier" || syntax.article || !only(sign.synsem.head) ||
+          !only(sign.synsem.valence) || !only(sign.synsem.cont, "eventSyntax") ||
+          sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
+    }
+    if (!noun || lexicalEventComplement(context, head, noun) !== term ||
+        context.clinicalCache.eventDaughters?.observations?.has(term)) return;
+    terms.push(term);
+    at = term.span.end;
+    if (at === hi) break;
+    let link: HpsgSign | undefined, twinEnd: number | undefined;
+    for (const {sign} of rows[at] ?? []) {
+      if (!sign) return;
+      const syntax = sign.synsem.cont.eventSyntax, marker = sign.synsem.cont.coordinationMarker;
+      if (syntax?.kind === "connector" && syntax.coordination === mode && !link) link = sign;
+      else if (marker?.coordination !== mode || marker.implicit || !marker.sourceRange ||
+          marker.sourceRange.start !== context.tokens[at].sourceStart || marker.sourceRange.end !== context.tokens[sign.span.end - 1].sourceEnd ||
+          twinEnd !== undefined || !only(sign.synsem.head) ||
+          !only(sign.synsem.valence) || !only(sign.synsem.cont, "coordinationMarker") ||
+          sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
+      else twinEnd = sign.span.end;
+    }
+    if (!link || link.warnings?.length || link.span.end <= at || twinEnd !== undefined && twinEnd !== link.span.end) return;
+    for (let i = at + 1; i < link.span.end; i++) if (rows[i]?.length) return;
+    links.push(link);
+    at = link.span.end;
+  }
+  if (at !== hi || links.length === 0) return;
+  const group = closedCoordination(context, rule, terms, links);
+  return group?.span.start === lo && group.span.end === hi ? group : undefined;
 }
