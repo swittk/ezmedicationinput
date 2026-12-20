@@ -83,6 +83,10 @@ describe("paired site dose scope", () => {
     const give = parseSig("หยอดตาข้างละ 1 หยด แล้วให้ 1 เม็ด วันละ 2 ครั้ง.");
     const members = give.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
     expect(members).toHaveLength(2);
+    expect(members[0]).toMatchObject({ target: { text: "both eyes" }, targetCount: 2,
+      doseAllocation: "per-target", amounts: [{ quantity: { value: 1, unit: "drop" } }] });
+    expect(give.fhir[0].timing?.repeat).toBeUndefined();
+    expect(give.fhir[1].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
     expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
     const one = parseClauseSign("หยอดตาซ้าย 1 หยด ให้ครบทั้งสองข้าง วันละ 2 ครั้ง.");
     expect(one.synsem.head.dose?.allocation).toBeUndefined();
