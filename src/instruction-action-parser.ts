@@ -10557,7 +10557,11 @@ export function instructionActionLexicalCandidates(
         const need = !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index);
         const time = !need && !primary && cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, index, true);
         const stop = time && !time.unresolved && time.end;
-        if ((need || stop && (stop === end || heads[stop + 1] && actionAtDirectiveBoundary(parts, stop + 1))) &&
+        const followingEvent = stop && stop + 1 < end &&
+          relationHasSemanticClass(actionArgumentRelation(key(parts[stop])), "temporal")
+          ? activityEventNominalAt({ tokens: parts, options, limit: end }, stop + 1) : undefined;
+        const boundary = followingEvent?.activity ? followingEvent.end : stop;
+        if ((need || boundary && (boundary === end || heads[boundary + 1] && actionAtDirectiveBoundary(parts, boundary + 1))) &&
             !completeConcept(argumentStart, end) &&
             registeredArgumentEnd(parts, argumentStart, end, sourceText, options, AdviceArgumentRole.Object) <= index) {
           const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
