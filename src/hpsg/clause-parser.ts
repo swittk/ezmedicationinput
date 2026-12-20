@@ -1,4 +1,4 @@
-import { associativeArgumentFrontiers, witnessedPositionArgument } from "./associative-operand-domains";
+import { associativeArgumentFrontiers, witnessedPositionArgument, witnessedSiteArgument } from "./associative-operand-domains";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -14179,7 +14179,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         context.clinicalCache.governedMarkerRelation = governedMarkerRelation(context, starts);
       const closedTail = (start: number, end: number) =>
         groundedSentenceRegion(context, starts, start, end, true, true, false, true);
-      return anchoredSiteCoverage(context, starts, UNIFY_ADJACENT, closedTail) ??
+      return witnessedSiteArgument(context, starts, UNIFY_ADJACENT) ?? anchoredSiteCoverage(context, starts, UNIFY_ADJACENT, closedTail) ??
         serialProcedureCoverage(context, starts, closedTail) ??
         scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??

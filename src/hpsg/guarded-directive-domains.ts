@@ -1562,7 +1562,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly scopedProcedureLink?: true;
   readonly outgoingScopedProcedureLink?: TextRange;
   /** Overt conjunction available to the registered scalar Site rule. */
-  readonly siteConjunction?: true;
+  readonly siteCoordinator?: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>["coordination"];
   /** Non-default construction bound by this deduction, not its daughters. */
   readonly sourceOperation?: "coordinate-actions" | "form-site-relative" | "restrict-site";
   /** The compatible source-backed relative must cover the complete selected Site. */
@@ -3683,9 +3683,9 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
     else if (!marker && result.members && !result.preparationBinding)
       result = withScopeCoordination(result, "target");
   }
-  const value = result && marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
+  const value = result && marker && !marker.implicit && marker.sourceRange &&
     (result.type === "connector-sign" || !!(result.traits & SIGN_TRAIT_BITS.site))
-    ? withSiteConjunction(result) : result;
+    ? withSiteCoordinator(result, marker.coordination) : result;
   return eventConjunctionSource(sign, value);
 }
 
@@ -3703,9 +3703,9 @@ function withScopeCoordination(value: ScalarUnificationConstraint,
   return { ...value, scopeCoordination, key, countFreeKey: key };
 }
 
-function withSiteConjunction(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
-  const key = value.key + "|site-conjunction";
-  return { ...value, siteConjunction: true, key, countFreeKey: key };
+function withSiteCoordinator(value: ScalarUnificationConstraint, siteCoordinator: NonNullable<ScalarUnificationConstraint["siteCoordinator"]>): ScalarUnificationConstraint {
+  const key = value.key + "|site-coordinator:" + siteCoordinator;
+  return { ...value, siteCoordinator, key, countFreeKey: key };
 }
 
 /** The complete ordered clock constituent; do not identify occurrences just by
@@ -4714,7 +4714,7 @@ function composeScalarConstraintFields(
       !left.directiveScope && !left.preparationBinding && !left.signedNegative &&
       !!(left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
       (left.traits & SIGN_TRAIT_BITS.dose || left.traits & SIGN_TRAIT_BITS.site &&
-        (left.siteConjunction || left.scopeCoordination === "target")) &&
+        (left.siteCoordinator === "conjunction" || left.scopeCoordination === "target")) &&
       (left.pendingEnd === undefined || left.pendingEnd >= sourceEnd)) {
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
@@ -5004,7 +5004,7 @@ function composeScalarConstraintFields(
   }
   if (right.localProcedureActivity === "open" || left.localProcedureActivity === "open" ||
       operation !== "unify" || selected.motherType === "site-coordination-phrase" &&
-        !left.siteConjunction && !right.siteConjunction) return;
+        !left.siteCoordinator && !right.siteCoordinator) return;
   let traits = (left.traits | right.traits) & ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked);
   if (selected.motherType !== "site-sign" && selected.motherType !== "restricted-site-phrase")
     traits &= ~(SIGN_TRAIT_BITS["site-head"] | SIGN_TRAIT_BITS["site-location"]);
@@ -5078,8 +5078,10 @@ function composeScalarConstraintFields(
        selected.construction.kind === "head-marker"))
     result = retainProceduralAdministration(result);
 
-  if (selected.construction.kind === "head-marker" && traits & SIGN_TRAIT_BITS.site &&
-      !!left.siteConjunction !== !!right.siteConjunction) result = withSiteConjunction(result);
+  if (selected.construction.kind === "head-marker" && traits & SIGN_TRAIT_BITS.site) {
+    const marker = left.siteCoordinator ?? right.siteCoordinator;
+    if (marker && !(left.siteCoordinator && right.siteCoordinator)) result = withSiteCoordinator(result, marker);
+  }
   if (demand && !supply) return withBoundedEventMeasure(result, demand);
   const open = earlier?.kind === "supply" && !later ? earlier :
     !earlier && !supply ? later : undefined;

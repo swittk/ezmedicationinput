@@ -392,12 +392,16 @@ function coordinatedSite(
   const coordination = prior && prior !== marker ? "mixed" : prior ?? marker;
   const targets: HpsgAdministrationTargetFeature[] = [];
   let routeHint: HpsgAdministrationTargetFeature["routeHint"];
+  let latestTargetStart = -Infinity;
   let sharedRouteHint = true;
   for (const site of [left, right]) {
     const members = site.coordination ? site.coordination.targets : [site];
     for (const target of members) {
       let duplicate = false;
-      for (const candidate of targets) {
+      // A later authored occurrence cannot already be present. Inherited
+      // and coincident occurrences still need the exact coding comparison.
+      const start = target.range?.start;
+      if (start === undefined || start <= latestTargetStart) for (const candidate of targets) {
         if (candidate.range?.start === target.range?.start &&
             candidate.range?.end === target.range?.end &&
             candidate.text === target.text && sameCoding(candidate.coding, target.coding)) {
@@ -406,6 +410,7 @@ function coordinatedSite(
         }
       }
       if (duplicate) continue;
+      if (start !== undefined && start > latestTargetStart) latestTargetStart = start;
       if (!targets.length) routeHint = target.routeHint;
       else if (target.routeHint !== routeHint) sharedRouteHint = false;
       // Copy the selected target once. An atomic Site drops only its outer

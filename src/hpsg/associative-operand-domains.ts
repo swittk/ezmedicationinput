@@ -1,9 +1,14 @@
+import { AdviceArgumentRole, type AdviceFrame, type TextRange } from "../types";
+import { selectedActionOrigin } from "../action-origin";
+import { registeredNativeDaughter } from "./daughter-relation";
+import { joinIndependentOperands } from "./closed-native-product";
+import { equalStructuredValues } from "../stable-structure";
 import { eventDaughterRelation } from "./event-constituents";
 import { unboundConjunctiveClockPositions } from "./action-scope";
 import type { ForestSpanAdmission } from "./constraint-forest";
 import type { PredicateBoundaryConstraint, PreparedConjunctionConstraint, ScalarUnificationConstraint } from "./guarded-directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
-import { ProhibitionSlot, type HpsgActiveConstraint, type HpsgDaughterJoin, type HpsgRestrictedProduction, type HpsgSign } from "./signature";
+import { ProhibitionSlot, type HpsgActiveConstraint, type HpsgDaughterJoin, type HpsgRestrictedProduction, type HpsgPhraseRule, type HpsgSign } from "./signature";
 
 type Rows = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -161,4 +166,101 @@ export function witnessedPositionArgument(context: HpsgClauseContext, starts: Ro
   if (result?.kind !== "scalar-unification" || !result.signedNegative || !result.scopeOwner ||
       !((result.measuredProhibition ?? 0) & ProhibitionSlot.Time)) return;
   return associativeArgumentFrontiers(stops, context.limit);
+}
+
+/** An Action's actual Site argument can select one homogeneous coordination.
+ * Only original lexical daughters with a unique cover can establish the
+ * island. Numeric alternatives, instructions and mixed operator scope keep
+ * their original chart. Marking and joining remain registered deductions. */
+export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
+  rule: HpsgPhraseRule<HpsgClauseContext>): ForestSpanAdmission | undefined {
+  let owner: AdviceFrame | undefined, range: TextRange | undefined;
+  for (const { sign } of rows[0] ?? []) {
+    if (!sign) return;
+    for (const action of sign.synsem.valence.instructionActions ?? []) {
+      const origin = selectedActionOrigin(action);
+      if (owner && owner !== origin) return;
+      owner = origin;
+    }
+  }
+  if (!owner || owner.polarity || owner.modality) return;
+  for (const arg of owner.args) if (arg.role === AdviceArgumentRole.Site) {
+    if (range || !arg.span) return;
+    range = arg.span;
+  }
+  if (!range) return;
+
+  let first: HpsgSign | undefined;
+  for (let i = 0; i < context.limit && context.tokens[i].sourceStart <= range.start; i++)
+    for (const { sign } of rows[i] ?? []) {
+      const site = sign?.synsem.valence.site;
+      if (sign?.type === "site-sign" && site?.range?.start === range.start && site.range.end < range.end) {
+        if (first && first.span.end !== sign.span.end) return;
+        first ??= sign;
+      }
+    }
+  if (!first) return;
+
+  const terms: HpsgSign[] = [], links: HpsgSign[] = [];
+  const lo = first.span.start;
+  let at = lo, kind: "conjunction" | "disjunction" | undefined;
+  while (at < context.limit) {
+    const row = rows[at];
+    if (row?.length !== 1) return;
+    const term = row[0].sign, site = term?.synsem.valence.site;
+    if (!term || term.type !== "site-sign" || !site?.range || !site.coding ||
+        site.actionOwner && selectedActionOrigin(site.actionOwner) !== owner ||
+        site.administrationOwner && selectedActionOrigin(site.administrationOwner) !== owner ||
+        site.range.end > range.end || term.warnings?.length || term.span.end <= at ||
+        site.coordination || site.lateralComplementRequired || site.spatialRelation ||
+        site.restrictions?.length || term.synsem.nonlocal?.scopeRequirements?.length) return;
+    terms.push(term);
+    at = term.span.end;
+    if (site.range.end === range.end) break;
+    const next = rows[at];
+    if (next?.length !== 1) return;
+    const link = next[0].sign, marker = link?.synsem.cont.coordinationMarker;
+    if (!link || link.type !== "connector-sign" || !marker?.sourceRange || marker.implicit ||
+        kind && kind !== marker.coordination || link.span.end <= at ||
+        link.synsem.cont.instructionRelationMarkers?.length || link.synsem.cont.eventSyntax) return;
+    kind = marker.coordination;
+    links.push(link);
+    at = link.span.end;
+  }
+  if (terms.length < 3 || links.length + 1 !== terms.length || !kind ||
+      terms[terms.length - 1].synsem.valence.site!.range!.end !== range.end) return;
+  const hi = at, limit = context.limit;
+  // A cross-boundary lexical meaning is a live competitor; no permanent cut.
+  for (let i = 0; i < hi; i++) for (const { sign } of rows[i] ?? []) {
+    if (!sign || i < lo && sign.span.end > lo || i >= lo && sign.span.end > hi) return;
+    if (i >= lo && !(sign.type === "site-sign" || sign.type === "connector-sign" &&
+        sign.synsem.cont.coordinationMarker?.coordination === kind)) return;
+  }
+  const spans: Map<number, number[]>[] = [];
+  const add = (a: number, b: number, split?: number) => {
+    const row = spans[a] ??= new Map();
+    row.set(b, split === undefined ? [] : [split]);
+  };
+  for (const term of terms) add(term.span.start, term.span.end);
+  for (const edge of links) add(edge.span.start, edge.span.end);
+  const group = joinIndependentOperands(terms.slice(), (left, i, right) => {
+    const edge = links[i - 1];
+    const marked = registeredNativeDaughter(rule, context, edge, right);
+    const joined = marked && registeredNativeDaughter(rule, context, left, marked);
+    if (!joined || joined.type !== "site-coordination-phrase" || joined.warnings?.length ||
+        joined.synsem.valence.site?.coordination?.coordination !== kind) return;
+    add(edge.span.start, right.span.end, edge.span.end);
+    add(left.span.start, right.span.end, edge.span.start);
+    return joined;
+  });
+  const targets = group?.synsem.valence.site?.coordination?.targets;
+  if (!targets || targets.length !== terms.length) return;
+  for (let i = 0; i < terms.length; i++) {
+    const site = terms[i].synsem.valence.site!;
+    if (!equalStructuredValues(targets[i], site)) return;
+  }
+  const admits = (a: number, b: number) =>
+    b <= lo || a >= hi || a <= lo && b >= hi || a >= lo && b <= hi && !!spans[a]?.has(b);
+  return Object.assign(admits, { sealed: { admits, end: (a: number) => a > lo && a < hi ? hi : limit,
+    splits: (a: number, b: number) => spans[a]?.get(b) } });
 }
