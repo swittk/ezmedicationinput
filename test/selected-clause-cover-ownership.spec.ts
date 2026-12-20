@@ -72,17 +72,24 @@ describe("selected clause cover ownership", () => {
 
   it.each([".", ","])("preserves a closed safety condition across %s", punctuation => {
     const source = `Take 1 tablet daily${punctuation} If dizzy, call the clinic.`;
-    const sign = parseClauseSign(source)!;
-    expect(sign.synsem.head.dose).toMatchObject({ value: 1, unit: "tab" });
-    expect(sign.synsem.head.schedule).toMatchObject({ frequency: 1, periodUnit: "d" });
-    expect(sign.synsem.cont.scopedAdministrations).toHaveLength(1);
-    expect(sign.synsem.cont.scopedAdministrations![0].head.dose).toBeUndefined();
-    expect(sign.synsem.nonlocal?.scopeRequirements ?? []).toEqual([]);
     const parsed = parseSig(source);
-    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
-      .toBe("Take 1 tablet orally once daily. If dizzy, call the clinic.");
-    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "th", realizationMode: "normalized" }))
-      .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะให้โทรติดต่อคลินิก.");
+    for (const wire of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const copy = JSON.parse(JSON.stringify(wire));
+      const rows = importCanonicalCourse(copy).stages.flatMap(s => s.administrations);
+      const medication = rows[0], contact = punctuation === "." ? rows[1] : medication;
+      expect(medication.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(medication.schedule?.recurrence).toMatchObject({ frequency: 1, periodUnit: "d" });
+      expect(medication.asNeeded).not.toBe(true);
+      expect(contact?.syntax?.instructionGraph).toMatchObject({
+        actions: [{ predicate: { lemma: "call" } }], relations: [{ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } }]
+      });
+      // An independent unmeasured row and an attached action can use
+      // different sentence punctuation without changing either instruction.
+      expect(formatSig(copy, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/^Take 1 tablet orally once daily[.;] If dizzy, call the clinic\.$/u);
+      expect(formatSig(copy, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/^รับประทานครั้งละ 1 เม็ด วันละครั้ง[.;] ถ้าเวียนศีรษะให้โทรติดต่อคลินิก\.$/u);
+    }
   });
 
   it("retains the polarity of a selected procedure", () => {

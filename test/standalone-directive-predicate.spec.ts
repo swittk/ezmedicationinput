@@ -78,3 +78,24 @@ it.each([
       }
     }
   });
+
+it.each([[". ", true], ["; ", false]] as const)(
+  "keeps a fronted follow-up condition on the selected Action across %s", (separator, separate) => {
+    const parsed = parseSig("Take 1 tablet at noon and 2 tablets at bedtime" + separator + "if dizzy wardpage the clinic.", provider);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const wire of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+      expect(rows.slice(0, 2).map(row => row.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
+      expect(rows.slice(0, 2).map(row => row.schedule?.recurrence?.anchors)).toEqual([["NOON"], ["HS"]]);
+      expect(rows.every(row => !row.asNeeded)).toBe(true);
+      const recipient = separate ? rows[2] : rows[1];
+      if (separate) {
+        expect(recipient?.amounts ?? []).toHaveLength(0);
+        expect(rows[1].syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
+      }
+      expect(recipient?.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "wardpage" } }]);
+      expect(recipient?.syntax?.instructionGraph?.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "if", toActionIndex: 0, condition: expect.objectContaining({ coding: expect.objectContaining({ code: "404640003" }) }) })
+      ]));
+    }
+  });

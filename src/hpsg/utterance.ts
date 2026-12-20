@@ -2232,8 +2232,8 @@ export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseConte
   if (independent) return "independent";
   // A local sequence delimiter can attach a qualified follow-up to
   // the preceding administration. A new sentence retains its own scope.
-  if (scope.sourceEnd <= scope.targetStart ||
-      context && independentDirectiveStarts.get(context)?.get(sign.span.start)?.sentence === false) return "recipient";
+  const boundary = context && independentDirectiveStarts.get(context)?.get(sign.span.start);
+  if (!boundary?.sentence && (scope.sourceEnd <= scope.targetStart || boundary?.sentence === false)) return "recipient";
 }
 
 /** Standalone advice must not open a recipient/clock search. Its own
