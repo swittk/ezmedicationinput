@@ -7296,7 +7296,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const sparse = sequenceRoles(sequenceInput(state));
       if (state.kind === "procedure-sequence-marker" && state.relation === AdviceRelation.Then)
         return { left: sparse.left | RepeatMarker | (state.implicit ? LocalMeasureDelimiter : 0),
-          right: sparse.right | (!state.implicit ? LocalSiteCoordinationRole : 0) };
+          right: sparse.right | (!state.implicit ? LocalSiteCoordinationRole | PredicateBoundaryRole : 0) };
       if (state.kind === "procedure-sequence" && independentProcedureBoundary(state))
         return state.markerSide === "leading" ? { left: sparse.left, right: sparse.right | MeasuredSuccessor } :
           { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | MeasuredSuccessor, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) };
@@ -7773,13 +7773,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       // A selected local consequent delimiter can close either predicate
       // reading, without converting an indication into a restrictive guard.
-      if (a.kind === "scope-predicate" && !a.marked && b.kind === "predicate-boundary" &&
-          (a.clinical || !a.medicationOccurrence && b.localDelimiter &&
+      const explicitConsequent = b.kind === "procedure-sequence-marker" && b.relation === AdviceRelation.Then && !b.implicit;
+      if (a.kind === "scope-predicate" && !a.marked && (b.kind === "predicate-boundary" || explicitConsequent) &&
+          (a.clinical || !a.medicationOccurrence && (b.kind === "procedure-sequence-marker" || b.localDelimiter) &&
             (a.conditionalIndication || hasSelectedConsequent(context, end)))) {
         const mark = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
         const traits = a.traits | SIGN_TRAIT_BITS.marked;
-        const sourceWidth = a.sourceWidth + b.sourceWidth, owned = a.owned + b.owned;
+        let owned = a.owned + b.owned;
+        if (explicitConsequent) for (let i = _split; i < end; i++)
+          owned += context.tokens[i].sourceEnd - context.tokens[i].sourceStart;
+        const sourceWidth = a.sourceWidth + end - _split;
         const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.clinical),
           Number(!!a.executable), Number(!!a.occurrenceAdvice), Number(a.localPredicate), Number(!!a.conditionalIndication)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };

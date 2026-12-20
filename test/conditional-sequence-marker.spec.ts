@@ -268,3 +268,23 @@ it.each([
     expect(nextDueDoses(wire, { from, orderedAt: from, timeZone: "UTC", limit: 1 })).toEqual([]);
   }
 });
+
+it("keeps the provider condition's consequent marker separate from the owned procedure ordering", () => {
+  const source = "If smoky then check pulse then wash hands";
+  const p = parseSig(source, { symptomMap: {
+    smoky: { text: "Smoke", coding: { system: "urn:test:condition", code: "smoke" } }
+  } });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts).toBeUndefined();
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(a => a.predicate.lemma)).toEqual(["check", "wash"]);
+    expect(graph?.relations).toMatchObject([
+      { kind: "if", toActionIndex: 0, text: "If smoky then", condition: { coding: { code: "smoke" } } },
+      { kind: "if", toActionIndex: 1, text: "If smoky then", condition: { coding: { code: "smoke" } } },
+      { kind: "then", fromActionIndex: 0, toActionIndex: 1, span: { start: 26, end: 30 } }
+    ]);
+  }
+});
