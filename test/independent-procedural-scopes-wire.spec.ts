@@ -170,3 +170,28 @@ it("keeps both sets of guarded actions on opposite sides of a measured sentence"
     expect(rows[1].asNeeded).toBeFalsy();
   }
 });
+
+it.each([
+  ["If irritated clean skin if redness develops wash hands if needed rinse the eye", "257553007", "redness develops"],
+  ["If flagstone clean skin if sapphire wash hands if needed rinse the eye", "stone", "gem"]
+])("keeps a phrasal Site inside the guarded procedure instead of consuming the following dose: %s", (clauses, first, second) => {
+  const source = clauses + ". Take 1 tablet by mouth daily";
+  const p = parseSig(source, { symptomMap: {
+    first: { text: "stone", aliases: ["flagstone"], coding: { system: "urn:test:scope", code: "stone" } },
+    second: { text: "gem", aliases: ["sapphire"], coding: { system: "urn:test:scope", code: "gem" } }
+  } });
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(a => source.slice(a.span.start, a.span.end))).toEqual(["clean skin", "wash hands", "rinse the eye"]);
+    expect(graph?.relations?.map(r => [r.kind, r.toActionIndex, r.condition?.coding?.code ?? r.condition?.text]))
+      .toEqual([["if", 0, first], ["if", 1, second], ["if", 2, "needed"]]);
+    expect(rows[0].amounts).toBeUndefined();
+    expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[1].route?.coding?.[0].code).toBe("26643006");
+    expect(rows[1].schedule?.recurrence?.frequency).toBe(1);
+    expect(rows[1].asNeeded).toBeFalsy();
+  }
+});

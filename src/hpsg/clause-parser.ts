@@ -13218,15 +13218,15 @@ function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundar
   }
 }
 
-/** An original finite procedure can close on its exact local Site before
- * the Event starts. Keep conflicting source readings open. */
+/** An original finite procedure can close on its exact local Site, whether terminal
+ * or followed by another constituent. Keep conflicting source readings open. */
 function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
   let selected: HpsgSign | undefined;
   for (const { sign: lexical } of starts[start] ?? []) {
     if (!lexical || lexical.type !== "instruction-sign" || lexical.span.end >= end ||
         lexical.synsem.valence.instructionActions?.length !== 1) continue;
     for (const { sign: site } of starts[lexical.span.end] ?? []) {
-      if (!site || site.span.end >= end || !site.synsem.valence.site?.coding) continue;
+      if (!site || site.span.end > end || !site.synsem.valence.site?.coding) continue;
       const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, site);
       if (!closed || !closedProcedure(context, closed) || !selectedDirectiveClosure(closed).closed) continue;
       if (selected && !equalStructuredValues(selected.synsem, closed.synsem)) return;
@@ -13854,6 +13854,16 @@ function groundedSentenceRegion(
            (signed?.owners.has(selectedActionOrigin(valence.instructionActions[0])) ||
              adjustment?.warnings.has(selectedActionOrigin(valence.instructionActions[0])))))
         witnessed = Math.max(witnessed, sign.span.end);
+    }
+    // A lexical Action may select its Site through ordinary unification,
+    // instead of carrying the Site on a single lexical sign. Receive that
+    // same closed constituent wherever the local proof needs a daughter.
+    if (observeLocalProduct && requireIndependentSupport && i > start && i === witnessed) {
+      const procedure = closedLocalProcedurePrefix(context, starts, i, end);
+      if (procedure) {
+        witnessed = procedure.span.end;
+        observeLocalProduct("coordination");
+      }
     }
   }
   if (covered !== end || requireIndependentSupport && witnessed !== end) return false;
