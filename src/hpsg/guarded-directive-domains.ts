@@ -2639,21 +2639,37 @@ function continuedClockRole(left: ScalarUnificationConstraint, right: ScalarUnif
   }
 }
 
+/** A selected qualitative direction with its own governed product can
+ * be an administration without a numeric Amount, Site or Clock. */
+export function hasSelectedQualifiedProduct(s: HpsgSynsem): boolean {
+  const direction = s.valence.patientInstruction, owner = direction?.selectedBy, source = direction?.sourceRange;
+  const material = s.head.route?.productFormKey && s.head.route.sourceRange;
+  const action = s.valence.instructionActions?.[0], method = s.head.method;
+  if (!source || !owner || !material || !action || !method || s.valence.instructionActions!.length !== 1 ||
+      action.span.start !== owner.start || action.span.end !== owner.end || !selectedActionOwnsMethod(action, method)) return false;
+  const manner = localDeclaredArgumentAt(action, source.start);
+  if (!manner || manner.role !== AdviceArgumentRole.Manner || manner.span?.end !== source.end) return false;
+  for (const argument of action.args)
+    if (argument.role === AdviceArgumentRole.Material && !argument.relation &&
+        argument.span?.start === material.start && argument.span.end === material.end) return true;
+  return false;
+}
+
 /** Qualified Material and its patient wording originate on one selected
  * Action. Keep that original occurrence; no Amount or new Action is created. */
-function qualifiedMaterialManner(sign: HpsgSign, context?: HpsgClauseContext): LocalArgumentPort | undefined {
+export function qualifiedMaterialManner(sign: HpsgSign, context?: HpsgClauseContext): LocalArgumentPort | undefined {
   const { head, valence } = sign.synsem, instruction = valence.patientInstruction;
   const owner = instruction?.selectedBy, source = instruction?.sourceRange, product = head.route?.sourceRange;
   if (!context || !owner || !source || !product || !head.route?.productFormKey) return;
   const action = valence.instructionActions?.[0];
-  if (action && (valence.instructionActions!.length !== 1 || action.span.start !== owner.start || action.span.end !== owner.end) ||
-      !action && (source.start !== sign.tokens[0].sourceStart || product.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)) return;
+  if (action) return hasSelectedQualifiedProduct(sign.synsem)
+    ? { mode: "attached", role: AdviceArgumentRole.Manner, owner, argument: source } : undefined;
+  if (source.start !== sign.tokens[0].sourceStart || product.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
   for (const argument of actionArgumentsAt(context, product.start)) {
     if (argument.role !== AdviceArgumentRole.Material || argument.relation || argument.span?.end !== product.end) continue;
     const original = soleActionArgumentOwner(context, argument);
-    if (original?.span.start === owner.start && original.span.end === owner.end &&
-        (!action || selectedActionOrigin(action) === selectedActionOrigin(original)))
-      return { mode: action ? "attached" : "operand", role: AdviceArgumentRole.Manner, owner, argument: source };
+    if (original?.span.start === owner.start && original.span.end === owner.end)
+      return { mode: "operand", role: AdviceArgumentRole.Manner, owner, argument: source };
   }
 }
 

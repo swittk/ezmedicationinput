@@ -14,7 +14,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, selectedLocalArgumentOperand, closedInstructionEvent, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -32,7 +32,7 @@ import { isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-
 import { dependentRepeatLimit, isCadenceArgument } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
-import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
+import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
@@ -13173,6 +13173,18 @@ function groundedSentenceRegion(
     if (frames?.length !== 1 || frames[0].polarity || frames[0].modality) continue;
     const owner = selectedActionOrigin(frames[0]);
     for (const { sign: amount } of starts[method.span.end] ?? []) {
+      if (amount?.synsem.valence.patientInstruction?.selectedBy && amount.span.end <= end) {
+        const slot = qualifiedMaterialManner(amount, context);
+        if (slot?.mode === "operand" && slot.owner.start === owner.span.start && slot.owner.end === owner.span.end) {
+          const product = registeredNativeDaughter(UNIFY_ADJACENT, context, method, amount);
+          if (product && hasSelectedQualifiedProduct(product.synsem)) {
+            anchored = true;
+            witnessed = Math.max(witnessed, product.span.end);
+            observeLocalProduct?.("scalar");
+            break;
+          }
+        }
+      }
       const dose = amount?.synsem.head.dose, binding = dose?.actionBinding;
       if (!amount || amount.span.end > end || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
           dose.attachmentClass === "procedure" || !binding || binding.preparation ||
@@ -13354,8 +13366,10 @@ function groundedSentenceRegion(
       // The grammar has already selected this exact terminal as unsigned,
       // administration-local wording. It supplies no cross-sentence argument.
       if (i === witnessed && ownsAdministrationNote(sign, context) && sign.span.end === end) witnessed = end;
+      const route = sign.type === "route-sign" && head.route?.code && !head.route.productFormKey && head.route.sourceRange;
+      const explicitRoute = route && route.start === tokens[i].sourceStart && route.end === tokens[sign.span.end - 1].sourceEnd;
       if (!valence.patientInstruction && !valence.opaqueInstruction &&
-          (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
+          (head.method || head.dose || explicitRoute || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
            connective || cont.coordinationMarker?.implicit || localConjunction ||
            introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context) || localSignedLink ||
@@ -13636,7 +13650,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const ends = new Int32Array(context.limit + 1);
   const scalarEnds = new Map<number, number>();
   const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
-  let start = 0, allMeasured = true, hasSigned = false;
+  let start = 0, hasProduct = false, hasSigned = false;
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
   for (let i = 0; i <= cuts.length; i++) {
@@ -13647,15 +13661,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (kind === "scalar") scalar = true;
       else coordinated = true;
     }, signed)) return;
-    allMeasured &&= coordinated || scalar;
-    if (scalar && !coordinated) scalarEnds.set(start, end);
+    hasProduct ||=  coordinated || scalar;
+    if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
     scopes.push({ start, end, link: cut, signed });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;
   }
-  if (!hasSigned && !allMeasured) return;
+  if (!hasSigned && !hasProduct) return;
   if (terminal) ends[terminal.span.start] = terminal.span.end;
   const signedScopes = new Map<number, NonNullable<ReturnType<typeof localSignedSentence>>>();
   const signedOwners = new Set<AdviceFrame>();
@@ -13680,16 +13694,19 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       const h = sign.synsem.head, binding = h.dose?.actionBinding;
       const frame = sign.synsem.valence.instructionActions?.[0];
       return !!frame && sign.synsem.valence.instructionActions!.length === 1 &&
-        !frame.polarity && !frame.modality && !binding?.preparation && !!binding &&
-        h.method?.headClass === "administration" && selectedActionOwnsMethod(frame, h.method) &&
-        selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
-        !!h.dose?.unit && !h.dose.defaulted && !h.dose.unresolvedAmount &&
-        selectedDirectiveClosure(sign).closed;
+        !frame.polarity && !frame.modality && h.method?.headClass === "administration" &&
+        selectedActionOwnsMethod(frame, h.method) && selectedDirectiveClosure(sign).closed &&
+        (binding && !binding.preparation && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
+          !!h.dose?.unit && !h.dose.defaulted && !h.dose.unresolvedAmount ||
+         !h.dose && hasSelectedQualifiedProduct(sign.synsem));
     }
     for (const member of utterance.members) {
-      if (!member.synsem.head.dose?.unit || member.synsem.head.dose.defaulted ||
-          member.synsem.head.dose.unresolvedAmount || member.synsem.nonlocal?.scopeRequirements?.length ||
-          member.choice) return false;
+      if (member.synsem.nonlocal?.scopeRequirements?.length || member.choice) return false;
+      const measure = member.synsem.head.dose;
+      if (measure?.unit && !measure.defaulted && !measure.unresolvedAmount) continue;
+      const original = memberSigns.get(member);
+      if (!original || measure || !hasSelectedQualifiedProduct(member.synsem) ||
+          !selectedDirectiveClosure(original).closed) return false;
     }
     return true;
   };
