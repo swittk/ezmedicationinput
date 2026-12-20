@@ -2406,13 +2406,15 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
   // executable calendar target. Its selected Action owns the whole daughter.
-  // A measured point can select the withholding sense of a general
-  // warning verb. The registered daughter must belong to that same Action.
+  // A selected clock window can identify the withholding sense just as
+  // a point does. An incomplete range stays unresolved on that same Action.
   const holds = advice.valence.instructionWithholding;
-  const point = holds?.length === 1 && !!holds[0].target.dose &&
-    !holds[0].target.hasUnconsumedSource && holds[0].target.timeOfDay?.length === 1;
+  const hold = holds?.length === 1 ? holds[0] : undefined;
+  const measuredClock = !!hold?.target.dose && (hold.target.hasUnconsumedSource
+    ? !!hold.clockWindowRange && !hold.target.clockWindow && !hold.target.timeOfDay
+    : hold.target.timeOfDay?.length === 1 || !!hold.target.clockWindow);
   const withholding = !coordination && !advice.cont.clinicalAdjunct &&
-    localWithholdingDirective(right, point) && (!advice.head.schedule ||
+    localWithholdingDirective(right, measuredClock) && (!advice.head.schedule ||
       advice.valence.instructionWithholding?.some(d => d.adviceOnly && d.target.dose &&
         d.target.timeOfDay?.length === 1 && actions?.length === 1 &&
         selectedActionOrigin(d.frame) === selectedActionOrigin(actions[0]) &&
