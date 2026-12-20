@@ -20232,7 +20232,8 @@ function extendCore(
   const measuredGuard = conditionalTargets?.length === 1 && !!choice && !choice.nested &&
     conditional?.withholding?.frames.length === 1;
   if (measuredOwner === undefined && selectedDay && (measuredGuard || singleAction && !conditionalTargets) &&
-      headSide === "left" && (distribute || measuredGuard) && entirePhrase && domainEnd > domainStart &&
+      headSide === "left" && (distribute || measuredGuard) &&
+      (entirePhrase || !localAdvice && singleAction && !conditionalTargets) && domainEnd > domainStart &&
       selectedDay.excludedWeekdays?.length && selectedDay.when?.length &&
       // A named Event can identify its own position without an inferred
       // clock range. Require the same unique actual recipient below.
@@ -21045,7 +21046,7 @@ function localWithholdingDirective(sign: HpsgSign, selectedSense = false, headOf
     return false;
   const action = actions[0], origin = selectedActionOrigin(action);
   if (action.span.start !== sign.tokens[headOffset]?.sourceStart ||
-      action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !selectedActionEnd(sign, action) ||
       !valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === origin))
     return false;
   if (action.predicate.semanticClass === "withhold-administration") return true;

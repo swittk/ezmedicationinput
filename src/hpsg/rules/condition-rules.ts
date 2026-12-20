@@ -1,3 +1,4 @@
+import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { preserveSelectedActionOrigin } from "../../action-origin";
 import {
   DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, mapIntervalUnit
@@ -1533,7 +1534,7 @@ function endsInOpaqueState(atom: MedicationCondition): boolean {
 /** After a measured hold, a fronted indication can license its own
  * Amount. Neither the indication alone nor its opaque extension over
  * the command can then serve as the hold's postfix predicate. */
-function selectsFollowingAmount(context: HpsgClauseContext, state: HpsgSign, atom: MedicationCondition): boolean {
+function selectsFollowingAmount(context: HpsgClauseContext, state: Pick<HpsgConditionInput, "span">, atom: MedicationCondition): boolean {
   const { tokens, options } = context;
   for (const sign of prnAt(context, state.span.start)) {
     const end = sign.span.end;
@@ -1559,7 +1560,7 @@ function selectsFollowingAmount(context: HpsgClauseContext, state: HpsgSign, ato
  * finite action with its own condition or cadence. Consult only the signed
  * readings already available at this join, without parsing a later guard. */
 export function crossesGuardedAction(
-  context: HpsgClauseContext, owner: HpsgSign, state: HpsgSign
+  context: HpsgClauseContext, owner: Pick<HpsgConditionInput, "span" | "tokens" | "synsem">, state: Pick<HpsgConditionInput, "span" | "synsem">
 ): boolean {
   const whole = state.synsem.valence.instructionCondition;
   const atom = whole?.clinicalCondition;
@@ -1572,7 +1573,7 @@ export function crossesGuardedAction(
   const guards = context.clinicalCache.conditionLookahead;
   const readings = guards?.get(state.span.start);
   if (!guards || !readings || readings.length < 2) return false;
-  const last = owner.tokens[owner.tokens.length - 1];
+  const last = conditionInputToken(owner.tokens, owner.tokens.length - 1);
   if (!last || last.sourceEnd > whole.sourceStart || !owner.synsem.valence.instructionActions?.some(
     frame => frame.span.end === last.sourceEnd)) return false;
   for (const reading of readings) {

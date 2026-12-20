@@ -3109,7 +3109,7 @@ export function selectedDirectionalStop(action: AdviceFrame, unit: HpsgSign["tok
   stop: HpsgSign["tokens"][number]): boolean {
   return unit?.clockSuffixLength === 2 && stop.original === "." && action.span.end === unit.sourceEnd &&
     action.args.some(arg => isClockTimeArgument(arg) && arg.span?.end === unit.sourceEnd &&
-      arg.span.start < unit.sourceStart && (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
+      arg.span.start < unit.sourceStart && (arg.relation === AdviceRelation.On || arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
 }
 
 export function selectedActionEnd(sign: HpsgSign, action: AdviceFrame): boolean {
@@ -3126,6 +3126,11 @@ export function selectedInstructionCondition(
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
   if (!daughter || targetSign.synsem.valence.instructionCondition) return undefined;
+  // A mid-sentence guard cannot attach to a consequent that is already
+  // qualified by its own postposed condition; leave it for the preceding head.
+  if (conditionSign.span.start > 0 && conditionSign.span.end <= targetSign.span.start &&
+      targetSign.type === "conditional-instruction-phrase" && targetSign.synsem.valence.prn &&
+      sourceTokens && !hardConditionDelimiter(sourceTokens[conditionSign.span.start - 1])) return undefined;
   if ((!sourceTokens || conditionSourceCanSeparate(sourceTokens)) && nonlocalConditionTarget(targetSign)) return undefined;
   if (!daughter.predicate) {
     // Outside an antecedent-bearing guard an anaphoric alternative can

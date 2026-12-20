@@ -10288,33 +10288,38 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   const window = target.clockWindow && hold.clockWindowRange?.end === end ? hold.clockWindowRange : undefined;
   if (measuredAmount && (selectedClock !== undefined || window) && Object.keys(target).length === 2 &&
       (sign.type === "head-complement-phrase" || sign.type === "instruction-sign") &&
-      action.args.length === 3 && !hold.adviceOnly && !action.modality &&
+      action.args.length >= 3 && !hold.adviceOnly && !action.modality &&
       (!hold.requiresNegation || action.polarity === AdvicePolarity.Negate) &&
       (action.force === AdviceForce.Sequence && !action.polarity || action.force === AdviceForce.Warning &&
         (!action.polarity || action.polarity === AdvicePolarity.Negate)) &&
       selectedActionOrigin(hold.frame) === selectedActionOrigin(action)) {
     let measuredObject: AdviceArgument | undefined;
     let clock: AdviceArgument | undefined;
-    let day: AdviceArgument | undefined;
+    let dayStart = Infinity, dayEnd = -1, days = 0, valid = true;
     for (const argument of action.args) {
-      if (!argument.span) break;
+      if (!argument.span) { valid = false; break; }
       // A complete Window is already covered. Its measured Amount and
-      // Time belong to this instruction, leaving only the weekday open.
+      // Time belong to this instruction, leaving only the weekday(s) open.
       if (window && argument.span.end <= end) {
         if (argument.role === AdviceArgumentRole.Amount && argument.quantity === amount &&
             argument.span.end <= window.start) measuredObject = argument;
         else if (argument.role === AdviceArgumentRole.Time && argument.span.start === window.start &&
             argument.span.end === window.end) clock = argument;
+        else { valid = false; break; }
       } else if (!measuredObject && argument.span.end === end && (!action.polarity && argument.role === AdviceArgumentRole.Object ||
           argument.role === AdviceArgumentRole.Amount && argument.quantity?.value === amount.value &&
           argument.quantity?.unit === amount.unit)) measuredObject = argument;
       else if (!clock && end <= argument.span.start && isClockTimeArgument(argument) &&
           argument.relation === clockRelation && argument.normalized === selectedClock && !argument.quantity) clock = argument;
-      else if (!day && end <= argument.span.start && isWeekdayTimeArgument(argument) &&
-          argument.relation === AdviceRelation.On && !argument.quantity && !argument.coding) day = argument;
+      else if (end <= argument.span.start && isWeekdayTimeArgument(argument) &&
+          argument.relation === AdviceRelation.On && !argument.quantity && !argument.coding) {
+        if (argument.span.start < dayStart) dayStart = argument.span.start;
+        if (argument.span.end > dayEnd) dayEnd = argument.span.end;
+        days++;
+      } else { valid = false; break; }
     }
-    if (measuredObject && clock && day && Math.max(clock.span!.end, day.span!.end) === action.span.end &&
-        (clock.span!.end <= day.span!.start || day.span!.end <= clock.span!.start)) return true;
+    if (valid && measuredObject && clock && days > 0 && Math.max(clock.span!.end, dayEnd) === action.span.end &&
+        (clock.span!.end <= dayStart || dayEnd <= clock.span!.start)) return true;
   }
   // A named or unit-only reference is not a measured Amount. Its
   // already covered anatomical argument may still leave exactly one
@@ -10332,7 +10337,7 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   if (sign.type !== "head-complement-phrase" && !((reference || nominalSite) && sign.type === "instruction-sign") ||
       hold.adviceOnly || hold.requiresNegation || target.hasUnconsumedSource ||
       !(amount ? measured || reference : nominalSite || target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
-      action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      (action.force !== AdviceForce.Sequence && !(measured && action.force === AdviceForce.Warning && action.predicate.semanticClass === "avoidance")) || action.polarity || action.modality ||
       selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
       action.args.length !== (localSite ? 3 : 2)) return false;
   const calendar = localSite ? action.args[2] : local;

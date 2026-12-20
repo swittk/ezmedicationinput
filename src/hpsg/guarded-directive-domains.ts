@@ -4296,6 +4296,22 @@ function solePendingTimeArgument(action: AdviceFrame, end: number): AdviceArgume
   return time;
 }
 
+/** Terminal pending weekday when every argument after `end` is an
+ * `on` weekday Time owned by this Action. */
+function pendingSignedWeekdayTime(action: AdviceFrame, end: number): { terminal: AdviceArgument; count: number } | undefined {
+  let terminal: AdviceArgument | undefined;
+  let count = 0;
+  for (const argument of action.args) {
+    const span = argument.span;
+    if (!span || span.end <= end) continue;
+    if (argument.role !== AdviceArgumentRole.Time || argument.relation !== AdviceRelation.On ||
+        !isWeekdayTimeArgument(argument) || span.start < end || span.end > action.span.end) return;
+    if (span.end === action.span.end) terminal = argument;
+    count++;
+  }
+  return terminal && count > 0 ? { terminal, count } : undefined;
+}
+
 /** A selected weekday may precede the Action's own Clock. A closed
  * measured Calendar can instead select a predicate. */
 function measuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -4450,8 +4466,10 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   // The leading-token shortcut cannot establish its scope.
   const clockTarget = !!dose && !hold.adviceOnly && !!hold.target.timeOfDay?.length;
 
+  const measuredAvoidance = !!dose && !hold.adviceOnly && action.force === AdviceForce.Warning &&
+    !action.polarity && action.predicate.semanticClass === "avoidance";
   const directed = action.force === AdviceForce.Sequence && !action.polarity ||
-    (clockTarget || compoundCalendar) && action.force === AdviceForce.Warning &&
+    (clockTarget || compoundCalendar || measuredAvoidance) && action.force === AdviceForce.Warning &&
       (!action.polarity || action.polarity === AdvicePolarity.Negate);
   if ((dose && !sign.span.start || clockTarget || targeted) && directed && !action.modality &&
       (bare || typedCalendar || sign.type === "head-complement-phrase" && action.args.length === 2 &&
@@ -4509,13 +4527,16 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   let pendingEnd: number | undefined, pendingTime: AdviceArgument | undefined, pendingSignedDay = false;
   if (!closed) {
     pendingTime = solePendingTimeArgument(action, high);
-    if (!pendingTime) return;
+    const pendingDays = !pendingTime ? pendingSignedWeekdayTime(action, high) : undefined;
+    if (!pendingTime && !pendingDays) return;
+    if (!pendingTime) pendingTime = pendingDays!.terminal;
     pendingEnd = action.span.end;
     pendingSignedDay = !!dose && action.polarity === AdvicePolarity.Negate &&
       action.force === AdviceForce.Warning && pendingTime.relation === AdviceRelation.On &&
       isWeekdayTimeArgument(pendingTime) && !hold.adviceOnly && !hold.target.hasUnconsumedSource &&
-      (action.args.length === 2 && onlyProcedureFields(hold.target, ["dose"]) ||
-        selectedMeasuredDaypart(action, hold.target, high));
+      ((pendingDays ? action.args.length === 1 + pendingDays.count : action.args.length === 2) &&
+          onlyProcedureFields(hold.target, ["dose"]) ||
+        !pendingDays && selectedMeasuredDaypart(action, hold.target, high));
     if (!pendingSignedDay && !withholding[0].target.when?.length &&
         !withholding[0].target.timeOfDay?.length) return;
   }
@@ -4528,9 +4549,17 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     const key = target.key + "|unbound-withhold";
     return { ...target, key, countFreeKey: key, unboundWithholdTarget: true };
   }
-  if (!dose) return withPositionedWithhold(target, pendingEnd === undefined &&
-    !hold.adviceOnly && !hold.requiresNegation && !action.modality &&
-    !!(hold.target.when?.length || hold.target.timeOfDay?.length));
+  if (!dose) {
+    if (pendingEnd !== undefined && pendingTime &&
+        (pendingTime.relation === AdviceRelation.On && !hold.adviceOnly ||
+          pendingTime.relation === AdviceRelation.Until && !!hold.adviceOnly) &&
+        isClockTimeArgument(pendingTime) && !hold.requiresNegation &&
+        !action.modality && hold.target.timeOfDay?.length)
+      return pendingMeasuredClock(target, pendingTime, hold.target.timeOfDay);
+    return withPositionedWithhold(target, pendingEnd === undefined &&
+      !hold.adviceOnly && !hold.requiresNegation && !action.modality &&
+      !!(hold.target.when?.length || hold.target.timeOfDay?.length));
+  }
   if (pendingEnd !== undefined) {
     if (pendingSignedDay) {
       const key = target.key + "|pending-signed-day";
@@ -6564,6 +6593,12 @@ function timedAdministrationForNeed(value: ScalarUnificationConstraint | Guarded
     !(value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.condition));
 }
 
+function nestedWithholdingTarget(value: ScalarScopeConstraint): boolean {
+  return value.kind === "guarded-scalar" && value.directiveScope === "postposed" &&
+    value.signedNegative === true && value.members === 1 && value.pendingEnd === undefined &&
+    !value.schedule && !value.prn && !value.calendarHold;
+}
+
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   scopePredicate: boolean; scopeTarget: boolean; timedNeedTarget: boolean; preparedNeedTarget: boolean; scalarUnification: boolean;
 } {
@@ -6611,6 +6646,7 @@ export function composeScopePredicateConstraint(
         target.directiveScope || target.signedNegative)) return;
   const roles = scalarScopeReceivingRoles(target);
   const postposedProcedure = !leftPredicate && target.kind === "scalar-unification" && target.postposedLocalProcedureScopeTarget;
+  const nestedDirective = leftPredicate && nestedWithholdingTarget(target);
   // The preparation does not acquire generalized guard scope. Only the
   // following nonclinical indication can qualify its closed recipient.
   if (target.unmeasuredLimit && !predicate.conditionalIndication) return;
@@ -6618,11 +6654,11 @@ export function composeScopePredicateConstraint(
   // medication predicate can precede a separate alternative instruction.
   const localAntecedent = leftPredicate && predicate.clinical && predicate.localPredicate;
   const fronted = (sentenceInitial || isolatedTarget) && localAntecedent;
-  if (!roles.scopeTarget && !postposedProcedure && !(roles.timedNeedTarget &&
+  if (!roles.scopeTarget && !postposedProcedure && !nestedDirective && !(roles.timedNeedTarget &&
       (predicate.explicitNeed || fronted && predicate.executable && !!(target.traits & SIGN_TRAIT_BITS["scope-target"]))) &&
       !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
       !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
-  const directive = target.directiveScope === "target";
+  const directive = target.directiveScope === "target" || nestedDirective;
   const safety = (!leftPredicate || fronted) && declaredSingleSafetyTarget(target);
   const advice = independentAdviceOperand(target) || safety;
   const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !!predicate.occurrenceAdvice;
@@ -8190,7 +8226,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.kind === "guarded-scalar" && state.localProcedureScope)
           return { left: (procedureSequenceHead(state) ? SequenceMarker : 0) | scalar | DirectiveConjunctLeft | DirectiveMarkerFromLeft | (state.procedureCadence ? SignedTimeScopeRole : 0) |
             (receivesTimedProcedureActivity(state) ? LocalProcedureActivityRole : 0),
-            right: scalar | DirectiveMarkerFromLeft | DirectiveMarkerFromRight };
+            right: (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | scalar | DirectiveMarkerFromLeft | DirectiveMarkerFromRight };
         if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
           state.treatmentInterruption.state !== "bound" ? ScheduledDirectiveRecipient : 0 };
         if (state.calendarHold === "fronted") return { left: 0, right: HoldBoundary };
@@ -8249,7 +8285,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: signedClock | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
+          right: signedClock | (nestedWithholdingTarget(state) ? NativeScopeRole : 0) | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
             (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |

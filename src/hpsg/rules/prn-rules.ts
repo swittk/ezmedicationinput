@@ -73,6 +73,7 @@ import {
   PRN_REASON_MULTIWORD_LEAD_INS,
   PRN_REASON_SITE_CONNECTORS,
   PRN_STANDALONE_REASON_LEADS,
+  SUBORDINATE_ACTION_NOMINALIZERS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS,
   SITE_DISPLAY_FILLERS,
   SYMPTOM_ADJUSTMENT_CONNECTORS,
@@ -1675,6 +1676,16 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         if (PRN_REASON_SITE_CONNECTORS.has(lead) && !PRN_CONDITIONAL_SITE_BOUNDARY_ANCHORS.has(lead) &&
             prnReasonBoundary(lead, context))
           selectedReasonEnd = observedSiteEnd(context, reasonTokens[atomStart], cursor) ?? -1;
+      }
+      if (cursor >= selectedReasonEnd && hasConditionalReasonLead && reasonTokens.length > 0 &&
+          isMedicationAdministrationMethod(normalizeTokenLower(candidate), context.options)) {
+        const prev = normalizeTokenLower(reasonTokens[reasonTokens.length - 1]);
+        const prevRel = resolveActionRelationSurface(prev, ["temporal"]);
+        if (prevRel === AdviceRelation.After || prevRel === AdviceRelation.Before ||
+            SUBORDINATE_ACTION_NOMINALIZERS.has(prev)) {
+          const obj = indicationDoseAt(context, cursor + 1);
+          selectedReasonEnd = obj ? obj.end : cursor + 1;
+        }
       }
       if (cursor >= selectedReasonEnd && endsPrnReasonAt(context, cursor, reasonTokens.length > 0, hasConditionalReasonLead)) {
         // A complete configured reason can contain a time-like word.

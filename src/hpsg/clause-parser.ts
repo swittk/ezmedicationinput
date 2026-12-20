@@ -22561,6 +22561,8 @@ function independentActionBoundPayload(context: HpsgClauseContext,
           if (!semantic) return;
           return composeNativeCoordinatedIndication(scalar, left, right, leftInput, selectedRightInput, semantic, accept);
         }
+        if (selectedRightInput.synsem.valence.instructionCondition && leftInput.synsem.valence.instructionActions?.length &&
+            crossesGuardedAction(context, leftInput, selectedRightInput)) return;
         return combineAdjacentNativeOperands(context, left, right, accept,
           (completeSourceLimit, temporal, projectClosedProgram) => {
             const leftPredicate = (left.producing as ScalarScopeConstraint).kind === "scope-predicate";
