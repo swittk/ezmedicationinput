@@ -171,6 +171,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     boundedEventLexemes?: boolean;
     /** Existing lexical matches requested early by instruction body lookahead. */
     quantityLookahead?: Map<number, HpsgSign[]>;
+    /** Actual lexical nominal complements, keyed by their selected Amount argument. */
+    measuredAmountNominals?: WeakSet<AdviceArgument>;
     /** An actual rate daughter immediately followed by a lexical sequence. */
     continuedRateHeads?: Set<number>;
     /** PRN daughters after final conditional-owner admission. */

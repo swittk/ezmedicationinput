@@ -26267,7 +26267,7 @@ function detachedAmountObservation(sign: HpsgSign, context?: HpsgClauseContext):
   if (binding.preparation && (binding.preparation !== "amount" || binding.administration ||
       !binding.frame.args.some(arg => arg.role === AdviceArgumentRole.Destination &&
         arg.relation === AdviceRelation.To && arg.quantity && arg.span && arg.span.start >= range.end))) return;
-  const measured = binding.nominal ? selectedMeasuredAmountNominal(sign) : undefined;
+  const measured = selectedMeasuredAmountNominal(sign);
   const measuredNominal = measured?.extent, observed = measuredNominal ?? range;
   const methodHeadEnd = measured?.headEnd;
   if (sign.type !== "dose-sign" && (!measuredNominal || methodHeadEnd === undefined) ||
@@ -26275,7 +26275,8 @@ function detachedAmountObservation(sign: HpsgSign, context?: HpsgClauseContext):
       observed.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
       range.start < observed.start || range.end > observed.end ||
       (binding.administration ?? binding.frame).span.start >= observed.start ||
-      !onlyDefinedFields(head, ["dose"]) || !onlyDefinedFields(valence, ["temporal"]) ||
+      !onlyDefinedFields(head, ["dose"]) || !onlyDefinedFields(valence,
+        sign.type === "head-marker-phrase" && measured ? ["temporal", "instructionAmounts"] : ["temporal"]) ||
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, [])) return;
   const value = fixedScalarDose(dose), quantity = binding.argument.quantity, interval = dose.range;
   // The actual Amount can be a finite authored interval, not just a literal.

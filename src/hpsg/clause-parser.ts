@@ -57,7 +57,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -14030,6 +14030,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
     context.clinicalCache.governedMarkerRelation = undefined;
     certifyAuthoredText(context, starts);
+    for (const group of starts) {
+      if (!group) continue;
+      for (const { sign } of group) {
+        if (!sign || sign.type !== "head-marker-phrase" || !selectedMeasuredAmountNominal(sign)) continue;
+        (context.clinicalCache.measuredAmountNominals ??= new WeakSet()).add(sign.synsem.head.dose!.actionBinding!.argument);
+      }
+    }
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {

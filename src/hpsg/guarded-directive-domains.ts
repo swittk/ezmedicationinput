@@ -2778,7 +2778,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     actions[0].args.indexOf(binding.argument) >= 0 && binding.argument.role === AdviceArgumentRole.Amount &&
     binding.argument.span && binding.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
     valence.instructionAmounts?.length === 1 && !valence.instructionCoordinations?.length;
-  const expectsOwnAmount = !localObject && !prepared && method?.procedureHead && !binding && !mannerPort;
+  let expectsOwnAmount = !localObject && !prepared && method?.procedureHead && !binding && !mannerPort;
   if (method && !localObject && (method.headClass !== "administration" ||
       expectsOwnAmount && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
   let action: AdviceFrame | undefined;
@@ -2847,6 +2847,18 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           target[target.length - 1].end !== action.span.end || action.span.end <= end) return;
       if (!guarded && context && method.headClass === "administration" &&
           pendingPeriodDivision(sign, action, context)) continue;
+      // The unsigned Method's lexical withholding target is only latent.
+      // Carry its original exposed Amount as a receiving requirement; it
+      // cannot supply a prohibition or a completed dose on its own.
+      const soleAmount = context?.clinicalCache.measuredAmountNominals && action.args.length === 1 ? action.args[0] : undefined;
+      if (!guarded && sign.type === "method-sign" && method.headClass === "administration" &&
+          !head.dose && !valence.site && !action.polarity && soleAmount?.role === AdviceArgumentRole.Amount &&
+          !!soleAmount.quantity && soleAmount.quantity === hold.target.dose && !soleAmount.relation &&
+          soleAmount.span && soleAmount.span.start >= end && soleAmount.span.end <= action.span.end &&
+          context?.clinicalCache.measuredAmountNominals?.has(soleAmount)) {
+        expectsOwnAmount = true;
+        continue;
+      }
       const expectsPendingTime = !!(hold.target.when?.length || hold.target.timeOfDay?.length ||
         hold.target.clockRanges?.length) || !!hold.target.dose && action.args.some(argument =>
         argument.span && argument.span.end > end && pendingRegisteredWeekday(argument, context));
@@ -3048,16 +3060,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       }
     }
   }
-  if (binding && !action && (sign.type === "dose-sign" ||
-      sign.type === "head-complement-phrase" && binding.nominal) && !binding.preparation && !binding.administration &&
+  const measuredNominal = binding && !action ? selectedMeasuredAmountNominal(sign) : undefined;
+  if (binding && !action && (sign.type === "dose-sign" || measuredNominal) && !binding.preparation && !binding.administration &&
       !method && !head.route && !head.schedule && !valence.site && !valence.prn &&
-      !valence.instructionAmounts && !guards && !cont.eventSyntax && !cont.eventSelections) {
+      (!valence.instructionAmounts || measuredNominal) && !guards && !cont.eventSyntax && !cont.eventSelections) {
     const amount = binding.argument, span = amount.span, frame = binding.frame;
-    const nominal = binding.nominal, first = sign.tokens[0].sourceStart,
-      last = sign.tokens[sign.tokens.length - 1].sourceEnd;
-    const measuredNominal = nominal ? selectedMeasuredAmountNominal(sign) : undefined;
+    const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
     if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity || !span ||
-        (nominal ? !measuredNominal : span.start !== first || span.end !== last) ||
+        (!measuredNominal && (span.start !== first || span.end !== last)) ||
         frame.span.start >= first || frame.polarity || frame.modality) return;
     let selectedSite: TextRange | undefined;
     for (const arg of frame.args) {

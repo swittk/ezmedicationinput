@@ -8135,6 +8135,21 @@ export function unifySynsem(
     dose = scheduled.dose;
     eventSelections = scheduled.eventSelections;
   }
+  if (dose?.clinicalQuantity?.projectedDose && dose.actionBinding && instructionAmounts) {
+    // A composed measure changes the head projection, not the authored Amount.
+    // Keep the selected daughter reentrant when the actual argument is unchanged.
+    const selected = dose.actionBinding;
+    for (let i = 0; i < instructionAmounts.length; i++) {
+      const member = instructionAmounts[i], original = member.dose.actionBinding;
+      if (member.dose === dose || !original || original.argument !== selected.argument ||
+          selectedActionOrigin(original.administration ?? original.frame) !==
+          selectedActionOrigin(selected.administration ?? selected.frame)) continue;
+      const updated = instructionAmounts.slice();
+      updated[i] = { ...member, dose };
+      instructionAmounts = updated;
+      break;
+    }
+  }
   let schedule = scheduled ? scheduled.schedule : left.head.schedule ?? right.head.schedule;
   const leftTemporal = scheduled ? scheduled.leftTemporal : left.valence.temporal;
   const rightTemporal = scheduled ? scheduled.rightTemporal : right.valence.temporal;

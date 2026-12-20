@@ -3312,15 +3312,27 @@ export function nominalContainsSelectedAmount(nominal: AdviceArgument, amount: A
 /** Keep the actual Amount and Method extents on their original measured nominal. */
 export function selectedMeasuredAmountNominal(sign: HpsgSign):
   { extent: TextRange; headEnd: number } | undefined {
-  const binding = sign.synsem.head.dose?.actionBinding, nominal = binding?.nominal;
-  const extent = nominal?.span, amount = binding?.argument, span = amount?.span;
-  if (sign.type !== "head-complement-phrase" || !binding || binding.preparation || binding.administration ||
-      amount?.role !== AdviceArgumentRole.Amount || !extent || !span || !nominal?.quantity || !amount.quantity ||
-      extent.start !== sign.tokens[0]?.sourceStart || extent.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
-      extent.start > span.start || span.end > extent.end || binding.frame.args.indexOf(nominal) < 0 ||
-      !equalStructuredValues(nominal.quantity, amount.quantity)) return;
+  const { head: selected, valence, cont } = sign.synsem;
+  const dose = selected.dose, binding = dose?.actionBinding, nominal = binding?.nominal;
+  const amount = binding?.argument, span = amount?.span;
+  if (!binding || binding.preparation || binding.administration ||
+      amount?.role !== AdviceArgumentRole.Amount || !span || !amount.quantity) return;
+  const start = sign.tokens[0]?.sourceStart, end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   const head = intrinsicActionDirective(binding.frame)?.head;
-  if (head && head.end <= extent.start) return { extent, headEnd: head.end };
+  if (!head || head.end > start) return;
+  const extent = nominal?.span;
+  if (sign.type === "head-complement-phrase" && extent && nominal?.quantity &&
+      extent.start === start && extent.end === end && extent.start <= span.start && span.end <= extent.end &&
+      binding.frame.args.indexOf(nominal) >= 0 && equalStructuredValues(nominal.quantity, amount.quantity))
+    return { extent, headEnd: head.end };
+  // A registered nominal marker contributes provenance, not another
+  // Amount or a coordinator. Both receivers observe the very same daughter.
+  const rule = sign.construction, amounts = valence.instructionAmounts;
+  if (sign.type === "head-marker-phrase" && rule?.kind === "head-marker" && rule.operation === "unify" &&
+      rule.headSide === "right" && rule.leftType === "connector-sign" && rule.rightType === "dose-sign" &&
+      !cont.coordinationMarker && !valence.instructionActions?.length &&
+      amounts?.length === 1 && amounts[0].dose === dose && start < span.start && span.end === end)
+    return { extent: { start, end }, headEnd: head.end };
 }
 
 /** The Object repeats the selected Amount without a separate typed noun.
