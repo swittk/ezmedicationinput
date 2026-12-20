@@ -24,7 +24,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { markedScheduleObservation, RepeatFields, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -23851,7 +23851,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
 }
 
 function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModifierReceivingRead,
-  start: number, end: number): ScalarModifierReceivingRead {
+  start: number, end: number, marked = false): ScalarModifierReceivingRead {
   const range = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
   const closed = !read.coordinationMarker;
   const cadence = closed && !!(read.dimensions & ScalarModifierDimension.Cadence);
@@ -23873,7 +23873,8 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
   const left = (read.left & ~(UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination)) | slots;
   const recipient = read.dimensions & ScalarModifierDimension.Division && !read.hasClock
     ? UtteranceRole.ClockRecipient : 0;
-  const right = UtteranceRole.AfterPhrase | acceptsMarker | recipient | (displaced ? UtteranceRole.Juxtaposition : 0);
+  const right = UtteranceRole.AfterPhrase | acceptsMarker | recipient | (displaced ? UtteranceRole.Juxtaposition : 0) |
+    (marked ? UtteranceRole.Following : 0);
   const constraints = { ...read.constraints, acceptsMarker, frontedPendingRight: slots, juxtaposition: displaced };
   const marker = read.coordinationMarker, lead = read.leadingMarker;
   const key = [read.dimensions, marker?.coordination, marker?.implicit, marker?.sourceRange?.start, marker?.sourceRange?.end,
@@ -24095,7 +24096,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     courseStartOnly: isCourseStartOnly(head.schedule) ? true : undefined,
     selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange, openOccurrenceRange,
     independentPhaseOrigin: timing?.independentPhaseOrigin ? true : undefined,
-    dosePeriodMaxRange, doseAdminMaxRange, statedCount, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end);
+    dosePeriodMaxRange, doseAdminMaxRange, statedCount, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end,
+    sign.type === "utterance-adjunct-phrase" && sign.construction?.rightType === "schedule-sign");
   // Bind this family only when all original observations agree. An unproved
   // source remains unrepresented; it does not become a negative admission.
   if (left !== (UtteranceRole.BeforePhrase | read.constraints.frontedPendingRight) ||
@@ -26552,7 +26554,8 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
 function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
   const preparation = sign.synsem.head.dose?.actionBinding?.preparation &&
     !sign.synsem.head.dose.actionBinding.administration && preparedTransferConstraint(sign);
-  const source = preparation && preparedScalarUnificationConstraint(preparation) ||
+  const marked = sign.type === "utterance-adjunct-phrase" && sign.construction?.rightType === "schedule-sign";
+  const source = marked ? markedScheduleObservation(sign, context) : preparation && preparedScalarUnificationConstraint(preparation) ||
     (scalarScopeConstraint(sign, context?.options, context) ??
       (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined));
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
@@ -26646,6 +26649,7 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
             !lexicalMethodAmountOwner(sign, method, actions, context?.options) ||
           !selectedActionOwnsMethod(actions[0], method))) return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
+  if (marked && receiving?.kind !== "scalar-modifier") return null;
   if (sign.synsem.head.dose?.actionBinding && !receiving &&
       (scalar.kind !== "scalar-unification" || scalar.pendingEnd === undefined ||
         scalar.pendingEnd <= sign.tokens[sign.tokens.length - 1].sourceEnd)) return null;

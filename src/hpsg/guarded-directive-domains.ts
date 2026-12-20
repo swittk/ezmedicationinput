@@ -2604,7 +2604,31 @@ function withPendingSiteHead(value: ScalarUnificationConstraint, origin: AdviceF
   return { ...value, pendingSiteHead: origin, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
-function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+/** Only the current Utterance receiver sees the marked schedule as an
+ * adjunct. It retains the original mother type and never becomes a bare
+ * Schedule daughter for another UNIFY operation. */
+export function markedScheduleObservation(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  const c = sign.construction;
+  if (sign.type !== "utterance-adjunct-phrase" || c?.kind !== "head-marker" || c.operation !== "scope" ||
+      c.headSide !== "right" || c.leftType !== "connector-sign" || c.rightType !== "schedule-sign" || sign.warnings?.length ||
+      sign.selectedScheduleDaughters?.length || sign.consumedTokenIndices.length !== sign.tokens.length ||
+      sign.span.end - sign.span.start !== sign.tokens.length) return;
+  const { head, valence, cont } = sign.synsem, schedule = head.schedule;
+  if (!schedule || !onlyProcedureFields(head, ["schedule"]) || !onlyProcedureFields(valence, ["temporal"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || schedule.attachmentClass === "procedure" ||
+      schedule.sourceRanges?.length !== 1) return;
+  const range = schedule.sourceRanges[0];
+  if (range.start < sign.tokens[0].sourceEnd || range.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  const time = valence.temporal;
+  if (!time || !(time.clocks?.length === 1 && !time.clocks[0].owner && !time.clocks[0].selectedScope &&
+      schedule.timeOfDay?.length === 1 && time.clocks[0].values[0] === schedule.timeOfDay[0] ||
+      time.independentCadence && time.recurrenceRanges?.length === 1 && schedule.period !== undefined ||
+      time.durations?.length === 1 && time.durations[0].kind === "duration" && schedule.duration !== undefined)) return;
+  return readScalarConstraint(sign, false, context, true);
+}
+
+function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext,
+  markedSchedule = false): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const markedAdjunctType = markedRepeatIndication(sign);
@@ -2664,7 +2688,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       head.dose?.attachmentClass === "procedure" && !measuredFollowUp || head.route?.attachmentClass === "procedure" && !objectRoute ||
       head.schedule?.attachmentClass === "procedure" && !unownedActivity ||
       valence.prn?.conditional ||
-      sign.type === "utterance-adjunct-phrase" && !markedAdjunctType) return;
+      sign.type === "utterance-adjunct-phrase" && !markedAdjunctType && !markedSchedule) return;
   const guards = valence.instructionConditionAntecedents;
   if (guarded) {
     if (!cont.scopeClosed || !clinical && !valence.prn?.enabled || !guards?.length) return;
