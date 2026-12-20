@@ -1951,7 +1951,7 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
 }
 /** Care steps that follow a dose. Course, cessation and preparation steps
  * keep their own receivers. */
-const FOLLOWING_STEP_CLASSES = new Set(["manipulate", "cleanse", "wait", "position", "course-completion", "apply", "administration_pattern"]);
+const FOLLOWING_STEP_CLASSES = new Set(["ingest", "manipulate", "cleanse", "wait", "position", "course-completion", "apply", "administration_pattern"]);
 
 /** One complete affirmative step that is not itself an administration. */
 function standaloneStep(sign: HpsgSign): boolean {
@@ -1963,6 +1963,8 @@ function standaloneStep(sign: HpsgSign): boolean {
   const owner = actions[0];
   return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
     FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
+    // A bare beverage keeps its own material construction.
+    (owner.predicate.semanticClass !== "ingest" || owner.args.some(arg => arg.role === AdviceArgumentRole.Manner)) &&
     // An untimed manipulation or cleanse can still belong to a longer procedure.
     ((owner.predicate.semanticClass !== "manipulate" && owner.predicate.semanticClass !== "cleanse") ||
       owner.args.some(arg => arg.role === AdviceArgumentRole.Duration)) &&
@@ -2022,6 +2024,14 @@ function sequenceAdvice(selected: MarkedAdjunctSelection): boolean {
 }
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
 
+/** A preparation can publish both the whole phrase and its contained
+ * Amount. Two disjoint lexical Amounts still select separate recipients. */
+function oneAmount(amounts: ReadonlyMap<number, number> | undefined): boolean {
+  if (amounts?.size !== 2) return amounts?.size === 1;
+  const [[start, end], [otherStart, otherEnd]] = amounts;
+  return start < otherStart ? end >= otherEnd : otherEnd >= end;
+}
+
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   context: HpsgClauseContext | undefined, meaning?: object): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
@@ -2041,10 +2051,10 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
       actionValencesEndingAtSource(context, context.tokens[left.span.start - 1].sourceEnd)
         .some(({ frame }) => frame.polarity === AdvicePolarity.Negate &&
           frame.predicate.semanticClass !== "administration")) return;
-  if (selected.closingStep && context && (context.clinicalCache.lexicalAmountEnd?.size !== 1 ||
+  if (selected.closingStep && context && (!oneAmount(context.clinicalCache.lexicalAmountEnd) ||
       context.tokens.slice(right.span.end, context.limit).some(token => !/^[.;,!]$/.test(token.original)))) return;
   // Nor can a several-Amount regimen receive a sequenced affirmative warning.
-  if (selected.affirmativeWarning && context && (context.clinicalCache.lexicalAmountEnd?.size ?? 0) > 1 &&
+  if (selected.affirmativeWarning && context && context.clinicalCache.lexicalAmountEnd?.size && !oneAmount(context.clinicalCache.lexicalAmountEnd) &&
       adjunctLink(left)?.kind === "sequence") return;
   if (selected.clauseFinal && context && right.span.end < context.limit &&
       !/^[.;,!]$/.test(context.tokens[right.span.end].original)) return;
