@@ -77,13 +77,18 @@ it.each([
 it("leaves unsupported content uncoded without losing the dose before it", () => {
   const source = rightEye + ". Due to an unforeseen cause.";
   const parsed = parseSig(source);
-  expect(parsed.meta.leftoverText).toMatch(/Due to an unforeseen cause/);
-  for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir,
+      toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
     const copy = JSON.parse(JSON.stringify(wire));
     const rows = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
     expect(rows).toHaveLength(1);
     expect(rows[0].amounts?.[0].quantity.value).toBe(2);
     expect(rows[0].target?.coding?.[0].code).toBe("1290032005");
+    expect(rows[0].additionalInstructions?.map(note => [note.text, note.coding])).toEqual([
+      ["Due to an unforeseen cause", undefined]
+    ]);
+    expect(rows[0].syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
     expect(rows[0].schedule?.recurrence).toMatchObject({ anchors: ["PCV"], offset: 30 });
     expect(nextDueDoses(copy, query)).toEqual(["2027-01-01T19:00:00+00:00"]);
   }
