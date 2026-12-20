@@ -38,7 +38,7 @@ import { standaloneWarningArguments, closedProcedureTimeFrame, selectedLexicalAc
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
 import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, unheadedAdviceAction, scopedModalAdvice, permissiveSafetyAdvice, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentEventTiming, frameActionDefinition, terminalDirectionalClock } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, eventComplementCandidatesAt, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
@@ -4465,6 +4465,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     return { ...open, calendarHold: "open",
       key, countFreeKey: key };
   }
+  const closed = selectedActionEnd(sign, action);
   if (dose) {
     if (!dose.unit || dose.comparator || action.modality ||
         selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
@@ -4488,13 +4489,19 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
         action.force === AdviceForce.Warning)
       for (const arg of action.args)
         if (arg.role === AdviceArgumentRole.Amount && sameSelectedQuantity(arg.quantity)) { measuredNegative = true; break; }
-    if (!typedNominal && !measuredNegative) return;
+    const directionalAdvice = closed && hold.adviceOnly && hold.target.timeOfDay?.length === 1 &&
+      sign.type === "instruction-sign" && action.args.length === 2 && !action.polarity &&
+      nominal.role === AdviceArgumentRole.Object && terminalDirectionalClock(action, time) &&
+      time.normalized === hold.target.timeOfDay[0] &&
+      (action.force === AdviceForce.Warning ||
+        action.force === AdviceForce.Sequence && hold.frame.predicate.semanticClass === "withhold-administration");
+    if (!typedNominal && !measuredNegative && !directionalAdvice) return;
   }
   const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(action) ||
-      action.span.start !== sign.tokens[0].sourceStart || action.span.end < high) return;
+      action.span.start !== sign.tokens[0].sourceStart || !closed && action.span.end < high) return;
   let pendingEnd: number | undefined, pendingTime: AdviceArgument | undefined, pendingSignedDay = false;
-  if (action.span.end > high) {
+  if (!closed) {
     pendingTime = solePendingTimeArgument(action, high);
     if (!pendingTime) return;
     pendingEnd = action.span.end;
