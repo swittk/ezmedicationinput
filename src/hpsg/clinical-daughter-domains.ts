@@ -3575,7 +3575,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const hasRoute = !complete && !clockOnly || !!signs[0].synsem.head.route;
     // A fully lexical Amount and Clock can stand on their own.
     // With no overt Action anywhere there is no Method donor either.
-    const explicit = !complete || !!signs[0].synsem.head.method;
+    const first = signs[0].synsem.head;
+    const explicit = !complete || !!first.method;
+    const methodRange = first.method?.sourceRange, routeRange = first.route?.sourceRange;
+    // A Route supplied by the Method lexical entry is not a separately
+    // scoped modifier. A bare Amount + Clock may follow the sole Method.
+    const methodRoute = !!methodRange && !!routeRange && methodRange.start === routeRange.start &&
+      methodRange.end === routeRange.end;
+    let omittedMethod = false;
     const owners = new Set<AdviceFrame>();
     for (let i = 0; i < signs.length; i++) {
       const sign = signs[i], { head, valence, cont } = sign.synsem, source = sources[i];
@@ -3585,16 +3592,24 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           i > 0 && (!source.marker || source.link !== "alternative" && source.link !== "coordination")) return false;
       const dose = head.dose, time = head.schedule, owner = valence.instructionActions?.[0];
       if (!dose?.unit) return false;
-      if (explicit) {
+      const bare = complete && !source.owner && i > 0 && explicit;
+      if (explicit && !bare) {
+        if (omittedMethod) return false;
         if (!owner || valence.instructionActions?.length !== 1 || owner.polarity || owner.modality ||
             !dose.actionBinding || dose.actionBinding.preparation || !source.owner ||
             selectedActionOrigin(dose.actionBinding.frame) !== source.owner ||
             selectedActionOrigin(owner) !== source.owner || owners.has(source.owner) ||
             head.method?.headClass !== "administration" || head.method.procedureHead) return false;
         owners.add(source.owner);
-      } else if (owner || source.owner || head.method || dose.actionBinding || dose.clinicalQuantity ||
-          head.route || valence.site || source.daughters.length !== 2) return false;
-      if (!!head.route !== hasRoute ||
+      } else {
+        if (owner || source.owner || head.method || dose.actionBinding || dose.clinicalQuantity ||
+            head.route || valence.site || source.daughters.length !== 2) return false;
+        if (bare) {
+          if (owners.size !== 1) return false;
+          omittedMethod = true;
+        }
+      }
+      if (!!head.route !== hasRoute && !(bare && methodRoute) ||
           !time?.timeOfDay?.length || time.timeOfDay.length !== 1 ||
           Object.keys(time).some(key => key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass") ||
           !!valence.site !== hasSite || valence.site?.coordination || valence.prn || valence.instructions?.length ||

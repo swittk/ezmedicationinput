@@ -39,3 +39,27 @@ it("keeps successive bounds with their own measured amounts", () => {
     ]);
   }
 });
+
+it.each(["and", "or"])("keeps every measured %s position with one registered Method and no repeated verb", link => {
+  const parts = ["Take 1 cinder at 08:00"];
+  const expected: [number, string | undefined, string | undefined][] = [[1, "08:00:00", undefined]];
+  for (let i = 1; i <= 12; i++) {
+    const t = String(8 + i).padStart(2, "0") + ":00";
+    const relation = ["at", "before", "after"][i % 3];
+    const bound = relation === "at" ? undefined : relation + " " + t;
+    parts.push((i + 1) + " cinder " + relation + " " + t);
+    expected.push([i + 1, bound ? undefined : t + ":00", bound]);
+  }
+  const p = parseSig(parts.join(" " + link + " ") + ".", { unitMap: { cinder: "tab" } });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const form of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(structuredClone(form)).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => [r.amounts?.[0]?.quantity?.value, r.schedule?.recurrence?.clocks?.[0],
+      r.additionalInstructions?.[0]?.text])).toEqual(expected);
+    expect(rows.every(r => r.route?.text === "by mouth")).toBe(true);
+    if (link === "or") {
+      expect(new Set(rows.map(r => r.choice?.branchId)).size).toBe(rows.length);
+      expect(rows.every(r => !!r.choice && r.choice.groupId === rows[0].choice!.groupId)).toBe(true);
+    } else expect(rows.every(r => !r.choice)).toBe(true);
+  }
+});
