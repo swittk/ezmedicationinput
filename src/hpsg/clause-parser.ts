@@ -14094,11 +14094,16 @@ function groundedSentenceRegion(
       const route = sign.type === "route-sign" && head.route?.code && !head.route.productFormKey && head.route.sourceRange;
       const explicitRoute = route && route.start === tokens[i].sourceStart && route.end === tokens[sign.span.end - 1].sourceEnd;
       const signedEvent = signed?.tail?.event && signed.tail.event === cont.eventSelections?.[0]?.arguments;
+      // The native adjunct already proved that this wording belongs to the preceding
+      // administration. Offer the same local product as for an interior note;
+      // only its original resolved recipient can accept the complete reading.
+      const postposedText = postposedAuthoredText(sign, context);
+      if (postposedText && i <= witnessed) observeLocalProduct?.("scalar");
       if (!valence.patientInstruction && !valence.opaqueInstruction &&
           (head.method || head.dose || explicitRoute || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
            connective || cont.coordinationMarker?.implicit || localConjunction ||
-           introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context) || localSignedLink || signedEvent || clockLink || localTimeLink ||
+           introduction || terminalDelimiter(sign) || postposedText || localSignedLink || signedEvent || clockLink || localTimeLink ||
            adjustment?.operands.has(sign) || valence.instructionActions?.[0] &&
            (signed?.owners.has(selectedActionOrigin(valence.instructionActions[0])) ||
              adjustment?.warnings.has(selectedActionOrigin(valence.instructionActions[0])))))

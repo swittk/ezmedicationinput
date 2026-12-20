@@ -649,3 +649,40 @@ it("keeps each independently measured Action and its own timed procedure when an
     expect(counts[2][k] - counts[1][k]).toBeLessThanOrEqual(2 * (counts[1][k] - counts[0][k]) + 2);
   expect(counts[3]).toEqual(counts[1]);
 }, 30000);
+
+it("does not recombine earlier measured Site and Event owners to receive one detached literal note", () => {
+  const metrics = ["nodes", "edges", "constructivePairs", "requestActivationReads"] as const;
+  const sizes = [2, 4, 8], costs: number[][] = [];
+  const extra: NonNullable<ParseOptions["instructionConceptMap"]> = {};
+  for (let i = 0; i < 128; i++)
+    extra["ward supply " + i] = { code: "supply-" + i, display: "Ward supply " + i, role: AdviceArgumentRole.Material };
+  for (const width of [...sizes, 8]) {
+    const clauses: string[] = [];
+    for (let i = 1; i <= width; i++)
+      clauses.push("Instill " + i + " drops in the " + (i % 2 ? "right" : "left") + " eye " + i +
+        " minutes " + (i % 2 ? "after dinner" : "before breakfast"));
+    observations.length = 0;
+    const expanded = costs.length === sizes.length;
+    const parsed = parseSig(clauses.join(". ") + ". Stamp label.", expanded ? { instructionConceptMap: extra } : {});
+    const count = metrics.map(metric => observations.reduce((sum, stats) => sum + stats[metric], 0));
+    if (expanded) expect(count).toEqual(costs[2]);
+    else costs.push(count);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(JSON.parse(JSON.stringify(form)))).fhir;
+      expect(rows).toHaveLength(width);
+      for (let i = 1; i <= width; i++) {
+        const row = rows[i - 1];
+        expect(row.doseAndRate?.[0]?.doseQuantity?.value).toBe(i);
+        expect(row.site?.coding?.[0]?.code).toBe(i % 2 ? "1290032005" : "1290031003");
+        expect(row.timing?.repeat?.when).toEqual([i % 2 ? "PCV" : "ACM"]);
+        expect(row.timing?.repeat?.offset).toBe(i);
+        expect(row.additionalInstruction?.map(note => note.text) ?? []).toEqual(i === width ? ["Stamp label"] : []);
+      }
+    }
+  }
+  for (let i = 0; i < metrics.length; i++) {
+    expect(costs[0][i]).toBeGreaterThan(0);
+    expect(costs[2][i] - costs[1][i], metrics[i]).toBeLessThanOrEqual(2 * (costs[1][i] - costs[0][i]) + 2);
+  }
+}, 30_000);
