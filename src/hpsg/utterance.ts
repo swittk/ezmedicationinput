@@ -309,8 +309,11 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
     // A prohibited administration supplies its own negative target. It
     // cannot become a second procedural dose beside the affirmative order.
     const action = sign.synsem.valence.instructionActions?.[0];
-    return !(action?.polarity === AdvicePolarity.Negate && action.predicate.semanticClass === "administration") &&
-      !pendingConditionalTarget(sign.synsem) && guardedInstruction(sign);
+    if (action?.polarity === AdvicePolarity.Negate && action.predicate.semanticClass === "administration") return false;
+    // A guarded preparation keeps its own predicate and timing as advice
+    // on the measured recipient, even across a sentence boundary.
+    if (action?.predicate.semanticClass === "prepare" || action?.predicate.semanticClass === "prepare_device") return false;
+    return !pendingConditionalTarget(sign.synsem) && guardedInstruction(sign);
   }
   // The next predicate selects its own consequent, not this nominal. Without
   // that owner the ordinary procedure-sequence construction can still relate

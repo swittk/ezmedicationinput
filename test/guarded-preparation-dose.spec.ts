@@ -69,6 +69,13 @@ it("keeps a separate daily dose independent of the preceding guarded preparation
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.predicate).toBeUndefined();
       expect(member.asNeeded).not.toBe(true);
+      expect(member.amounts).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions[0]).toMatchObject({ predicate: { lemma: "shake" },
+        args: expect.arrayContaining([expect.objectContaining({ role: "time", text: "twice daily" })]) });
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0,
+        condition: expect.objectContaining({ coding: expect.objectContaining({ code: "404640003" }) }) }));
       expect(calculateTotalUnits({ ...week, dosage: input, evaluateCondition: () => false }))
         .toMatchObject({ totalUnits: 35, unit: "mL", quantityKind: "scheduled" });
     }
