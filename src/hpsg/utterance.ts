@@ -1,4 +1,5 @@
 import { parseClockParts } from "../civil-clock";
+import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
 import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
@@ -27265,8 +27266,8 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
             source.kind === "guarded-scalar" && source.members === 1 && !!(source.traits & SIGN_TRAIT_BITS.dose) &&
               (source.measuredClinicalScope || source.prn) ||
             source.kind === "scalar-unification" && source.members === 1 &&
-            (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
-             source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
+            (!(source.traits & SIGN_TRAIT_BITS.dose) || HPSG_TYPE_SYSTEM.isSubtype(source.type, "headed-phrase") ||
+             HPSG_TYPE_SYSTEM.isSubtype(source.type, "clause-sign"))))) return source;
 }
 
 /** Marking an original directive peer does not turn its local Method into an

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceForce, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse,
+  AdviceArgumentRole, AdviceForce, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages,
   type CanonicalAdministration
 } from "../src/index";
 
@@ -61,4 +61,26 @@ it("preserves an actual amount and its separate destination", () => {
   const row = importCanonicalCourse(parseSig("Rinse 5 mL to the arm once daily")).stages[0].administrations[0];
   expect(formatSig(row, "long", { locale: "en" })).toBe("Rinse 5 mL once daily to the arm.");
   expect(formatSig(row, "long", { locale: "th" })).toBe("ล้างครั้งละ 5 มิลลิลิตร วันละครั้ง บริเวณแขน.");
+});
+
+it.each([
+  ["Apply 1 g to skin 30 minutes before 08:30.", "apply", 1, "skin", "before", 30, "08:30:00"],
+  ["Instill 3 drops in left eye 15 minutes after 08:30.", "instill", 3, "left eye", "after", 15, "08:30:00"],
+  ["หยอด 2 หยด ในตาขวา 30 นาที ก่อน 08:30.", "instill", 2, "right eye", "before", 30, "08:30:00"]
+] as const)("keeps the original clinical owner of a measured clock: %s", (source, verb, amount, site, relation, minutes, clock) => {
+  const parsed = parseSig(source);
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course)))]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity.value).toBe(amount);
+    expect(rows[0].target?.text).toBe(site);
+    const actions = rows[0].syntax?.instructionGraph?.actions;
+    expect(actions).toHaveLength(1);
+    expect(actions?.[0].predicate.lemma).toBe(verb);
+    const times = actions?.[0].args.filter(arg => arg.role === AdviceArgumentRole.Time);
+    expect(times).toHaveLength(1);
+    expect(times?.[0]).toMatchObject({ relation, normalized: clock, quantity: { value: minutes, unit: "min" } });
+    expect(rows[0].schedule?.recurrence?.frequency).toBeUndefined();
+  }
 });
