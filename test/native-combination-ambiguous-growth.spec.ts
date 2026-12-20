@@ -565,14 +565,17 @@ it.each([
 
 it.each([
   { name: "keeps an earlier Cadence and later Event on every independently scoped advice Action",
-    first: AdviceModality.Should, second: AdviceModality.Should },
+    first: AdviceModality.Should, second: AdviceModality.Should, beforeCadence: false },
   { name: "preserves distinct registered May and Can as independent scoped advice without expanding their combinations",
-    first: AdviceModality.May, second: AdviceModality.Can }
-])("$name", ({ first, second }) => {
+    first: AdviceModality.May, second: AdviceModality.Can, beforeCadence: false },
+  { name: "binds their own preceding Events and following Cadence across independent modal instructions",
+    first: AdviceModality.May, second: AdviceModality.Can, beforeCadence: true }
+])("$name", ({ first, second, beforeCadence }) => {
   const run = (n: number, options?: ParseOptions) => {
-    const source = Array.from({ length: n }, (_, i) => i % 2
-      ? second + " take every 2 days after breakfast when dizzy."
-      : first + " take daily before dinner if nausea.").join(" ");
+    const left = first + (beforeCadence ? " take before dinner daily if nausea." : " take daily before dinner if nausea.");
+    const right = second + (beforeCadence ? " take after breakfast every 2 days when dizzy." :
+      " take every 2 days after breakfast when dizzy.");
+    const source = Array.from({ length: n }, (_, i) => i % 2 ? right : left).join(" ");
     const observed = observeStrategyWork(() => parseSig(source, options));
     const parsed = observed.result;
     expect(parsed.meta.leftoverText).toBeFalsy();

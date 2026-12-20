@@ -2152,7 +2152,8 @@ function realizeAction(
     // frame. Physical formation Results remain with their selected valence.
     const temporalResult = arg.role === AdviceArgumentRole.Result &&
       relationHasSemanticClass(arg.relation, "temporal");
-    const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
+    // A separately selected recurrence cannot inherit the Event's governor.
+    const temporalRelation = arg.relation ?? (additionalTime && !isCadenceArgument(arg) ? inheritedTimeRelation : undefined);
     const additionalPointTime = additionalTime && !temporalRelation;
     // Stock material and device renderers own participants and the duration
     // renderer its recipient and elapsed duration. A separately selected

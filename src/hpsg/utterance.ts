@@ -52,7 +52,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { fillLateralSite, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { fillLateralSite, positiveModalAdvice, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -20849,9 +20849,8 @@ function ownsAdviceCadence(sign: HpsgSign): boolean {
 }
 function closedIndependentScopedAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
-  const actions = valence.instructionActions, action = actions?.[0];
-  return actions?.length === 1 && !!action?.modality && !action.polarity &&
-    action.force === AdviceForce.Instruction && !head.dose && !head.method &&
+  const actions = valence.instructionActions;
+  return actions?.length === 1 && positiveModalAdvice(actions[0]) && !head.dose && !head.method &&
     !cont.clinicalAdjunct?.withholding && closedScopedInstruction(sign);
 }
 

@@ -210,6 +210,10 @@ describe("conditional administration daughter order", () => {
       cadence: "QD", meal: "C", action: "clinicguide" },
     { source: "Take 1 tablet daily. May clinicguide daily with food if nausea.", adviceIndex: 1,
       cadence: "QD", meal: "C", action: "clinicguide", modality: AdviceModality.May },
+    { source: "Take 1 tablet daily. May clinicguide with food daily if nausea.", adviceIndex: 1,
+      cadence: "QD", meal: "C", action: "clinicguide", modality: AdviceModality.May },
+    { source: "May take with food daily if nausea. Take 1 tablet daily.", adviceIndex: 0,
+      cadence: "QD", meal: "C", modality: AdviceModality.May },
     { source: "Take 1 tablet daily. Can take twice daily before dinner if dizzy.", adviceIndex: 1,
       cadence: "BID", meal: "CV", modality: AdviceModality.Can },
     { source: "Should take daily before dinner if nausea; take 1 tablet daily.", adviceIndex: 0, cadence: "QD", meal: "CV" },
@@ -277,6 +281,14 @@ describe("conditional administration daughter order", () => {
       meal: "CV", cadence: "QD", modality: AdviceModality.Must },
     { source: "Might take daily before dinner if nausea or vomiting.", relation: "if", condition: "nausea or vomiting",
       alternatives: ["nausea", "vomiting"], meal: "CV", cadence: "QD", modality: AdviceModality.Might },
+    { source: "May take with food daily if nauseated.", relation: "if", condition: "nauseated",
+      meal: "C", cadence: "QD", modality: AdviceModality.May, wording: "once daily" },
+    { source: "Can take after breakfast every 2 days when dizzy.", relation: "when", condition: "dizzy",
+      meal: "CM", cadence: "recurrence-interval", modality: AdviceModality.Can, wording: "every 2 days" },
+    { source: "If nausea, must take before dinner twice daily.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "BID", modality: AdviceModality.Must, wording: "twice daily" },
+    { source: "May take before dinner twice daily if nausea.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "BID", modality: AdviceModality.May, wording: "twice daily" },
     { source: "Should take every 2 days after breakfast when dizzy.", relation: "when", condition: "dizzy",
       meal: "CM", cadence: "recurrence-interval" },
     { source: "ควรกิน วันละครั้ง พร้อมอาหาร ถ้าคลื่นไส้.", relation: "if", condition: "คลื่นไส้", meal: "C", cadence: "QD" },
@@ -307,6 +319,11 @@ describe("conditional administration daughter order", () => {
       expect(action?.modality).toBe(fixture.modality ?? AdviceModality.Should);
       expect(action?.args).toEqual(expect.arrayContaining([fixture.meal, fixture.cadence].map(normalized =>
         expect.objectContaining({ role: AdviceArgumentRole.Time, normalized }))));
+      if (fixture.wording) {
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text).toContain(fixture.wording);
+        expect(text).not.toMatch(/\b(?:before|after|with) (?:QD|BID)\b/);
+      }
       expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
         timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([]);
     }

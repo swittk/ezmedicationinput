@@ -5937,20 +5937,29 @@ function localProcedureRecipient(value: ScalarUnificationConstraint, postposed =
 function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (!context) return;
   const { head, cont, valence } = sign.synsem;
-  const cadence = !cont.scopeClosed && !cont.coordinationMarker && !valence.instructionCondition &&
-    head.schedule && selectedAdviceCadenceSource(sign.synsem);
+  const open = !cont.scopeClosed && !cont.coordinationMarker && !valence.instructionCondition;
+  const cadence = open && head.schedule && selectedAdviceCadenceSource(sign.synsem);
   const adviceCadence = cadence && localUnboundAdviceCadence(cadence.action, cadence.range) &&
     cadence.action.span.start === sign.tokens[0].sourceStart &&
     Math.max(cadence.action.span.end, cadence.range.end) === sign.tokens[sign.tokens.length - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
-  const headAction = sign.type === "instruction-sign" && !head.schedule && !cont.scopeClosed &&
-    !cont.coordinationMarker && !valence.instructionCondition && independentModalAdviceAction(sign.synsem);
-  const bareAdvice = headAction && !headAction.args.length && headAction.span.start === sign.tokens[0].sourceStart &&
-    headAction.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
-  if (!adviceCadence && !bareAdvice && !unmeasuredProcedureRecipient(sign, context)) return;
+  const modal = open && !head.schedule && independentModalAdviceAction(sign.synsem);
+  const endSource = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+  const headAction = sign.type === "instruction-sign" && modal &&
+    modal.span.start === sign.tokens[0]?.sourceStart && modal;
+  const bareAdvice = headAction && !headAction.args.length && headAction.span.end === endSource &&
+    selectedDirectiveClosure(sign).closed;
+  // A lexical Action may nominate its Time before the Event daughter arrives.
+  // Expose exactly that outstanding author-selected Time, not a closed Action.
+  const pendingArgument = headAction && endSource !== undefined && solePendingTimeArgument(headAction, endSource);
+  const pendingTime = pendingArgument && timeArgumentIdentity([pendingArgument], 0);
+  const localEvent = modal && cont.eventSelections?.length === 1 && cont.eventSelections[0];
+  const closedAdvice = modal && localEvent && localEvent.owner === modal && localEvent.representation === "instruction" &&
+    localEvent.source.end === endSource && modal.span.end === endSource && selectedDirectiveClosure(sign).closed;
+  if (!adviceCadence && !bareAdvice && !pendingTime && !closedAdvice && !unmeasuredProcedureRecipient(sign, context)) return;
   // Offer the predicate recipient only at an actual condition boundary.
   // An unguarded Action keeps its original coordination and Activity ports.
   const { start, end } = sign.span;
-  if (!bareAdvice && !adviceCadence && !context.clinicalCache.conditionLookahead?.get(end)?.length) {
+  if (!bareAdvice && !pendingTime && !closedAdvice && !adviceCadence && !context.clinicalCache.conditionLookahead?.get(end)?.length) {
     if (selectedMaterialActivityAnchor(sign)) return;
     // A selected ordered prefix can receive its predicate on the whole
     // sequence. Its first Action ends at the actual local delimiter.
@@ -5970,6 +5979,8 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   if (owned === undefined) return;
   const state = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!adviceCadence, false,
     false, cont.clauseKind, 1, owned, false, sign.tokens.length, false);
+  if (pendingTime && headAction)
+    return procedureAdjunctExtent(withLocalTimeIdentity(state, pendingTime), headAction.span.end);
   if (!bareAdvice) return localProcedureRecipient(state, !!adviceCadence && cadence.range.end >= cadence.action.span.end);
   const key = state.key + "|bare-modal-advice";
   return { ...state, key, countFreeKey: key, bareModalAdvice: true };
