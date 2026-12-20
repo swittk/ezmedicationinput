@@ -9404,6 +9404,7 @@ export function instructionActionLexicalCandidates(
     let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
     let checkedSiteBoundary = false;
+    let measuredSiteCoordinator: number | undefined;
     let checkedMeasuredTimeBoundary = false;
     let measuredTimeBeforeEllipsis: ReturnType<typeof buildActionFrame>;
     let atomicMeasuredTimeEnd: number | false | undefined;
@@ -9827,24 +9828,8 @@ export function instructionActionLexicalCandidates(
       if (primaryAmount?.unit && primaryAmount.end < index && prefix?.polarity !== AdvicePolarity.Negate &&
           (coordinationConnectorKind(key(parts[index])) === "conjunction" || LIST_SEPARATORS.has(key(parts[index])))) {
         const temporalContext = { tokens: parts, options, limit: end };
-        // The first coordinated Amount can follow a complete measured
-        // administration at a named Site. Check its original frame once
-        // per head, before an Object can absorb the second Amount.
         if (!checkedSiteBoundary && !prefix?.modality &&
-            coordinationConnectorKind(key(parts[index])) === "conjunction" &&
-            medicationAmountAt(temporalContext, index + 1)?.unit === primaryAmount.unit) {
-          checkedSiteBoundary = true;
-          const local = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
-            options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
-          const args = local?.frame.args;
-          if (args?.length === 2 && args.some(a => a.role === AdviceArgumentRole.Amount) &&
-              args.some(a => a.role === AdviceArgumentRole.Site && (a.conceptId || a.coding?.code) &&
-                a.span?.end === parts[index - 1].sourceEnd)) {
-            completedValence = local;
-            end = index;
-            break;
-          }
-        }
+            coordinationConnectorKind(key(parts[index])) === "conjunction") measuredSiteCoordinator = index;
         // In the opposite order, a complete measured Activity precedes
         // the clock. The following Time belongs to its own conjunct.
         if (CLOCK_LEAD_TOKENS.has(key(parts[index + 1])) && referenceClocksAt(parts, index + 1, sourceText, 0, options)) {
@@ -9868,6 +9853,34 @@ export function instructionActionLexicalCandidates(
               durationNominalAt(parts, primaryAmount.end, index)?.span.end === index)) {
           end = primaryAmount.end;
           break;
+        }
+      }
+      // A second measured recipient can put its Amount before or after the
+      // anatomical nominal. Close the first selected valence at the actual
+      // coordinator. Leave the right Site and Amount as native daughters.
+      if (measuredSiteCoordinator !== undefined && index > measuredSiteCoordinator) {
+        const at = measuredSiteCoordinator, next = medicationAmountAt({ tokens: parts, options, limit: end }, index);
+        if (next?.unit && next.unit === primaryAmount?.unit) {
+          measuredSiteCoordinator = undefined;
+          const first = at + 1;
+          const right = index > first
+            ? argumentFromParts(parts, first, index, sourceText, undefined, options) : undefined;
+          if (index === first || right && right.role === AdviceArgumentRole.Site && (right.coding?.code || right.conceptId)) {
+            checkedSiteBoundary = true;
+            const local = buildActionFrame(parts, start, at, argumentStart, sourceText, 0, 0,
+              options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+            const args = local?.frame.args;
+            if (args?.length === 2) {
+              const site = args[0].role === AdviceArgumentRole.Amount ? args[1] :
+                args[1].role === AdviceArgumentRole.Amount ? args[0] : undefined;
+              if (site?.role === AdviceArgumentRole.Site && (site.conceptId || site.coding?.code) &&
+                  site.span?.end === parts[at - 1].sourceEnd) {
+                completedValence = local;
+                end = at;
+                break;
+              }
+            }
+          }
         }
       }
       // The same measured-dose coordination used by the chart closes a
