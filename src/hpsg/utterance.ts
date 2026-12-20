@@ -15,7 +15,7 @@ import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { convertQuantityValue } from "../utils/units";
-import { closedCadenceNominalEnd, prefixOfSelectedTreatmentIndex, selectedClockChoiceRange } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, closedWeekdayAdjunct, prefixOfSelectedTreatmentIndex, selectedClockChoiceRange } from "./rules/timing-rules";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { daughterRoleMask, registeredNativeDaughter } from "./daughter-relation";
@@ -12777,9 +12777,13 @@ function selectedDailyPositions(
       const days = temporal?.constraints?.filter(c => c.value.dayOfWeek?.length);
       const selected = temporal?.constraints;
       const initial = selected?.[0];
-      const afterEvent = event && initial && context.tokens[event.end]?.sourceStart === initial.sourceRange.start &&
-        (initial === days?.[0] || item.allowance?.count !== undefined &&
-          initial.value.count === item.allowance.count && selected?.[1] === days?.[0]);
+      const afterEvent = event && initial && (initial === days?.[0] ||
+        item.allowance?.count !== undefined && initial.value.count === item.allowance.count && selected?.[1] === days?.[0]) &&
+        (context.tokens[event.end]?.sourceStart === initial.sourceRange.start || initial === days?.[0] &&
+          // The actual Day constraint may cite only its nominal; its
+          // already registered governor still occupies this same span.
+          closedWeekdayAdjunct(context, event.end,
+            exactSourceTokenIndex(context.tokens, "ends", initial.sourceRange.end) + 1));
       if (event && days?.length && local.weekdayOrdinal === undefined && !local.dayOfMonth?.length &&
           !local.boundsStart && !local.timingReference && !temporal?.singleDayOnset &&
           (i === first && days[days.length - 1].sourceRange.end === context.tokens[event.start - 1]?.sourceEnd ||
@@ -12805,7 +12809,14 @@ function selectedDailyPositions(
             item.synsem.head.schedule?.countMax !== undefined))) return undefined;
     allowance = sharedAllowance(last, donor.administrationGroup!, true);
   }
-  if (!explicit && !allowance) return undefined;
+  // The same Count may already have been received before the trailing
+  // Day. Reuse that exact shared allowance, not an equal local limit.
+  if (!explicit && !allowance) {
+    const existing = last.allowance;
+    if (!existing?.sameAdministration || existing.groupId !== donor.administrationGroup ||
+        existing.count === undefined && existing.countMax === undefined) return undefined;
+    for (const position of positions) if (position.allowance !== existing) return undefined;
+  }
   return positions.map(position => {
     let member = selectors === 1 && weekdays ? shareSchedule(position, weekdays, ["dayOfWeek"], context) : position;
     if (allowance) member = selectAllowance(member, last, allowance);

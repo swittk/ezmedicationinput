@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig
+  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 
 const query = {
@@ -90,5 +90,40 @@ it("distinguishes exact occurrence totals from preserved Thai quantity and range
       expect(member.schedule?.recurrence?.count).toBeUndefined();
       expect(member.additionalInstructions).toContainEqual(expect.objectContaining({ text: tail }));
     }
+  }
+});
+
+it.each(["on Monday for 3 doses", "for 3 doses on Monday"])(
+  "finishes pending selected Time and shares the authored total without inventing a frequency: %s", tail => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before breakfast and with dinner " + tail);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const dosage = JSON.parse(JSON.stringify(wire));
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows.map(member => member.schedule?.recurrence)).toMatchObject([
+        { anchors: ["ACM"], offset: 30, dayOfWeek: ["mon"], sharedCount: { count: 3, sameAdministration: true } },
+        { anchors: ["CV"], dayOfWeek: ["mon"], sharedCount: { count: 3, sameAdministration: true } }
+      ]);
+      expect(rows[0].schedule?.recurrence?.sharedCount).toEqual(rows[1].schedule?.recurrence?.sharedCount);
+      expect(rows.map(row => row.schedule?.recurrence?.frequency)).toEqual([undefined, undefined]);
+      expect(nextDueDoses(dosage, query)).toEqual([
+        "2026-12-07T07:30:00+07:00", "2026-12-07T18:30:00+07:00", "2026-12-14T07:30:00+07:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 28, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+    }
+  }
+);
+
+it("does not move a Calendar or Count without a shared owner and allowance", () => {
+  for (const [input, count] of [
+    ["Take 1 tablet 30 minutes before breakfast and with dinner on Monday.", undefined],
+    ["Take 1 tablet 30 minutes before breakfast. Take 2 capsules with dinner on Monday for 3 doses.", 3]
+  ] as const) for (const wire of views(input)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, count ? 2 : 1]);
+    expect(rows.map(row => row.schedule?.recurrence?.dayOfWeek)).toEqual([undefined, ["mon"]]);
+    expect(rows.map(row => row.schedule?.recurrence?.count)).toEqual([undefined, count]);
+    expect(rows.map(row => row.schedule?.recurrence?.sharedCount)).toEqual([undefined, undefined]);
   }
 });

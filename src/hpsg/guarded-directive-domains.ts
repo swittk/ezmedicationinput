@@ -3206,11 +3206,18 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       }
       if (pending?.span?.end !== action.span.end) {
         if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
-            pending?.role === AdviceArgumentRole.Time && pending.span &&
-            pending.span.end < action.span.end &&
+            pending?.role === AdviceArgumentRole.Time && pending.span && pending.span.end < action.span.end &&
             (hold.target.when?.length || hold.target.timeOfDay?.length) &&
-            completePendingWeekdaySuffix(context, pending.span.end, action.span.end) &&
-            selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) continue;
+            selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) {
+          const local = cont.eventSelections?.length === 1 ? cont.eventSelections[0] : undefined;
+          // The actual Event already closes one position on this Amount.
+          // Retain the outstanding original Time port; its later local
+          // constraints are not required to be a Day-only lexical suffix.
+          // The scalar state remains open until native composition owns it.
+          if (local?.representation === "schedule" && local.source.end === end && local.owner &&
+              selectedActionOrigin(local.owner) === selectedActionOrigin(action) ||
+              completePendingWeekdaySuffix(context, pending.span.end, action.span.end)) continue;
+        }
         return;
       }
       if (!guarded && binding && !binding.preparation && binding.argument.span?.end === end &&
