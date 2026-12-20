@@ -2274,6 +2274,9 @@ export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseConte
     independent ||= !isFollowUpAction(action);
   }
   if (independent) return "independent";
+  // A measured follow-up has its own duration receiver. Do not also
+  // consume its delimiter as an untimed local advice marker.
+  if (localSequence && actions.some(measuredObjectDuration)) return;
   // The predicate targets the advice, not the medication. Sentence punctuation
   // alone does not make the call a separately executable administration.
   const boundaries = context && independentDirectiveStarts.get(context);
@@ -2321,7 +2324,8 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.In
         directive.dependent || directive.complementRelation) return false;
   }
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    ((slot === AdjunctSlot.Independent || slot === AdjunctSlot.ImplicitSequence) && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action, context?.options)) &&
+    ((slot === AdjunctSlot.Independent || slot === AdjunctSlot.ImplicitSequence && !measuredObjectDuration(action)) &&
+      isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action, context?.options)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
