@@ -242,3 +242,38 @@ it("retains every condition endpoint and mixed link in a longer procedural choic
     expect(nextDueDoses(view, query)).toEqual([]);
   }
 });
+
+it.each([
+  ["If irritation occurs, clean with water. Take 2 capsules daily", "clean", "water"],
+  ["If irritation occurs, zindle with clinic nectar. Take 2 capsules daily", "clinic-zindle", "clinic nectar"],
+  ["ถ้าระคายเคือง บ้วนปากด้วยน้ำ; กินยา 2 เม็ด", "rinse_mouth", "water"]
+])("keeps the condition on one procedure without moving it to the next dose: %s", (source, lemma, material) => {
+  for (const view of views(source)) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions).toMatchObject([{ predicate: { lemma }, args: [{ normalized: material }] }]);
+    expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { coding: { code: "257553007" } } }]);
+    expect(graph.opaqueSpans ?? []).toHaveLength(0);
+    expect(rows[1].amounts?.[0].quantity?.value).toBe(2);
+    expect(rows[1].syntax?.instructionGraph?.relations ?? []).toHaveLength(0);
+  }
+});
+
+it("does not exchange different conditions or materials across two procedural sentences", () => {
+  const text = "If irritation occurs, clean with water. If dizzy, rinse with milk";
+  for (const view of views(text)) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    for (let i = 0; i < rows.length; i++) {
+      const graph = rows[i].syntax!.instructionGraph!;
+      expect(graph.actions).toMatchObject([{ predicate: { lemma: i ? "rinse" : "clean" },
+        args: [{ normalized: i ? "milk" : "water" }] }]);
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0,
+        condition: { coding: { code: i ? "404640003" : "257553007" } } }]);
+      const { span, text: authored } = graph.relations![0];
+      expect(text.slice(span!.start, span!.end)).toBe(authored);
+      expect(graph.opaqueSpans ?? []).toHaveLength(0);
+    }
+  }
+});

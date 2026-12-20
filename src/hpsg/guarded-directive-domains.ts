@@ -7041,7 +7041,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.signedAlternative === "right-marked") return { left: 0, right: SignedAlternativeMarkerRole };
         if (state.localProcedureAnchor && !state.localProcedureActivity) return {
           left: LocalProcedureActivityRole | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
-          right: state.independentAdvice ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0 };
+          right: (receiving?.scopeTarget ? 64 : 0) | (state.independentAdvice ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0) };
         if (state.procedurePeriod === "open") return { left: 32, right: 0 };
         if (state.elapsedPoint) return { left: 0, right: RepeatModifier };
         if (state.elapsedDemand) return { left: RepeatModifier, right: 0 };

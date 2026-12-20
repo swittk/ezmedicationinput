@@ -167,19 +167,18 @@ export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
  * independent across an authored delimiter, not a medication or scope donor. */
 export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgClauseContext, offset = 0): boolean {
   const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
-  if (frames && frames.length > 1) {
-    const links = valence.instructionCoordinations, directives = valence.instructionDirectives;
-    // A fronted predicate is local only when the original Scope proves every
-    // selected Action is its target; otherwise it cannot close a boundary.
-    const predicate = sign.construction?.operation === "scope" && cont.scopeClosed && cont.scopedAdministrations?.length === 1
-      ? cont.scopedAdministrations[0].condition : undefined;
-    const scoped = predicate?.frames?.length === frames.length && predicate.sourceStart === sign.tokens[offset]?.sourceStart &&
-      predicate.sourceEnd <= frames[0].span.start && predicate.targetStart === frames[0].span.start &&
-      predicate.targetEnd === frames[frames.length - 1].span.end &&
-      frames.every((frame, i) => predicate.frames![i] === frame);
+  // Scope is also used for non-predicate arguments. Only an authored
+  // antecedent selecting these very Actions is a guarded procedure.
+  const predicate = sign.construction?.operation === "scope" && cont.scopeClosed && cont.scopedAdministrations?.length === 1
+    ? cont.scopedAdministrations[0].condition : undefined;
+  const scoped = !!(frames?.length && predicate?.frames?.length === frames.length &&
+    predicate.sourceStart === sign.tokens[offset]?.sourceStart && predicate.sourceEnd <= frames[0].span.start &&
+    predicate.targetStart === frames[0].span.start && predicate.targetEnd === frames[frames.length - 1].span.end);
+  if (frames && (frames.length > 1 || scoped)) {
+    const links = valence.instructionCoordinations ?? [], directives = valence.instructionDirectives;
     const coordinated = scoped || sign.construction?.operation === "coordinate-actions" ||
       offset && sign.construction?.kind === "head-marker" && sign.construction.rightType === "coordination-phrase";
-    if (!coordinated || !links || links.length + 1 !== frames.length ||
+    if (!coordinated || links.length + 1 !== frames.length ||
         head.dose || head.schedule || cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
         valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length && !scoped ||
         valence.instructionReferences?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
@@ -195,6 +194,7 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
     }
     for (let k = 0; k < frames.length; k++) {
       const frame = frames[k], directive = directives[k], def = selectedLexicalActionDefinition(frame);
+      if (scoped && predicate?.frames?.[k] !== frame) return false;
       // The scoped frame itself can own a lexical Substance without a
       // separate Event sign. A timed Event may refer to this same guard.
       let ownsLocal = withMaterial.has(frame);

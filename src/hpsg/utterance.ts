@@ -25253,7 +25253,7 @@ const closedDirectivePorts = daughterRoleMask<ScalarUnificationConstraint | Guar
 function independentProcedureCoordination(source: ScalarUnificationConstraint | GuardedScalarConstraint): "closed" | "open" | undefined {
   if (!source.independentAdvice || source.directiveScope || source.traits & SIGN_TRAIT_BITS.dose) return;
   if (source.kind === "guarded-scalar") {
-    if (!source.localProcedureScope || source.members < 2) return;
+    if (!source.localProcedureScope || !source.members) return;
     if (source.type === "conditional-instruction-phrase") return "closed";
     if (source.type === "head-marker-phrase") return "open";
     return;
