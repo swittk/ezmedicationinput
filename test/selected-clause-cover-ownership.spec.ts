@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseClauseSign } from "../src/parser";
-import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src/index";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src/index";
 import { AdviceArgumentRole, type ParseOptions } from "../src/types";
 
 const activityOptions: ParseOptions = { instructionConceptMap: {
@@ -76,15 +76,16 @@ describe("selected clause cover ownership", () => {
     for (const wire of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
       const copy = JSON.parse(JSON.stringify(wire));
       const rows = importCanonicalCourse(copy).stages.flatMap(s => s.administrations);
-      const medication = rows[0], contact = punctuation === "." ? rows[1] : medication;
+      const medication = rows[0], contact = rows.find(row => row.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "call"));
       expect(medication.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(medication.schedule?.recurrence).toMatchObject({ frequency: 1, periodUnit: "d" });
       expect(medication.asNeeded).not.toBe(true);
       expect(contact?.syntax?.instructionGraph).toMatchObject({
         actions: [{ predicate: { lemma: "call" } }], relations: [{ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } }]
       });
-      // An independent unmeasured row and an attached action can use
-      // different sentence punctuation without changing either instruction.
+      expect(calculateTotalUnits({ dosage: copy, durationValue: 1, durationUnit: "d",
+        from: "2026-10-21T00:00:00Z", orderedAt: "2026-10-21T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
       expect(formatSig(copy, "long", { locale: "en", realizationMode: "normalized" }))
         .toMatch(/^Take 1 tablet orally once daily[.;] If dizzy, call the clinic\.$/u);
       expect(formatSig(copy, "long", { locale: "th", realizationMode: "normalized" }))

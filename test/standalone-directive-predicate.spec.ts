@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const provider: ParseOptions = { instructionActionMap: { wardpage: {
   code: "wardpage", display: "Page the ward", semanticClass: "communicate", procedural: true,
@@ -79,8 +79,8 @@ it.each([
     }
   });
 
-it.each([[". ", true], ["; ", false]] as const)(
-  "keeps a fronted follow-up condition on the selected Action across %s", (separator, separate) => {
+it.each([". ", "; "])(
+  "keeps a fronted follow-up condition on the selected Action across %s", separator => {
     const parsed = parseSig("Take 1 tablet at noon and 2 tablets at bedtime" + separator + "if dizzy wardpage the clinic.", provider);
     expect(parsed.meta.leftoverText).toBeFalsy();
     for (const wire of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
@@ -88,11 +88,13 @@ it.each([[". ", true], ["; ", false]] as const)(
       expect(rows.slice(0, 2).map(row => row.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
       expect(rows.slice(0, 2).map(row => row.schedule?.recurrence?.anchors)).toEqual([["NOON"], ["HS"]]);
       expect(rows.every(row => !row.asNeeded)).toBe(true);
-      const recipient = separate ? rows[2] : rows[1];
-      if (separate) {
-        expect(recipient?.amounts ?? []).toHaveLength(0);
-        expect(rows[1].syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
-      }
+      const recipient = rows.find(row => row.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "wardpage"));
+      const query = { from: "2026-10-21T00:00:00Z", orderedAt: "2026-10-21T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(wire, { ...query, limit: 2 }))
+        .toEqual(["2026-10-21T12:00:00+00:00", "2026-10-21T22:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: wire, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+      expect(rows[0].syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
       expect(recipient?.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "wardpage" } }]);
       expect(recipient?.syntax?.instructionGraph?.relations).toEqual(expect.arrayContaining([
         expect.objectContaining({ kind: "if", toActionIndex: 0, condition: expect.objectContaining({ coding: expect.objectContaining({ code: "404640003" }) }) })

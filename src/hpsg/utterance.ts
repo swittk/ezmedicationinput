@@ -2270,10 +2270,10 @@ export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseConte
     independent ||= !isFollowUpAction(action);
   }
   if (independent) return "independent";
-  // A local sequence delimiter can attach a qualified follow-up to
-  // the preceding administration. A new sentence retains its own scope.
-  const boundary = context && independentDirectiveStarts.get(context)?.get(sign.span.start);
-  if (!boundary?.sentence && (scope.sourceEnd <= scope.targetStart || boundary?.sentence === false)) return "recipient";
+  // The predicate targets the advice, not the medication. Sentence punctuation
+  // alone does not make the call a separately executable administration.
+  if (scope.sourceEnd <= scope.targetStart ||
+      context && independentDirectiveStarts.get(context)?.get(sign.span.start)?.sentence === false) return "recipient";
 }
 
 /** Standalone advice must not open a recipient/clock search. Its own
