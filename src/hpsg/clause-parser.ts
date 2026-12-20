@@ -14346,8 +14346,8 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
   const timeEnd = lastTime < 0 ? -1 : exactSourceTokenIndex(context.tokens, "ends", lastTime) + 1;
   let event: HpsgSign | undefined;
   if (after < timeEnd) {
-    const group = closedEventCoordination(context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "disjunction", !!waiting) ??
-      closedEventCoordination(context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction", !!waiting);
+    const group = closedEventCoordination(scalarEventAt, context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "disjunction", !!waiting) ??
+      closedEventCoordination(scalarEventAt, context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction", !!waiting);
     if (group && selectedCourseEventDaughters(context, sign, group)) event = group;
   }
   memo.set(sign, event ?? null);
@@ -15513,7 +15513,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const courseArguments = closedCourseEventArguments.get(context);
         const sharedCourse = courseArguments && closedArgumentConstituents(courseArguments, context.limit, starts);
         if (sharedCourse) return sharedCourse;
-        const selected = witnessedSelectedEventArgument(context, starts, EVENT_CONSTITUENT_PHRASE_RULE);
+        const selected = witnessedSelectedEventArgument(scalarEventAt, context, starts, EVENT_CONSTITUENT_PHRASE_RULE);
         if (selected) return selected;
       }
       const closedTail = (start: number, end: number) =>

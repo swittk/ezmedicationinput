@@ -175,7 +175,7 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
     predicate.targetStart === frames[0].span.start && predicate.targetEnd === frames[frames.length - 1].span.end &&
     (predicate.sourceStart === sign.tokens[offset]?.sourceStart && predicate.sourceEnd <= predicate.targetStart &&
        predicate.targetEnd === sign.tokens[sign.tokens.length - 1].sourceEnd ||
-     predicate.targetStart === sign.tokens[offset]?.sourceStart && predicate.targetEnd <= predicate.sourceStart &&
+     frames[0].predicate.semanticClass !== "prepare" && predicate.targetStart === sign.tokens[offset]?.sourceStart && predicate.targetEnd <= predicate.sourceStart &&
        predicate.sourceEnd === sign.tokens[sign.tokens.length - 1].sourceEnd));
   // An already composed ordered procedure may have a distinct guard on
   // each member. Each link and guard must select its actual local Actions;

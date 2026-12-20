@@ -4953,9 +4953,6 @@ function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: Te
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
-  // The predicate recipient view alone cannot license a conjunction.
-  // The independent Action retains its own coordination port.
-  if (left.localProcedureScopeTarget && right.type === "connector-sign") return;
   // A bare cadence cannot supply the left Action of marked advice.
   // Its actual measured head still receives the cadence first.
   if (left.type === "schedule-sign" && right.directiveCoordination === "marked-ancillary" &&
@@ -5488,7 +5485,7 @@ function composeScalarConstraintFields(
     if (!members && !(traits & (SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"])) &&
         // A selected Event argument belongs to its whole Event sign.
         // Only the original Clock identity survives a compound modifier.
-        !((left.localTimeIdentity ? left : right).traits & SIGN_TRAIT_BITS["event-adjunct"]) &&
+        (left.localTimeIdentity ? left : right).type !== "event-complement-phrase" &&
         !!left.localTimeIdentity !== !!right.localTimeIdentity)
       result = withLocalTimeIdentity(result, (left.localTimeIdentity ?? right.localTimeIdentity)!);
   }
@@ -5750,6 +5747,10 @@ function localProcedureRecipient(value: ScalarUnificationConstraint): ScalarUnif
  * there is no requirement that its complement be a bare nominal. */
 function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (!unmeasuredProcedureRecipient(sign, context)) return;
+  // The selected Material already supplies native Action and Activity
+  // ports. Preserve its conjunction unless a local predicate follows.
+  if (selectedMaterialActivityAnchor(sign) &&
+      !(context && sign.span.end < context.limit && intrinsicConditionMarkerAt(context, sign.span.end))) return;
   const { head, cont } = sign.synsem;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
@@ -5952,6 +5953,15 @@ function witnessedFrontedTarget(context: HpsgClauseContext, start: number, body:
   return member?.start === start && member.body === body && member.end === end;
 }
 
+/** The scope reader already distinguishes an independent fronted predicate
+ * from a qualifier on the preceding Action. Carry its exact consequent
+ * incidence instead of consuming every Then after a closed predicate. */
+function frontedConsequentMarker(context: HpsgClauseContext, start: number, predicateEnd: number, body: number): boolean {
+  if (start === 0 || afterSentenceBoundary(context, start)) return true;
+  const selected = context.clinicalCache.frontedDirectiveAt?.[start];
+  return selected?.start === start && selected.predicateBodyEnd === predicateEnd && selected.body === body;
+}
+
 function afterSentenceBoundary(context: HpsgClauseContext, start: number): boolean {
   const before = context.tokens[start - 1];
   // A selected scalar clock owns its dotted unit. A coordinated Time
@@ -5979,7 +5989,7 @@ function timedAdministrationForNeed(value: ScalarUnificationConstraint | Guarded
     !value.preparationBinding && !value.signedNegative && !value.directiveScope &&
     value.pendingStart === undefined && value.pendingEnd === undefined &&
     !!(value.traits & SIGN_TRAIT_BITS["administration-head"]) &&
-    !(value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.condition));
+    !(value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.condition));
 }
 
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
@@ -7398,7 +7408,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         (value.eventTail === "whole" || value.localProcedureActivity === "open") &&
         sign.synsem.cont.eventSelections?.length === 1 && fullUnownedEventTail(sign, context))
       return withRepeatModifier(value, RepeatFields.Event);
-    if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.pendingProcedureAdjunctEnd === undefined && value.siteBoundary) {
+    if (value?.kind === "scalar-unification" && !value.siteSuppliesRoute && value.selectedProcedureSite === "closed" && value.pendingProcedureAdjunctEnd === undefined && value.siteBoundary) {
       return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
         sign.span.start, sign.span.end, value.owned) };
     }
@@ -7946,7 +7956,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // A selected local consequent delimiter can close either predicate
       // reading, without converting an indication into a restrictive guard.
       const explicitConsequent = b.kind === "procedure-sequence-marker" && b.relation === AdviceRelation.Then && !b.implicit;
-      if (a.kind === "scope-predicate" && !a.marked && (b.kind === "predicate-boundary" || explicitConsequent) &&
+      if (a.kind === "scope-predicate" && !a.marked &&
+          (b.kind === "predicate-boundary" || explicitConsequent && frontedConsequentMarker(context, start, _split, end)) &&
           (a.clinical || !a.medicationOccurrence && (b.kind === "procedure-sequence-marker" || b.localDelimiter) &&
             (a.conditionalIndication || hasSelectedConsequent(context, end)))) {
         const mark = selectSchema(a.traits, b.traits, undefined, undefined, false);
@@ -8206,7 +8217,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             return original;
           }
         }
-        if (result?.kind === "scalar-unification" && result.selectedProcedureSite === "closed" && result.pendingProcedureAdjunctEnd === undefined && result.siteBoundary)
+        // The zero-row sequence leaf has no Route port. Keep the routed Site
+        // on its actual Action for the native scope construction.
+        if (result?.kind === "scalar-unification" && !result.siteSuppliesRoute && result.selectedProcedureSite === "closed" && result.pendingProcedureAdjunctEnd === undefined && result.siteBoundary)
           return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary,
             start, end, result.owned) };
         return result;

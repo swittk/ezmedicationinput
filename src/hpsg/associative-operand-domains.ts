@@ -5,7 +5,7 @@ import { joinIndependentOperands } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
 import { eventDaughterRelation, lexicalEventComplement } from "./event-constituents";
 import { unboundConjunctiveClockPositions } from "./action-scope";
-import { scalarEventAt } from "./utterance";
+import type { scalarEventAt as scalarEventLookup } from "./utterance";
 import type { ForestSpanAdmission } from "./constraint-forest";
 import { scalarUnificationConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint } from "./guarded-directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
@@ -280,7 +280,7 @@ function closedCoordination(context: HpsgClauseContext, rule: HpsgPhraseRule<Hps
 }
 
 /** A bare registered Event and its actual exclusive head/nominal leaves. */
-function closedPlainEvent(context: HpsgClauseContext, rows: Rows, at: number, hi: number) {
+function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, at: number, hi: number) {
   const row = rows[at];
   if (row?.length !== 2) return;
   let head: HpsgSign | undefined, term: HpsgSign | undefined, noun: HpsgSign | undefined;
@@ -317,7 +317,7 @@ function closedPlainEvent(context: HpsgClauseContext, rows: Rows, at: number, hi
 
 /** A measured Event still uses the same two registered receiving operations.
  * Its quantity must uniquely own the exact preceding intrinsic leaves. */
-function closedMeasuredEvent(context: HpsgClauseContext, rows: Rows, at: number, hi: number,
+function closedMeasuredEvent(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, at: number, hi: number,
   rule: HpsgPhraseRule<HpsgClauseContext>, measure: HpsgSign): HpsgSign | undefined {
   const measured = measure.synsem.cont.eventSyntax;
   const end = measure.span.end;
@@ -331,7 +331,7 @@ function closedMeasuredEvent(context: HpsgClauseContext, rows: Rows, at: number,
         !only(sign.synsem.head) || !only(sign.synsem.valence) || !only(sign.synsem.cont, "eventSyntax") ||
         sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
   }
-  const plain = closedPlainEvent(context, rows, end, hi);
+  const plain = closedPlainEvent(scalarEventAt, context, rows, end, hi);
   const head = plain?.head.synsem.cont.eventSyntax;
   if (!plain || head?.kind !== "head" || head.heads[0].relation !== "before" && head.heads[0].relation !== "after") return;
   let live = false;
@@ -349,7 +349,7 @@ function closedMeasuredEvent(context: HpsgClauseContext, rows: Rows, at: number,
 /** Return the actual closed homogeneous Event built by the original registered
  * rule, not permission to hide its interior from the rest of the grammar.
  * A consumer must separately establish that it owns this entire frontier. */
-export function closedEventCoordination(context: HpsgClauseContext, rows: Rows, lo: number, hi: number,
+export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, lo: number, hi: number,
   rule: HpsgPhraseRule<HpsgClauseContext>, mode: "conjunction" | "disjunction", allowSingle = false): HpsgSign | undefined {
   const terms: HpsgSign[] = [], links: HpsgSign[] = [];
   let at = lo;
@@ -357,8 +357,8 @@ export function closedEventCoordination(context: HpsgClauseContext, rows: Rows, 
     const row = rows[at];
     if (!row) return;
     const measure = row.length === 1 ? row[0].sign : undefined;
-    const term = measure ? closedMeasuredEvent(context, rows, at, hi, rule, measure)
-      : closedPlainEvent(context, rows, at, hi)?.term;
+    const term = measure ? closedMeasuredEvent(scalarEventAt, context, rows, at, hi, rule, measure)
+      : closedPlainEvent(scalarEventAt, context, rows, at, hi)?.term;
     if (!term) return;
     terms.push(term);
     at = term.span.end;
@@ -423,7 +423,7 @@ export function closedArgumentConstituents(signs: readonly HpsgSign[], limit: nu
  * Certify that every local alternative is a daughter of that argument, not
  * another scope. Use the registered constituent rule for every actual join
  * and the unifier's own receiving identity for the complete result. */
-export function witnessedSelectedEventArgument(context: HpsgClauseContext, rows: Rows,
+export function witnessedSelectedEventArgument(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows,
   rule: HpsgPhraseRule<HpsgClauseContext>): ForestSpanAdmission | undefined {
   let owner: AdviceFrame | undefined, identity: string | undefined;
   for (const {sign} of rows[0] ?? []) {
@@ -481,7 +481,7 @@ export function witnessedSelectedEventArgument(context: HpsgClauseContext, rows:
       if (!selected) return;
     }
   }
-  const group = closedEventCoordination(context, rows, lo, context.limit, rule, "conjunction");
+  const group = closedEventCoordination(scalarEventAt, context, rows, lo, context.limit, rule, "conjunction");
   if (!group) return;
   const supply = scalarUnificationConstraint(group, context);
   return supply?.kind === "scalar-unification" && supply.localTimeIdentity === identity
