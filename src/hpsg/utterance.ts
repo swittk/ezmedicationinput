@@ -22628,7 +22628,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
       nativeConstraints: { administration, leadingRepeatChoice: choice || undefined, juxtaposition: marker === 8, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal |
-        (closedMeasuredMember ? UtteranceRole.Pending : 0) | (choice ? UtteranceRole.LeadingChoice : 0),
+        (closedMeasuredMember ? UtteranceRole.Pending | UtteranceRole.Following : 0) | (choice ? UtteranceRole.LeadingChoice : 0),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker === 8 ? UtteranceRole.Juxtaposition : 0) } };
   }
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.signedAlternative === "closed-action")
@@ -25717,6 +25717,13 @@ function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveCo
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   split: number, end: number) {
   const state = active as UtteranceConstraint | undefined;
+  if (state?.kind === "utterance" && !state.pending && state.members === 2 &&
+      left.stage === "measured-repeat" && attachedMeasuredMember(left.source) &&
+      right.stage === "pending-scalars" && right.marker.stage === "alternative-marker" &&
+      !right.marker.pending.implicit && !right.marker.pending.condition && right.measured &&
+      right.marker.pending.sourceRange.start === context.tokens[split].sourceStart &&
+      right.marker.pending.sourceRange.end <= context.tokens[right.measured.start].sourceStart)
+    return { stage: "closed-directive-pair" as const, hasAmountSource: true as const, key: "closed-directive-pair:amount" };
   if (state?.kind === "utterance" && !state.pending && state.members === 2 &&
       left.stage === "measured-repeat" && attachedMeasuredMember(left.source) &&
       right.stage === "open-measured-phase" && right.dose &&
