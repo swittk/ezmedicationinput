@@ -457,6 +457,43 @@ describe("A named exception across a meal choice and a fixed clock", () => {
     }
   });
 
+  it.each([2, 4, 8])("retains the fixed clock and each selected branch through %i consecutive edits", count => {
+    let source = "Take 1 tablet at 20:00 30 minutes before or 1 hour after breakfast and dinner for 7 days";
+    for (let i = 0; i < count; i++)
+      source += ", then increase only the before-dinner dose to " + (i + 2) + " tablets " +
+        (35 + i) + " minutes before dinner for 7 days";
+    source += ", then take 4 tablets at the same times every Monday except the morning dose";
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const native = parsed.meta.canonical.course!, fresh = <T>(input: T): T => JSON.parse(JSON.stringify(input));
+    for (const dosage of [native, fresh(projectCanonicalCourse(native).fhir), fresh(parsed.fhirNext),
+        fresh(toFhirR5Dosages(parsed.fhir, parsed.course))]) {
+      const course = importCanonicalCourse(dosage);
+      expect(course.stages).toHaveLength(count + 2);
+      const branches = course.stages[0].administrations.filter(row => row.choice);
+      expect(branches.map(row => row.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      for (let i = 0; i < count; i++) {
+        const stage = course.stages[i + 1];
+        const changed = stage.administrations.find(row =>
+          row.choice?.branchId === branches[0].choice?.branchId && row.schedule?.recurrence?.anchors?.[0] === "ACV");
+        expect(changed?.schedule?.recurrence?.offset).toBe(35 + i);
+        expect(changed?.amounts?.[0]?.quantity?.value).toBe(i + 2);
+        const fixed = stage.administrations.find(row => !row.choice);
+        expect(fixed?.schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+        expect(fixed?.amounts?.[0]?.quantity?.value).toBe(1);
+      }
+      const from = new Date(Date.UTC(2027, 0, 4 + 7 * (count + 1))).toISOString();
+      for (const [i, row] of branches.entries()) {
+        const choice = row.choice!, query = { ...base, from, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const dinner = i ? "19:00" : "17:" + (26 - count);
+        expect(nextDueDosesDetailed(dosage, query).map(dose =>
+          [dose.time, dose.administration.amounts?.[0]?.quantity?.value])).toEqual(
+          [dinner, "20:00"].map(at => [from.slice(0, 10) + "T" + at + ":00+00:00", 4]));
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+      }
+    }
+  });
+
   it("keeps an ambiguous exception unresolved in both meal choices", () => {
     const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 08:00 for 7 days, " +
       "then take 2 tablets at the same times every Monday except the morning dose";

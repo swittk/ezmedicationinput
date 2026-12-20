@@ -5177,6 +5177,20 @@ interface ContinuedEventChoice {
   source: TextRange;
   members: HpsgUtteranceMember[];
 }
+/** An Event replacement can carry, but cannot edit, a separate fixed
+ * Clock from the same selected Amount. Verify that actual retained row. */
+function retainsFixedClock(prior: HpsgUtteranceMember, retained: HpsgUtteranceMember | undefined): retained is HpsgUtteranceMember {
+  if (!retained || retained.authored !== false || retained.choice) return false;
+  const before = prior.synsem.head.schedule, current = retained.synsem.head.schedule;
+  const a = prior.synsem.head.dose, b = retained.synsem.head.dose;
+  return !!before?.timeOfDay?.length && !!current &&
+    equalStructuredValues(current.timeOfDay, before.timeOfDay) && !current.when?.length &&
+    !current.eventAlternatives?.length && !current.activityTiming?.length &&
+    !current.clockWindow && !current.eventWindow && !hasCalendarRestriction(retained.synsem) &&
+    !retained.synsem.cont.condition && !retained.synsem.valence.prn &&
+    sameSelectedAmount(a, b) && sameFields(a, b, AMOUNT_SOURCE);
+}
+
 /** A prior replacement has already proved its selection. A later change
  * must match the current positions, including a branch split into retained
  * and newly authored rows. Do not reconstruct one original Event per row. */
@@ -5185,10 +5199,15 @@ function replaceSelectedEventPositions(prior: ContinuedEventChoice, members: rea
   const live = new Set(prior.members);
   if (sources.length !== live.size || sources.some(i => !live.has(members[i]))) return;
   const byBranch = new Map<HpsgUtteranceMember["choice"], Map<EventTiming, HpsgUtteranceMember>>();
-  let open = 0;
+  let open = 0, fixed: HpsgUtteranceMember | undefined;
   for (const item of prior.members) {
     const schedule = item.synsem.head.schedule;
-    if (!item.choice || item.choice.nested || !schedule?.when?.length ||
+    if (!item.choice) {
+      if (fixed || !retainsFixedClock(item, item)) return;
+      fixed = item;
+      continue;
+    }
+    if (item.choice.nested || !schedule?.when?.length ||
         schedule.timeOfDay?.length || schedule.eventAlternatives?.length) return;
     let anchors = byBranch.get(item.choice);
     if (!anchors) byBranch.set(item.choice, anchors = new Map());
@@ -5199,8 +5218,14 @@ function replaceSelectedEventPositions(prior: ContinuedEventChoice, members: rea
     }
   }
   const byChoice = new Map<HpsgUtteranceMember["choice"], HpsgUtteranceMember[]>();
+  let retained: HpsgUtteranceMember | undefined;
   for (const i of recipients) {
     const item = members[i], { head, cont, valence } = item.synsem, schedule = head.schedule;
+    if (!item.choice) {
+      if (retained || !fixed || !retainsFixedClock(fixed, item)) return;
+      retained = item;
+      continue;
+    }
     const anchors = byBranch.get(item.choice);
     if (!anchors || !schedule?.when?.length || schedule.timeOfDay?.length ||
         schedule.eventAlternatives?.length || schedule.activityTiming?.length ||
@@ -5221,8 +5246,8 @@ function replaceSelectedEventPositions(prior: ContinuedEventChoice, members: rea
     if (selected) selected.push(item);
     else byChoice.set(item.choice, [item]);
   }
-  if (open) return;
-  const selected: HpsgUtteranceMember[] = [];
+  if (open || fixed && !retained) return;
+  const selected: HpsgUtteranceMember[] = retained ? [retained] : [];
   for (const choice of byBranch.keys()) for (const item of byChoice.get(choice) ?? []) selected.push(item);
   return { source: prior.source, members: selected };
 }
@@ -5280,13 +5305,7 @@ export function selectedReplacementPositions(
     const identity = key(prior), group = positions.get(identity), choice = prior.choice;
     if (commonClock && prior === fixed) {
       const retained = group?.length === 1 ? members[group[0]] : undefined;
-      const current = retained?.synsem.head.schedule;
-      if (!retained || retained.authored !== false || !current ||
-          !equalStructuredValues(current.timeOfDay, before?.timeOfDay) ||
-          current.when?.length || current.eventAlternatives?.length || current.activityTiming?.length ||
-          current.clockWindow || current.eventWindow || hasCalendarRestriction(retained.synsem) ||
-          retained.synsem.cont.condition || retained.synsem.valence.prn ||
-          !sameFixedAmount(retained.synsem.head.dose)) complete = false;
+      if (!retainsFixedClock(fixed, retained)) complete = false;
       else options.push(retained);
       continue;
     }
