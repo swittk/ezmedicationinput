@@ -29933,6 +29933,25 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       !literalPhase.incoming && !literalPhase.outgoing && literalPhase.doseRange &&
       right.stage === "pending-scalars" && right.marker.stage === "sequence-marker") {
     const link = right.marker.pending.sourceRange, initial = left.stage === "scalar-source" ? left.receiving : undefined;
+    // Local advice has already closed on its measured host. The original
+    // two-member Utterance must keep the next explicit phase as a separate
+    // Amount/Time recipient rather than refine the host's starting dose.
+    const before = left.stage === "terminal-directive-observation" && !left.outerPending &&
+      !left.leadingGuard && !left.prefix && !left.directiveAlternative && !left.trailingAlternative
+      ? left.selectedAdministration : undefined;
+    if (state.members === 2 && before?.bound && before.directiveClosed && before.doseRange && !before.guarded &&
+        !before.incoming && !before.outgoing && right.measured &&
+        before.doseRange.end <= link.start && context.tokens[split].sourceStart === link.start &&
+        link.end <= literalPhase.doseRange.start) {
+      const { start: memberStart, body } = right.measured;
+      const selected = scalarSourceQuery(body.source,
+        "memberRead" in body ? body.memberRead.fields : body.memberFields, literalPhase);
+      const closedPhaseEnd = context.tokens[end - 1].sourceEnd;
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: 2, closedPhaseEnd,
+        firstSelectedAdministration: before, lastSelectedAdministration: literalPhase,
+        lastMeasuredRecipient: { start: memberStart, body: selected },
+        key: "closed-directive-pair:advice-then-measured:" + before.key + ":" + selected.key + ":" + closedPhaseEnd };
+    }
     const initialCourse = initial?.kind === "scalar-administration" && initial.unmeasured &&
       initial.directiveClosed && !initial.doseRange && !initial.guarded && !initial.requiredSite && !initial.requiredTime &&
       !initial.incoming && !initial.outgoing ? initial.boundCourse : undefined;
