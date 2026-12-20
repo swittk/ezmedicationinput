@@ -176,7 +176,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** An actual rate daughter immediately followed by a lexical sequence. */
     continuedRateHeads?: Set<number>;
     /** Exact predicate and target bounds witnessed by the selected fronted-directive partition. */
-    frontedDirectiveTarget?: (predicate: number, target: number, end: number) => boolean;
+    frontedDirectiveEnd?: (predicate: number, target: number) => number | undefined;
     /** PRN daughters after final conditional-owner admission. */
     prnLookahead?: { byStart: Map<number, HpsgSign[]>; owned: Map<number, number> };
     /** Nominal PRN daughters retained independently of final admission. */

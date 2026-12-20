@@ -7531,7 +7531,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const target = withSequenceMember(scalarConstraint(b.type, b.traits, false, false, false, false, "administration",
           b.members, b.owned, true, b.spanEnd - b.spanStart, false), b);
         return composeScopePredicateConstraint(a, target, start === 0 || afterSentenceBoundary(context, start),
-          context.clinicalCache.frontedDirectiveTarget?.(start, _split, end));
+          context.clinicalCache.frontedDirectiveEnd?.(start, _split) === end);
       }
       if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && b.localNeed)
         return composeScopePredicateConstraint(a, b.localNeed, start === 0 || afterSentenceBoundary(context, start));
@@ -8026,7 +8026,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind !== "scope-predicate" && !!leftScalar.localProcedureAnchor &&
           rightScalar.kind !== "scope-predicate" && rightScalar.localProcedureActivity === "open" &&
           independentActivityAnchor(context, start, _split),
-          leftScalar.kind === "scope-predicate" && context.clinicalCache.frontedDirectiveTarget?.(start, _split, end));
+          leftScalar.kind === "scope-predicate" && context.clinicalCache.frontedDirectiveEnd?.(start, _split) === end);
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;
@@ -8144,22 +8144,25 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     material = localMaterial;
     const boundary = !localMaterial
       ? unique(guardEnd, t => (t as PredicateBoundaryConstraint).kind === "predicate-boundary") : undefined;
-    if (!localMaterial && !boundary) return;
-    const stop = boundary?.end ?? start;
+    const stop = boundary?.end ?? (localMaterial ? start : guardEnd);
+    const targetEnd = !localMaterial ? context.clinicalCache.frontedDirectiveEnd?.(start, stop) : undefined;
+    if (!localMaterial && !boundary && targetEnd === undefined) return;
     // Read the unique declared endpoint of each strictly local incidence.
     // No special lexical name or fixed number of daughters is assumed. A
     // dependent or differently partitioned reading leaves the cover open.
     let body: Candidate | undefined, firstSeed: Candidate | undefined, alternatives: Candidate[] | undefined;
     for (const seed of candidates(stop)) {
-      if (scalar(seed.active).kind !== "scalar-unification" || scalar(seed.active).members !== 1 ||
-          localMaterial && !scalar(seed.active).localProcedureAnchor) continue;
+      const state = seed.active as IndependentActionInput;
+      const whole = state.kind === "procedure-sequence" && seed.end === targetEnd && completedProcedureScope(state);
+      if (!whole && (state.kind !== "scalar-unification" || state.members !== 1 ||
+          localMaterial && !state.localProcedureAnchor)) continue;
       if (firstSeed) {
-        if (firstSeed.end !== seed.end) return;
-        if (firstSeed.active.key === seed.active.key) continue;
-        if (!boundary || !context.clinicalCache.frontedDirectiveTarget?.(start, stop, seed.end)) return;
+        if (targetEnd === undefined && firstSeed.end !== seed.end) return;
+        if (firstSeed.end === seed.end && firstSeed.active.key === seed.active.key) continue;
+        if (targetEnd === undefined) return;
       } else firstSeed = seed;
       let current = seed;
-      while (current.end < limit) {
+      while (!whole && current.end < (targetEnd ?? limit)) {
         const possible = production.daughterRoles?.(current.active).left;
         if (!possible) return;
         let next: Candidate | undefined;
@@ -8174,6 +8177,14 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
         }
         if (!next) break;
         current = next;
+      }
+      // An internal lexical head may end before the nominal selected by the
+      // same Action. Its derivations remain inside the cell; it cannot close
+      // the witnessed outer target with an unfulfilled local valence.
+      if (targetEnd !== undefined && current.end !== targetEnd) {
+        const incomplete = scalar(current.active);
+        if (current.end < targetEnd && incomplete.pendingEnd === context.tokens[targetEnd - 1].sourceEnd) continue;
+        return;
       }
       if (!body) body = current;
       else if (body.end !== current.end) return;
@@ -8206,13 +8217,13 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     let frontedScope = false, localScope: NonNullable<Term> | undefined, differs = false;
     const witnessed = alternatives && new Uint8Array(alternatives.length + 1);
     let unwitnessed = witnessed?.length ?? 0;
-    if (boundary) for (const predicate of predicates) {
-      const marked = production.compose(context, predicate.active, boundary.active, start, guardEnd, boundary.end, true);
+    for (const predicate of predicates) {
+      const marked = boundary ? production.compose(context, predicate.active, boundary.active, start, guardEnd, stop, true) : predicate.active;
       if (!marked) continue;
       if ((marked as ScalarScopeConstraint).kind !== "scope-predicate") return;
       for (let i = 0; i <= (alternatives?.length ?? 0); i++) {
         const target = i === 0 ? body : alternatives![i - 1];
-        const scope = production.compose(context, marked, target.active, start, boundary.end, end, true);
+        const scope = production.compose(context, marked, target.active, start, stop, end, true);
         if (scope && !(scope as ScalarScopeConstraint & { localProcedureScope?: true }).localProcedureScope) return;
         local ||= !!scope;
         if (scope && (marked as ScopePredicateConstraint).clinical && (marked as ScopePredicateConstraint).localPredicate) {

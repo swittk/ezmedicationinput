@@ -396,9 +396,9 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   // The same incidence that bounds chart visits also establishes where a
   // fronted predicate begins. A suffix indication before a different Action
   // has no such witness. Do not infer direction from neighboring words.
-  context.clinicalCache.frontedDirectiveTarget = (start, target, end) => {
+  context.clinicalCache.frontedDirectiveEnd = (start, target) => {
     const member = byStart[start];
-    return member?.start === start && member.body === target && member.end === end;
+    return member?.start === start && member.body === target ? member.end : undefined;
   };
   return {
     admits(start: number, end: number) {
