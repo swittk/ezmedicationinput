@@ -9445,6 +9445,7 @@ export function instructionActionLexicalCandidates(
     let checkedMeasuredTimeBoundary = false;
     let measuredTimeBeforeEllipsis: ReturnType<typeof buildActionFrame>;
     let atomicMeasuredTimeEnd: number | false | undefined;
+    let coordinatedTimeEnd: number | undefined;
     let checkedMeasuredSiteBoundary = false;
     let indicatedAmount: { complete: NonNullable<typeof completedValence>; end: number } | undefined;
     let alternativeResultEnd: number | undefined;
@@ -10061,6 +10062,7 @@ export function instructionActionLexicalCandidates(
           if (atomicMeasuredTimeEnd === undefined)
             atomicMeasuredTimeEnd = governedTimeOperand(parts, lead, end, sourceText, options)?.end ?? false;
           if (atomicMeasuredTimeEnd === index) {
+            coordinatedTimeEnd = index;
             const scalar = plainClinicalNumberAt({ tokens: parts, options, limit: end }, nextStart);
             const timing = scalar && governedTimeOperand(parts, scalar.numericIndex + 1, end, sourceText, options);
             const daypart = timing?.direct && timing.event && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(timing.event);
@@ -11561,16 +11563,18 @@ export function instructionActionLexicalCandidates(
     if (!measuredTimeBeforeEllipsis) {
       const peer = sharedClockMember;
       let displacedTime: ReturnType<typeof buildActionFrame>;
-      if (peer) {
-        const marker = parts[peer.stop].sourceStart;
-        const amountEnd = parts[peer.amountEnd - 1].sourceEnd;
-        // An opaque wide nominal cannot stand in for both the first
-        // recipient's Time and a separately written peer's Amount. Recover
-        // the narrower source only if its original selected Time is present.
+      const stop = peer?.stop ?? coordinatedTimeEnd;
+      if (stop !== undefined) {
+        const marker = parts[stop].sourceStart;
+        const nextEnd = peer ? parts[peer.amountEnd - 1].sourceEnd : parts[stop + 1].sourceEnd;
+        // An opaque nominal that crosses coordination does not invalidate
+        // an independently complete Time before it. Keep both lexical
+        // readings; the following words do not thereby acquire an Amount.
         for (const argument of built.frame.args) {
           if (!argument.span || argument.role !== AdviceArgumentRole.Object ||
-              argument.span.start >= marker || argument.span.end < amountEnd) continue;
-          const local = closedMeasuredTimePrefix(peer.stop, peer.stop);
+              argument.span.start >= marker || argument.span.end < nextEnd ||
+              !peer && (!unresolvedObjectArgument(argument) || argument.components?.length)) continue;
+          const local = closedMeasuredTimePrefix(stop, stop);
           if (local?.frame.args.some(isClockTimeArgument)) displacedTime = local;
           break;
         }
