@@ -556,7 +556,7 @@ function closedMaterialProcedure(sign: HpsgSign): boolean {
   return boundedMaterialActivity(sign) || !head.dose && !!head.method?.procedureHead && valence.instructionDirectives?.length === 1 &&
     valence.instructionDirectives[0].activityForm !== "nonfinite" && closedIndependentProcedure(sign);
 }
-function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
+export function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
   if (independentDirectiveSentence(sign, context) || indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context) ||
       closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context) || signedSentenceOperand(sign, context)) return true;
   if (sign.type !== "method-sign") return false;

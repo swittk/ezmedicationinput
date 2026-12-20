@@ -14,7 +14,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scalarScopeReceivingRoles, scalarUnificationConstraint, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -145,7 +145,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
+  completeLocalUtterance, independentInstructionOperand, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   sourceClosedProcedure, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, certifyAuthoredText, postposedAuthoredText,
@@ -13209,7 +13209,10 @@ function groundedSentenceRegion(
   if (!anchored && !measuredNominal && observeLocalProduct) {
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end > end) continue;
-      if (sourceClosedProcedure(sign, context) ||
+      // A typed receiving port can nominate a local proof in either surface order.
+      // The complete original predicate and its actual recipient must still close below.
+      const target = observeCondition && scalarUnificationConstraint(sign, context);
+      if (sourceClosedProcedure(sign, context) || target && scalarScopeReceivingRoles(target).scopeTarget ||
           observeCondition && sign.synsem.valence.instructionCondition?.predicate?.span && scopePredicateConstraint(sign)?.localPredicate) {
         anchored = true;
         break;
@@ -13839,7 +13842,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
       if (!owner || coordinated) return;
     }
-    hasProduct ||= coordinated || scalar;
+    hasProduct ||= coordinated || scalar || localConditions.has(start);
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
     scopes.push({ start, end, link: cut, signed });
@@ -13871,7 +13874,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const received = new Set<ConditionWitness>();
     function accept(synsem: HpsgSynsem) {
       for (const condition of synsem.valence.instructionConditionAntecedents ?? []) {
-        if (!condition.frames?.length || condition.targetStart < from || condition.targetEnd > to) continue;
+        const prn = synsem.valence.prn;
+        const indication = condition.prnReading?.conditional && condition.prnReading.sourceRange;
+        const receivesIndication = !!indication && prn?.enabled && prn.sourceRange?.start === indication.start &&
+          prn.sourceRange.end === indication.end;
+        if (!condition.frames?.length && !receivesIndication || condition.targetStart < from || condition.targetEnd > to) continue;
         const root = condition.predicate;
         const range = root?.span;
         const witness = claims.starts.get(range?.start ?? condition.sourceStart)?.get(range?.end ?? condition.sourceEnd);
@@ -13916,6 +13923,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!utterance) {
       const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
       const frames = valence.instructionActions;
+      if (ranges && independentInstructionOperand(sign, context)) return true;
       if (!head.dose && frames?.length === 1) {
         if (ranges && independentNominalDirective(sign.synsem, context.options, true)?.args.length)
           return selectedDirectiveClosure(sign).closed;
@@ -13957,6 +13965,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (!member.synsem.valence.instructionReferences?.length &&
           independentNominalDirective(member.synsem, context.options, true)?.args.length) continue;
       const original = memberSigns.get(member);
+      if (original && localConditions.has(original.span.start) && independentInstructionOperand(original, context)) continue;
       if (!original || dose || !hasSelectedQualifiedProduct(member.synsem) ||
           !selectedDirectiveClosure(original).closed) return false;
     }

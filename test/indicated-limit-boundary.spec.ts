@@ -57,3 +57,23 @@ it("does not lend the preceding tablet's Method to an independent occurrence cei
     expect(rows[1].syntax?.prn?.reason?.coding).toMatchObject(coding);
   }
 });
+
+it("retains each locally bound indication and its own allowance through repeated independent scopes", () => {
+  const commands: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const limit = "up to " + (3 + i) + " doses every " + (i % 2 ? 8 : 4) + " hours";
+    commands.push(i % 2 ? limit + ", if fever" : "If clinic shimmer, " + limit);
+  }
+  const parsed = parseSig(commands.join("; "), options);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(commands.length);
+    for (let i = 0; i < rows.length; i++) {
+      expect(rows[i].amounts?.length ?? 0).toBe(0);
+      expect(rows[i].asNeeded).toBe(true);
+      expect(rows[i].syntax?.prn?.reason?.coding?.code).toBe(i % 2 ? "386661006" : "shimmer");
+      expect(rows[i].schedule?.recurrence).toMatchObject({ countMax: 3 + i, period: i % 2 ? 8 : 4, periodUnit: "h" });
+    }
+  }
+});
