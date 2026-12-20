@@ -9417,26 +9417,30 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
  * introduces an independent recipient. A conjunct with no Method can
  * instead close an Activity inside that recipient, before selection of
  * the next branch. The outer sequence has no choice aliases. */
-function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (sign: HpsgSign) => void) {
   const lexical = sole(starts[0], sign => !!sign.synsem.head.dose?.actionBinding?.preparation);
   const projected = context.clinicalCache.explicitConjunction && context.clinicalCache.preparationDestinations?.size === 1;
-  if (!lexical && !projected) return;
+  const bare = !lexical && !projected;
+  // A local Site is selected by its original Action. A measured transfer
+  // can surround that group but is not a grammatical daughter of it.
+  if (bare && !starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration" &&
+      sign.synsem.valence.instructionActions?.[0]?.args[0]?.role === AdviceArgumentRole.Site)) return;
   const disjunction = starts.some(group => group?.some(d => d.sign?.synsem.cont.coordinationMarker?.coordination === "disjunction"));
   const run = projected ? timedRecipientOperands(context, starts, disjunction) : undefined;
-  if (!disjunction && !run) return;
+  if (!disjunction && !run && !bare) return;
   const preparation = run?.preparation ?? lexical;
   const binding = preparation?.synsem.head.dose?.actionBinding;
-  if (!preparation || !binding || binding.administration || !binding.argument.quantity) return;
-  const row = starts[preparation.span.end];
+  if (!bare && (!preparation || !binding || binding.administration || !binding.argument.quantity)) return;
+  const row = preparation && starts[preparation.span.end];
   const entrance = soleSequenceLink(row) ?? sole(row, implicitCoordinationDelimiter);
-  if (!context.clinicalCache.explicitConjunction && !entrance) return;
+  if (!bare && !context.clinicalCache.explicitConjunction && !entrance) return;
   let course: HpsgSign | undefined;
-  if (!entrance) for (let at = preparation.span.end; at < context.limit; at++) {
+  if (preparation && !entrance) for (let at = preparation.span.end; at < context.limit; at++) {
     const bound = activityCourse(starts[at]);
     if (bound?.span.end === context.limit) { course = bound; break; }
   }
   const spans = run?.spans ?? signedArguments(context, starts, course?.span.start ?? context.limit, entrance);
-  if (!spans || !run && (spans[0]?.owner !== selectedActionOrigin(binding.frame) ||
+  if (!spans?.length || !bare && !run && (!binding || !preparation || spans[0]?.owner !== selectedActionOrigin(binding.frame) ||
       spans[0].end !== preparation.span.end || spans[1]?.start !== (entrance ?? preparation).span.end)) return;
 
   const ending = soleSequenceLink(starts[context.limit - 1]);
@@ -9445,12 +9449,12 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   // An independently timed support follows the whole choice.
   // Each selected Site must remain in its own branch, even when
   // the preparation and support use implicit sequence markers.
-  const timed = !!entrance && !run && last.end === (terminal?.span.start ?? context.limit) &&
+  const timed = (!!entrance || bare) && !run && last.end === (terminal?.span.start ?? context.limit) &&
     last.owner?.args[0]?.role === AdviceArgumentRole.Time &&
     !!starts[last.start]?.some(d => d.sign?.synsem.head.method?.supportVerb);
-  if (!timed && !context.clinicalCache.explicitConjunction &&
+  if (!bare && !timed && !context.clinicalCache.explicitConjunction &&
       !starts[entrance!.span.end]?.some(d => d.sign?.synsem.head.method?.procedureHead)) return;
-  let initial = run?.initial ?? preparation, edge = run?.edge ?? entrance, firstSite = run?.firstSite ?? 1;
+  let initial = run?.initial ?? preparation, edge = run?.edge ?? entrance, firstSite = run?.firstSite ?? (bare ? 0 : 1);
   const members: HpsgSign[] = [], markers: HpsgSign[] = [];
   const owners: AdviceFrame[] = [];
   const a = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, left, right);
@@ -9461,7 +9465,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
   // A preparation can close on a local procedure with several
   // governed complements before a separate choice selects its Sites.
   const prefix = spans[1], source = prefix?.owner;
-  if (!run && entrance && source && source.args[0]?.role !== AdviceArgumentRole.Site &&
+  if (binding && preparation && !run && entrance && source && source.args[0]?.role !== AdviceArgumentRole.Site &&
       starts[prefix.start]?.some(d => d.sign?.synsem.head.method?.procedureHead)) {
     let stop = prefix.end;
     while (spans[firstSite + 1]?.event && spans[firstSite + 1].start === stop)
@@ -9527,7 +9531,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
       equalStructuredValues(e.source, event.synsem.cont.eventSelections![0].source));
   }
   let shared: HpsgSign | undefined;
-  let alternative = false, additive = false;
+  let alternative = false, additive = false, repeatedAlternative = false;
   for (let i = firstSite; i < spans.length; i++) {
     const { owner, start, end } = spans[i];
     const amount = disjunction && run ? owner?.args.find(a => a.role === AdviceArgumentRole.Amount) : undefined;
@@ -9580,7 +9584,8 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
       const link = mark.synsem.cont.coordinationMarker;
       if (!link?.sourceRange || link.implicit || mark.synsem.cont.instructionRelationMarkers?.length) return;
       if (link.coordination === "disjunction") {
-        if (pending || alternative && !timed && !run) return;
+        if (pending) return;
+        if (alternative) repeatedAlternative = true;
         alternative = true;
       } else if (link.coordination !== "conjunction") return;
       else additive = true;
@@ -9665,7 +9670,10 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     members.push(member);
     owners.push(owner);
   }
-  if (!alternative && !run || !additive && initial === preparation && !timed || pending || timed && !support) return;
+  if (pending || timed && !support) return;
+  const preparedScope = !bare && (alternative || run) && (additive || initial !== preparation || timed) &&
+    (!repeatedAlternative || timed || run);
+  if (!preparedScope && (members.length < 2 || !alternative && !additive)) return;
   const body = joinLinkedOperands(members, i => markers[i].synsem.cont.coordinationMarker!.coordination === "conjunction"
     ? "coordination" : undefined, (a, i, b) => attach(a, markers[i - 1], b));
   if (!body || run && alternative && !shared) return;
@@ -9676,21 +9684,24 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     if (!scheduled || scheduled.synsem.cont.utterance?.members.length !== owners.length) return;
     group = scheduled;
   }
-  let root = attach(initial, edge, group);
+  let root = initial ? attach(initial, edge, group) : group;
   if (root && shared) root = closeSupportWarning(context, starts, root, context.limit);
   else if (root && support) {
     if (timed && terminal) support = registeredNativeDaughter(UTTERANCE_RULE, context, support, terminal);
     root = support && attach(root, separator, support);
   }
   if (root && course) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, course);
-  const value = root?.synsem.cont.utterance;
+  if (!preparedScope && root && terminal && root.span.end === terminal.span.start)
+    root = registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal);
+  const value = root?.synsem.cont.utterance, offset = initial ? 1 : 0;
   if (!root || root.warnings?.length || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
-      !value || value.pending || (!shared && (run ? !run.terminal.owns(root) : value.adjuncts?.length)) || value.links.length !== value.members.length - 1 ||
-      value.members[0].synsem.head.dose?.actionBinding?.argument !== binding.argument ||
-      value.members.length !== owners.length + (support && !shared ? 2 : 1) ||
+      !value || value.pending || value.links.length !== value.members.length - 1 ||
+      value.members.length !== offset + owners.length + (support && !shared ? 1 : 0) ||
+      initial && (!binding || value.members[0].synsem.head.dose?.actionBinding?.argument !== binding.argument)) return;
+  if (preparedScope && (!shared && (run ? !run.terminal.owns(root) : value.adjuncts?.length) ||
       (shared ? !run || value.members[0].choice || !equalStructuredValues(
         value.members[0].synsem.valence.site?.range, run.destination.synsem.valence.site?.range)
-        : run ? !coordinatedPreparation(root) : !recipientScope(root))) return;
+        : run ? !coordinatedPreparation(root) : !recipientScope(root)))) return;
   if (course) {
     const duration = course.synsem.head.schedule!;
     for (const { synsem } of value.members) {
@@ -9700,10 +9711,10 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
             r.end === course!.tokens[course!.tokens.length - 1].sourceEnd)) return;
     }
   }
-  if (!entrance && !support && compoundRecipientOrigin(value.members[1]) !== spans[1].owner) return;
+  if (preparedScope && !entrance && !support && compoundRecipientOrigin(value.members[1]) !== spans[1].owner) return;
   for (let i = 0; i < owners.length; i++) {
-    const member = value.members[i + 1], source = member.synsem.valence.site?.actionOwner;
-    if (member.allowance || !source || selectedActionOrigin(source) !== owners[i]) return;
+    const member = value.members[offset + i], source = member.synsem.valence.site?.actionOwner;
+    if (member.allowance || !source || selectedActionOrigin(source) !== owners[i] || !preparedScope && member.synsem.head.dose) return;
     if (shared) {
       const expected = members[i].synsem.head.dose?.actionBinding?.argument;
       const s = member.synsem, applied = s.valence.instructionSupports;
@@ -9711,18 +9722,22 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
           applied[0].administration !== source || !s.head.schedule?.when?.length ||
           !s.cont.eventSelections?.some(e => e.representation === "schedule" &&
             equalStructuredValues(e.source, shared!.synsem.cont.eventSelections![0].source))) return;
-    } else if (run) {
+    } else if (run || !alternative) {
       if (member.choice) return;
       continue;
     }
     if (!member.choice || member.choice.nested) return;
     if (i) {
-      const prior = value.members[i].choice!;
+      const prior = value.members[offset + i - 1].choice!;
       if (prior.groupId !== member.choice.groupId || (prior.branchId === member.choice.branchId) !==
           (markers[i - 1].synsem.cont.coordinationMarker!.coordination === "conjunction")) return;
     }
   }
-  return root;
+  // A procedure can also project a compound Action on one recipient.
+  // Without proof of the surrounding scope this is a licensed reading,
+  // not an exclusive winner: let it compete on the ordinary agenda.
+  if (preparedScope) return root;
+  offer(root);
 }
 
 /** An Action can already name its last Event in its lexical frame.
@@ -15825,7 +15840,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
     };
   },
-  independentMembers(context, starts, grammar, partial) {
+  independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
     const frontedCourse = native && !partial ? selectedFrontedCourse(context, starts) : undefined;
     // One fully witnessed calendar position per clause participates in the
@@ -15935,7 +15950,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (projected) return projected;
       const calendar = calendarPositionDomains(context, starts, UTTERANCE_RULE);
       if (calendar) return calendar;
-      const prepared = native && (selectedRecipientProduct(context, starts) ??
+      const prepared = native && (selectedRecipientProduct(context, starts, offer) ??
         preparedProcedureProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
           (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end)));
       if (prepared) return prepared;

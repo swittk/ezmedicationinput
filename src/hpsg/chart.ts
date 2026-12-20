@@ -249,9 +249,10 @@ export interface HpsgLexicalClosure<TContext> {
    * signs, but cannot close an agenda containing other reachable rules. */
   competingGrammar?(context: TContext, grammar: HpsgGrammar<TContext>): HpsgGrammar<TContext> | undefined;
   /** A gap does not release the arguments of an independent member.
-   * Only a domain that can certify their coverage may close a fragment. */
+   * Offer a licensed but nonexclusive whole reading to the same agenda.
+   * Only a domain that certifies its coverage and competitors may close. */
   independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
-    grammar: HpsgGrammar<TContext>, partial: boolean):
+    grammar: HpsgGrammar<TContext>, partial: boolean, offer: (sign: HpsgSign) => void):
     HpsgSign | LocalChartDomains | { observed: ObservedGoal<TContext> } | undefined;
   /** Necessary daughter capacity for a grammar-ranked root. Retry the
    * original competition when no complete preferred witness survives. */
@@ -4183,7 +4184,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const contiguousSource = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size;
   const proposal = options.bestOnly && projectRootRanks && lexicalClosure?.resolve
     ? connected ?? (contiguousSource && argumentsBound?.domains?.closedReadings ? argumentsBound.domains :
-        lexicalClosure.independentMembers?.(context, byStart, competingGrammar ?? grammar, !contiguousSource)) : undefined;
+        lexicalClosure.independentMembers?.(context, byStart, competingGrammar ?? grammar, !contiguousSource,
+          sign => { if (closedRoot(sign, limit)) enqueue(sign); })) : undefined;
   const prepared = competingGrammar ? undefined : proposal;
   if (competingGrammar && proposal) {
     // Positive native deductions remain candidates, not proof of a winner
