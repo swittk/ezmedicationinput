@@ -23898,12 +23898,13 @@ function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
 /** The Method itself can carry temporal arguments without an authored Amount.
  * This observation preserves the selected positive Action; it supplies no Dose. */
 function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, source: ScalarUnificationConstraint): ScalarAdministrationReceivingRead | undefined {
+  const selectedProcedureTime = !!source.localTimeIdentity && source.pendingProcedureAdjunctEnd !== undefined;
   const { head, valence, cont } = sign.synsem;
   const method = head.method, action = valence.instructionActions?.[0];
   const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context, true);
   const course = selectedScalarCourseRange(sign.synsem);
   const nominal = source.selectedMethodNominal ? action?.args[0] : undefined;
-  if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead && !nominal) ||
+  if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead && !nominal && !selectedProcedureTime) ||
       method.requiresPreparation || method.doseReference || !action ||
       !selectedActionOwnsMethod(action, method) || closure.heads.length !== 1 ||
       action.polarity || action.modality || valence.instructionActions?.length !== 1 ||
@@ -23923,9 +23924,9 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       const range = argument.span;
       if (!range || range.end <= end) continue;
       if (argument === nominal && action.args.length === 2) continue;
-      if (range.start < end || requiredSite || requiredIndication) return;
+      if (range.start < end || requiredSite && (!selectedProcedureTime || argument.role !== AdviceArgumentRole.Time || requiredSite.end > range.start) || requiredIndication) return;
       if (argument.role === AdviceArgumentRole.Site && !valence.site && !requiredTime && !requiredCourse &&
-          range.end === action.span.end) requiredSite = range;
+          (range.end === action.span.end || selectedProcedureTime)) requiredSite = range;
       else if (argument.role === AdviceArgumentRole.Time && !requiredTime) requiredTime = range;
       else if (argument.role === AdviceArgumentRole.Condition && !requiredTime && !requiredCourse &&
           range.end === action.span.end) requiredIndication = range;
@@ -24729,6 +24730,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
             terminal: false, terminalBody: false, frontedPendingRight: 0, pendingClockChoiceEnd: openTime.end }
         }, start, end);
       }
+      if (openTime && required && site && !modifier && source.selectedProcedureSite === "closed" &&
+          source.pendingProcedureAdjunctEnd === openTime.end && source.localTimeIdentity)
+        // The Site is filled; the same original Method still awaits its Time.
+        return scalarAdministrationReceiving(context, { ...prior, selectedSiteRange: site,
+          requiredSite: undefined }, start, end);
       if (openTime) {
         const times = modifier?.timeFrontier;
         const time = modifier?.immediateRange ?? times?.clock ?? times?.event ?? times?.authoredTime ??

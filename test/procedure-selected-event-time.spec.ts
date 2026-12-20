@@ -45,3 +45,24 @@ it("keeps both resulting temporal choices under their original fronted predicate
     expect(rows[0].amounts ?? []).toHaveLength(0);
   }
 });
+
+it.each([
+  ["Wash the hands after dinner. Take 2 tablets every morning", 0, "wash", "hands", "PCV", "MORN"],
+  ["Take 2 tablets in the morning. Wash the hands after dinner.", 1, "wash", "hands", "PCV", "MORN"],
+  ["ล้างมือหลังอาหารเย็น. กินยา 2 เม็ดตอนเช้า", 0, "wash", "hand", "PCV", "MORN"],
+  ["Zindle the hands after lunch. Take 2 tablets at noon", 0, "clinic-zindle", "hands", "PCD", "NOON"]
+] as const)("keeps the unmeasured and measured appointments separate in %s", (text, index, action, site, appointment, doseTime) => {
+  for (const rows of readings(text)) {
+    expect(rows).toHaveLength(2);
+    const procedure = rows[index], drug = rows[1 - index];
+    expect(procedure.syntax?.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: action }, args: [{ role: "site", normalized: site }, { role: "time" }]
+    }]);
+    expect(procedure.amounts ?? []).toHaveLength(0);
+    expect(procedure.schedule?.recurrence?.anchors).toEqual([appointment]);
+    expect(drug.amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+    expect(drug.target).toBeUndefined();
+    expect(drug.schedule?.recurrence?.anchors).toEqual([doseTime]);
+    for (const row of rows) expect(row.syntax?.instructionGraph?.opaqueSpans ?? []).toHaveLength(0);
+  }
+});
