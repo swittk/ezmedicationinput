@@ -313,7 +313,7 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
       if (kind === "administration" && action.polarity === AdvicePolarity.Negate ||
           kind === "prepare" || kind === "prepare_device") return false;
     }
-    return !pendingConditionalTarget(sign.synsem) && guardedInstruction(sign, true);
+    return !pendingConditionalTarget(sign.synsem) && guardedInstruction(sign, context);
   }
   // The next predicate selects its own consequent, not this nominal. Without
   // that owner the ordinary procedure-sequence construction can still relate
@@ -15974,7 +15974,7 @@ function groundedGuardJoin(left: HpsgSign, right: HpsgSign, context: HpsgClauseC
 /** A saturated instruction has its own predicate and its own selected
  * Action. It can coordinate with another independently guarded recipient
  * without becoming an administration or supplying that recipient's Dose. */
-function guardedInstruction(sign: HpsgSign, independent = false): boolean {
+function guardedInstruction(sign: HpsgSign, independent?: HpsgClauseContext): boolean {
   const { head, valence, cont } = sign.synsem, guards = valence.instructionConditionAntecedents;
   const actions = valence.instructionActions;
   if (head.dose || cont.utterance || !cont.scopeClosed || !guards?.length ||
@@ -16010,8 +16010,18 @@ function guardedInstruction(sign: HpsgSign, independent = false): boolean {
   }
   // A run of adjacent independent clauses is closed only when each
   // original guard consumes precisely its own ordered Action operands.
-  return index === actions.length && previousEnd === sign.tokens[sign.tokens.length - 1].sourceEnd &&
-    closed(sign) && selectedDirectiveClosure(sign).closed;
+  if (index !== actions.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  if (previousEnd === sign.tokens[sign.tokens.length - 1].sourceEnd) return true;
+  // A selected, untyped sentence can follow a fully closed predicate.
+  // Only the exact lexical row received by unification owns that suffix.
+  if (!independent || !valence.instructions?.length) return false;
+  let end = sign.span.end;
+  for (let i = valence.instructions.length - 1; i >= 0; i--) {
+    const suffix = authoredTextEndingAt(independent, end);
+    if (!suffix || valence.instructions[i] !== suffix.synsem.valence.instructions?.[0]) return false;
+    end = suffix.span.start;
+  }
+  return independent.tokens[end - 1]?.sourceEnd === previousEnd;
 }
 
 function separatelyGuarded(left: HpsgSign, body: HpsgUtterance): boolean {
@@ -21094,7 +21104,9 @@ function postposedTextCandidate(sign: HpsgSign): boolean {
   return sign.type === "instruction-sign" && isSentenceBoundaryChar(sign.tokens[0].original, 0) &&
     !!separatedInstructionText(sign);
 }
-const closedAuthoredSource = new WeakMap<HpsgClauseContext, WeakSet<HpsgSign>>();
+const closedAuthoredSource = new WeakMap<HpsgClauseContext, {
+  signs: WeakSet<HpsgSign>; endings: Map<number, HpsgSign | null>;
+}>();
 type DirectiveBoundary = { sentence: boolean; predicate: boolean };
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, DirectiveBoundary>>();
 /** A single original separator can carry a registered independent Then even
@@ -21143,7 +21155,7 @@ export function certifyAuthoredText(
   if (independent) independentDirectiveStarts.set(context, independent);
   else independentDirectiveStarts.delete(context);
   if (!sawCandidate) { closedAuthoredSource.delete(context); return; }
-  const certified = new WeakSet<HpsgSign>();
+  const certified = { signs: new WeakSet<HpsgSign>(), endings: new Map<number, HpsgSign | null>() };
   closedAuthoredSource.set(context, certified);
 
   // A feature supplied by an independent lexical owner remains live until
@@ -21176,12 +21188,18 @@ export function certifyAuthoredText(
       const { end } = sign.span;
       if (nextOwner[i] < end ||
           end < context.limit && !isSentenceBoundaryChar(context.tokens[end].original, 0)) continue;
-      certified.add(sign);
+      certified.signs.add(sign);
+      const previous = certified.endings.get(end);
+      certified.endings.set(end, previous === undefined || previous === sign ? sign : null);
     }
   }
 }
+/** Keep the ordinary chart for competing source readings at the same boundary. */
+export function authoredTextEndingAt(context: HpsgClauseContext, end: number) {
+  return closedAuthoredSource.get(context)?.endings.get(end) ?? undefined;
+}
 export function postposedAuthoredText(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  return closedAuthoredSource.get(context)?.has(sign) === true;
+  return closedAuthoredSource.get(context)?.signs.has(sign) === true;
 }
 /** A bare nominal that selects a sibling head is not an independent scope
  * adjunct. Its complement still participates in ordinary Site unification. */

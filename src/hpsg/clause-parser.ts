@@ -150,7 +150,7 @@ import {
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, implicitSequenceDelimiter,
+  beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, selectedCourseConditionDaughters, coursePositionOwner, closedScopedAdvice,
 } from "./utterance";
 
@@ -14898,10 +14898,24 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (child && "completeProduct" in child && child.completeProduct && child.localOperandSpans && child.unrestricted)
       return { ...child, localOperandSpans: child.localOperandSpans, unrestricted: child.unrestricted, completeProduct: child.completeProduct };
   });
+  // Ask the forest for the complete host before its certified opaque suffix,
+  // not just the larger span. A span request is not a new grammar production.
+  const spans = nested?.spans ?? scopes;
+  const hosts: { start: number; end: number; suffixes: HpsgSign[] }[] = [];
+  for (const scope of scopes) {
+    let end = scope.end, suffixes: HpsgSign[] | undefined;
+    for (;;) {
+      const suffix = authoredTextEndingAt(context, end);
+      if (!suffix || suffix.span.start <= scope.start) break;
+      (suffixes ??= []).push(suffix);
+      end = suffix.span.start;
+    }
+    if (suffixes) hosts.push({ start: scope.start, end, suffixes: suffixes.reverse() });
+  }
   const domain = {
     acceptsLocalSelectedRequests: true as const,
     memberEnds: ends,
-    localOperandSpans: nested?.spans ?? scopes,
+    localOperandSpans: hosts.length ? [...spans, ...hosts] : spans,
     refinesLocalRoot: refinesLocalTemporalOwner,
     unrestricted(start: number, end: number) { return withinLocalOperand(start, end) && (!local || nested?.unrestricted(start, end) !== false); },
     admits(start: number, end: number) { return !local || withinLocalOperand(start, end) && nested?.admits(start, end) !== false; },
@@ -14952,6 +14966,26 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (nested) {
         const rows = nested.collect(inventory, unique);
         if (!rows) return;
+        inventory = rows;
+      }
+      if (hosts.length) {
+        const rows = inventory.slice();
+        for (const host of hosts) {
+          // Unchanged opaque rows have no valence of their own. Build their
+          // ordered native sign once, without rebuilding it for every host.
+          const suffix = joinIndependentOperands(host.suffixes.slice(), (left, _index, right) =>
+            registeredNativeDaughter(UNIFY_ADJACENT, context, left, right));
+          if (!suffix) continue;
+          let expanded: { sign?: HpsgSign }[] | undefined;
+          for (const { sign } of inventory[host.start] ?? []) {
+            if (!sign || sign.span.end !== host.end) continue;
+            const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, suffix);
+            if (!selected) continue;
+            expanded ??= [...(inventory[host.start] ?? [])];
+            expanded.push({ sign: selected });
+          }
+          if (expanded) rows[host.start] = expanded;
+        }
         inventory = rows;
       }
       const marked = new Map<HpsgSign, Annex>(), annexCandidates = new Map<HpsgSign, Annex>();
