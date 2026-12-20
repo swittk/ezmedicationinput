@@ -13683,8 +13683,31 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
 /** The same grounded source interface lets the chart rank each local
  * operand once before the original utterance relation folds them. */
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const cuts = authoredSentenceDelimiters(context, starts, false, true, true);
-  if (!cuts) return;
+  let cuts = authoredSentenceDelimiters(context, starts, false, true, true);
+  const coordinate = !cuts;
+  if (coordinate) {
+    if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration")) return;
+    const graph = lexicalCoordinationCuts(starts, context.limit);
+    if (!graph) return;
+    cuts = [];
+    let kind: "conjunction" | "disjunction" | undefined;
+    for (let i = 1; i < context.limit; i++) if (graph.cuts[i] !== graph.cuts[i + 1]) {
+      let mark: HpsgSign | undefined;
+      for (const { sign } of starts[i] ?? []) {
+        if (!sign || !graph.suffix[sign.span.end]) continue;
+        const marker = sign.synsem.cont.coordinationMarker;
+        if (sign.type === "connector-sign" && marker?.sourceRange && !marker.implicit &&
+            (marker.coordination === "conjunction" || marker.coordination === "disjunction")) {
+          if (mark || kind && marker.coordination !== kind) return;
+          kind = marker.coordination;
+          mark = sign;
+        } else if (sign.synsem.cont.eventSyntax?.kind !== "connector") return;
+      }
+      if (!mark) return;
+      cuts.push(mark);
+    }
+  }
+  if (!cuts?.length) return;
   const ends = new Int32Array(context.limit + 1);
   const scalarEnds = new Map<number, number>();
   const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
@@ -13701,6 +13724,24 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (kind === "scalar") scalar = true;
       else coordinated = true;
     }, signed)) return;
+    if (coordinate) {
+      if (signed) return;
+      // A repeated independent Action must cover the whole operand.
+      // An internal Event, shared suffix or unresolved reference cannot
+      // establish this boundary by its spelling or by having a connector.
+      const begin = context.tokens[start].sourceStart, finish = context.tokens[end - 1].sourceEnd;
+      let owner: AdviceFrame | undefined;
+      for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+        if (!sign) return;
+        for (const selected of sign.synsem.valence.instructionActions ?? []) {
+          const action = selectedActionOrigin(selected);
+          if (owner && owner !== action || action.span.start !== begin || action.span.end !== finish ||
+              action.polarity || action.modality) return;
+          owner = action;
+        }
+      }
+      if (!owner || coordinated) return;
+    }
     hasProduct ||= coordinated || scalar;
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
@@ -13764,7 +13805,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       return measured === 1 && selectedDirectiveClosure(sign).closed;
     }
     for (const member of utterance.members) {
-      if (member.choice || member.synsem.nonlocal?.scopeRequirements?.length) return false;
+      if (member.synsem.nonlocal?.scopeRequirements?.length || member.choice && !coordinate) return false;
       const dose = member.synsem.head.dose;
       if (dose?.unit && !dose.defaulted && !dose.unresolvedAmount) continue;
       if (!member.synsem.valence.instructionReferences?.length &&
@@ -13810,6 +13851,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
         return registeredNativeDaughter(relation, context, left, right);
       };
+      const original: HpsgSign[] = [];
       const root = completeClosedNativeProduct(scopes, inventory, (sign, scope) => scope.signed
         ? localSigned(sign, scope.signed) : closed(sign) || hasSigned &&
           !!sign.synsem.head.dose?.actionBinding && !sign.synsem.head.dose.unresolvedAmount && !sign.synsem.head.dose.defaulted &&
@@ -13837,7 +13879,12 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         }
         const span = closed[0]?.span;
         const selected = unique(closed) ?? (span ? rank(closed, span.end, undefined, span.start) : undefined);
-        if (selected) return sources.get(selected);
+        if (selected) {
+          const source = sources.get(selected);
+          if (coordinate && source) original.push(source);
+          return source;
+        }
+        if (coordinate) return;
         // Favor a preview with the most explicit shared source roles.
         // Size only chooses a proof to try. Every rival must actually be
         // equivalent or a restriction of that same authored modifier.
@@ -13856,6 +13903,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         return closed.every(other => other === reading || refinesLocalSchedule(proof, reading, other))
           ? sources.get(reading) : undefined;
       }, link);
+      if (coordinate) {
+        const phrase = root?.synsem.cont.utterance;
+        if (!phrase || phrase.pending || phrase.adjuncts?.length ||
+            phrase.members.length !== scopes.length || original.length !== scopes.length) return;
+        for (let i = 0; i < original.length; i++) {
+          const member = phrase.members[i];
+          if (original[i].synsem.cont.utterance || !equalStructuredValues(member.synsem, original[i].synsem)) return;
+        }
+      }
       return root && terminal ? link(root, terminal) : root;
     }
   };
