@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, EventTiming, FhirPeriodUnit, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
 const source = "Instill 1 drop in left eye and right 2 drops daily";
 const system = "http://snomed.info/sct";
@@ -102,5 +102,61 @@ it("does not infer a contralateral target past a separate sentence", () => {
   for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
     const rows = importCanonicalCourse(structuredClone(wire)).stages[0].administrations;
     expect(rows.some(row => row.target?.coding?.[0]?.code === "1290032005")).toBe(false);
+  }
+});
+
+it.each([
+  ["Instill 1 drop in the left eye and right 2 drops and 3 drops in the left eye", "left eye", undefined],
+  ["Instill 1 drop in the left ear and right 2 drops or 3 drops in the left eye at bedtime", "left ear", "HS"]
+] as const)("does not require or invent a Time to close a measured nominal: %s", (text, first, thirdTime) => {
+  const result = parseSig(text);
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages[0].administrations;
+    expect(rows.map(a => [a.target?.text, a.amounts?.[0]?.quantity?.value, a.schedule?.recurrence?.frequency,
+      a.schedule?.recurrence?.anchors?.[0]])).toEqual([
+      [first, 1, undefined, undefined], [first.replace("left", "right"), 2, undefined, undefined],
+      ["left eye", 3, undefined, thirdTime]]);
+    if (thirdTime) {
+      expect(rows[0].choice?.branchId).toBeTruthy();
+      expect(rows[1].choice?.branchId).toBe(rows[0].choice?.branchId);
+      expect(rows[2].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+    }
+  }
+});
+
+it("keeps bedtime on the alternative with its own named recipient", () => {
+  const result = parseSig("Instill 1 drop in the left eye daily and 2 drops in the right eye or 3 drops in the left ear at bedtime");
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages[0].administrations;
+    expect(rows.map(a => [a.target?.text, a.schedule?.recurrence?.frequency, a.schedule?.recurrence?.anchors?.[0]]))
+      .toEqual([["left eye", 1, undefined], ["right eye", undefined, undefined], ["left ear", undefined, "HS"]]);
+  }
+});
+
+it("retains both measured targets when a trailing time alternative has no local amount", () => {
+  const result = parseSig("Instill 1 drop in left eye and right 2 drops or at bedtime");
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages[0].administrations;
+    expect(rows.map(a => [a.target?.text, a.amounts?.[0]?.quantity?.value]))
+      .toEqual(expect.arrayContaining([["left eye", 1], ["right eye", 2]]));
+    // A later grammar may represent the genuine alternative. Until then
+    // its original words must survive rather than disappearing from the SIG.
+    if (!rows.some(a => a.choice && a.schedule?.recurrence?.anchors?.includes(EventTiming["Before Sleep"]))) {
+      expect(result.meta.leftoverText).toContain("or at bedtime");
+      expect(rows.some(a => a.schedule?.recurrence?.anchors?.includes(EventTiming["Before Sleep"]))).toBe(false);
+    }
+  }
+});
+
+it("leaves the PRN on the second independently measured recipient", () => {
+  const result = parseSig("Instill 1 drop in the left eye daily and right 2 drops as needed");
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages[0].administrations;
+    expect(rows.map(a => [a.target?.text, a.amounts?.[0]?.quantity?.value, !!a.asNeeded,
+      a.schedule?.recurrence?.frequency])).toEqual([["left eye", 1, false, 1], ["right eye", 2, true, undefined]]);
   }
 });

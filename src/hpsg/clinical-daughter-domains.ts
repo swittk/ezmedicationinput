@@ -1325,6 +1325,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   let openCourse: HpsgSign | undefined;
   let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
   let competingOpaque: HpsgSign[] | undefined;
+  let unanchoredSite = false;
   let event: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>["combine"] | undefined;
   function eventMother(left: HpsgSign, right: HpsgSign) {
     return (event ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine)(left, right);
@@ -1870,11 +1871,11 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         // An alternative Day with no local Time shares the preceding
         // temporal predicate. Its own signed scope is a Calendar, not a
         // second independently selected Time.
-        if (inputs && !previous.time!.synsem.head.schedule?.dayOfWeek) return;
+        if (inputs && !previous.time?.synsem.head.schedule?.dayOfWeek) return;
         member.antecedent = previous.antecedent ?? previous;
         if (!member.antecedent.daughters.some(d => d.synsem.head.dose?.unit)) return;
         time = member.calendarList?.first ?? actual;
-        if (previous.time!.synsem.head.schedule?.dayOfWeek || member.daughters.length > 1) sharedAmount = true;
+        if (previous.time?.synsem.head.schedule?.dayOfWeek || member.daughters.length > 1) sharedAmount = true;
         break;
       }
     }
@@ -1906,12 +1907,12 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     // Recurrence or weekday alone can license a measured position.
     // Resolve these after a possible local Clock or Event.
     if (!time && dose) time = cadence ?? (days ? member.daughters.find(d => d.synsem.head.schedule?.dayOfWeek?.length) : undefined);
-    // A complete measured Site may coordinate with a second measured recipient.
-    // Do not demand a separate Time on the first conjunct: only the native
-    // join can determine whether a following Time belongs to both recipients.
-    if (!time && !(unify && dose && site && member.owner && !openArgument(member) &&
-        starts[at]?.some(({ sign }) => sign?.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
-          !sign.synsem.cont.coordinationMarker.implicit && siteMeasureEntrance(starts, sign.span.end)))) return;
+    // A measured Site has its own Amount even without a Time. Only the
+    // registered joins decide whether a following Time is shared.
+    if (!time) {
+      if (!unify || !dose || !site || openArgument(member)) return;
+      unanchoredSite = true;
+    }
     if (!member.antecedent && !dose && !(site && member.owner)) return;
     if (homograph) {
       if (!time) return;
@@ -2028,7 +2029,27 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     }
     at = marker.span.end;
   }
+  // An untimed measured Site alone does not establish the scope of a later
+  // Time. A dependent nominal, unlike an independent measured operand,
+  // supplies a registered join whose original source must survive.
   if (inputs || competingOpaque) return;
+  if (unanchoredSite) {
+    let previous: HpsgSynsem["valence"]["site"], witnessed = false;
+    for (const member of members) {
+      let recipient: HpsgSynsem["valence"]["site"];
+      for (const daughter of member.daughters) if (daughter.synsem.valence.site) {
+        recipient = daughter.synsem.valence.site;
+        break;
+      }
+      if (member.link === "coordination" && previous && recipient?.lateralComplementRequired &&
+          fillLateralSite(recipient, previous, context.options)) {
+        witnessed = true;
+        break;
+      }
+      previous = recipient;
+    }
+    if (!witnessed) return;
+  }
   // A competing Time still needs the full attachment ranking when
   // another member already selects the Substance lexically.
   if (selectedMedium && members.some(m => m.accompaniment && m.accompaniment.span.start === m.time?.span.start)) return;
@@ -3079,7 +3100,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if (member.marker) tails[member.marker.span.start] = member;
     if (member.groupBound) cells[member.groupBound.span.start] = member;
     if (attachments && member.marker) {
-      attachments.set(member.time!.span.end, member);
+      if (member.time) attachments.set(member.time.span.end, member);
       for (const d of member.daughters) if (d.synsem.head.dose) attachments.set(d.span.end, member);
     }
     if (patientActivities || openArgument(member) && !attachments) {
@@ -4364,12 +4385,12 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (split >= tail.end || (readProvisional(observe) || terminal) && independentOperand(tail) &&
             left === tail.marker && right.span.end >= tail.end) return true;
         const edge = split === tail.start ? right.span.end : split;
-        const time = tail.time!;
-        if (edge === time.span.end ||
+        const time = tail.time;
+        if (time && (edge === time.span.end ||
             time.synsem.head.schedule?.dayOfWeek?.length &&
               tail.daughters.some(d => d.synsem.head.dose?.actionBinding && d.span.end === edge) ||
-            edge > tail.end && time.span.end === tail.end && !time.synsem.head.schedule?.dayOfWeek) return true;
-        return (split === tail.start || right.span.end >= time.span.end) && tail.daughters.some(d =>
+            edge > tail.end && time.span.end === tail.end && !time.synsem.head.schedule?.dayOfWeek)) return true;
+        return (split === tail.start || !!time && right.span.end >= time.span.end) && tail.daughters.some(d =>
           d.synsem.valence.site && edge >= d.span.start && edge < d.span.end);
       }
       if (!closed && split > tail.start) return right.span.end <= tail.end;
@@ -5211,8 +5232,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           const previous = rows[position - 1];
           if (!oppositeBranches(previous.choice, selected.choice) ||
               !previous.synsem.head.dose || !realizesAmount(previous.synsem.head.dose, selected.synsem.head.dose) ||
-              member.time!.synsem.head.schedule?.dayOfWeek && !prior.time!.synsem.head.schedule?.dayOfWeek &&
-                !realizes(context, prior.time!.synsem, selected.synsem, prior.owner, true, true)) return false;
+              member.time?.synsem.head.schedule?.dayOfWeek && prior.time && !prior.time.synsem.head.schedule?.dayOfWeek &&
+                !realizes(context, prior.time.synsem, selected.synsem, prior.owner, true, true)) return false;
           // The authored dose range is licensed on the antecedent.
           // An elided operand must retain its Method and the selected
           // Amount argument, but need not introduce a second range.
