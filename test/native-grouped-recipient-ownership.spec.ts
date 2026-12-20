@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src";
+import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src";
 
 it.each([
   ["Apply 1 g to scalp and forehead BID, then 2 g BID",
@@ -65,12 +65,16 @@ it("an alternative Site group does not consume its unmeasured Method", () => {
   const parsed = parseSig(source);
   const native = parsed.meta.canonical.course!;
   const wire = projectCanonicalCourse(native);
-  for (const value of [native, wire.fhir, wire.fhirNext]) {
+  const group = parsed.meta.canonical.clauses[0].administrationTargetGroup!;
+  expect(group.coordination).toBe("disjunction");
+  expect(group.targets.map(target => target.text)).toEqual(["abdomen", "thigh"]);
+  for (const value of [native, wire.fhir, wire.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
     const rows = importCanonicalCourse(JSON.parse(JSON.stringify(value))).stages.flatMap(stage => stage.administrations);
-    expect(rows.every(row => !row.amounts?.length)).toBe(true);
-    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
-    const injection = actions.find(action => action.predicate.lemma === "inject");
-    expect(injection?.args.map(arg => arg.text).join(" ")).toMatch(/ใต้ผิวหนัง.*หน้าท้อง.*ต้นขา/u);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts ?? []).toEqual([]);
+    expect(rows[0].method?.coding?.[0]?.code).toBe("740685003");
+    expect(rows[0].route?.coding?.[0]?.code).toBe("34206005");
+    expect(rows[0].target?.text).toBe("abdomen or thigh");
   }
   expect(parsed.meta.leftoverText).toContain("ห้าม");
 });
