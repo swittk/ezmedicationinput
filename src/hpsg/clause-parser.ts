@@ -16687,7 +16687,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (coordination && !coordination.membership.continuationOnly) closedCoordinations.set(context, coordination);
     else if (region && !region.continuationOnly) closedProcedureRegions.set(context, region);
     const proof = coordination?.membership ?? region;
-    if (proof?.polarity && (proof.sharedPair || proof.opaqueEnd || proof.separators.some(marker => marker.implicit)))
+    if (proof?.polarity)
       publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
     // A measured Event's unit can be invisible as an independent lexical
     // sign. Only its actual original Action/Event mother covers that source.

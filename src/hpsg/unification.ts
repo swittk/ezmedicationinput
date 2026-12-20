@@ -6044,13 +6044,17 @@ function closedSequenceSites(a: HpsgSynsem, b: HpsgSynsem,
 
 export function groundedProcedureSite(source: HpsgSynsem | IndependentActionSource, site: HpsgSiteFeature): boolean {
   const frame = site.actionOwner;
-  if (!frame) return false;
+  return !!frame && !frame.polarity && !frame.modality && frame.force === AdviceForce.Sequence &&
+    groundedOwnedProcedureSite(source, site, frame);
+}
+
+function groundedOwnedProcedureSite(source: HpsgSynsem | IndependentActionSource,
+  site: HpsgSiteFeature, frame: AdviceFrame): boolean {
   const range = site.nominalRange ?? site.range;
   if (!range || source.head.method || source.head.dose ||
       source.head.schedule && source.head.schedule.attachmentClass !== "procedure" ||
       !("producing" in source) && (source.valence.prn || source.valence.instructionCondition ||
         source.valence.instructionReferences?.length || source.cont.scopedAdministrations?.length || source.nonlocal?.scopeRequirements?.length) ||
-      frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
       site.attachmentClass !== "procedure" || site.administrationOwner || site.destination ||
       site.coordination || site.distributive || site.lateralComplement || site.lateralComplementRequired ||
       site.administrationTargetCount || site.restrictions?.length || site.spatialRelation || site.preparationHeads?.length ||
@@ -6060,7 +6064,7 @@ export function groundedProcedureSite(source: HpsgSynsem | IndependentActionSour
   return false;
 }
 
-/** A Site grounded in its own affirmative Action is local to that conjunct.
+/** A Site grounded in its own Action is local to that conjunct.
  * An overt later Action with its own Site cannot continue the earlier
  * treatment locus (continuingTreatmentAction requires an unlocated step).
  * A subsequent application may still select the latter original Site. */
@@ -6075,6 +6079,12 @@ function independentlyGroundedProcedureSites(a: HpsgSynsem | IndependentActionSo
   if (!link || mark.implicit ||
       first.actionOwner.span.end > link.start || second.actionOwner.span.start < link.end ||
       selectedActionOrigin(first.actionOwner) === selectedActionOrigin(second.actionOwner)) return false;
+  const x = first.actionOwner, y = second.actionOwner;
+  if (x.polarity === AdvicePolarity.Negate && y.polarity === AdvicePolarity.Negate &&
+      x.force === AdviceForce.Warning && y.force === AdviceForce.Warning)
+    // Scope has already selected both negative owners. Their local Site
+    // arguments survive on the Actions, not as one shared treatment Site.
+    return groundedOwnedProcedureSite(a, first, x) && groundedOwnedProcedureSite(b, second, y);
   return groundedProcedureSite(a, first) && groundedProcedureSite(b, second);
 }
 
