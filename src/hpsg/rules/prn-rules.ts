@@ -1561,12 +1561,14 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const leadNeed = tokens.length > 1 ? resolveMedicationInstructionConcept(leadEnd.original, context.options) : undefined;
     let authoredNeed = leadNeed?.code === "needed" && leadNeed.role === AdviceArgumentRole.Condition
       ? { start: leadEnd.sourceStart, end: leadEnd.sourceEnd } : undefined;
+    let bareNeed: typeof authoredNeed;
     const predicate = context.tokens[cursor];
     if (hasConditionalReasonLead && cursor < context.limit && predicate && !context.state.consumed.has(predicate.index) &&
         resolveMedicationInstructionConcept(predicate.original, context.options)?.code === "needed" &&
         !isKnownPrnReasonText(context, predicate.original) &&
         (!context.options?.prnReasonSelections || !matchPrnReasonSelection(context.options.prnReasonSelections,
           createPrnReasonRequest(context, predicate.original, [predicate]).request))) {
+      bareNeed = { start: predicate.sourceStart, end: predicate.sourceEnd };
       const next = cursor + 1;
       const lower = next < context.limit ? normalizeTokenLower(context.tokens[next]) : undefined;
       const reason = lower && PRN_REASON_LEAD_INS.has(lower) &&
@@ -1579,7 +1581,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         closedNeed = needReasonEnd <= next;
       }
       if (reason || closedNeed) {
-        authoredNeed = { start: predicate.sourceStart, end: predicate.sourceEnd };
+        authoredNeed = bareNeed;
         tokens.push(predicate);
         cursor++;
       }
@@ -1640,7 +1642,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const reasonTokens: Token[] = [];
-    const prefixes: Array<{ tokens: Token[]; reasonTokens: Token[] }> = [];
+    const prefixes: Array<{ tokens: Token[]; reasonTokens: Token[]; end: number }> = [];
     let selectedReasonEnd = needReasonEnd;
     let observedFrequency: TextRange | undefined;
     let observedTokens: Set<Token> | undefined;
@@ -1723,7 +1725,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // must still bind the next predicate or Event to an actual target.
       if (reasonTokens.length && cursor >= needReasonEnd && (!observedFrequency || cursor >= selectedReasonEnd) &&
           (predicateBoundary || eventOffsetQuantityAt(context, cursor)))
-        prefixes.push({ tokens: tokens.slice(), reasonTokens: reasonTokens.slice() });
+        prefixes.push({ tokens: tokens.slice(), reasonTokens: reasonTokens.slice(), end: cursor });
       if (
         hasConditionalReasonLead &&
         reasonTokens.length > 0 &&
@@ -1747,7 +1749,22 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       reasonTokens.push(context.tokens[cursor]);
     }
 
-    const signs = [{ tokens, reasonTokens }, ...prefixes].map(({ tokens, reasonTokens }) => {
+    const signs = [{ tokens, reasonTokens, end: cursor }, ...prefixes].map(({ tokens, reasonTokens, end }) => {
+      let selectedNeed = authoredNeed;
+      const last = reasonTokens[reasonTokens.length - 1];
+      // A following constituent already ended this nominal. A dangling sequence
+      // marker belongs to that link, unless the provider selected it in the reason.
+      if (last && (reasonTokens.length > 1 || !hasConditionalReasonLead) &&
+          ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(last)) &&
+          end < context.limit && !isPunctuation(normalizeTokenLower(context.tokens[end])) &&
+          selectedPrnReasonEnd(context, reasonTokens.slice(0, -1), end - 1, true) === undefined) {
+        reasonTokens = reasonTokens.slice(0, -1);
+        tokens = tokens.slice(0, -1);
+        if (bareNeed && reasonTokens.length === 1 && reasonTokens[0] === predicate) {
+          selectedNeed = bareNeed;
+          reasonTokens = [];
+        }
+      }
       const rawReasonText = reasonTokens
         .map((token) => token.original)
         .join(" ")
@@ -1779,7 +1796,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
             prn: {
               enabled: true,
               sourceRange,
-              ...(authoredNeed ? { authoredNeed } : {}),
+              ...(selectedNeed ? { authoredNeed: selectedNeed } : {}),
               ...(observedFrequency && observedFrequency.end <= sourceRange.end ? { observedFrequency } : {}),
               ...(conditional ? { conditional: true as const } : {
                 instructionArguments: [{ role: AdviceArgumentRole.Manner,
