@@ -3367,7 +3367,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         }
         // A day part can be one member of a broader withholding target.
         // Only the original positive Method's selected Time is discharged.
-        const dayPart = pending.relation === AdviceRelation.In && endOfTime === action.span.end &&
+        const dayPart = (pending.relation === AdviceRelation.In || pending.relation === AdviceRelation.On) &&
+          endOfTime === action.span.end &&
           method.headClass === "administration" && !head.schedule && !pending.quantity &&
           argumentEventTiming(pending);
         const selectedDayPart = dayPart && hold.target.when && hold.target.when.indexOf(dayPart) >= 0 &&
@@ -6608,14 +6609,15 @@ export function composeScopePredicateConstraint(
   // The preparation does not acquire generalized guard scope. Only the
   // following nonclinical indication can qualify its closed recipient.
   if (target.unmeasuredLimit && !predicate.conditionalIndication) return;
-  if (!roles.scopeTarget && !postposedProcedure && !(roles.timedNeedTarget && predicate.explicitNeed) &&
-      !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
-      !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
-  const directive = target.directiveScope === "target";
   // A consequent comma alone does not prove fronted scope. A suffix
   // medication predicate can precede a separate alternative instruction.
   const localAntecedent = leftPredicate && predicate.clinical && predicate.localPredicate;
   const fronted = (sentenceInitial || isolatedTarget) && localAntecedent;
+  if (!roles.scopeTarget && !postposedProcedure && !(roles.timedNeedTarget &&
+      (predicate.explicitNeed || fronted && predicate.executable && !!(target.traits & SIGN_TRAIT_BITS["scope-target"]))) &&
+      !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
+      !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
+  const directive = target.directiveScope === "target";
   const safety = (!leftPredicate || fronted) && declaredSingleSafetyTarget(target);
   const advice = independentAdviceOperand(target) || safety;
   const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !!predicate.occurrenceAdvice;
