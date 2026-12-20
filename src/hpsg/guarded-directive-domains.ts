@@ -4413,7 +4413,7 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
       operator !== "disjunction" && operator !== "conjunction")) return;
   // The original construction still chooses and closes the actual peer.
   if (!observed) for (const peer of framesStartingAt(context!, peerStart!)) {
-    if (peer.span.start === peerStart && (operator === "disjunction" && acceptsInheritedNegation(peer) ||
+    if (peer.span.start === peerStart && ((operator === "disjunction" || intrinsicActionDirective(peer)?.dependent) && acceptsInheritedNegation(peer, true) ||
         explicitIndependentDirective(peer))) {
       observed = true;
       break;
@@ -4494,9 +4494,9 @@ function signedAlternativeScope(value: ScalarUnificationConstraint,
   }
   return { ...value, key, countFreeKey: key, signedAlternative: role };
 }
-function acceptsInheritedNegation(frame: AdviceFrame): boolean {
+function acceptsInheritedNegation(frame: AdviceFrame, coordinated = false): boolean {
   const directive = intrinsicActionDirective(frame);
-  return !!directive && !directive.explicit && !directive.dependent && !directive.complementRelation &&
+  return !!directive && !directive.explicit && (coordinated || !directive.dependent) && !directive.complementRelation &&
     !frame.polarity && !frame.modality;
 }
 
@@ -4511,7 +4511,9 @@ function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgC
   const prior = context?.tokens[sign.span.start - 1];
   const list = selectedSignedActionContinuations(context?.deps);
   const certified = list?.peers.has(selectedActionOrigin(frame));
-  if (!context || !certified && (!prior || coordinationConnectorKind(normalizeTokenLower(prior)) !== "disjunction")) return;
+  const operator = prior && coordinationConnectorKind(normalizeTokenLower(prior));
+  if (!context || !certified && operator !== "disjunction" &&
+      !(operator === "conjunction" && intrinsicActionDirective(frame)?.dependent)) return;
   const previous = context.tokens[sign.span.start - 2];
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
     frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit === true);
@@ -4553,8 +4555,8 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
       pendingResult = range;
     }
   }
-  if (frames?.length !== 1 || heads?.length !== 1 || heads[0].explicit || heads[0].dependent ||
-      heads[0].complementRelation || heads[0].frame !== frames[0] || !acceptsInheritedNegation(frames[0]) ||
+  if (frames?.length !== 1 || heads?.length !== 1 || heads[0].explicit ||
+      heads[0].complementRelation || heads[0].frame !== frames[0] || !acceptsInheritedNegation(frames[0], true) ||
       !onlyProcedureFields(head, localPreparation ? ["method", "route", "dose"] : ["method", "route"]) ||
       !onlyProcedureFields(valence, localPreparation ? ["instructionActions", "instructionDirectives", "instructions",
         "instructionAmounts", "temporal"] : dormant

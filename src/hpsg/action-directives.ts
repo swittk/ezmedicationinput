@@ -612,7 +612,10 @@ export function requiresSharedNegativeCoordination(
     return Boolean(owner && owner.directive.head.start >= leftSource.start);
   }
   if (from.polarity !== AdvicePolarity.Negate) return false;
-  if (coordination === "disjunction") return true;
+  // The registered dependent Action is not a finite independent
+  // command even under AND. Its actual explicit coordinator supplies
+  // the already selected directive scope.
+  if (coordination === "disjunction" || after.dependent && !after.complementRelation && !to.modality) return true;
   if (from.args.length || before.head.end !== leftSource.end || before.unresolvedCoordinationTail ||
       after.dependent || to.modality || right.head.dose || right.valence.prn ||
       right.cont.scopedAdministrations?.length || right.cont.clinicalAdjunct) return false;

@@ -20418,7 +20418,11 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
         sign.consumedTokenIndices.length === end - start ?
         selectedOpaqueActionEnd(sign.synsem.valence, head, endOfMember) : undefined;
       if (tail && uniform && uniform !== tail.coordination) continue;
-      if (head.dependent || head.complementRelation || head.frame !== frame || frame.modality && !(pair && first && head.explicit) ||
+      // A subordinate Action is not the source of polarity. It can
+      // participate only when a real preceding linker and signed owner
+      // are part of this same registered sequence proof.
+      if (head.dependent && (first || !signedList || !polarity || separators[separators.length - 1]?.implicit) ||
+          head.complementRelation || head.frame !== frame || frame.modality && !(pair && first && head.explicit) ||
           frame.span.start !== tokens[start].sourceStart || (!tail && endOfMember !== frame.span.end) ||
           !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) &&
             !(signedList && !frame.args.length && head.head.end === frame.span.end &&
