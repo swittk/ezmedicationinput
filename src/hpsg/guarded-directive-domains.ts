@@ -1559,6 +1559,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "prefixed-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
   readonly localProcedureAnchor?: true;
   readonly preparedContinuation?: "marked" | "joined";
+  readonly pendingProcedureDuration?: AdviceArgument;
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time valence: source, relation and selected value must match the receiving constituent. */
   readonly localTimeIdentity?: string;
@@ -4124,6 +4125,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     nonfinite: directive.activityForm === "nonfinite", cleansing: action.predicate.semanticClass === "cleanse", technique
   };
   let pendingAdjunct: number | undefined, pendingTime: string | undefined;
+  let duration: AdviceArgument | undefined;
   const material = context && method && action.args[1] && selectedMaterialParticipant(context, action.args[1]);
   if (action.args.length > 1) {
     // The Site may close first, leaving the selected Action's own Activity
@@ -4136,6 +4138,13 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
       const arg = action.args[i];
       if (pendingTime) {
         if (!arg.span || arg.span.start < (pendingAdjunct ?? range.end)) return;
+        pendingAdjunct = arg.span.end;
+        continue;
+      }
+      if (method && i === 1 && action.args.length === 2 && arg.role === AdviceArgumentRole.Duration &&
+          arg.relation === AdviceRelation.After && arg.span && arg.span.start >= range.end &&
+          arg.quantity && !arg.quantity.range && !arg.quantity.comparator) {
+        duration = arg;
         pendingAdjunct = arg.span.end;
         continue;
       }
@@ -4152,7 +4161,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     // An untimed procedure before overt Then still needs its ordered
     // successor. Closing it as a standalone Method would let the preceding
     // administration consume the procedure as an ordinary adjunct.
-    if (method && !pendingTime && (!material || context?.clinicalCache.beforeOvertSequence?.has(material.end))) return;
+    if (method && !duration && !pendingTime && (!material || context?.clinicalCache.beforeOvertSequence?.has(material.end))) return;
     if (sign.type !== "instruction-sign" && !method || high !== directive.head.end || range.start < high ||
         range.end <= high || directive.head.start !== action.span.start) return;
     let value = procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), !!sign.synsem.head.route, false, false, false,
@@ -4164,6 +4173,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     if (material) value = withMaterialValence(value, material);
     if (lexicalTarget) value = withLexicalSiteTarget(value, lexicalTarget);
     if (pendingTime) value = withLocalTimeIdentity(value, pendingTime);
+    if (duration) value = withElapsedDemand(value, duration, true);
     const governor = action.args[0].relation;
     if (!governor) return procedureAdjunctExtent(value, pendingAdjunct);
     if (!targetCoding?.code || !context || sign.span.end >= context.limit ||
@@ -5387,12 +5397,15 @@ function composeScalarConstraintFields(
       preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const localClock = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
     !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity && right.positionedTime;
+  const localElapsed = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
+    !!left.pendingProcedureDuration && !left.schedule && !!right.frontedElapsed &&
+    elapsedPointSelects(right.frontedElapsed, left.pendingProcedureDuration);
   // A relative Time restrains an existing cadence; it cannot create one.
   // Its selected Point and coordination stay on the original daughter.
   const markedClock = right.displacedClock === "prefixed-argument";
   const clockArgument = left.schedule && (right.displacedClock === "argument" || markedClock) && right.schedule;
-  if (left.selectedProcedureSite === "closed" && left.siteBoundary && (!left.pendingProcedureAdjunctEnd || localClock) &&
-      (!!(right.traits & SIGN_TRAIT_BITS["local-cadence-indication"]) || localClock || clockArgument) && !right.selectedProcedureSite && !right.members && !right.route && !right.cycle &&
+  if (left.selectedProcedureSite === "closed" && left.siteBoundary && (!left.pendingProcedureAdjunctEnd || localClock || localElapsed) &&
+      (!!(right.traits & SIGN_TRAIT_BITS["local-cadence-indication"]) || localClock || localElapsed || clockArgument) && !right.selectedProcedureSite && !right.members && !right.route && !right.cycle &&
       !(right.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker)) &&
       (!(right.traits & SIGN_TRAIT_BITS.marked) || markedClock) &&
       (clockArgument || right.type === "schedule-sign" && right.schedule && !left.schedule && !right.prn ||
@@ -5400,12 +5413,13 @@ function composeScalarConstraintFields(
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" ||
         !(schema.construction.kind === "head-adjunct" && schema.construction.headSide === "left" ||
-          (localClock || clockArgument) && schema.construction.kind === "generic" && schema.motherType === "clause-sign")) return;
+          (localClock || clockArgument) && schema.construction.kind === "generic" && schema.motherType === "clause-sign" ||
+          localElapsed && schema.construction.kind === "head-complement" && schema.construction.headSide === "left")) return;
     const traits = left.traits;
     const value = scalarConstraint(schema, traits, false, left.schedule || right.schedule, left.prn || right.prn,
       false, left.clause, 1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
     const closed = procedureSiteScalar(value, "closed", left.siteBoundary);
-    if (!left.scheduledLocalSite && !localClock && !clockArgument &&
+    if (!localElapsed && !left.scheduledLocalSite && !localClock && !clockArgument &&
         !(right.schedule && right.traits & SIGN_TRAIT_BITS["local-cadence-indication"])) return closed;
     return scheduledLocatedProcedure(closed);
   }
@@ -5421,7 +5435,7 @@ function composeScalarConstraintFields(
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" ||
         !(schema.motherType === "clause-sign" || (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
-          (left.localTimeIdentity || left.materialValence) && schema.construction.kind === "head-complement" &&
+          (left.localTimeIdentity || left.materialValence || left.pendingProcedureDuration) && schema.construction.kind === "head-complement" &&
           schema.construction.headSide === "left")) return;
     const traits = ((left.traits | right.traits | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["closed-action-site"]) &
       ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["site-head"] |
@@ -5430,6 +5444,7 @@ function composeScalarConstraintFields(
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
     const typed = !left.route && right.siteSuppliesRoute && schema.motherType === "clause-sign" ? withSiteSuppliedRoute(value) : value;
     const closed = procedureAdjunctExtent(left.localTimeIdentity ? withLocalTimeIdentity(typed, left.localTimeIdentity) : typed, left.pendingProcedureAdjunctEnd);
+    if (left.pendingProcedureDuration) return withElapsedDemand(closed, left.pendingProcedureDuration, true);
     if (left.materialValence) return withMaterialValence(closed, left.materialValence);
     return left.signedAlternative && closed.pendingProcedureAdjunctEnd === undefined
       ? signedAlternativeScope(withSignedRoute(closed, left.signedRouteCode), left.signedAlternative) : closed;
@@ -7225,10 +7240,10 @@ function hasOpenElapsedDependent(context: HpsgClauseContext, start: number): boo
     child.kind === "duration" && child.relation === AdviceRelation.For);
 }
 
-function withElapsedDemand(value: ScalarUnificationConstraint, demand: AdviceFrame["args"][number]): ScalarUnificationConstraint {
+function withElapsedDemand(value: ScalarUnificationConstraint, demand: AdviceFrame["args"][number], procedure = false): ScalarUnificationConstraint {
   const key = value.key + "|elapsed-demand|" + demand.relation + "|" + demand.quantity!.value +
     "|" + demand.quantity!.unit + "|" + demand.span!.start + "|" + demand.span!.end;
-  return { ...value, elapsedDemand: demand, key, countFreeKey: key };
+  return { ...value, ...(procedure ? { pendingProcedureDuration: demand } : { elapsedDemand: demand }), key, countFreeKey: key };
 }
 
 function initialBareRepeat(slots: number): boolean {

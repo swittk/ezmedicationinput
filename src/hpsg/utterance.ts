@@ -27664,6 +27664,10 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   if (source?.signedAlternative === "marked" && left.stage === "terminal-directive-observation" &&
       right.stage === "alternative-marker" && right.receiving?.marker.coordination === "disjunction" &&
       !right.receiving.marker.implicit) return null;
+  // The Method has received its own Site. Only the selected duration
+  // remains open, and it has no independent medication slot.
+  if (source?.selectedProcedureSite === "closed" && source.pendingProcedureDuration &&
+      left.stage === "recipient" && right.stage === "scalar-source") return null;
   if (source?.preparedContinuation === "marked") return null;
   if (source?.preparedContinuation === "joined" && left.stage === "scalar-source" &&
       left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.doseRange)
