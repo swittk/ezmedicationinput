@@ -7,6 +7,40 @@
 Technical improvements here are accepted only if they help advertised or plausible clinical language **without** imposing extra cost on the common path, adding special-case refusal machinery for contrived phrases, or deleting partially understood/source/FHIR meaning. Wrong laterality, dosage, cadence, and course in ordinary inputs are real bugs; incomplete interpretation of nonsensical or highly unusual inputs does not justify bloating the grammar. Keep HPSG typed and FHIR downstream, not a second post-parse clinical interpreter. Human correction remains part of the product.
 
 
+## 0.3.3 architecture
+
+This section governs 0.3.3. Older design and migration notes below are background, not alternate execution paths or proof of completion. [AGENTS.md](AGENTS.md) owns the product contract.
+
+### Layer ownership
+
+| Layer | Owns | Does not own |
+| --- | --- | --- |
+| Registered language providers and lexer | Vocabulary, surface recognition, source spans, locale capabilities and typed lexical candidates. | Clinical attachment, scope, or scheduling. |
+| Registered HPSG productions | Typed scope, valence, attachment, quantity and temporal ownership, polarity, coordination and declared ambiguity. | Output-format or execution policy. |
+| Bounded native chart | Indexes, admits, transports, packs and realizes the registered deductions. | A second grammar, token-based reinterpretation, or a second executor. |
+| Native clinical graph and canonical course | The selected medication and procedure facts, independent actions, shared references, authored source and uncoded details. | Repairing missing grammar or inventing an executable dose, clock or course. |
+| Realization and FHIR adapters | Render selected meaning; import independently supplied supported R5/R6 into typed facts, and project those facts faithfully. | Re-parsing emitted prose, selecting ownership or using FHIR to repair grammar. |
+| Scheduling and supply | Consume typed executable facts and report genuinely non-executable constraints through the existing public contract. | Inferring clinical facts from SIG text. Do not change 0.3.2 execution policy as a side effect of 0.3.3 grammar recovery. Verify parity using identical typed inputs; investigate actual downstream differences separately. |
+
+### One registered authority, bounded execution
+
+- A registered production and its declared typed requirements are authoritative. An observer may expose a fact the production selected: its original daughter/owner, exact source extent, role, outstanding valence, scope and polarity. Carry that evidence through admission, projection and transfer; do not reconstruct it from a token spelling, whichever candidate appeared first, or the last item in a normalized argument array.
+- Admission may reject only where a necessary condition of the registered operation is disproved. Use typed port, source incidence, span, dependency and compatibility intersections. Unknown but compatible support remains eligible. A closed constituent must not borrow timing, dose, polarity or another selected argument from its neighbor. A chart veto that disagrees with a directly invoked registered operation is a bug, not missing grammar.
+- Share the predicate or typed observation at its original owner. Reuse the same evidence in original, compiled and actual chart paths. Do not add a parallel whitelist, duplicate token scan, alternate semantic engine, legacy fallback, speculative formatting, greedy tie-break or arbitrary cap to make a case pass.
+
+### Finite inventory, packing and proof
+
+- Every native combination path must be enumerable: original producer, registered strategy, daughter roles and indexes, receiver/transport, distinctions preserved and expected growth. Use the [native combination registry guide](docs/native-combination-registry.md) and its declared dispatch; no raw constructor or receiver bypass. Check `npm run check:native-combinations` and `npm run test:native-combinations` for changes to those paths. A finite registry proves coverage of entry points only; it is **not** a bound on executions or states.
+- Pack independent alternatives; keep genuinely correlated choices as shared, typed dependencies and evaluate constraints before construction. Merge only observationally equivalent states: the same legal future joins and externally relevant readings, including source ownership, scope, polarity, semantics and meaningful alternatives. Do not eagerly enumerate Cartesian products, repeat equivalent proofs/materialization, or clear a live distinction merely to make a count smaller.
+- For each changed relationship, pair original registered invocation, compiled admission and the actual chart using identical source/context. Include an opposite-scope or negative control and, where relevant, a custom provider. Verify public canonical meaning and fresh R5/R6, plus execution only where its contract applies; do not assert accidental intermediate shapes. Keep one coordinated broad gate and report exact historical gains and losses.
+- A growth claim needs a bound tied to input length, registered dependencies and output ambiguity: account for candidate probes (including rejected joins), live states/edges, materialization, repeated traversal and termination. Exercise increasing constituent counts and both unrelated and relevant registered grammar growth. Record actual visits/combinations, CPU, peak memory and cold/warm latency; separate initialization. Aim for near-linear work for independent inputs and cold parse at or below 100 ms for reasonable clinical inputs. A small passing sweep, finite types or low retained node count alone proves neither linearity nor the latency target.
+
+### Known gaps to close in place
+
+- `guarded-directive-domains.ts` (Repeat and guarded recipients) and `utterance.ts` (live admission, receiving and scalar transport) still contain eligibility checks that can block relationships accepted by registered productions. Consolidate each touched family at its original authority. Do not treat use of the registry as proof those independent checks agree.
+- Finite dispatch coverage is not a proof of bounded work. Adjacent self-joins can build many distinct but unproductive operand pairs, and optional sequence edges can expand subsets with the same clinical result. Correlated gates, live native demand and proof ordering still need general completeness and growth evidence; preserve real ambiguity while removing redundant work.
+- Some ordinary source/receiver combinations and cross-wire parity checks remain open. In particular, check scheduler compatibility separately: identical typed input with both scheduled and unresolved appointment stages still differs between 0.3.2 and 0.3.3 supply. Do not paper over that boundary in grammar or reintroduce a fallback. Do not infer readiness from a targeted cohort or a faster incomplete parse.
+
 ## Goal
 
 Move `ezmedicationinput` from a single mutation-heavy parser pass toward an explicit pipeline:

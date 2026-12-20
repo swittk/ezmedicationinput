@@ -1,3 +1,7 @@
+## Start here: EZMed 0.3.3 architecture
+
+For 0.3.3, read the [current architecture and acceptance gates](DIRECTIONALITY.md#033-architecture) before editing parser or execution code. Read this file for the product contract. Use the [native combination registry guide](docs/native-combination-registry.md) for dispatch APIs and checks; historical notes do not override the current architecture.
+
 # OWNER IMMUTABLE-CALLER CLARIFICATION — 2026-11-24
 
 Inputs and outputs are immutable by caller contract after crossing an API boundary. Detecting later in-place edits to an already-consumed or returned object instance is not supported. Do not keep field snapshots, repeated revalidation, defensive recursive comparisons, freezing, or mutation-isolation machinery solely for that misuse. A simple result memo for an immutable instance does not need mutation detection.
