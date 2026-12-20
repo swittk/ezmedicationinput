@@ -1382,6 +1382,8 @@ describe("qualified meal and bounded offset constituent boundaries", () => {
   it.each([
     { source: "Take 1 tablet 30 minutes before a light meal daily", frequency: 1, phrase: "30 minutes before a light meal" },
     { source: "Take 1 tablet 30 minutes after a light meal BID", frequency: 2, phrase: "30 minutes after a light meal" },
+    { source: "Take 1 tablet 30 minutes after a light meal with milk BID for 7 days", frequency: 2,
+      phrase: "30 minutes after a light meal", days: 7, companion: "milk" },
     { source: "Take 1 tablet 30 minutes before a light meal daily for 7 days", frequency: 1, phrase: "30 minutes before a light meal", days: 7 },
     { source: "1 tablet 30 minutes before a light meal daily", frequency: 1, phrase: "30 minutes before a light meal" },
     { source: "1 tablet 30 minutes before a light meal with water daily", frequency: 1, phrase: "30 minutes before a light meal" },
@@ -1406,6 +1408,7 @@ describe("qualified meal and bounded offset constituent boundaries", () => {
       if (fixture.days) expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
       else expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      if (fixture.companion) expect(text.split(fixture.companion)).toHaveLength(2);
       expect(text.split(fixture.phrase)).toHaveLength(2);
       expect(text).not.toContain("with meals");
       const days = fixture.days ?? 2, count = days * fixture.frequency;

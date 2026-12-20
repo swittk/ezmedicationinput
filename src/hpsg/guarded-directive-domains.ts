@@ -3312,7 +3312,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const origin = siteAmountHead(action);
     if (origin) result = withPendingSiteHead(result, origin);
   }
-  const material = localPreparation && context && pendingEnd !== undefined && pendingMaterialParticipant(context, binding!.frame, previousEnd);
+  // A measured Method can select the same terminal participant as
+  // a preparation. Keep the actual binding across intervening Events.
+  const material = pendingEnd !== undefined && context && binding && (localPreparation ||
+    !binding.preparation && method && action === binding.frame && !action.polarity && !action.modality &&
+    action.force === AdviceForce.Sequence && selectedActionOwnsMethod(action, method) &&
+    binding.argument.span?.end === previousEnd && action.args.indexOf(binding.argument) >= 0) &&
+    pendingMaterialParticipant(context, binding.frame, previousEnd);
   if (material) result = withMaterialValence(result, { ...material, amount: binding!.argument.span! });
   if (materialEvent) result = withMaterialAttachment(result, materialEvent.arguments![0].role, binding!.argument.span!);
   const point = unheadedClock ? "argument" : observedClockPoint(sign);
@@ -7592,9 +7598,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
             selected.construction.headSide !== "left") return;
-        return withMaterialAttachment(scalarConstraint(selected, a.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS.procedure,
+        const result = scalarConstraint(selected, a.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS.procedure,
           a.route, a.schedule, a.prn, a.cycle, a.clause, a.members, a.owned + b.owned, a.scopeOwner,
-          end - start, a.preparationBinding, a.pendingStart), b.role, participant.amount);
+          end - start, a.preparationBinding, a.pendingStart);
+        if (a.preparationBinding) return withMaterialAttachment(result, b.role, participant.amount);
+        const timed = a.positionedTime ? positionedCalendarSource(result) : result;
+        return a.scopeCoordination ? withScopeCoordination(timed, a.scopeCoordination) : timed;
       }
       const method = composeProcedureMethodConstraint(a, b);
       if (method) return method;
