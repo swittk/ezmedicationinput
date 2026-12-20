@@ -59,6 +59,15 @@ export function sharedProhibitionAmount(
   return owner;
 }
 
+/** The authored Need is an actual selected Manner, not a conditional
+ * predicate label or an unfilled positive administration PRN. */
+export function completeIndicationManner(prn: HpsgSynsem["valence"]["prn"]) {
+  if (!prn?.enabled || prn.conditional || prn.instructionArguments?.length !== 1 || !prn.sourceRange) return;
+  const manner = prn.instructionArguments[0];
+  if (manner.role === AdviceArgumentRole.Manner && manner.span?.start === prn.sourceRange.start &&
+      manner.span.end === prn.sourceRange.end) return manner;
+}
+
 /** A measured prohibition can select its own indication after a cadence.
  * Use the actual directive and temporal daughters on either side of a join. */
 export function prohibitedCadenceBefore(

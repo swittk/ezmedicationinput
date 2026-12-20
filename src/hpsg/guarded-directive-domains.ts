@@ -29,7 +29,7 @@ import { selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, 
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { administrationMeasure, groundedProcedureSite, independentNominalDirective, procedureRecurrence, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { administrationMeasure, groundedProcedureSite, independentNominalDirective, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
@@ -94,7 +94,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
   return context.tokens[lo]?.sourceEnd === end && !!intrinsicConditionMarkerAt(context, lo + 1);
 }
 
-import { repeatCadenceNominal, selectedActionEnd, markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
+import { repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
@@ -1531,6 +1531,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly clockIntervalOperand?: true;
   /** The original disjunctive Time is either waiting for its other Clock or closed. */
   readonly clockChoiceOperand?: "open" | "closed";
+  /** On a daughter: the source-complete original adjunct. On its signed
+   * recipient: the local slots already consumed, never a positive PRN. */
+  readonly localAdjunctSlots?: ProhibitionSlot;
   /** An original governed weekday joined to an individually sourced Clock. */
   readonly datedClockOperand?: true;
   /** Orthogonal local Time facet still selectable on this measured prohibition. */
@@ -3203,6 +3206,17 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       (site.nominalRange ?? site.range).start >= firstSource) {
     result = withSiteGovernor(result, site.locativeGovernor, site.coding.system, site.coding.code);
   }
+  if (!result.members) {
+    const manner = sign.type === "prn-sign" && !head.schedule && completeIndicationManner(valence.prn);
+    const event = !valence.prn && !valence.site && !cont.clinicalAdjunct &&
+      cont.eventSelections?.length === 1 && cont.eventSelections[0];
+    const slot = manner && manner.span?.start === firstSource && manner.span.end === lastSource ? ProhibitionSlot.Need :
+      event && signedEventTime(event) && event.source.start === firstSource && event.source.end === lastSource ? ProhibitionSlot.Time : undefined;
+    if (slot) {
+      const suffix = "|local-adjunct:" + slot;
+      result = { ...result, localAdjunctSlots: slot, key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+    }
+  }
   const timing = head.schedule;
   if (!guarded && administrationMeasure(sign.synsem) && !cont.coordinationMarker)
     result = withAdministrationMeasure(result, "local");
@@ -4569,6 +4583,26 @@ function composeScalarConstraintFields(
     if (left.calendarHold === "marked") return calendarState(held, "selected", left.calendarSequence, left.calendarNominalStart);
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
+  }
+  // A selected signed peer can own its local indication before or after
+  // its original negative coordinator. It cannot publish that Manner as
+  // an as-needed prescription or open a new slot after binding.
+  const adjunct = !right.members && right.localAdjunctSlots;
+  if (adjunct && !((left.localAdjunctSlots ?? 0) & adjunct) && !left.prn &&
+      (left.signedAlternative === "action" || left.signedAlternative === "peer" ||
+        left.signedAlternative === "closed-action" && left.directiveCoordination === "coordinated")) {
+    const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (schema?.construction.operation === "unify" &&
+        (schema.construction.kind === "generic" || schema.construction.kind === "head-adjunct" && schema.construction.headSide === "left")) {
+      const value = scalarConstraint(schema, left.traits, left.route, left.schedule, false, left.cycle,
+        left.clause, left.members, left.owned + right.owned, left.scopeOwner, left.sourceWidth + right.sourceWidth,
+        false, undefined, undefined, left.directiveScope, left.signedNegative);
+      const marked = signedAlternativeScope(value, left.signedAlternative);
+      const next = left.directiveCoordination ? withDirectiveCoordination(marked, left.directiveCoordination) : marked;
+      const localAdjunctSlots = (left.localAdjunctSlots ?? 0) | adjunct;
+      const key = next.key + "|local-adjunct:" + localAdjunctSlots;
+      return { ...next, localAdjunctSlots, key, countFreeKey: key };
+    }
   }
   // A measured peer with its own cadence can select both a weekday
   // and an interval, in either order. The original schema assigns each

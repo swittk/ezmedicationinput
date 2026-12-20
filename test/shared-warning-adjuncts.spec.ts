@@ -101,3 +101,19 @@ it("retains an affirmative Then with its own measured dose and indication", () =
     expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
   }
 });
+
+it.each([
+  "Take 2 mL every morning. Do not crush or chew PRN flare",
+  "Do not crush or chew PRN flare. Take 2 mL every morning"
+])("keeps a provider indication on its signed peer across a separate scheduled dose: %s", text => {
+  const coding = { system: "urn:clinic", code: "flare" };
+  for (const { row, actions, input } of views(text, { prnReasonMap: { flare: { text: "flare", coding } } })) {
+    expect(actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["crush", "negate"], ["chew", "negate"]]);
+    expect(actions[0].args).toEqual([]);
+    expect(actions[1].args).toMatchObject([{ role: "manner", components: [{ coding }] }]);
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(nextDueDoses(input, query)).toHaveLength(4);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});
