@@ -4597,7 +4597,7 @@ function scopedProcedureJoin(a: IndependentActionInput, b: IndependentActionInpu
       a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false);
     return markedFirst ? retainProceduralAdministration(result) : result;
   }
-  const rightMarker = directiveConjunction(b)?.scalar;
+  const rightMarker = actionOperatorSign(b);
   if (a.kind === "guarded-scalar" && a.localProcedureScope && !a.outgoingScopedProcedureLink &&
       rightMarker?.kind === "scalar-unification") {
     const marked = composeGuardedScalarConstraint(a, rightMarker, sourceStart, sourceEnd);
@@ -4608,7 +4608,7 @@ function scopedProcedureJoin(a: IndependentActionInput, b: IndependentActionInpu
       outgoingScopedProcedureLink: link };
   }
   if (b.kind !== "guarded-scalar" || !b.localProcedureScope) return;
-  const leftMarker = directiveConjunction(a)?.scalar;
+  const leftMarker = actionOperatorSign(a);
   if (leftMarker?.kind === "scalar-unification" && !b.scopedProcedureLink) {
     const marked = composeGuardedScalarConstraint(leftMarker, b, sourceStart, sourceEnd);
     if (marked?.type !== "head-marker-phrase" || !marked.localProcedureScope) return;
@@ -4690,6 +4690,11 @@ function actionOperator(value: IndependentActionInput): ActionOperator | undefin
   // A single lexical occurrence may also be the registered predicate boundary.
   if (directiveConjunction(value)) return "conjunction";
   if (value.kind === "scalar-unification" && value.signedAlternative === "connector") return value.pendingActionOperator;
+}
+/** The scoped head-marker operation needs the selected marker sign itself,
+ * not a conjunction surrogate for a registered disjunction. */
+function actionOperatorSign(value: IndependentActionInput) {
+  return value.kind === "scalar-unification" && actionOperator(value) ? value : directiveConjunction(value)?.scalar;
 }
 function independentPositiveConjunct(term: ScalarUnificationConstraint): boolean {
   return !term.directiveScope && !term.signedNegative && !(term.traits & SIGN_TRAIT_BITS.dose) &&
@@ -8219,8 +8224,8 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     if (end < limit && !adjacent) {
       const link = unique(end, t => {
         const link = t as PreparedConjunctionConstraint | ImplicitThenConstraint | ProcedureSequenceMarkerConstraint;
-        if (!localMaterial) return link.kind === "conjunction-marker";
-        if (complete && actionOperator(t as IndependentActionInput)) return true;
+        if (actionOperator(t as IndependentActionInput)) return !localMaterial || !!complete;
+        if (!localMaterial) return false;
         return link.kind === "implicit-then-marker" ||
           link.kind === "procedure-sequence-marker" && !link.implicit && link.relation === AdviceRelation.Then;
       });

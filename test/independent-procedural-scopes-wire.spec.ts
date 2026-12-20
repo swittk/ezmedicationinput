@@ -38,3 +38,19 @@ it("retains a genuinely shared guard over an explicit ordered procedure", () => 
   const graph = result.meta.canonical.course!.stages[0].administrations[0].syntax?.instructionGraph;
   expect(graph?.relations?.map(edge => [edge.kind, edge.toActionIndex])).toEqual([["if", 0], ["if", 1], ["then", 1]]);
 });
+
+it("keeps authored AND and OR on their own guarded Actions across all wire views", () => {
+  const result = parseSig("If irritated, clean skin or if redness develops, wash hands and if dizzy, clean skin");
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["clean", "wash", "clean"]);
+    expect(graph?.relations?.map(edge => [edge.kind, edge.toActionIndex, edge.condition?.text]))
+      .toEqual([["if", 0, "irritated"], ["if", 1, "redness develops"], ["if", 2, "dizzy"]]);
+    expect(graph?.connectorSpans?.map(span => [span.coordination, span.actionEndpoints?.leftActionIndex,
+      span.actionEndpoints?.rightActionIndex])).toEqual([["disjunction", 0, 1], ["conjunction", 1, 2]]);
+    expect(rows[0].amounts).toBeUndefined();
+  }
+});
