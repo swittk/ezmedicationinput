@@ -374,3 +374,39 @@ it("assigns measured procedure limits by their displaced clocks while retaining 
   check(shared, ["08:15", "08:45"], true);
   check(shared, ["07:45", "09:15"], false);
 });
+
+it.each([
+  ["Cleanx the wound at 07:00 or at 17:00. Take 1 tablet at noon.", "cleanx", AdviceArgumentRole.Site, "wound"],
+  ["Take 1 tablet at noon. Apply cream at 07:00 or 17:00.", "apply", AdviceArgumentRole.Material, "cream"]
+] as const)("keeps both original procedure arguments apart from the independent tablet in %s", (text, lemma, role, object) => {
+  const cleanx = { ...getMedicationInstructionAction("wash")!, code: "cleanx", i18n: { en: "cleanx" } };
+  for (const input of views(text, { instructionActionMap: { cleanx } })) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    const branches = rows.filter(row => row.choice);
+    expect(rows).toHaveLength(3);
+    expect(branches).toHaveLength(2);
+    expect(branches[0].choice!.groupId).toBe(branches[1].choice!.groupId);
+    expect(branches[0].choice!.branchId).not.toBe(branches[1].choice!.branchId);
+    const tablet = rows.find(row => !row.choice)!;
+    expect(tablet.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(tablet.schedule?.recurrence?.anchors).toEqual(["NOON"]);
+    for (const [i, row] of branches.entries()) {
+      const clock = i === 0 ? "07:00:00" : "17:00:00";
+      expect(row.amounts?.length ?? 0).toBe(0);
+      expect(row.schedule?.recurrence?.clocks).toEqual([clock]);
+      expect(row.syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma }, args: [{ role, normalized: object }, { role: AdviceArgumentRole.Time, normalized: clock }]
+      }]);
+    }
+  }
+});
+
+it("keeps conjunctive appointments on one procedure", () => {
+  for (const input of views("Wash the wound at 07:00 and 17:00.")) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[0].schedule?.recurrence?.clocks).toEqual(["07:00:00", "17:00:00"]);
+    expect(rows[0].target?.text).toBe("wound");
+  }
+});

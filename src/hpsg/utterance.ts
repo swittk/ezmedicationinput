@@ -71,7 +71,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { frontedHoldWeekday, signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentNominalDirective, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
-import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
+import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod } from "./action-binding";
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -21345,6 +21345,7 @@ interface NativeUtteranceConstraints {
   readonly closedLocalProcedure?: true;
   readonly independentLimit?: true;
   readonly scheduledLocalSite?: true;
+  readonly pendingClockChoiceEnd?: number;
   readonly leadingRepeatChoice?: true;
   readonly independentInstructionHost?: true;
   readonly closedLiteralInstruction?: true;
@@ -23371,6 +23372,7 @@ interface ScalarAdministrationReceivingRead {
   readonly selectedSiteRange?: TextRange;
   readonly unmeasuredObject?: TextRange;
   readonly requiredSite?: TextRange;
+  readonly clockNominal?: { readonly span: TextRange; readonly role: AdviceArgumentRole };
   readonly requiredTime?: TextRange;
   readonly requiredCourse?: TextRange;
   readonly requiredIndication?: TextRange;
@@ -23553,6 +23555,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
+    (read.clockNominal ? "|clock-nominal:" + read.clockNominal.role + ":" + read.clockNominal.span.start + ":" + read.clockNominal.span.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
     (read.requiredTime ? "|open-time:" + read.requiredTime.start + ":" + read.requiredTime.end : "") +
     (read.requiredIndication ? "|open-indication:" + read.requiredIndication.start + ":" + read.requiredIndication.end : "") +
@@ -23560,7 +23563,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.requiredCourse ? "|open-course:" + read.requiredCourse.start + ":" + read.requiredCourse.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
-    (!read.bound && !read.unmeasured && read.clockRange
+    (!read.bound && (!read.unmeasured || read.clockNominal) && read.clockRange
       ? "|clock:" + read.clockRange.start + ":" + read.clockRange.end : "") +
     positionCadenceKey(positionCadenceSource(read)) +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
@@ -23884,12 +23887,13 @@ function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
 
 /** The Method itself can carry temporal arguments without an authored Amount.
  * This observation preserves the selected positive Action; it supplies no Dose. */
-function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign): ScalarAdministrationReceivingRead | undefined {
+function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, source: ScalarUnificationConstraint): ScalarAdministrationReceivingRead | undefined {
   const { head, valence, cont } = sign.synsem;
   const method = head.method, action = valence.instructionActions?.[0];
   const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context, true);
   const course = selectedScalarCourseRange(sign.synsem);
-  if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead) ||
+  const nominal = source.selectedMethodNominal ? action?.args[0] : undefined;
+  if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead && !nominal) ||
       method.requiresPreparation || method.doseReference || !action ||
       !selectedActionOwnsMethod(action, method) || closure.heads.length !== 1 ||
       action.polarity || action.modality || valence.instructionActions?.length !== 1 ||
@@ -23908,6 +23912,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
     for (const argument of action.args) {
       const range = argument.span;
       if (!range || range.end <= end) continue;
+      if (argument === nominal && action.args.length === 2) continue;
       if (range.start < end || requiredSite || requiredIndication) return;
       if (argument.role === AdviceArgumentRole.Site && !valence.site && !requiredTime && !requiredCourse &&
           range.end === action.span.end) requiredSite = range;
@@ -23934,6 +23939,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   if (typeof l !== "number" || typeof r !== "number" || !constraints || constraints.connective ||
       constraints.terminal) return;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
+    clockNominal: nominal?.span && requiredTime ? { role: nominal.role, span: nominal.span } : undefined,
     unmeasured: true, selectedSiteRange: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, requiredCourse, requiredIndication, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
     constraints, dimensions, guarded: false, indicationEligible: false, directiveClosed: closure.closed,
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
@@ -24182,7 +24188,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
               sign.synsem.head.method!.sourceRange!.end <= range.start && range.end <= (doseSource(sign)?.start ?? -1))) &&
         (!sign.synsem.valence.site || selectedMeasuredSiteRange(sign)))
       return scalarAdministrationRead(context, sign, source.kind === "guarded-scalar", true);
-    if (source.kind === "scalar-unification") return unmeasuredAdministrationRead(context, sign);
+    if (source.kind === "scalar-unification") return unmeasuredAdministrationRead(context, sign, source);
     return;
   }
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -24678,6 +24684,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           terminal: false, acceptsMarker, frontedPendingRight: 0 } }, start, end);
     }
     if (prior?.requiredIndication) return;
+    if (prior?.clockNominal && left === prior && context.tokens[split].sourceStart < prior.clockNominal.span.end) {
+      const { span, role } = prior.clockNominal;
+      if (context.tokens[split].sourceStart !== span.start || context.tokens[end - 1].sourceEnd !== span.end ||
+          !(role === AdviceArgumentRole.Site ? recipient?.siteRange : modifier?.productRoute)) return;
+      return scalarAdministrationReceiving(context, { ...prior, selectedSiteRange: recipient?.siteRange }, start, end);
+    }
     if (prior && local && source.kind === "scalar-unification" && source.scopeOwner &&
         source.members === 1 && (source.type === "head-adjunct-phrase" || source.type === "head-complement-phrase" ||
           source.type === "clause-sign") &&
@@ -24700,6 +24712,20 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           site.end !== required.end && (!recipient?.siteSource || recipient.siteSource.start > required.start ||
             recipient.siteSource.end !== required.end))) return;
       const openTime = prior.requiredTime;
+      if (prior.clockNominal) {
+        const clock = modifier?.timeFrontier?.clock;
+        // The selected nominal is waiting for a single authored Time
+        // split across two alternatives. A complete local appointment
+        // remains with the ordinary unmeasured procedure production.
+        if (!clock || !openTime || prior.clockRange || modifier?.coordinationMarker || clock.start > openTime.start || clock.end <= openTime.start ||
+            clock.end >= openTime.end || openTime.end !== source.pendingEnd || prior.requiredCourse ||
+            modifier?.dimensions !== ScalarModifierDimension.Time || end >= context.limit) return;
+        return scalarAdministrationReceiving(context, { ...prior, left: UtteranceRole.Pending, right: 0,
+          hasClock: true, clockRange: clock, timed: true, directiveClosed: false,
+          constraints: { administration: false, juxtaposition: false, acceptsMarker: 0, adjunct: false,
+            terminal: false, terminalBody: false, frontedPendingRight: 0, pendingClockChoiceEnd: openTime.end }
+        }, start, end);
+      }
       if (openTime) {
         const times = modifier?.timeFrontier;
         const time = modifier?.immediateRange ?? times?.clock ?? times?.event ?? times?.authoredTime ??
@@ -25874,6 +25900,7 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly independentAuthoredScope?: true;
   readonly stage: "closed-directive-pair";
   readonly localProcedureSeries?: true;
+  readonly localClockChoice?: true;
   readonly hasAmountSource?: true;
   readonly hasClosedUndosedMethod?: true;
   readonly orderedProcedureEnd?: number;
@@ -26988,9 +27015,9 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
         !closedLiteralActionObject(sign, context, true) &&
         (!method || method.headClass !== "administration" ||
-          method.procedureHead && !sign.synsem.head.dose?.actionBinding &&
+          method.procedureHead && !sign.synsem.head.dose?.actionBinding && !scalar.selectedMethodNominal &&
             !(scalar.localArgument?.role === AdviceArgumentRole.Manner && scalar.localArgument.mode !== "operand") &&
-            !lexicalMethodAmountOwner(sign, method, actions, context?.options) ||
+            !scalar.expectsOwnAmount ||
           !selectedActionOwnsMethod(actions[0], method))) return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
   if (marked && receiving?.kind !== "scalar-modifier") return null;
@@ -29691,6 +29718,31 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.directiveAlternative === "bound" && right.stage === "pending-scalars" &&
       right.hasAmountSource && phaseMemberMarker(right.marker))
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
+  // Keep both clock branches of one unmeasured Method together across
+  // the original independent sentence boundary, in either order.
+  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.constraints.pendingClockChoiceEnd &&
+      left.receiving.clockRange && right.stage === "pending-time") {
+    const tail = right.body.receiving, link = right.marker.receiving?.marker;
+    const clock = tail?.kind === "scalar-modifier" && !tail.route && !tail.procedureSchedule &&
+      tail.dimensions === ScalarModifierDimension.Time && tail.timeFrontier?.clock;
+    if (clock && clock.end === left.receiving.requiredTime?.end && link?.coordination === "disjunction" &&
+        nativeCombinationStrategies.scheduledPositionRelation.run(left.receiving.clockRange, clock, link)?.kind === "choose")
+      return { stage: "closed-directive-pair", localClockChoice: true, key: "closed-directive-pair:clock-choice" };
+  }
+  if (!state.pending && state.members === 3) {
+    const before = left.stage === "closed-directive-pair" && left.localClockChoice && !left.outerPending &&
+      right.stage === "pending-scalars" && right.hasAmountSource && !right.innerAlternative &&
+      right.marker.stage === "implicit-then-marker" && right.marker.pending;
+    const after = right.stage === "closed-directive-pair" && right.localClockChoice &&
+      left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
+      left.receiving.bound && left.receiving.directiveClosed && left.receiving.doseRange && right.outerPending;
+    const link = before || after;
+    if (link && link.kind === "independent" && link.implicit && !link.condition &&
+        link.sourceRange.start === context.tokens[split].sourceStart)
+      return { stage: "closed-directive-pair", memberCount: 3, hasAmountSource: true,
+        key: "closed-directive-pair:independent-clock-choice" };
+  }
   if (!state.pending && state.members === 2 && left.stage === "bound-time-choice") {
     if (right.stage === "implicit-delimiter" && end === context.limit) return left;
     if (!left.course && right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
@@ -32383,13 +32435,18 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         right.literalDoseRun, Boolean(right.hasLiteralClock),
         (b || right.scalarTemporal) && connective.kind === "coordination" ? right.position : undefined,
         connective.condition && bc?.localAlternateDirective ? true : undefined);
+    const choiceEnd = ac?.pendingClockChoiceEnd;
+    const selectedClockTail = choiceEnd !== undefined && right.members === 1 && right.pending &&
+      pendingSlots(right.pending) === UtteranceRole.LeadingChoice && right.pending.sourceRange.end < choiceEnd &&
+      (context.tokens[end - 1].sourceEnd === choiceEnd || end > _split + 1 &&
+        hardConditionDelimiter(context.tokens[end - 1]) && context.tokens[end - 2].sourceEnd === choiceEnd);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
     const localProcedure = ac?.closedLocalProcedure && right.pending && !right.pending.condition &&
       (right.pending.kind === "independent" && right.pending.implicit || right.pending.kind === "sequence" ||
        ac.scheduledLocalSite && (right.pending.kind === "coordination" || right.pending.kind === "alternative" && !right.pending.implicit));
     if (rightComposed && right.pending &&
-        (leftAdministration || localProcedure || ac?.independentLimit && right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition || ac?.leadingRepeatChoice && pendingSlots(right.pending) === UtteranceRole.LeadingChoice ||
+        (leftAdministration || selectedClockTail || localProcedure || ac?.independentLimit && right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition || ac?.leadingRepeatChoice && pendingSlots(right.pending) === UtteranceRole.LeadingChoice ||
           ac?.closedLiteralInstruction && !right.pending.condition ||
           a && (leadingProcedureOperand(a, right.pending, context) ||
             right.pending.kind === "sequence" && !right.pending.condition && bareProcedurePredecessor(a)))) {

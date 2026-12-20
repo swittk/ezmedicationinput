@@ -40,7 +40,7 @@ import { alternateNegativeMealNominal, lexicalEventComplement, type HpsgEventSel
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, pendingRepeatIndication, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
-import { closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -1563,6 +1563,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   };
   readonly expectsOwnAmount?: true;
   readonly openAmount?: TextRange;
+  readonly selectedMethodNominal?: true;
   readonly localProcedureScope?: true;
   readonly scopedProcedureLink?: true;
   readonly outgoingScopedProcedureLink?: TextRange;
@@ -2738,6 +2739,28 @@ export function markedScheduleObservation(sign: HpsgSign, context?: HpsgClauseCo
   return readScalarConstraint(sign, false, context, true);
 }
 
+/** This Method selects an unmeasured Site or Material. Its own
+ * compound Time or a separate Cadence can still follow the nominal. */
+function selectedMethodNominal(sign: HpsgSign, context?: HpsgClauseContext): boolean {
+  const { head, valence } = sign.synsem;
+  if (!context || sign.type !== "method-sign" || head.method?.requiresPreparation ||
+      head.method?.doseReference || head.dose || head.schedule || valence.instructionActions?.length !== 1) return false;
+  const owner = valence.instructionActions[0], [nominal, time] = owner.args;
+  if (!nominal?.span || owner.args.length > 2 || owner.force !== AdviceForce.Sequence ||
+      selectedActionDoseArgument(owner) || nominal.quantity || nominal.relation ||
+      nominal.span.start < sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      nominal.role !== AdviceArgumentRole.Site && nominal.role !== AdviceArgumentRole.Material) return false;
+  if (!time) {
+    const next = exactSourceTokenIndex(context.tokens, "ends", nominal.span.end) + 1;
+    return !!head.method?.procedureHead && nominal.role === AdviceArgumentRole.Site && nominal.span.end === owner.span.end &&
+      next > 0 && next < context.limit && closedCadenceNominalEnd(context, next) !== undefined;
+  }
+  if (time.role !== AdviceArgumentRole.Time || time.relation !== AdviceRelation.On || !time.span ||
+      time.span.start < nominal.span.end || time.span.end !== owner.span.end) return false;
+  const first = exactSourceTokenIndex(context.tokens, "starts", time.span.start);
+  return first >= 0 && context.tokens[first].sourceEnd < time.span.end;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext,
   markedSchedule = false): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
@@ -2873,7 +2896,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     binding.argument.span && binding.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
     valence.instructionAmounts?.length === 1 && !valence.instructionCoordinations?.length;
   let openAmount: TextRange | undefined;
-  let expectsOwnAmount = !localObject && !prepared && method?.procedureHead && !binding && !mannerPort;
+  const openMethod = method && !localObject && !prepared && !binding && !mannerPort;
+  const nominal = openMethod && selectedMethodNominal(sign, context);
+  let expectsOwnAmount = openMethod && method.procedureHead && !nominal;
   if (method && !localObject && (method.headClass !== "administration" ||
       expectsOwnAmount && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
   let action: AdviceFrame | undefined;
@@ -3298,6 +3323,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingActivity && action)
     return withLocalArgumentPort(result, { mode: "required", role: AdviceArgumentRole.Activity,
       owner: action.span, argument: pendingActivity });
+  if (nominal) {
+    const key = result.key + "|method-nominal";
+    result = { ...result, selectedMethodNominal: true, key, countFreeKey: key };
+  }
   if (expectsOwnAmount) {
     return awaitingSelectedAmount(result, openAmount);
   }
