@@ -393,6 +393,41 @@ describe("A named exception across a meal choice and a fixed clock", () => {
     }
   });
 
+  it.each([
+    { timing: "at 20:00 three times daily 30 minutes before or 1 hour after breakfast and dinner" },
+    { timing: "three times daily 30 minutes before or 1 hour after wardbell and restbell at 20:00",
+      instructionConceptMap: {
+        wardbell: { code: "wardbell", display: "Ward bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Breakfast },
+        restbell: { code: "restbell", display: "Rest bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Dinner }
+      } }
+  ])("changes only the chosen dinner amount and keeps the fixed time through $timing", ({ timing, instructionConceptMap }) => {
+    const source = "Take 1 tablet " + timing + " for 7 days, " +
+      "then increase only the before-dinner dose to 2 tablets 45 minutes before dinner for 7 days, " +
+      "then take 4 tablets at the same times every Monday except the morning dose";
+    const result = parseSig(source, { instructionConceptMap });
+    expect(result.meta.leftoverText).toBeFalsy();
+    const native = result.meta.canonical.course!, fresh = <T>(input: T): T => JSON.parse(JSON.stringify(input));
+    for (const dosage of [native, fresh(projectCanonicalCourse(native).fhir), fresh(result.fhirNext),
+        fresh(toFhirR5Dosages(result.fhir, result.course))]) {
+      const course = importCanonicalCourse(dosage);
+      expect(course.stages).toHaveLength(3);
+      const alternatives = course.stages[0].administrations.filter(row => row.choice);
+      expect(alternatives.map(row => row.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      for (const [i, row] of alternatives.entries()) {
+        const choice = row.choice!, query = { ...base, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const due = { ...query, from: "2027-01-11T00:00:00Z", limit: 3 };
+        expect(nextDueDosesDetailed(dosage, due).map(dose =>
+          [dose.time.slice(11, 16), dose.administration.amounts?.[0]?.quantity?.value])).toEqual(
+          i ? [["09:00", 1], ["19:00", 1], ["20:00", 1]] : [["07:30", 1], ["17:15", 2], ["20:00", 1]]);
+        expect(nextDueDosesDetailed(dosage, query).map(dose =>
+          [dose.time.slice(11, 16), dose.administration.amounts?.[0]?.quantity?.value])).toEqual([
+          [i ? "19:00" : "17:15", 4], ["20:00", 4]
+        ]);
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+      }
+    }
+  });
+
   it("keeps an ambiguous exception unresolved in both meal choices", () => {
     const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 08:00 for 7 days, " +
       "then take 2 tablets at the same times every Monday except the morning dose";

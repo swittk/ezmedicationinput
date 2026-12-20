@@ -795,8 +795,31 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const start = part.amount.span.end;
     const end = bound?.span.start ?? (starts[part.end - 1]?.some(({ sign }) =>
       sign?.span.end === part.end && terminalDelimiter(sign)) ? part.end - 1 : part.end);
-    return (part.alternatives?.length ? closedEventHeadList(start, end, part.alternatives) : undefined) ??
-      buildLocalEventProductAt(start, end);
+    const links = part.alternatives;
+    if (links?.length) {
+      const whole = closedEventHeadList(start, end, links);
+      if (whole) return whole;
+      // A phase's source interval can contain other registered Time
+      // daughters as well. Its Event choice still closes at its own edge;
+      // the same native measured receiver selects the remaining daughters.
+      let first = start, last = end;
+      const left = links[0].span.start, right = links[links.length - 1].span.end;
+      for (const time of part.timings) {
+        const schedule = time.synsem.head.schedule;
+        if (!schedule || schedule.when?.length || !signedLocalSchedule(time)) continue;
+        if (time.span.start <= first && first < time.span.end && time.span.end <= left) first = time.span.end;
+      }
+      for (let i = part.timings.length - 1; i >= 0; i--) {
+        const time = part.timings[i], schedule = time.synsem.head.schedule;
+        if (!schedule || schedule.when?.length || !signedLocalSchedule(time)) continue;
+        if (right < time.span.start && time.span.start < last && last <= time.span.end) last = time.span.start;
+      }
+      if (first > start || last < end) {
+        const selected = closedEventHeadList(first, last, links);
+        if (selected) return selected;
+      }
+    }
+    return buildLocalEventProductAt(start, end);
   }
   function buildLocalEventProductAt(start: number, end: number): HpsgSign | undefined {
     let ambiguous = false;
@@ -2315,14 +2338,6 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         calendarStop = Math.max(calendarStop, time.span.end);
       let member = measured, sawSchedule = false;
       const local = localEventProduct(part);
-      if (local && local.span.start === measured.span.end) {
-        const selected = partners(adjacent).combine(measured, local);
-        if (!selected || !ownsTime(local, selected.synsem) ||
-            !equalStructuredValues(selected.synsem.head.schedule?.when, local.synsem.head.schedule?.when) ||
-            selected.synsem.head.schedule?.offset !== local.synsem.head.schedule?.offset) return;
-        member = selected;
-        sawSchedule = true;
-      }
       const markers = local?.synsem.head.schedule?.eventAlternatives?.length ? undefined : part.alternatives;
       if (markers?.length) {
         // A source-complete choice can retain its native group rather
@@ -2383,6 +2398,16 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         sawSchedule = true;
       }
       while (member.span.end < part.end) {
+        if (local && local.span.start === member.span.end) {
+          const selected = partners(adjacent).combine(member, local);
+          const before = local.synsem.head.schedule, after = selected?.synsem.head.schedule;
+          if (!selected || !ownsTime(local, selected.synsem) ||
+              !equalStructuredValues(after?.when, before?.when) || after?.offset !== before?.offset ||
+              !equalStructuredValues(after?.eventAlternatives, before?.eventAlternatives)) return;
+          member = selected;
+          sawSchedule = true;
+          continue;
+        }
         let next: HpsgSign | undefined, completeBound = false;
         if (member.span.end < calendarStop) {
           const calendar = governedCalendar(adjacent, schedules, member.span.end, calendarStop);
