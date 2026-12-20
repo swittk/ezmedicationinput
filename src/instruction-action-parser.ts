@@ -9701,6 +9701,19 @@ export function instructionActionLexicalCandidates(
       // Object or Time argument of the administration itself.
       if (primary && index > argumentStart && index + 3 < end &&
           (CALENDAR_EXCLUSION_TOKENS.has(key(parts[index])) || calendarCue?.test(parts[index].original))) {
+        // A measured clock list can close before its weekday. Leave
+        // that Calendar and the exclusion on their own chart daughters.
+        if (!wholeNominal && primaryAmount?.unit && primaryAmount.end < index &&
+            !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+            CLOCK_LEAD_TOKENS.has(key(parts[primaryAmount.end]))) {
+          const clocks = referenceClocksAt(parts, primaryAmount.end, sourceText, 0, options);
+          const day = clocks && !clocks.alternative && clocks.end < index &&
+            weekdayNominalAt({ tokens: parts, options, limit: index }, clocks.end);
+          if (day && !day.alternative && day.end === index) {
+            end = clocks.end;
+            break;
+          }
+        }
         if ((eventTimingExpressionAt(parts, index - 1)?.length === 1 ||
             parseClockAt(parts, index - 1, index)?.tokens.length === 1) &&
             coordinatedWeekdayTimeAt({ tokens: parts, options, limit: end }, index + 1, parts[end - 1].sourceEnd) !== undefined) {

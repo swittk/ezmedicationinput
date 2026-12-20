@@ -1523,7 +1523,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localMeasuredAdviceTarget?: true;
   /** One selected unsigned peer may discharge its own Time, then receive the shared directive. */
   readonly measuredPeerTime?: true;
-  readonly calendarExclusion?: true;
+  readonly calendarExclusion?: true | "position";
   readonly courseQualifier?: true;
   readonly boundedRecurrence?: true;
   /** A leading Then or a sentence delimiter selecting a guarded, Amount-free Action. */
@@ -2342,9 +2342,9 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
 }
 
 // A closed Calendar restriction is a typed adjunct, never a new dose.
-function calendarExclusionSource(source: ScalarUnificationConstraint): ScalarUnificationConstraint {
-  const key = source.key + "|calendar-exclusion";
-  return { ...source, key, countFreeKey: key, calendarExclusion: true };
+function calendarExclusionSource(source: ScalarUnificationConstraint, position = false): ScalarUnificationConstraint {
+  const key = source.key + (position ? "|position-exclusion" : "|calendar-exclusion");
+  return { ...source, key, countFreeKey: key, calendarExclusion: position ? "position" : true };
 }
 
 // This is a bounded, typed Calendar adjunct source. An unresolved
@@ -2382,6 +2382,11 @@ export function localCalendarExclusion(calendar: HpsgSynsem["cont"]["clinicalAdj
   if (calendar.unresolved)
     return evidence.kind === "unresolved" && evidence.rule === "hpsg.lex.clinical.calendar-exclusion.unresolved" &&
       onlyProcedureFields(calendar, ["unresolved", "localRanges", "evidence"]);
+  if (calendar.excludedPosition) {
+    const { range } = calendar.excludedPosition, local = calendar.localRanges[0];
+    return evidence.kind === "calendar-exclusion" && range.start === local.start && range.end === local.end &&
+      onlyProcedureFields(calendar, ["excludedPosition", "localRanges", "evidence"]);
+  }
   return !!(calendar.excludedDates?.length || calendar.excludedWeekdays?.length) &&
     onlyProcedureFields(calendar, ["excludedDates", "excludedWeekdays", "localRanges", "evidence"]) &&
     evidence.kind === "calendar-exclusion";
@@ -3278,7 +3283,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         result = { ...result, localClockStop: true, key: result.key + "|clock-stop", countFreeKey: result.countFreeKey + "|clock-stop" };
     }
   }
-  if (calendarExclusion) return calendarExclusionSource(result);
+  if (calendarExclusion) return calendarExclusionSource(result, !!cont.clinicalAdjunct?.excludedPosition);
   if (!head.method && !head.dose && !site && !valence.prn && !action &&
       head.schedule?.duration !== undefined && valence.temporal?.durations?.length === 1 &&
       valence.temporal.durations[0].kind === "duration" &&
@@ -4766,11 +4771,17 @@ function composeScalarConstraintFields(
       selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   if (supply && (selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
-  // A recurrence-wide Calendar and a Calendar on one selected Time have
-  // different receiving slots. A positioned operand uses its existing
-  // local-Time relation, never the recurrence qualifier equation.
-  if (exclusion && (left.positionedTime && !left.boundedRecurrence || !left.schedule ||
-      left.calendarExclusion || operation !== "unify" || selected.construction.headSide === "right")) return;
+  // A dose-position exception selects a measured schedule. The
+  // production owns allocation (including no matching position).
+  // A weekday/date exception still needs its own recurrence port.
+  if (exclusion) {
+    if (!left.schedule || left.calendarExclusion || operation !== "unify" ||
+        selected.construction.headSide === "right") return;
+    if (right.calendarExclusion === "position") {
+      if (left.members !== 1 || !left.scopeOwner || !(left.traits & SIGN_TRAIT_BITS.dose) ||
+          left.pendingEnd !== undefined && left.pendingEnd !== sourceEnd) return;
+    } else if (left.positionedTime && !left.boundedRecurrence) return;
+  }
   // A later Time adjunct refines an already restricted head. An
   // unsaturated Calendar adjunct has no head for that Time to select.
   const carryExclusion = left.calendarExclusion && left.type !== "clinical-adjunct-sign" &&
