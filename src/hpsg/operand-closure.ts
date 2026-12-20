@@ -193,7 +193,7 @@ export function closedIndependentProcedure(sign: HpsgSign, options?: ParseOption
     const used = new Set<AdviceFrame>();
     for (const link of links) {
       const k = positions.get(link.left);
-      if (k === undefined || frames[k + 1] !== link.right || link.implicit || link.coordination !== "conjunction" ||
+      if (k === undefined || frames[k + 1] !== link.right || link.implicit ||
           link.left.span.end > link.sourceRange.start || link.sourceRange.end > link.right.span.start ||
           used.has(link.left)) return false;
       used.add(link.left);

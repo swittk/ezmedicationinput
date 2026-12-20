@@ -1516,6 +1516,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localArgument?: LocalArgumentPort;
   readonly materialValence?: MaterialValencePort & { readonly amount: TextRange };
   readonly materialAttachment?: { readonly role: AdviceArgumentRole; readonly amount: TextRange };
+  readonly pendingActionOperator?: ActionOperator;
   readonly signedAlternative?: "governor" | "connector" | "list-connector" | "marked" | "right-marked" | "action" | "peer" | "closed-action";
   readonly boundedEventMeasure?: BoundedEventMeasure;
   readonly localProcedureActivity?: "open" | "bound" | "marked";
@@ -3418,7 +3419,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const link = cont.coordinationMarker;
   if (sign.type === "connector-sign" && link?.coordination === "disjunction" &&
       !link.implicit && link.sourceRange) {
-    const connector = signedAlternativeScope(result, "connector");
+    const connector = signedAlternativeScope(result, "connector", link);
     if (!context?.clinicalCache.immediateSuccessors) return connector;
     const key = connector.key + "|alternative";
     return { ...connector, repeatAlternative: true, key, countFreeKey: key };
@@ -4208,8 +4209,13 @@ function signedClockArgumentOwner(sign: HpsgSign, scalar?: ScalarUnificationCons
 }
 
 function signedAlternativeScope(value: ScalarUnificationConstraint,
-  role: NonNullable<ScalarUnificationConstraint["signedAlternative"]>): ScalarUnificationConstraint {
+  role: NonNullable<ScalarUnificationConstraint["signedAlternative"]>,
+  marker?: HpsgSynsem["cont"]["coordinationMarker"]): ScalarUnificationConstraint {
   const key = value.key + "|signed-alternative:" + role;
+  if (marker && !marker.implicit && marker.sourceRange) {
+    const full = key + "|" + marker.coordination;
+    return { ...value, key: full, countFreeKey: full, signedAlternative: role, pendingActionOperator: marker.coordination };
+  }
   return { ...value, key, countFreeKey: key, signedAlternative: role };
 }
 function acceptsInheritedNegation(frame: AdviceFrame): boolean {
@@ -4392,9 +4398,9 @@ function retainRegisteredFollowUp<T extends ScalarUnificationConstraint>(value: 
 }
 
 function withDirectiveCoordination(value: ScalarUnificationConstraint,
-  role: NonNullable<ScalarUnificationConstraint["directiveCoordination"]>): ScalarUnificationConstraint {
-  const key = value.key + "|" + role;
-  return { ...value, key, countFreeKey: key, directiveCoordination: role };
+  role: NonNullable<ScalarUnificationConstraint["directiveCoordination"]>, operator?: ActionOperator): ScalarUnificationConstraint {
+  const key = value.key + "|" + role + (operator ? "|" + operator : "");
+  return { ...value, key, countFreeKey: key, directiveCoordination: role, pendingActionOperator: operator };
 }
 
 function signedConjunct(value: Pick<ScalarUnificationConstraint, "directiveScope" | "pendingEnd">): boolean {
@@ -4504,16 +4510,22 @@ function transportedProcedureActivity(value: ScalarUnificationConstraint, source
     ...(bound ? { localProcedureActivity: "bound" as const } : {}), key, countFreeKey: key };
 }
 
-/** A marker's coordination survives even when the same lexical occurrence
- * is also a predicate boundary. The original marker and Action productions
- * determine the reading; this receiver does not interpret punctuation. */
-function directiveConjunction(input: IndependentActionInput) {
-  if (input.kind === "conjunction-marker" || input.kind === "predicate-boundary" && input.sequence?.coordinates) return input;
+type ActionOperator = NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>[number]["coordination"];
+/** Both operands come from the selected lexical coordinationMarker. Sharing
+ * the compact observation never substitutes an operator on its source sign. */
+function actionOperator(value: IndependentActionInput): ActionOperator | undefined {
+  // A single lexical occurrence may also be the registered predicate boundary.
+  if (value.kind === "conjunction-marker" || value.kind === "predicate-boundary" && value.sequence?.coordinates) return "conjunction";
+  if (value.kind === "scalar-unification" && value.signedAlternative === "connector") return value.pendingActionOperator;
+}
+function independentPositiveConjunct(term: ScalarUnificationConstraint): boolean {
+  return !!term.independentAdvice && !term.directiveScope && !term.signedNegative &&
+    !(term.traits & SIGN_TRAIT_BITS.dose) && (term.directiveCoordination === "ancillary" ||
+      term.directiveCoordination === "coordinated");
 }
 
 function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
-  const leftMarker = directiveConjunction(a), rightMarker = directiveConjunction(b);
-  const markerFirst = !!leftMarker, markerLast = !!rightMarker;
+  const markerFirst = actionOperator(a), markerLast = actionOperator(b);
   const first = a.kind === "scalar-unification" ? a : undefined;
   const second = b.kind === "scalar-unification" ? b : undefined;
   if (markerFirst || markerLast) {
@@ -4523,8 +4535,11 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
         !signedConjunct(source) && source.directiveCoordination !== "ancillary" &&
         !source.ownsProcedureActivities && (markerFirst || source.localProcedureActivity !== "bound") &&
         !(source.directiveCoordination === "coordinated" && source.independentAdvice && !source.directiveScope)) return;
-    const marker = leftMarker ?? rightMarker!;
-    const connector = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker;
+    const marker = markerFirst ? a : b;
+    const operator = markerFirst ?? markerLast;
+    if (marker.kind !== "conjunction-marker" && marker.kind !== "predicate-boundary" && marker.kind !== "scalar-unification") return;
+    if (operator === "disjunction" && !independentPositiveConjunct(source)) return;
+    const connector = marker.kind === "scalar-unification" ? marker.traits : SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker;
     const schema = selectSchema(markerFirst ? connector : source.traits, markerFirst ? source.traits : connector);
     if (schema?.construction.kind !== "head-marker" ||
         schema.construction.headSide !== (markerFirst ? "right" : "left")) return;
@@ -4532,10 +4547,10 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       source.schedule, false, false, source.clause, source.members, source.owned + marker.owned,
       source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
       source.directiveScope, source.signedNegative);
-    const marked = withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary");
+    const marked = withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary", operator);
     const scoped = retainRegisteredFollowUp(withPositionedWithhold(marked, !!source.positionedWithholdTarget), !!source.followUp);
     const advice = retainDeclaredSafetyScope(retainIndependentAdvice(scoped, !!source.independentAdvice), !!source.declaredSafetyScope);
-    return transportedProcedureActivity(advice, source, undefined, markerLast);
+    return transportedProcedureActivity(advice, source, undefined, !!markerLast);
   }
   if (!first || !second) return;
   const leftMarked = first.directiveCoordination === "marked-target" || first.directiveCoordination === "marked-ancillary";
@@ -4543,6 +4558,7 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   if (leftMarked === rightMarked) return;
   const marked = leftMarked ? first : second, plain = leftMarked ? second : first;
   const target = marked.directiveCoordination === "marked-target" ? marked : plain;
+  if (marked.pendingActionOperator === "disjunction" && !independentPositiveConjunct(plain)) return;
   const procedureToAdmin = first === marked && marked.directiveCoordination === "marked-ancillary" &&
     (marked.localProcedureActivity === "bound" || marked.independentAdvice) && positiveAdministrationRecipient(plain);
   const independent = marked.directiveCoordination === "marked-ancillary" &&
@@ -4586,8 +4602,9 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
   ScalarUnificationConstraint | undefined {
   if (a.kind === "scalar-unification" && independentMeasuredRecipient(a) && b.kind === "scalar-unification" &&
       (b.independentAdvice || timedFollowUp(b)) && (b.members === 1 && b.directiveCoordination === "ancillary" ||
-        b.directiveCoordination === "marked-ancillary" && (b.members === 1 ||
-          !b.scopeOwner && !b.directiveScope && !b.signedNegative && !(b.traits & SIGN_TRAIT_BITS.dose)) ||
+        b.directiveCoordination === "marked-ancillary" && b.pendingActionOperator !== "disjunction" &&
+          (b.members === 1 || !b.scopeOwner && !b.directiveScope && !b.signedNegative &&
+            !(b.traits & SIGN_TRAIT_BITS.dose)) ||
         b.directiveCoordination === "coordinated" && signedConjunct(b) && !b.measuredProhibition &&
           !b.schedule && !b.positionedWithholdTarget && !b.preparationBinding)) {
     const marked = b.directiveCoordination === "marked-ancillary", schema = selectSchema(a.traits,
@@ -5372,7 +5389,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     const owned = scalarSourceOwned(sign);
     if (owned !== undefined) return signedAlternativeScope(scalarConstraint(sign.type,
       signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind, 0, owned, false,
-      sign.tokens.length, false), marker.implicit ? "list-connector" : "connector");
+      sign.tokens.length, false), marker.implicit ? "list-connector" : "connector", marker);
   }
   if (list && raw && list.first === selectedActionOrigin(raw)) {
     const leading = explicitProhibitionSource(sign, context);
@@ -6994,8 +7011,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "predicate-boundary") {
         const scalarRole = state.scalar && scalarScopeReceivingRoles(state.scalar).scalarUnification ? 32 : 0;
         return { left: RepeatMarker | HoldBoundary | sparse.left | (state.localDelimiter ? PredicateBoundaryRole : 0) |
-          (state.sequence?.implicit ? LocalMeasureDelimiter : 0) | scalarRole | (directiveConjunction(state) ? DirectiveMarkerFromRight : 0),
-          right: PredicateBoundaryRole | sparse.right | (directiveConjunction(state) ? DirectiveMarkerFromLeft : 0) };
+          (state.sequence?.implicit ? LocalMeasureDelimiter : 0) | scalarRole | (actionOperator(state) ? DirectiveMarkerFromRight : 0),
+          right: PredicateBoundaryRole | sparse.right | (actionOperator(state) ? DirectiveMarkerFromLeft : 0) };
       }
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
@@ -7078,12 +7095,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // A marked independent Action admits a scalar host on its left;
         // a measured host already advertises ordinary scalar unification.
         const markedAdvice = state.directiveCoordination === "marked-ancillary" && state.independentAdvice;
-        return { left: (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
+        return { left: (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequenceAdvice(state) ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+          right: (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequenceAdvice(state) ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
@@ -7520,8 +7537,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // Ordinary head-marker unification has a single unresolved marker.
       // A new explicit marker cannot be the same occurrence as one already
       // open on the disjoint daughter. Specific signed composition ran above.
-      if (a.kind === "conjunction-marker" && b.kind === "scalar-unification" && b.directiveCoordination === "marked-ancillary" ||
-          b.kind === "conjunction-marker" && a.kind === "scalar-unification" && a.directiveCoordination === "marked-ancillary") return;
+      if (actionOperator(a) && b.kind === "scalar-unification" && b.directiveCoordination === "marked-ancillary" ||
+          actionOperator(b) && a.kind === "scalar-unification" && a.directiveCoordination === "marked-ancillary") return;
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
@@ -7700,7 +7717,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
   const scalar = (t: NonNullable<Term>) => t as Scalar;
   const cells: Array<{ start: number; end: number; linkEnd: number }> = [];
   let material: boolean | undefined;
-  let explicit: boolean | undefined;
+  let operator: "conjunction" | "disjunction" | "sequence" | undefined;
   let prefix: NonNullable<Term> | undefined, separator: Candidate | undefined;
   let start = 0;
   while (start < limit) {
@@ -7748,8 +7765,8 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
       scalar(closed).directiveCoordination === "ancillary";
     let local = localMaterial && scalar(closed).localProcedureAnchor &&
       (scalar(closed).localProcedureActivity === "bound" || complete);
-    if (localMaterial && separator && !explicit && scalar(closed).localProcedureActivity !== "bound") return;
-    if (localMaterial && explicit && separator && prefix) {
+    if (localMaterial && separator && operator === "sequence" && scalar(closed).localProcedureActivity !== "bound") return;
+    if (localMaterial && operator !== "sequence" && separator && prefix) {
       // Only seal a prefix the original registered marked and coordinate
       // operations can actually carry. A lexical Method on a local Action
       // must not turn that prefix into a medication administration.
@@ -7774,15 +7791,20 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     if (end < limit) {
       const link = unique(end, t => {
         const link = t as PreparedConjunctionConstraint | ImplicitThenConstraint | ProcedureSequenceMarkerConstraint;
-        if (!localMaterial || complete && link.kind === "conjunction-marker") return link.kind === "conjunction-marker";
+        if (!localMaterial) return link.kind === "conjunction-marker";
+        if (complete && actionOperator(t as IndependentActionInput)) return true;
         return link.kind === "implicit-then-marker" ||
           link.kind === "procedure-sequence-marker" && !link.implicit && link.relation === AdviceRelation.Then;
       });
       if (!link || link.end <= end) return;
-      const joined = (link.active as PreparedConjunctionConstraint).kind === "conjunction-marker";
-      if (localMaterial && (explicit !== undefined && explicit !== joined ||
-          !joined && scalar(closed).localProcedureActivity !== "bound")) return;
-      explicit = joined;
+      const kind = actionOperator(link.active as IndependentActionInput) ?? "sequence";
+      // actionDirectiveDaughters records each original explicit operator on
+      // its nearest left/right directive heads. With unique closed local
+      // operands and no cross-cell scope, rebracketing preserves those exact
+      // edges, including mixed AND/OR. Sequence uses a different operation.
+      if (localMaterial && (operator !== undefined && (operator === "sequence") !== (kind === "sequence") ||
+          kind === "sequence" && scalar(closed).localProcedureActivity !== "bound")) return;
+      operator = kind;
       separator = link;
       linkEnd = link.end;
     }
@@ -7792,8 +7814,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
           sign.synsem.head.dose || sign.synsem.head.schedule && sign.synsem.head.schedule.attachmentClass !== "procedure" ||
           sign.synsem.valence.prn || sign.synsem.valence.instructionReferences?.length ||
           (localMaterial || i !== start) && sign.synsem.valence.instructionCondition ||
-          localMaterial && (sign.synsem.cont.coordinationMarker && (i < end || !explicit ||
-              sign.synsem.cont.coordinationMarker.coordination !== "conjunction") || sign.synsem.cont.guard ||
+          localMaterial && (sign.synsem.cont.coordinationMarker && (i < end || sign.synsem.cont.coordinationMarker.coordination !== operator) || sign.synsem.cont.guard ||
             sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.condition)) return;
     cells.push({ start, end, linkEnd });
     start = linkEnd;

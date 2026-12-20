@@ -146,3 +146,58 @@ it("keeps the measured host when an authored AND attaches a closed procedure gro
     expect(graph?.connectorSpans?.map(edge => edge.coordination)).toEqual(["conjunction", "conjunction"]);
   }
 });
+
+it.each([
+  ["Rinse with water or clean with milk", "rinse", "clean", "water", "milk"],
+  ["ล้างด้วยน้ำ หรือ บ้วนปากด้วยนม", "rinse", "rinse_mouth", "water", "milk"],
+  ["Zindle with clinic nectar or rinse with milk", "clinic-zindle", "rinse", "clinic nectar", "milk"],
+  ["Rinse with water or milk or clean with water", "rinse", "clean", "water or milk", "water"]
+])("retains the source OR and the material actually selected on each side: %s", (source, a, b, x, y) => {
+  for (const view of views(source)) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => [action.predicate.lemma, action.args[0]?.normalized])).toEqual([[a, x], [b, y]]);
+    expect(graph?.connectorSpans).toHaveLength(1);
+    const edge = graph!.connectorSpans![0];
+    expect(edge).toMatchObject({ coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } });
+    expect(source.slice(edge.start, edge.end)).toBe(edge.text);
+    expect(nextDueDoses(view, query)).toEqual([]);
+  }
+});
+
+it("keeps the original operators on every mixed procedure boundary and the next drug outside the group", () => {
+  const actions = Array.from({ length: 8 }, (_, i) => i % 2 ? "rinse" : "clean");
+  const materials = actions.map(action => action === "clean" ? "water" : "milk");
+  const source = actions.map((verb, i) => (i === 0 ? "" : i % 2 ? " or " : " and ") +
+    verb + " with " + materials[i]).join("") + ". Take 2 capsules daily";
+  for (const view of views(source)) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(actions);
+    expect(graph?.actions.map(action => action.args[0]?.normalized)).toEqual(materials);
+    expect(graph?.connectorSpans).toHaveLength(7);
+    for (let i = 0; i < graph!.connectorSpans!.length; i++) {
+      const edge = graph!.connectorSpans![i];
+      expect(edge.coordination).toBe(i % 2 ? "conjunction" : "disjunction");
+      expect(edge.actionEndpoints).toEqual({ leftActionIndex: i, rightActionIndex: i + 1 });
+      expect(source.slice(edge.start, edge.end)).toBe(i % 2 ? "and" : "or");
+    }
+    expect(rows[1].amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "cap" });
+    expect(rows[1].syntax?.instructionGraph?.actions ?? []).toEqual([]);
+  }
+});
+
+it("attaches a procedure choice with AND without turning the drug into an alternative", () => {
+  for (const view of views("Take 1 tablet and clean with water or rinse with milk")) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[0].syntax?.instructionGraph?.actions.map(frame => frame.predicate.lemma))
+      .toEqual(["clean", "rinse"]);
+    const edges = rows[0].syntax?.instructionGraph?.connectorSpans;
+    expect(edges?.map(edge => edge.coordination)).toEqual(["conjunction", "disjunction"]);
+    expect(edges?.[1].actionEndpoints).toEqual({ leftActionIndex: 0, rightActionIndex: 1 });
+  }
+});
