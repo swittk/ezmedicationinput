@@ -37,3 +37,21 @@ it("does not transfer the open amount's PRN reason onto a separate measured admi
     expect(rows[1].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   }
 });
+
+it.each([".", ";"])("preserves separate safety limits and reasons across %s", delimiter => {
+  const parsed = parseSig("Take as needed for pain; maximum 2 tablets daily" + delimiter +
+    " Use as needed for clinic shimmer; maximum 3 tablets daily", options);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(form).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      expect(row.method?.text).toBe(i ? "Use" : "Take");
+      expect(row.asNeeded).toBe(true);
+      expect(row.syntax?.prn?.reason?.coding?.code).toBe(i ? "shimmer" : "22253000");
+      expect(row.amounts?.length ?? 0).toBe(0);
+      expect(row.limits).toMatchObject([{ scope: "period", amount: { value: 2 + i, unit: "tab" }, period: { value: 1, unit: "d" } }]);
+    }
+  }
+});

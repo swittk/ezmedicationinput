@@ -27897,6 +27897,15 @@ function selectedGroupFirstDose(input: UtteranceCurrent | UtteranceCurrentConstr
     return input.read.doseRange;
 }
 
+/** The existing scalar keeps its own receiving ports when a safety limit is
+ * attached. The limit is not itself evidence of an administered Amount. */
+function ownsScalarSafetyLimit(source: UtteranceScalarSourceCurrent | UtteranceScalarSourceQuery): boolean {
+  if (scalarAmountRead(source)) return true;
+  const read = source.receiving;
+  return read?.kind === "scalar-administration" && !!read.directiveClosed &&
+    (!!read.bound && !!read.doseRange || !!read.unmeasured && !!read.boundPrn && read.constraints.administration);
+}
+
 function scalarMemberTransport(context: HpsgClauseContext, state: UtteranceConstraint,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, split: number, end: number):
@@ -28155,8 +28164,7 @@ function scalarMemberTransport(context: HpsgClauseContext, state: UtteranceConst
       return "retain";
   }
   if (one && left.stage === "scalar-source" &&
-      (scalarAmountRead(left) || left.receiving?.kind === "scalar-administration" &&
-        left.receiving.bound && left.receiving.directiveClosed && !!left.receiving.doseRange) &&
+      ownsScalarSafetyLimit(left) &&
       (right.stage === "postposed-limit" || right.stage === "scalar-source" && scalarDoseLimitAdjunct(right.receiving))) return "retain";
   const closedPair = closed && left.stage === "closed-directive-pair" && left.hasAmountSource &&
     !left.outerPending && !left.trailingAlternative && state.members === (left.memberCount ?? 2);
@@ -32229,8 +32237,7 @@ export function utteranceCurrentQuery(
           return state;
         if (state.members === 1 && !state.pending &&
             query.stage === "scalar-source" &&
-            (scalarAmountRead(query) || query.receiving?.kind === "scalar-administration" &&
-              query.receiving.bound && query.receiving.directiveClosed && !!query.receiving.doseRange))
+            ownsScalarSafetyLimit(query))
           return { ...state, featureBound: 2 * (end - start +
             context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart) };
         if (!state.pending && query.stage === "measured-time-continuation" && state.members === query.members)
