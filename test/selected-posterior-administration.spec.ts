@@ -68,6 +68,29 @@ describe("a measured posterior interval selects its preceding occurrence", () =>
     }
   });
 
+  it.each([
+    ["If dizzy, take 1 tablet at 08:00 then 30 minutes later inject 2 mL.", [2], [1], [1, 1, 1, 1, 1]],
+    ["Take 1 tablet daily at 08:00 if dizzy for 3 days then 30 minutes later take 2 tablets.", [2], [1], [1, 1, 1]],
+    ["Take 1 tablet daily at 08:00 if dizzy. 30 minutes later inject 2 mL.", [2], [1], [1, 1, 1, 1, 1]],
+    ["Take 1 tablet daily at 08:00 then 30 minutes later take 2 tablets if dizzy, then 1 hour later inject 3 mL.", [3], [2], [1, 2, 1, 2, 1]],
+    ["Take 1 tablet daily at 08:00 if needed, then 30 minutes later inject 2 mL, then 1 hour later take 3 tablets.", [2, 3], [1], [1, 1, 1, 1, 1]],
+    ["Take 1 tablet daily at 08:00 if needed, then 30 minutes later inject 2 mL. Take 3 tablets daily at 15:00.", [2], [1], [1, 3, 1, 3, 1]],
+    ["Take 1 tablet daily at 08:00 if dizzy, then inject 2 mL daily at 15:00.", [], [1], [1, 2, 1, 2, 1]]
+  ] as const)("does not treat an optional predecessor's scheduled time as an observed administration: %s", (source, pending, optional, due) => {
+    for (const v of views(source)) {
+      const members = v.stages.flatMap(stage => stage.administrations);
+      const value = (a: typeof members[number]) => a.amounts?.[0]?.quantity?.value;
+      expect(members.filter(a => a.asNeeded).map(value)).toEqual(optional);
+      expect(members.filter(a => a.provisionalSchedule).map(value)).toEqual(pending);
+      for (const a of members) if (a.provisionalSchedule) {
+        expect(a.schedule).toBeUndefined();
+        expect(a.additionalInstructions?.some(x => x.text === (value(a) === 2 ? "30 minutes later" : "1 hour later"))).toBe(true);
+      }
+      expect(nextDueDosesDetailed(v, query).map(x => value(x.administration))).toEqual(due);
+      if (source.includes("15:00")) expect(nextDueDosesDetailed(v, query)[1].time.slice(11, 16)).toBe("15:00");
+    }
+  });
+
   it("does not turn one optional successor into a recurring dose", () => {
     for (const v of views("Take 1 tablet at 08:00 and 30 minutes later take 2 tablets if dizzy.")) {
       const due = nextDueDosesDetailed(v, query);

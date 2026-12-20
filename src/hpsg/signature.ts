@@ -160,8 +160,9 @@ export interface HpsgDurationComplement {
   relation?: AdviceRelation;
   pairedRange?: true;
   treatmentOrigin?: true;
-  /** Posterior interval can select the time of an overt preceding occurrence. */
-  timingReference?: "previous";
+  /** A posterior interval selects the preceding occurrence. If that origin is
+   * contingent, the interval remains reviewable until that dose is observed. */
+  timingReference?: "previous" | "actual-previous";
   /** A civil interval keeps its unresolved origin until an actual phase sequence selects it. */
   phaseOrigin?: "treatment-start" | "unresolved";
   /** This selected duration starts after the preceding authored course. */

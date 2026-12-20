@@ -16621,16 +16621,19 @@ function join(
   // its time origin. Preserve the original connective and let the existing
   // ordered-point construction resolve the Clock; OR supplies alternatives,
   // not a preceding occurrence.
-  const previousElapsed = nextSchedule?.relativeAdministrationInterval &&
-    singleDurationComplement(next.synsem.valence.temporal, "relative-interval")?.timingReference === "previous" &&
+  const previousTime = nextSchedule?.relativeAdministrationInterval &&
+    singleDurationComplement(next.synsem.valence.temporal, "relative-interval");
+  const previousElapsed = previousTime?.timingReference === "previous" &&
     !connective.condition && connective.kind !== "alternative" && !prior.choice && !next.choice &&
     !!inheritedTimeOwner(next.synsem) && !!inheritedTimeOwner(prior.synsem);
   const bareOrigin = previousElapsed && !prior.synsem.head.schedule && !prior.synsem.valence.prn &&
     !prior.synsem.cont.guard && !prior.synsem.cont.condition;
-  const relativePoint = previousElapsed && (bareOrigin || orderedPointCount(prior, next) !== undefined ||
+  const needsActual = previousElapsed && (prior.synsem.valence.prn?.enabled ||
+    singleDurationComplement(prior.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous");
+  const relativePoint = previousElapsed && !needsActual && (bareOrigin || orderedPointCount(prior, next) !== undefined ||
     prior.synsem.head.schedule?.count === 1 || immediateMeasuredAntecedent(prior.synsem));
-  const recurringElapsed = previousElapsed && !relativePoint && hasAnchors(prior.synsem.head.schedule);
-  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || timeReplacement || onsetContinuation || indexedStart || relativePoint) && connective.kind !== "sequence") {
+  const recurringElapsed = previousElapsed && !needsActual && !relativePoint && hasAnchors(prior.synsem.head.schedule);
+  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || timeReplacement || onsetContinuation || indexedStart || relativePoint || needsActual) && connective.kind !== "sequence") {
     const source = connectiveSigns.get(connective);
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
@@ -16735,7 +16738,19 @@ function join(
   }
   let predecessor = siteDonor;
   let successor = civilPhase ?? b.members[0];
-  if (relativePoint || recurringElapsed) {
+  if (needsActual) {
+    // A due time on an optional dose does not prove it was administered.
+    // The original local interval and source stay on its measured successor.
+    const local = successor.synsem, temporal = local.valence.temporal;
+    const source = temporal?.durations;
+    if (!source) return;
+    let index = 0;
+    while (index < source.length && source[index] !== previousTime) index++;
+    if (index === source.length) return;
+    const durations = source.slice();
+    durations[index] = { ...source[index], timingReference: "actual-previous", selectedScope: "administration" };
+    successor = changedMember(successor, { ...local, valence: { ...local.valence, temporal: { ...temporal, durations } } });
+  } else if (relativePoint || recurringElapsed) {
     const local = successor.synsem, schedule = local.head.schedule!;
     const originSchedule = predecessor.synsem.head.schedule;
     const clocks = schedule.timeOfDay, origin = originSchedule?.timeOfDay;
@@ -17242,7 +17257,7 @@ function join(
     !successor.choice && hasExactScheduleDuration(priorCourse) && priorCourse.duration > 0 &&
     statedProcedurePhaseDuration(successor.synsem.valence.instructionActions);
   const separate = periodBoundary || !!intervalRepeat || pauseBoundary || !!timedProcedurePhase ||
-    sequential && !recurringElapsed && !procedureInPhase && !clockSequenceWithinPhase(predecessor, successor) ||
+    sequential && !recurringElapsed && !needsActual && !procedureInPhase && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
   const placement = b.members.length > 1 ? sequencePlacement(context) : undefined;

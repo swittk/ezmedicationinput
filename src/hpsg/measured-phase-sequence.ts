@@ -544,7 +544,7 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
     const elapsed = part.priorPoint;
     if (elapsed) {
       const daughter = singleDurationComplement(synsem.valence.temporal, "relative-interval");
-      if (daughter?.timingReference !== "previous" || !equalStructuredValues(daughter.sourceRange, elapsed.range) ||
+      if (!daughter?.timingReference || !equalStructuredValues(daughter.sourceRange, elapsed.range) ||
           !equalStructuredValues(schedule?.relativeAdministrationInterval, elapsed.measure)) return false;
     } else if (civilInterval(part.onset)) {
       const syn = part.onset.synsem;

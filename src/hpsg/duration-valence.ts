@@ -27,6 +27,7 @@ export function intrinsicElapsedPoint(s: HpsgSynsem): NativeElapsedPoint | undef
   if (!interval || !duration || durations?.length !== 1 || !measure || !source || source.length !== 1 ||
       (interval.relation !== AdviceRelation.After && interval.relation !== AdviceRelation.In) ||
       duration.kind !== "relative-interval" || duration.selectedScope || duration.phaseOrigin || duration.treatmentOrigin ||
+      duration.timingReference === "actual-previous" ||
       duration.relation !== interval.relation || duration.sourceRange.start !== interval.sourceRange.start ||
       duration.sourceRange.end !== interval.sourceRange.end || source[0].start !== interval.sourceRange.start ||
       source[0].end !== interval.sourceRange.end || schedule.administrationOffsetMinutes === undefined) return;

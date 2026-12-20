@@ -18,7 +18,7 @@ import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utter
 import type { CanonicalChoice } from "../canonical/course";
 import { scopeClockSchedule, unownedRelativeClock, unownedMeasuredClockBound, selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
-import { selectedRelativePhaseInterval } from "./duration-valence";
+import { selectedRelativePhaseInterval, singleDurationComplement } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
 import { closedLocalSiteQualifier } from "./operand-closure";
@@ -1197,10 +1197,12 @@ export function projectHpsgSignToState(
   const schedule = originalSchedule?.timeOfDay && points?.some(unownedRelativeClock)
     ? scopeClockSchedule(originalSchedule, points) : originalSchedule;
   const rowSchedule = schedule?.attachmentClass !== "procedure" || !!procedureOwner;
-  // Unresolved explicit quantities retain their selected Time and its evidence
-  // for review only. Do not publish a schedule to execution or supply.
+  // Keep an unresolved quantity, Clock, or actual preceding administration
+  // available for review without publishing that schedule to execution or supply.
   const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
-      schedule?.unresolvedClock || schedule?.unresolvedCalendar || selectedUnresolvedEventTiming(sign, selectedActions)) &&
+      schedule?.unresolvedClock || schedule?.unresolvedCalendar ||
+      singleDurationComplement(sign.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous" ||
+      selectedUnresolvedEventTiming(sign, selectedActions)) &&
     schedule && rowSchedule ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);
