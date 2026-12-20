@@ -14259,9 +14259,34 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   let timeChoiceMarkers = 0;
   const scopes: { start: number; end: number; link?: HpsgSign; proof?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
   const adjustments = new Map<number, LocalAdjustmentGround>();
-  let start = 0, hasProduct = false, hasSigned = false;
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
+  // Check every independent owner before constructing any local daughter.
+  // An elliptical sibling keeps the entire coordination in the chart.
+  if (coordinate) {
+    let start = 0;
+    for (let i = 0; i <= cuts.length; i++) {
+      const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
+      if (start >= end) return;
+      // A repeated independent Action must cover the whole operand.
+      // An internal Event, shared suffix or unresolved reference cannot
+      // establish this boundary by its spelling or by having a connector.
+      const begin = context.tokens[start].sourceStart, finish = context.tokens[end - 1].sourceEnd;
+      let owner: AdviceFrame | undefined;
+      for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+        if (!sign) return;
+        for (const selected of sign.synsem.valence.instructionActions ?? []) {
+          const action = selectedActionOrigin(selected);
+          if (owner && owner !== action || action.span.start !== begin || action.span.end !== finish ||
+              action.polarity || action.modality) return;
+          owner = action;
+        }
+      }
+      if (!owner) return;
+      start = cut?.span.end ?? end;
+    }
+  }
+  let start = 0, hasProduct = false, hasSigned = false;
   let signedPlan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   const localSignedPlan = () => signedPlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
   for (let i = 0; i <= cuts.length; i++) {
@@ -14309,24 +14334,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
     const witness = measured ?? selectedTime;
     if (witness) localEvents.set(context.tokens[start].sourceStart, { end: context.tokens[end - 1].sourceEnd, witness });
-    if (coordinate) {
-      if (signed) return;
-      // A repeated independent Action must cover the whole operand.
-      // An internal Event, shared suffix or unresolved reference cannot
-      // establish this boundary by its spelling or by having a connector.
-      const begin = context.tokens[start].sourceStart, finish = context.tokens[end - 1].sourceEnd;
-      let owner: AdviceFrame | undefined;
-      for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
-        if (!sign) return;
-        for (const selected of sign.synsem.valence.instructionActions ?? []) {
-          const action = selectedActionOrigin(selected);
-          if (owner && owner !== action || action.span.start !== begin || action.span.end !== finish ||
-              action.polarity || action.modality) return;
-          owner = action;
-        }
-      }
-      if (!owner || coordinated) return;
-    }
+    if (coordinate && (signed || coordinated)) return;
     hasProduct ||= coordinated || scalar || localConditions.has(start) || !!measured || !!timeChoice?.markers.size;
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
