@@ -139,3 +139,27 @@ it.each([["Continue", 2], ["Persist", 4]] as const)(
       }
     }
   });
+
+it.each([
+  ["and then stop", "stop"],
+  ["and then contact the clinic", "contact"],
+  ["and take 3 capsules", undefined]
+] as const)("retains both measured recipients through the continuation and successor %s", (tail, advice) => {
+  const text = "Take 1 tablet daily. Take 2 capsules nightly. Continue for 5 days " + tail + ".";
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+    const rows = course.stages.flatMap(s => s.administrations);
+    expect(rows.map(a => a.amounts?.[0].quantity.value)).toEqual(advice ? [1, 2] : [1, 2, 3]);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(rows[0].schedule?.recurrence?.courseLength).toBeUndefined();
+    const recurrence = rows[1].schedule?.recurrence;
+    expect(recurrence?.anchors).toEqual(["NIGHT"]);
+    expect(recurrence?.courseLength?.value).toBe(5);
+    expect(recurrence?.courseLength?.unit).toMatch(/^d(?:ays?)?$/u);
+    expect(rows[1].syntax?.instructionGraph?.actions.map(a => a.predicate.lemma))
+      .toEqual(advice ? ["continue-treatment", advice] : ["continue-treatment"]);
+    if (rows.length === 3) expect(rows[2].schedule?.recurrence?.courseLength).toBeUndefined();
+  }
+});

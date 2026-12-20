@@ -2134,6 +2134,9 @@ function sequenceAdvice(selected: MarkedAdjunctSelection): boolean {
   return !!(selected.standaloneAdvice || selected.safetyInstruction);
 }
 const markedAdjunctMeanings = new WeakMap<object, MarkedAdjunctSelection | false>();
+// Retain the original registered marker's standalone-advice selection.
+// The marker may cover several tokens; the receiver must not guess its width.
+const selectedMarkedAdvice = new WeakSet<HpsgSign>();
 
 /** A preparation can publish both the whole phrase and its contained
  * Amount. Two disjoint lexical Amounts still select separate recipients. */
@@ -2146,6 +2149,7 @@ function oneAmount(amounts: ReadonlyMap<number, number> | undefined): boolean {
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   context: HpsgClauseContext, meaning?: object): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
+  standaloneAdvice?: boolean;
 } | undefined {
   let selected = meaning && markedAdjunctMeanings.get(meaning);
   if (selected === undefined) {
@@ -2172,7 +2176,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   // The shared decision may nominate a boundary, but the actual edge
   // supplies its real typed relation and antecedent witness.
   const markers = selected.boundary && left.synsem.cont.instructionRelationMarkers;
-  return { type: selected.type, rule: selected.rule,
+  return { type: selected.type, rule: selected.rule, standaloneAdvice: selected.standaloneAdvice,
     programBoundary: markers && markers.length === 1 ? markers[0] : undefined };
 }
 
@@ -2842,6 +2846,7 @@ function markedClauseAdjunct(
        right.synsem.valence.prn?.enabled) && left.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
     connectiveSigns.set(marked, left);
   if (programBoundary) connectiveSigns.set(programBoundary, left);
+  if (selected.standaloneAdvice) selectedMarkedAdvice.add(marked);
   if (acceptMother && context) rememberSelectedAdjunct(marked, context, acceptMother);
   return marked;
 }
@@ -26435,7 +26440,7 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
     return { ...bound, independentAdvice: true, key: bound.key + ":step" };
   }
   if (head.method) return;
-  if (closedRecipientAdvice(sign, 1)) {
+  if (selectedMarkedAdvice.has(sign) || closedRecipientAdvice(sign, 1)) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
     return { ...bound, independentAdvice: true, key: bound.key + ":advice" };
   }
@@ -27678,7 +27683,11 @@ function nativeMeasuredGroup(context: HpsgClauseContext, sign: HpsgSign,
       source.synsem.head.dose?.actionBinding ? true : undefined);
     const head = source.synsem.head;
     const schedule = head.schedule;
-    if (!(receiving?.doseRange && receiving.timed ||
+    // A closed independent cadence belongs to its measured Action even
+    // when it has no Clock or Event point. It is not an unbound position.
+    const closedCadence = independent && receiving?.bound && receiving.directiveClosed &&
+      receiving.boundCadence && !receiving.guarded && !receiving.requiredTime && !receiving.requiredCourse;
+    if (!(receiving?.doseRange && (receiving.timed || closedCadence) ||
         head.dose && !head.dose.actionBinding && schedule &&
           (schedule.when?.length || schedule.timeOfDay?.length) &&
           !schedule.eventAlternatives && !source.synsem.cont.coordinationMarker) ||
