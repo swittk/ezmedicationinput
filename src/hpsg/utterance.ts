@@ -21002,6 +21002,13 @@ function unboundUtteranceOperand(sign: HpsgSign, context: HpsgClauseContext): bo
   // actual Method and doseReference, even after attaching an Event.
   if (sign.type === "head-adjunct-phrase" && !head.method && !head.dose &&
       valence.instructionDirectives?.some(d => d.requiredPolarity && !d.frame.polarity)) return true;
+  // A lexical head alone cannot be the alternative to a dose while
+  // its selected contact Duration still lies outside the daughter.
+  if (sign.type === "instruction-sign" && !head.dose && !head.schedule && valence.instructionActions?.length === 1) {
+    const action = valence.instructionActions[0], end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    if (action.span.end > end && action.args.length === 1 &&
+        action.args[0].role === AdviceArgumentRole.Duration && (action.args[0].span?.start ?? -1) >= end) return true;
+  }
   const signed = context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start) &&
     valence.instructionActions?.length === 1 && valence.instructionActions[0];
   return !!signed && !signed.polarity && !signed.modality &&
@@ -29162,6 +29169,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
           ...("key" in left ? { key: left.key + ":outgoing-course:" + link.start + ":" + link.end } : {}) } as P;
     }
   }
+  // An explicit alternative preserves the procedure's own contact
+  // duration. The original marker stays pending across cadence and course.
+  if (state.pending?.kind === "alternative" && state.members === 1 && left.stage === "alternative-marker" &&
+      right.stage === "terminal-directive-observation" && right.positiveProcedure && !right.outerPending &&
+      retainsPendingTimeMarker(active, left.receiving?.marker))
+    return retainSignedMember({ ...right, outerPending: state.pending }, right.featureBound,
+      right.precedingTime, right.signedMemberMarker);
   if (state.pending && state.members === 1 && right.stage === "terminal-directive-observation" &&
       !right.outerPending &&
       ((left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") && state.pending.kind === "independent" ||
