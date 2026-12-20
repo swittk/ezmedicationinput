@@ -20997,6 +20997,11 @@ function unboundUtteranceOperand(sign: HpsgSign, context: HpsgClauseContext): bo
   // An Action licensed by the signed list's lexical boundary, with an
   // outstanding native argument, still belongs to its local producer.
   const { head, valence } = sign.synsem;
+  // The nominal instruction reading of a medication Object still
+  // requires its negative governor. The affirmative reading keeps its
+  // actual Method and doseReference, even after attaching an Event.
+  if (sign.type === "head-adjunct-phrase" && !head.method && !head.dose &&
+      valence.instructionDirectives?.some(d => d.requiredPolarity && !d.frame.polarity)) return true;
   const signed = context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start) &&
     valence.instructionActions?.length === 1 && valence.instructionActions[0];
   return !!signed && !signed.polarity && !signed.modality &&
@@ -31007,6 +31012,13 @@ export function utteranceCurrentQuery(
         currentScalarSource(sign, context) ?? orderedMeasureObservation(sign) ?? authoredEvent ?? detachedAmountObservation(sign) ??
         observedTerminalDirective(sign, context) ?? currentBoundAmountOwner(context, sign);
       if (lexical) return lexical;
+      const reference = head.method?.doseReference;
+      if (reference?.unit && !head.dose && !valence.prn && !cont.guard &&
+          valence.instructionActions?.length === 1 && reference.frame.args.length > 1 &&
+          selectedActionOrigin(reference.frame) === selectedActionOrigin(valence.instructionActions[0]) &&
+          reference.frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+          closed(sign) && selectedDirectiveClosure(sign).closed)
+        return terminalDirectiveBound(2 * sign.tokens.length + 4);
       if (!valence.instructionActions?.length && !cont.instructionRelationMarkers?.length) return null;
       const input = independentActions.classify(context, sign, 0);
       return procedureProgramObservation(input) ?? procedureMaterialObservation(input) ?? openPreparedRecipient(input) ?? null;

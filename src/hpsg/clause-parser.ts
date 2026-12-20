@@ -19775,7 +19775,15 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         left.synsem.valence.instructionActions[0].predicate.semanticClass === "ingest" &&
         left.synsem.valence.instructionActions[0].args.some(arg => arg.role === AdviceArgumentRole.Duration &&
           arg.relation === duration.relation && arg.span?.start === interval.start && arg.span.end === interval.end);
-      if (!beverage && !marked && !timed && !offsetCourse && !applied && !closesMealState &&
+      // The administration with an explicit dosage-form Object still
+      // selects its own manner, accompaniment or clock. The Utterance
+      // resolves the reference against its actual preceding Amount.
+      const reference = left.synsem.head.method?.doseReference;
+      const extendsReference = reference?.unit && !left.synsem.head.dose &&
+        (left.type === "head-complement-phrase" || left.type === "head-adjunct-phrase") &&
+        (right.type === "event-complement-phrase" || right.type === "schedule-sign" ||
+          right.type === "instruction-sign" && right.synsem.valence.instructionManners?.length);
+      if (!extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !closesMealState &&
           !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },

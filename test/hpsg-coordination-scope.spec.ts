@@ -6677,6 +6677,11 @@ describe("reviewed medication nominal advice attachment", () => {
       const parsed = parsePublicSig("Take 1 tablet at 08:00 and 2 tablets at 20:00 daily, " + suffix);
       expect(parsed.meta.canonical.clauses).toHaveLength(3);
       if (suffix.startsWith("take 3")) expect(parsed.meta.canonical.clauses[2].dose).toMatchObject({ value: 3, unit: "tab" });
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(row => row.schedule?.recurrence?.clocks?.[0]?.slice(0, 5))).toEqual(["08:00", "20:00", "22:00"]);
+        expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2, suffix.startsWith("take 3") ? 3 : undefined]);
+      }
       expect(parsed.meta.canonical.course!.instruction).toContain(suffix);
     }
   });
