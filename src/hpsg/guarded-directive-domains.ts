@@ -2799,7 +2799,7 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
   const actions = valence.instructionActions;
   if (head.dose || head.schedule || method?.headClass !== "administration" ||
       !method.procedureHead && (!method.verb || method.doseReference) || !method.sourceRange || actions?.length !== 1) return;
-  const frame = actions[0], arg = frame.args.length === 1 ? frame.args[0] : mannerBeforeSelectedSite(frame);
+  const frame = actions[0], arg = frame.args.length === 1 ? frame.args[0] : sign.span.start ? mannerBeforeSelectedSite(frame) : undefined;
   const span = arg?.span;
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
       !arg || !span || arg.role !== AdviceArgumentRole.Manner || frame.args.length === 1 && span.end !== frame.span.end ||

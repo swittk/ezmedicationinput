@@ -14487,6 +14487,48 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   if (root) offer(root);
 }
 
+/** A selected Manner can precede either the Site or an explicit Route.
+ * Keep the local cadence with that application before the next warning. */
+function closedMannerApplication(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const head = starts[0]?.[0]?.sign;
+  if (!head?.synsem.head.method?.applicationVerb) return;
+  const action = head.synsem.valence.instructionActions?.[0];
+  if (!action || action.modality || action.polarity || head.synsem.head.dose ||
+      !action.args.some(arg => arg.role === AdviceArgumentRole.Manner)) return;
+  const manner = sole(starts[head.span.end], sign =>
+    sign.synsem.valence.instructionManners?.[0]?.frame === action);
+  if (!manner) return;
+  let current = registeredNativeDaughter(UNIFY_ADJACENT, context, head, manner);
+  // Each local daughter fills one position. Neither a second Method
+  // nor a competing attachment supplies this closed operand.
+  let route = false, site = false, time = false;
+  while (current) {
+    const daughter = sole(starts[current.span.end], sign =>
+      !route && sign.type === "route-sign" || !site && sign.type === "site-sign" ||
+      !time && sign.type === "schedule-sign" && !!sign.synsem.head.schedule?.frequency);
+    if (!daughter) break;
+    if (daughter.type === "route-sign") route = true;
+    else if (daughter.type === "site-sign") site = true;
+    else time = true;
+    current = registeredNativeDaughter(UNIFY_ADJACENT, context, current, daughter);
+  }
+  if (!current || !time || !site || !current.synsem.valence.site || !current.synsem.head.schedule ||
+      current.synsem.head.dose || !selectedDirectiveClosure(current).closed) return;
+  const last = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) && sign.span.end === context.limit);
+  const end = last?.span.start ?? context.limit;
+  if (current.span.end < end) {
+    const marker = sole(starts[current.span.end], sign => sign.type === "connector-sign");
+    if (!marker) return;
+    const warning = sole(starts[marker.span.end], sign => sign.span.end === end &&
+      sign.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate &&
+      !sign.synsem.head.dose && selectedDirectiveClosure(sign).closed);
+    const marked = warning && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, warning);
+    current = marked && registeredNativeDaughter(UTTERANCE_RULE, context, current, marked);
+  }
+  if (!current || current.span.end !== end || current.consumedTokenIndices.length !== end) return;
+  return last ? registeredNativeDaughter(UTTERANCE_RULE, context, current, last) : current;
+}
+
 /** An Immediate closes its measured head. A second overt administration
  * with its own elapsed point can take a local guard on either side. */
 function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -17377,6 +17419,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      const application = closedMannerApplication(context, starts);
+      if (application) return application;
       const pair = guardedElapsedSuccessor(context, starts);
       if (pair) return pair;
       offerClosedProcedureSequence(context, starts, offer);
