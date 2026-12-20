@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type InstructionActionRealizationInput } from "../src/instruction-action-locale-adapter";
 import { getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/instruction-locale-providers";
-import { formatSig, importCanonicalCourse, parseSig } from "../src";
+import { AdviceArgumentRole, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, type AdviceLocaleRealizationInput } from "../src/advice-locale-adapter";
 
 describe("spelled elapsed Duration retains its clinical owner", () => {
@@ -114,6 +114,53 @@ describe("spelled elapsed Duration retains its clinical owner", () => {
         expect(calls.length).toBeGreaterThan(0);
         for (const call of calls) expect(call.timeWasRendered).toBeUndefined();
       } finally { registerInstructionActionLocaleAdapter(stock); }
+    }
+  });
+});
+
+describe("a selected Activity following a location", () => {
+  it.each([
+    ["Apply 1 g to skin 30 minutes before station round", 1, 30, "before", "ward-round", "station round", "station round"],
+    ["Instill 3 drops in left eye 15 minutes after bathing", 3, 15, "after", "129002005", "bathing", "อาบน้ำ"],
+    ["หยอด 2 หยด ในตาขวา 30 นาที หลังอาบน้ำ", 2, 30, "after", "showering", "showering", "อาบน้ำ"],
+    ["Apply 1 g to skin five minutes before showering", 1, 5, "before", "showering", "showering", "อาบน้ำ"]
+  ] as const)("places the original displacement on the selected Activity only once: %s",
+    (source, amount, minutes, relation, code, en, th) => {
+      const parsed = parseSig(source, { instructionConceptMap: {
+        "station round": { code: "ward-round", display: "station round", role: AdviceArgumentRole.Activity,
+          coding: { system: "urn:hospital", code: "ward-round" } }
+      } });
+      const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext),
+        fresh(toFhirR5Dosages(parsed.fhir, parsed.course))]) {
+        const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].amounts[0].quantity?.value).toBe(amount);
+        expect(rows[0].schedule?.recurrence?.activityTiming).toMatchObject([
+          { relation, offset: minutes, activity: { coding: { code } } }
+        ]);
+        for (const [locale, word] of [["en", en], ["th", th]] as const) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text.split(word)).toHaveLength(2);
+          expect(text.split(String(minutes))).toHaveLength(2);
+        }
+        expect(nextDueDoses(input, {orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 3})).toEqual([]);
+      }
+    });
+
+  it("does not assign a procedure's own duration again to its Activity", () => {
+    const parsed = parseSig("Rinse mouth with saline five minutes after showering.");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const row = importCanonicalCourse(input).stages[0].administrations[0];
+      const args = row.syntax?.instructionGraph?.actions[0].args;
+      expect(args?.filter(a => a.role === AdviceArgumentRole.Duration)).toMatchObject([
+        { quantity: { value: 5, unit: "min" } }
+      ]);
+      expect(args?.find(a => a.role === AdviceArgumentRole.Activity)?.relation).toBe("after");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).match(/5 minutes/gu))
+        .toHaveLength(1);
     }
   });
 });

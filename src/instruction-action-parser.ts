@@ -3640,6 +3640,24 @@ function measuredDirectSite(c: ActionArgumentParseContext, start: number, end: n
     span: rangeFor(parts, low, high, offset), components };
 }
 
+/** An Activity and its displacement are arguments of the same temporal governor,
+ * whether the Event is the first complement or follows another one. */
+function appendSelectedTemporalArguments(args: AdviceArgument[], times: AdviceArgument[],
+  relation: AdviceRelation | undefined, displacement?: AdviceArgument, span?: AdviceArgument["span"]) {
+  let activity = false;
+  for (const time of times) {
+    pushArgument(args, !time.span && span ? { ...time, span } : time);
+    if (time.role === AdviceArgumentRole.Activity) activity = true;
+  }
+  if (!activity || !displacement?.span) return;
+  // A duration already selected by the Action cannot supply a second
+  // displacement merely because the same measure touches this Event.
+  for (const arg of args)
+    if (arg.role === AdviceArgumentRole.Duration && arg.span?.start === displacement.span.start &&
+        arg.span.end === displacement.span.end) return;
+  pushArgument(args, { ...displacement, relation });
+}
+
 function appendDefaultRelationArguments(
   c: ActionArgumentParseContext,
   args: AdviceArgument[],
@@ -3650,11 +3668,7 @@ function appendDefaultRelationArguments(
   const { parts, segmentEnd, input, offset, options, relation, relIndex, relationTargetEnd, duration } = c;
   const times = relationTimes;
   if (times) {
-    for (const time of times) pushArgument(args, time);
-    // A registered Activity keeps its measured displacement as a local
-    // Duration sharing the temporal governor; it is not a treatment course.
-    if (measuredEventOffset && duration && times.some(time => time.role === AdviceArgumentRole.Activity))
-      pushArgument(args, { ...duration, relation });
+    appendSelectedTemporalArguments(args, times, relation, measuredEventOffset ? duration : undefined);
     // A separate governed course duration follows the complete Time
     // daughter; keep both selected arguments instead of dropping the tail.
     if (duration?.span && duration.relation &&
@@ -6706,6 +6720,7 @@ function appendFrameTemporalTail(
     // Require the same source interval and the actual temporal governor.
     // Keep whole registered nominals and independently governed Sites.
     const target = parts[temporalIndex + 1];
+    let displacement: AdviceArgument | undefined;
     let selectedTime = false;
     if (temporalIndex >= 0 && target && temporalIndex + 1 < temporalEnd)
       for (const time of nextTimes) if ((time.role === AdviceArgumentRole.Time || time.role === AdviceArgumentRole.Activity && !!time.conceptId) &&
@@ -6720,8 +6735,11 @@ function appendFrameTemporalTail(
       if (duration?.span && !duration.relation && relationHasGrammarFeature(temporalRelation, "durationComplement") &&
           duration.span.end === offset + parts[temporalIndex - 1]?.sourceEnd) {
         const at = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
-        if (at !== undefined && eventOffsetQuantityAt({ tokens: parts, options, limit: temporalIndex }, at)?.next === temporalIndex)
+        if (at !== undefined && eventOffsetQuantityAt({ tokens: parts, options, limit: temporalIndex }, at)?.next === temporalIndex) {
           split = at;
+          if (temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After)
+            displacement = duration;
+        }
       }
       for (let i = 0; i < args.length; i++) {
         const site = args[i];
@@ -6743,9 +6761,8 @@ function appendFrameTemporalTail(
     else {
       const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
       const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
-      for (const time of nextTimes) pushArgument(args, { ...time,
-        span: time.span ?? (first && last ? { start: offset + first.sourceStart, end: offset + last.sourceEnd } : undefined)
-      });
+      appendSelectedTemporalArguments(args, nextTimes, temporalRelation, displacement,
+        first && last ? { start: offset + first.sourceStart, end: offset + last.sourceEnd } : undefined);
     }
   } else if (courseCompanion && (courseCompanion.conceptId ||
       timedMaterial && (courseCompanion.role === AdviceArgumentRole.Substance && courseCompanion.components?.length ||
