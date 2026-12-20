@@ -36,7 +36,7 @@ import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, se
 import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
-import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
+import { alternateNegativeMealNominal, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, pendingRepeatIndication, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
@@ -1911,6 +1911,47 @@ export function scalarMealStateAdvice(synsem: HpsgSynsem,
   return event;
 }
 
+/** The Event rule may select a registered role directly from its governing
+ * Action, without projecting a second instruction frame. Its source-backed
+ * nominal still supplies the exact existing argument; it is not a Clock. */
+function scalarSelectedNominalEvent(synsem: HpsgSynsem, context: HpsgClauseContext | undefined): HpsgEventSelection | undefined {
+  const event = scalarAdviceEvent(synsem.cont.eventSelections), daughter = event?.daughters[0];
+  if (!context || event?.kind !== "complement" || event.daughters.length !== 1 || !daughter?.argumentRelation ||
+      event.representation !== "instruction" || event.condition || event.timing || event.initialActivity ||
+      event.instruction?.attachment !== "administration" || event.instruction.frames?.length ||
+      daughter.quantity || daughter.unresolved || daughter.nominal.action || daughter.nominal.actionSynsem) return;
+  const argument = daughter.nominal.argument, span = argument?.span, selected = event.arguments?.[0];
+  if (!span || !argument.conceptId || argument.relation !== daughter.argumentRelation ||
+      span.end !== event.source.end || span.start <= event.source.start || event.arguments?.length !== 1 ||
+      selected?.conceptId !== argument.conceptId || selected.role !== argument.role ||
+      selected.relation !== argument.relation || selected.span?.start !== span.start || selected.span.end !== span.end) return;
+  const owner = soleActionArgumentOwner(context, argument);
+  if (!owner || owner.polarity || owner.modality || owner.span.start > event.source.start ||
+      owner.span.end < span.end || event.owner && selectedActionOrigin(event.owner) !== selectedActionOrigin(owner)) return;
+  return event;
+}
+
+export function scalarAuthoredEvent(synsem: HpsgSynsem, context: HpsgClauseContext | undefined) {
+  return scalarAuthoredEventTime(synsem) ?? scalarMealStateAdvice(synsem, context) ?? scalarSelectedNominalEvent(synsem, context);
+}
+
+/** Match the concrete registered governor and original argument at this cut.
+ * The measured Action remains open until that same Event is consumed. */
+function hasSelectedNominalEvent(context: HpsgClauseContext, at: number, argument: AdviceArgument): boolean {
+  const words = context.clinicalCache.eventDaughters?.words;
+  if (!argument.conceptId || !argument.relation || !words) return false;
+  for (const head of words[at] ?? []) {
+    if (head.synsem.cont.eventSyntax?.kind !== "head") continue;
+    for (const noun of words[head.span.end] ?? []) {
+      const nominal = noun.synsem.cont.eventSyntax;
+      if (nominal?.kind !== "nominal" || nominal.nominal.argument !== argument) continue;
+      const result = lexicalEventComplement(context, head, noun);
+      if (result && scalarSelectedNominalEvent(result.synsem, context)) return true;
+    }
+  }
+  return false;
+}
+
 /** A registered list can be advice on one Action without becoming a
  * schedule alternative. Observe only the selected original Action argument. */
 function scalarOwnedAccompaniment(synsem: HpsgSynsem, owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
@@ -2929,6 +2970,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           requiresEventTail = true;
           continue withholding;
         }
+        if (!pending && !guarded && context && binding && !binding.preparation && hold.target.dose &&
+            binding.argument.span?.end === end && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action) &&
+            hasSelectedNominalEvent(context, sign.span.end, argument)) continue;
         if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
         pending = argument;
       }
@@ -3110,7 +3154,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           selectedActionOrigin(original.frame) !== selectedActionOrigin(binding!.frame)) return;
     } else if (value.dose !== head.dose) return;
   }
-  const authoredTime = scalarAuthoredEventTime(sign.synsem) ?? scalarMealStateAdvice(sign.synsem, context);
+  const authoredTime = scalarAuthoredEvent(sign.synsem, context);
   const materialEvent = localPreparation ? attachedMaterialEvent(sign.synsem, action) : undefined;
   const authoredAdvice = authoredTime ?? scalarOwnedAccompaniment(sign.synsem, action) ?? materialEvent;
   const selectedAdvice = authoredAdvice ? undefined : scalarSelectedAdviceSet(sign.synsem, action);

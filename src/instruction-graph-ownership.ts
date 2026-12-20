@@ -141,7 +141,13 @@ export function defaultActionArguments(frame: AdviceFrame) {
   let amountArg: AdviceArgument | undefined;
   for (const arg of frame.args) {
     if (arg.role === AdviceArgumentRole.Amount) amountArg ??= arg;
-    else if (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
+    // A governed substance or material is the location of the action, not
+    // the product being administered, even when that product is implicit.
+    else if ((arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
+        relationHasSemanticClass(arg.relation, "locative")) {
+      if (relationTargetArg) (additionalAccompaniments ??= []).push(arg);
+      else relationTargetArg = arg;
+    } else if (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
         arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
         arg.role === AdviceArgumentRole.MealState ||
         arg.role === AdviceArgumentRole.Material &&

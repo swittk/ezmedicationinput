@@ -5576,7 +5576,10 @@ function removeSelectedInstruction(
       next ??= rows.slice(0, i);
     } else if (next) next.push(rows[i]);
   }
-  return next ?? rows;
+  // Consuming the last local row closes the same valence as one born
+  // empty. Distinct empty-array identities are not grammatical alternatives.
+  const retained = next ?? rows;
+  return retained.length ? retained : undefined;
 }
 
 /** For disjoint positive-width Actions, the first end past a source

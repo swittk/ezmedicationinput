@@ -971,6 +971,14 @@ function collectAnchoredSite(
       if (!displayTokens.length) return signs;
       ({ sourceText, isProbe, resolved } = resolveCollectedSite());
     }
+    // An uncoded anatomical reading cannot turn a complete registered
+    // non-site nominal into a body part just because it follows a locative.
+    // Genuine independently registered anatomy retains its reading above.
+    if (firstAfterAnchor && !resolved?.coding && !resolved?.definition && !resolved?.spatialRelation?.targetCoding) {
+      const whole = context.state.input.slice(firstAfterAnchor.sourceStart, phraseTokens[phraseTokens.length - 1].sourceEnd);
+      const term = resolveMedicationInstructionConcept(whole, context.options);
+      if (term && term.role !== AdviceArgumentRole.Site && term.role !== AdviceArgumentRole.Destination) return signs;
+    }
     if (NON_SITE_ANCHORED_PHRASES.has(normalizeBodySiteKey(sourceText))) {
       return signs;
     }

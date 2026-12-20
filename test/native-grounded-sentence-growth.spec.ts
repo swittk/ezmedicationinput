@@ -202,3 +202,30 @@ it("solves independently measured, selected companions without crossing sentence
   }
   expect(finalCounts[1]).toEqual(finalCounts[0]);
 }, 30_000);
+
+it("does not multiply equivalent closed instructions after the last governed nominal was consumed", () => {
+  const terms: NonNullable<ParseOptions["instructionConceptMap"]> = {
+    nerava: { role: AdviceArgumentRole.Material, code: "clinic-product", display: "Nerava" },
+    "a glass of water": { role: AdviceArgumentRole.Substance, code: "medium", display: "a glass of water" }
+  };
+  let previous = 0;
+  for (const width of [2, 4, 8]) {
+    const clauses: string[] = [];
+    for (let i = 0; i < width; i++)
+      clauses.push("Take " + (i + 1) + (i % 2 ? " tablet nerava" : " tablets") + " in a glass of water for 7 days");
+    observations.length = 0;
+    const result = parseSig(clauses.join(". "), { instructionConceptMap: terms });
+    const rows = result.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(width);
+    let combinations = 0;
+    for (const stats of observations) combinations += stats.constructivePairs;
+    expect(combinations).toBeGreaterThan(0);
+    if (previous) expect(combinations).toBeLessThanOrEqual(2 * previous + 1);
+    previous = combinations;
+    for (let i = 0; i < width; i++) {
+      expect(rows[i].amounts?.[0].quantity.value).toBe(i + 1);
+      expect(rows[i].target).toBeUndefined();
+      expect(rows[i].schedule?.recurrence?.courseLength?.value).toBe(7);
+    }
+  }
+}, 30_000);
