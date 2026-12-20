@@ -26605,7 +26605,7 @@ function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): Ut
       selectedActionOwnsMethod(actions[0], method) &&
       selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(actions[0]) &&
       actions[0].span.start === sign.tokens[0]?.sourceStart &&
-      selectedDirectiveClosure(sign).closed) {
+      (selectedDirectiveClosure(sign).closed || valence.temporal?.clocks?.length === 1)) {
     const read = scalarAdministrationRead(context, sign, false, true);
     const end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
     // An independently selected recurrence is also a measured Action adjunct;
@@ -26620,7 +26620,11 @@ function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): Ut
        !!read.ownedEventRange && cont.eventSelections?.length === 1 &&
         selectedActionOrigin(cont.eventSelections[0].owner ?? actions[0]) === selectedActionOrigin(actions[0]) ||
        timer === read.boundCadence && actions[0].span.end <= timer.start);
-    if ((actions[0].span.end === end || exactLocalTime) && read?.doseRange && read.directiveClosed && !read.openDirectiveEnd &&
+    // The clock is complete even when its selected Time extends into a
+    // following day qualifier. Keep that open end on the same Action.
+    if ((actions[0].span.end === end || exactLocalTime) && read?.doseRange &&
+        (read.directiveClosed && !read.openDirectiveEnd || exactLocalTime && !!read.clockRange && read.openDirectiveEnd !== undefined &&
+          read.openDirectiveEnd === actions[0].span.end) &&
         !read.incoming && !read.outgoing && !read.guarded)
       return { stage: "bound-amount-owner", read, fields: procedureMemberRead(sign.synsem).fields };
   }
