@@ -4586,6 +4586,13 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
   const connector = context?.tokens[sign.span.start - 1];
   const operator = connector && coordinationConnectorKind(normalizeTokenLower(connector));
   if (!frame || !explicitIndependentDirective(frame) || operator !== "disjunction" && operator !== "conjunction") return;
+  // An ordinary measured administration can also coordinate a warning.
+  // Only a signed governor selects the explicit peer through conjunction.
+  if (operator === "conjunction") {
+    const prior = context?.tokens[sign.span.start - 2];
+    if (!context || !prior || !actionValencesEndingAtSource(context, prior.sourceEnd).some(({ frame }) =>
+        frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit)) return;
+  }
   if (frame.polarity === AdvicePolarity.Negate) {
     const owned = completeExplicitProhibition(sign);
     if (owned === undefined) return;
@@ -6046,7 +6053,9 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
       const action = sign.synsem.valence.instructionActions[0];
       // An already closed Time belongs to this procedure even when its
       // other selected complement is a Site or Container, not an Object.
-      if (closedProcedureTimeFrame(action, options)) {
+      // A following predicate still needs this exact timed recipient.
+      if (closedProcedureTimeFrame(action, options) &&
+          !(sign.span.end < context.limit && intrinsicConditionMarkerAt(context, sign.span.end))) {
         selected = procedureSequenceConstraint(context, sign, action);
         if (selected) frame = action;
       }

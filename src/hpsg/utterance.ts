@@ -16021,7 +16021,10 @@ function guardedInstruction(sign: HpsgSign, independent?: HpsgClauseContext): bo
     // Independent scope follows the registered recipient, not the order in
     // which the predicate and that recipient were written.
     const fronted = guard.sourceEnd <= guard.targetStart;
-    if (!fronted && (!independent || guard.targetEnd > guard.sourceStart)) return false;
+    // Postposed warning scope remains on its signed Action. It cannot
+    // promote the warning to an independent administration.
+    if (!fronted && (!independent || actions[index]?.polarity === AdvicePolarity.Negate ||
+        guard.targetEnd > guard.sourceStart)) return false;
     const start = fronted ? guard.sourceStart : guard.targetStart;
     if (!guard.frames.length || guard.alternative || (index ? start < previousEnd : start !== previousEnd) ||
         guard.targetStart !== actions[index]?.span.start || !selectedConditionPredicateSign(guard)) return false;
