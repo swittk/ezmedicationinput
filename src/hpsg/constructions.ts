@@ -2787,7 +2787,13 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     if (otherwiseConditionMarkerAt(context, cursor)) {
       const predicate = intrinsicConditionSign(context, head, token.sourceStart, "known-or-explicit-state",
         undefined, independentMaxima);
-      if (predicate) signs.push(predicate);
+      if (predicate) {
+        signs.push(predicate);
+        // A registered hold closes this predicate. A later instruction
+        // cannot turn the alternative into an opaque state.
+        const hold = lexicon.boundaries.noDoseConsequent.exec(" " + context.state.input.slice(token.sourceStart));
+        if (hold && hold.index <= 1) break;
+      }
     }
     if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
     const delimiter = conditionDelimiterSourceStart(token);
