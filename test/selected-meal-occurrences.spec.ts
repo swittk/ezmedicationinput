@@ -192,3 +192,36 @@ it.each([
       .toMatchObject({ totalUnits: 7, unit: "tab" });
   }
 });
+
+it("keeps the true local Time alternatives alongside an independently counted Schedule", () => {
+  const parsed = parseSig(
+    "Take 1 tablet 30 minutes before breakfast and with dinner on Monday for 3 doses. " +
+    "Take 2 tablets 45 minutes before breakfast or with dinner on Thursday for 2 doses."
+  );
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = JSON.parse(JSON.stringify(wire));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 1, 2, 2]);
+    expect(rows.map(row => row.schedule?.recurrence)).toMatchObject([
+      { anchors: ["ACM"], offset: 30, dayOfWeek: ["mon"], sharedCount: { count: 3 } },
+      { anchors: ["CV"], dayOfWeek: ["mon"], sharedCount: { count: 3 } },
+      { anchors: ["ACM"], offset: 45, dayOfWeek: ["thu"], count: 2 },
+      { anchors: ["CV"], dayOfWeek: ["thu"], count: 2 }
+    ]);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[1].choice).toBeUndefined();
+    expect(rows[2].choice?.groupId).toBe(rows[3].choice?.groupId);
+    expect(rows[2].choice!.branchId).not.toBe(rows[3].choice!.branchId);
+    expect(() => nextDueDoses(dosage, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const [row, hour] of [[rows[2], "07:15"], [rows[3], "18:30"]] as const) {
+      const chosen = { ...query, alternativeChoices: { [row.choice!.groupId]: row.choice!.branchId } };
+      expect(nextDueDoses(dosage, chosen)).toEqual([
+        "2026-12-07T07:30:00+07:00", "2026-12-07T18:30:00+07:00",
+        "2026-12-10T" + hour + ":00+07:00", "2026-12-14T07:30:00+07:00", "2026-12-17T" + hour + ":00+07:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...chosen, durationValue: 28, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 7, unit: "tab" });
+    }
+  }
+});

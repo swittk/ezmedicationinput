@@ -13765,7 +13765,8 @@ function groundedSentenceRegion(
   const { tokens } = context;
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
-  let locallyMeasured: HpsgSign | undefined, eventOwner: HpsgSign | undefined;
+  let locallyMeasured: HpsgSign | undefined, eventOwner: HpsgSign | undefined, initialEvent: HpsgSign | undefined;
+  let selectedChoiceBoundary: Pick<HpsgSign, "span"> | undefined;
   let competingMeasure = false, competingTime = false;
   function bindLocalEvent(operand: HpsgSign) {
     const measured = locallyMeasured;
@@ -13781,7 +13782,7 @@ function groundedSentenceRegion(
         !equalStructuredValues(eventOwner.synsem, joined.synsem))) {
       eventOwner = undefined;
       competingTime = true;
-    } else eventOwner = joined;
+    } else { eventOwner = joined; initialEvent = operand; }
   }
   let measuredEvents: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   let measuredProcedure = false, directionalEnd = -1;
@@ -14089,7 +14090,33 @@ function groundedSentenceRegion(
         if (!selected) return false;
         positionChoice.markers.set(choiceRange.start, { end: choiceRange.end, left: positionChoice.dose, right: positionChoice.dose });
       }
-      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink && !localPredicateLink && !clockLink && !localTimeLink && !selectedLocalLink ||
+      // First ask the original Event coordinator. Its genuine
+      // alternatives can belong to one selected Amount and receive one
+      // common Schedule; they are not two independent regimen clauses.
+      const authoredTimeMarker = cont.eventSyntax;
+      if (complete?.publish && locallyMeasured && initialEvent && eventOwner?.span.end === i &&
+          atFrontier && authoredTimeMarker?.kind === "connector" && authoredTimeMarker.coordination === "disjunction") {
+        let proof: HpsgSign | undefined;
+        for (const { sign: operand } of starts[sign.span.end] ?? []) {
+          if (!operand || operand.span.end > end || !operand.synsem.cont.eventSelections?.length) continue;
+          const tail = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, operand);
+          const actual = tail && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, initialEvent, tail);
+          const selected = actual && registeredNativeDaughter(UNIFY_ADJACENT, context, locallyMeasured, actual);
+          if (!selected?.synsem.head.schedule?.eventAlternatives?.length) continue;
+          const full = completeLocalSchedule(context, starts, selected, end);
+          if (!full) continue;
+          if (proof && !equalSynsemMeaning(proof.synsem, full.synsem)) return false;
+          proof = full;
+        }
+        if (proof) {
+          selectedChoiceBoundary = sign;
+          witnessed = end;
+          observeLocalProduct?.("scalar");
+          complete.publish(proof);
+        }
+      }
+      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink && !localPredicateLink && !clockLink && !localTimeLink && !selectedLocalLink &&
+          !(selectedChoiceBoundary?.span.start === i && selectedChoiceBoundary.span.end === sign.span.end) ||
           head.schedule?.eventAlternatives?.length ||
           syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return false;
       let ownedEvent = !syntax;
