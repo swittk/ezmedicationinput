@@ -29,10 +29,18 @@ it("does not publish a prohibition or an upper clock bound as an appointment", (
 
 it("keeps the preparation's appointment out of the later medication's schedule and supply", () => {
   for (const input of views("Wash left elbow at 08:00. Apply 1 g to the right knee at 11:15.")) {
-    const row = importCanonicalCourse(input).stages[0].administrations[0];
-    expect(row.target?.text).toBe("right knee");
-    expect(row.schedule?.recurrence?.clocks).toEqual(["11:15:00"]);
-    expect(nextDueDoses(input, query)).toEqual(["2026-12-01T11:15:00+00:00", "2026-12-02T11:15:00+00:00"]);
+    const course = importCanonicalCourse(input), stage = course.stages[0];
+    expect(stage.administrations).toHaveLength(2);
+    const [wash, apply] = stage.administrations;
+    expect(wash.target?.text).toBe("left elbow");
+    expect(wash.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+    expect(wash.amounts ?? []).toHaveLength(0);
+    expect(apply.target?.text).toBe("right knee");
+    expect(apply.schedule?.recurrence?.clocks).toEqual(["11:15:00"]);
+    expect(apply.amounts).toMatchObject([{quantity: {value: 1, unit: "g"}}]);
+    expect(nextDueDoses(input, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T11:15:00+00:00"]);
+    const drug = {...course, stages: [{...stage, administrations: [apply]}]};
+    expect(nextDueDoses(drug, query)).toEqual(["2026-12-01T11:15:00+00:00", "2026-12-02T11:15:00+00:00"]);
     expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" })).toMatchObject({totalUnits: 1, unit: "g"});
   }
 });
