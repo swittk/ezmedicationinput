@@ -108,3 +108,31 @@ it.each([
       .toEqual(["2027-01-04T11:30:00+00:00"]);
   }
 });
+
+const authoredListProvider = { instructionConceptMap: {
+  morning: { role: AdviceArgumentRole.Time, code: "WARD_ROUND", display: "Ward round" },
+  "ward bell": { role: AdviceArgumentRole.Time, code: "WARD_BELL", display: "Ward bell" },
+  "handoff bell": { role: AdviceArgumentRole.Time, code: "HANDOFF", display: "Handoff" },
+  "clinic hour": { role: AdviceArgumentRole.Time, code: "CLINIC", display: "Clinic hour", eventTiming: EventTiming.Noon }
+} };
+it.each([
+  ["every morning and every ward bell", "WARD_ROUND", "and", "WARD_BELL"],
+  ["every ward bell or every handoff bell", "WARD_BELL", "or", "HANDOFF"],
+  ["every ward bell and handoff bell", "WARD_BELL", "and", "HANDOFF"],
+  ["every morning or every ward bell", "WARD_ROUND", "or", "WARD_BELL"],
+  ["every clinic hour and every ward bell", "CLINIC", "and", "WARD_BELL"],
+  ["every ward bell and every clinic hour", "WARD_BELL", "and", "CLINIC"]
+])("keeps the whole registered but non-executable Time group: %s", (text, first, connector, second) => {
+  const parsed = parseSig("Take 1 tablet " + text + ".", authoredListProvider);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.map(a => a.quantity.value))).toEqual([[1]]);
+    const row = rows[0];
+    expect(row.schedule?.recurrence?.anchors ?? []).toEqual([]);
+    expect(row.additionalInstructions?.map(x => x.text)).toEqual([text]);
+    const arg = row.syntax?.additionalInstructions?.[0]?.frames?.[0]?.args[0];
+    expect(arg?.role).toBe(AdviceArgumentRole.Time);
+    expect(arg?.components?.map(part => part.coding?.code ?? part.text)).toEqual([first, connector, second]);
+  }
+});

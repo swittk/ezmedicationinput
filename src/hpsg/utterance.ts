@@ -27640,6 +27640,11 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   const owner = left.stage === "bound-amount-owner" ? left.read :
     left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" ? left.receiving : undefined;
   if (source.attachedInstructionAdjunct === "note") {
+    // This mother only attaches the completed text to its left head. No
+    // administration receiving port can be created by the note itself.
+    if (left.stage === "scalar-source" && !left.receiving && right.stage === "instruction-text" &&
+        right.textEvidence?.start === context.tokens[split].sourceStart &&
+        right.textEvidence.end === context.tokens[end - 1].sourceEnd) return null;
     const measured = owner ?? (left.stage === "scalar-source" && left.receiving?.kind === "marked-bound-modifier" &&
       left.receiving.marker.coordination === "conjunction" ? left.receiving.body : undefined);
     // The original unifier selected this complete administration-owned

@@ -1777,13 +1777,25 @@ export function scalarAuthoredEventTime(synsem: HpsgSynsem): HpsgEventSelection 
 function localAuthoredTime(event: HpsgEventSelection | undefined): HpsgEventSelection | undefined {
   if (!event) return;
   const instruction = event.instruction;
-  if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
-      event.condition || event.initialActivity || event.daughters.length !== 1 ||
+  const coordinated = event.kind === "coordination" && !!event.coordination && event.daughters.length > 1;
+  if (!(event.kind === "complement" && event.daughters.length === 1 || coordinated) ||
+      event.representation !== "instruction" || event.timing || event.condition || event.initialActivity ||
       event.arguments?.length !== 1 || instruction?.frames?.length !== 1 ||
       instruction.coding || instruction.attachment !== "administration") return;
   const daughter = event.daughters[0], arg = event.arguments[0], frame = instruction.frames[0];
   const samePositiveOwner = event.owner && !event.owner.polarity && !event.owner.modality &&
     frame.force === event.owner.force && selectedActionOrigin(frame) === selectedActionOrigin(event.owner);
+  if (coordinated) {
+    const components = arg.components;
+    if (components?.length !== event.daughters.length * 2 - 1) return;
+    for (let index = 0; index < event.daughters.length; index++) {
+      const item = event.daughters[index], nominal = item.nominal, code = nominal.argument?.coding;
+      const member = components[2 * index], connector = components[2 * index - 1];
+      if (item.unresolved || item.quantity || nominal.kind !== "event" || nominal.action || nominal.actionSynsem ||
+          !code || nominal.argument?.role !== AdviceArgumentRole.Time || member.coding?.code !== code.code ||
+          member.coding?.system !== code.system || index > 0 && connector.text !== item.connector) return;
+    }
+  }
   if (daughter.nominal.action || daughter.nominal.actionSynsem || frame.force !== AdviceForce.Instruction && !samePositiveOwner ||
       frame.args.length !== 1 || frame.args[0] !== arg || arg.role !== AdviceArgumentRole.Time ||
       !arg.authoredPhrase || arg.span?.start !== event.source.start || arg.span.end !== event.source.end ||

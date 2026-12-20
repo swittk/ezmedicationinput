@@ -21,7 +21,7 @@ export function coordinateInstructionNominals(
   const first = daughters[0]?.argument;
   if (daughters.length < 2 || !first || [
     AdviceArgumentRole.Activity, AdviceArgumentRole.Substance, AdviceArgumentRole.Object,
-    AdviceArgumentRole.Material, AdviceArgumentRole.Site
+    AdviceArgumentRole.Material, AdviceArgumentRole.Site, AdviceArgumentRole.Time
   ].indexOf(first.role) < 0) return undefined;
   for (const daughter of daughters) {
     const argument = daughter.argument;
@@ -31,7 +31,7 @@ export function coordinateInstructionNominals(
   const retainDaughters = first.role === AdviceArgumentRole.Substance || first.role === AdviceArgumentRole.Material ||
     first.role === AdviceArgumentRole.Site && daughters.some(({ argument }) => (argument as PresentationArgument)[argumentPresentation]);
   const i18n = retainDaughters ? undefined : composeNominalLabels(daughters);
-  const codedNominals = first.role === AdviceArgumentRole.Object &&
+  const codedNominals = (first.role === AdviceArgumentRole.Object || first.role === AdviceArgumentRole.Time) &&
     daughters.every(({ argument }) => argument.coding?.code && argument.conceptId === argument.coding.code) ||
     first.role === AdviceArgumentRole.Substance &&
     daughters.every(({ argument }) => argument.coding?.code && argument.coding.system === "http://snomed.info/sct");

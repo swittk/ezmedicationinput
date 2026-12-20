@@ -954,6 +954,8 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
   const argument = coordinateInstructionNominals(
     source(context, first.nominal.start, daughters[daughters.length - 1].end), selected);
   if (!argument) return undefined;
+  if (argument.role === AdviceArgumentRole.Time && argument.components && selection.coordination)
+    return [{ ...argument, text: selection.sourceText, span: selection.source, authoredPhrase: true }];
   return [{ ...argument, relation: first.relation as AdviceRelation | undefined,
     span: sourceRange(context, first.nominal.start, selection.end) }];
 }
