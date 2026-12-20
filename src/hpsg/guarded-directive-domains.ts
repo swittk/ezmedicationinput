@@ -4481,8 +4481,9 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
 function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: IndependentActionInput):
   ScalarUnificationConstraint | undefined {
   if (a.kind === "scalar-unification" && independentMeasuredRecipient(a) && b.kind === "scalar-unification" &&
-      b.independentAdvice && (b.members === 1 && (b.directiveCoordination === "ancillary" ||
-          b.directiveCoordination === "marked-ancillary") ||
+      b.independentAdvice && (b.members === 1 && b.directiveCoordination === "ancillary" ||
+        b.directiveCoordination === "marked-ancillary" && (b.members === 1 ||
+          !b.scopeOwner && !b.directiveScope && !b.signedNegative && !(b.traits & SIGN_TRAIT_BITS.dose)) ||
         b.directiveCoordination === "coordinated" && signedConjunct(b) && !b.measuredProhibition &&
           !b.schedule && !b.positionedWithholdTarget && !b.preparationBinding)) {
     const marked = b.directiveCoordination === "marked-ancillary", schema = selectSchema(a.traits,

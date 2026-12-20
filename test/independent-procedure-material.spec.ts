@@ -134,3 +134,15 @@ it("keeps the following medication independent of a completed procedural conjunc
     expect(rows[1].syntax?.instructionGraph?.actions ?? []).toEqual([]);
   }
 });
+
+it("keeps the measured host when an authored AND attaches a closed procedure group", () => {
+  for (const view of views("Take 1 tablet and clean with water and rinse with milk")) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(frame => [frame.predicate.lemma, frame.args[0]?.normalized]))
+      .toEqual([["clean", "water"], ["rinse", "milk"]]);
+    expect(graph?.connectorSpans?.map(edge => edge.coordination)).toEqual(["conjunction", "conjunction"]);
+  }
+});
