@@ -2791,6 +2791,18 @@ function indicatedAdministrationContent(
     instructionRelationMarkers: remaining.length ? remaining : undefined };
 }
 
+/** All the scoped Action occurrences are the original independent target.
+ * Its consequent marker is no longer an outstanding sequential dependency. */
+function ownsProceduralConsequent(mother: HpsgSynsem, daughter: HpsgClosedInstructionCondition,
+  predicate: HpsgSynsem["valence"]["instructionCondition"]): boolean {
+  const actions = mother.valence.instructionActions, frames = daughter.frames;
+  if (mother.head.dose || daughter.alternative || !frames.length || actions?.length !== frames.length) return false;
+  for (let i = 0; i < frames.length; i++) {
+    if (selectedActionOrigin(frames[i]) !== selectedActionOrigin(actions[i])) return false;
+  }
+  return !conditionTargetIsAdministration(mother, frames, true, predicate);
+}
+
 /** A closed predicate owns its local delimiter. A fronted predicate may
  * additionally select an explicit Then on its actual consequent. */
 function conditionRelationContent(
@@ -2837,7 +2849,7 @@ function conditionRelationContent(
   // Inside one sentence a postposed indication can still attach to
   // the preceding directive before the explicit sequence marker.
   const consequent = fronted ? mother.valence.instructionConditionAntecedents?.find(daughter =>
-    daughter.consequentMarker && (daughter.clinicalGuard ||
+    daughter.consequentMarker && (daughter.clinicalGuard || ownsProceduralConsequent(mother, daughter, predicate) ||
       (pendingConditionalTarget(mother) && canPlanNativeUnification(context) &&
         mother.cont.scopedAdministrations?.some(({ condition: scope }) =>
           scope.predicate === daughter.predicate && scope.sourceStart === daughter.sourceStart &&
