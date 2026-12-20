@@ -2468,14 +2468,14 @@ function measuredSuccessor(starts: LexicalBoundaries, marker: HpsgSign): AdviceF
   return selectedMeasuredAction(starts, marker);
 }
 
-function selectedMeasuredAction(starts: LexicalBoundaries, marker: HpsgSign): AdviceFrame | undefined {
+function selectedMeasuredAction(starts: LexicalBoundaries, marker: HpsgSign | number): AdviceFrame | undefined {
   const successor = independentSuccessor(starts, marker);
   if (successor && selectedMeasure(starts, marker, successor)) return selectedActionOrigin(successor);
 }
 
-function selectedMeasure(starts: LexicalBoundaries, marker: HpsgSign, successor: AdviceFrame): HpsgSign | undefined {
+function selectedMeasure(starts: LexicalBoundaries, marker: HpsgSign | number, successor: AdviceFrame): HpsgSign | undefined {
   if (successor.force !== AdviceForce.Sequence || successor.polarity || successor.modality) return;
-  const heads = starts[marker.span.end], head = heads?.[0].sign;
+  const heads = starts[typeof marker === "number" ? marker : marker.span.end], head = heads?.[0].sign;
   if (heads?.length !== 1 || !head || head.type !== "method-sign" || !head.synsem.head.method ||
       !selectedActionOwnsMethod(successor, head.synsem.head.method) || head.synsem.head.method.doseReference ||
       head.synsem.head.method.requiresPreparation) return;
@@ -14451,15 +14451,10 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   if (root) offer(root);
 }
 
-/** Only a proved independent interval separates two measured operands.
- * Use the original source-ordered Then production without making the
- * directive's own Time a scheduling position in either neighbor. */
-function closedMixedDirectiveSequence(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const { limit } = context;
-  const last = starts[limit - 1]?.find(({ sign }) => sign?.span.end === limit && terminalDelimiter(sign))?.sign;
-  const end = last?.span.start ?? limit;
+/** The actual authored sequence daughters, including a separator-prefixed
+ * spelling as one link. Discovering one nominates, but never seals, a cut. */
+function explicitPhaseLinks(context: HpsgClauseContext, starts: LexicalBoundaries, end: number): HpsgSign[] {
   const cuts: HpsgSign[] = [];
-  let start = 0;
   if (context.clinicalCache.explicitPhaseSequence) for (let at = 1; at < end; at++) {
     const edge = alignedSequenceLink(starts, at);
     if (!edge || edge.span.end >= end || edge.synsem.cont.instructionRelationMarkers![0].implicit) continue;
@@ -14467,6 +14462,18 @@ function closedMixedDirectiveSequence(context: HpsgClauseContext, starts: Lexica
     if (preceding?.span.end === edge.span.end && preceding.span.start < edge.span.start) continue;
     cuts.push(edge);
   }
+  return cuts;
+}
+
+/** Only a proved independent interval separates two measured operands.
+ * Use the original source-ordered Then production without making the
+ * directive's own Time a scheduling position in either neighbor. */
+function closedMixedDirectiveSequence(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit } = context;
+  const last = starts[limit - 1]?.find(({ sign }) => sign?.span.end === limit && terminalDelimiter(sign))?.sign;
+  const end = last?.span.start ?? limit;
+  const cuts = explicitPhaseLinks(context, starts, end);
+  let start = 0;
   const operands: (HpsgSign | undefined)[] = [], directives: HpsgSign[] = [];
   for (let i = 0; i <= cuts.length; i++) {
     const stop = cuts[i]?.span.start ?? end;
@@ -14886,6 +14893,22 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     attachedAnnexes.set(preceding, annex);
     return true;
   });
+  // An overt sequence between independently measured Actions can use the
+  // existing complete-product proof without a period or an intervening
+  // Clock. A crossing lexical reading, open reference or competing
+  // unresolved recipient still prevents the original region from closing.
+  if (!cuts && context.clinicalCache.explicitPhaseSequence) {
+    let prior = selectedMeasuredAction(starts, 0);
+    if (prior) {
+      const ordered = explicitPhaseLinks(context, starts, context.limit);
+      for (const link of ordered) {
+        const next = selectedMeasuredAction(starts, link);
+        if (!next || next === prior) { prior = undefined; break; }
+        prior = next;
+      }
+      if (prior && ordered.length) cuts = ordered;
+    }
+  }
   // A separator that actually marks a dependent is internal to the local
   // operand. Retain a boundary whenever any consuming rival could be
   // independent; the ordinary chart still owns competing interpretations.

@@ -686,3 +686,61 @@ it("does not recombine earlier measured Site and Event owners to receive one det
     expect(costs[2][i] - costs[1][i], metrics[i]).toBeLessThanOrEqual(2 * (costs[1][i] - costs[0][i]) + 2);
   }
 }, 30_000);
+
+it("joins independently guarded measured Actions through their real ordered links", () => {
+  for (let extra = 0; extra < 2; extra++) {
+    const vocabulary: NonNullable<ParseOptions["prnReasonMap"]> = {
+      "ward unsteady": { text: "ward unsteady", coding: { system: "urn:ward", code: "W" } }
+    };
+    if (extra) {
+      for (let i = 0; i < 64; i++)
+        vocabulary["unrelated finding " + i] = { text: "unrelated " + i, coding: { system: "urn:ward", code: "F" + i } };
+      const extension = parseSig("Take 1 tablet unless unrelated finding 17.", { prnReasonMap: vocabulary });
+      expect(extension.meta.canonical.course?.stages[0]?.administrations[0]?.predicate)
+        .toMatchObject({ kind: "not", condition: { finding: { code: "F17" } } });
+    }
+    let previousReads = 0, previousPairs = 0, previousEdges = 0;
+    for (const width of [2, 4, 8]) {
+      observations.length = 0;
+      const clauses: string[] = [], values: number[] = [], findings: string[] = [];
+      for (let i = 1; i <= width; i++) {
+        clauses.push("take " + i + " tablets unless " + (i % 2 ? "dizzy" : "ward unsteady"));
+        values.push(i);
+        findings.push(i % 2 ? "404640003" : "W");
+      }
+      const r = parseSig(clauses.join(" then ") + ".", { prnReasonMap: vocabulary });
+      expect(r.meta.leftoverText).toBeFalsy();
+      for (const wire of [r.meta.canonical.course!, toFhirR5Dosages(r.fhir, r.course), r.fhirNext]) {
+        const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+        const members = course.stages.flatMap(s => s.administrations);
+        expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual(values);
+        expect(members.map(m => m.predicate?.kind === "not" && m.predicate.condition.kind === "state"
+          ? m.predicate.condition.finding?.code : undefined)).toEqual(findings);
+      }
+      let reads = 0, pairs = 0, edges = 0;
+      for (const stats of observations) {
+        reads += stats.requestActivationReads; pairs += stats.constructivePairs; edges += stats.edges;
+      }
+      expect(pairs).toBeGreaterThan(0);
+      if (previousPairs) {
+        expect(pairs).toBeLessThanOrEqual(previousPairs * 2 + 1);
+        expect(edges).toBeLessThanOrEqual(previousEdges * 2 + 1);
+        expect(reads).toBeLessThanOrEqual(previousReads * 2 + 1);
+      }
+      previousPairs = pairs; previousReads = reads; previousEdges = edges;
+    }
+  }
+}, 30000);
+
+it("keeps a fronted condition available to the entire ordered group", () => {
+  const r = parseSig("If SBP below 90 take 1 tablet at 08:00 then inject 2 mL unless dizzy.");
+  for (const wire of [r.meta.canonical.course!, toFhirR5Dosages(r.fhir, r.course), r.fhirNext]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(s => s.administrations);
+    expect(members.map(a => a.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", value: 90 });
+    expect(members[1].predicate?.kind).toBe("all");
+    if (members[1].predicate?.kind === "all") expect(members[1].predicate.conditions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "measurement", name: "sbp", value: 90 }), expect.objectContaining({ kind: "not" })
+    ]));
+  }
+});
