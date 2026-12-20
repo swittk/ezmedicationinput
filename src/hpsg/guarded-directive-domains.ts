@@ -1422,6 +1422,7 @@ function compoundEventDemand(context: HpsgClauseContext, boundary: number,
 }
 
 interface LocalArgumentPort {
+  readonly activity?: AdviceArgument;
   readonly mode: "required" | "available" | "operand" | "attached";
   readonly role: AdviceArgumentRole;
   readonly owner: TextRange;
@@ -1448,7 +1449,8 @@ function localDeclaredArgumentAt(owner: AdviceFrame, start: number): AdviceFrame
 
 function withLocalArgumentPort(source: ScalarUnificationConstraint, port: LocalArgumentPort): ScalarUnificationConstraint {
   const key = source.key + "|local-argument:" + port.mode + ":" + port.role + ":" +
-    port.owner.start + ":" + port.owner.end + ":" + port.argument.start + ":" + port.argument.end;
+    port.owner.start + ":" + port.owner.end + ":" + port.argument.start + ":" + port.argument.end +
+    (port.activity ? ":activity:" + port.activity.relation + ":" + port.activity.span!.start : "");
   return { ...source, localArgument: port, key, countFreeKey: key };
 }
 
@@ -1518,7 +1520,17 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly attachedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly eventTail?: EventTail;
-  readonly nestedAdministration?: { readonly bound?: true; readonly measured: boolean; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
+  readonly nestedAdministration?: {
+    readonly selectedManner?: true;
+    readonly nominal?: TextRange;
+    readonly siteEnd?: number;
+    readonly relation?: HpsgEventSelection["daughters"][number]["relation"];
+    readonly bound?: true;
+    readonly measured: boolean;
+    readonly source: TextRange;
+    readonly actions: number;
+    readonly schedule: boolean;
+  };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly localArgument?: LocalArgumentPort;
   readonly materialValence?: MaterialValencePort & { readonly amount?: TextRange };
@@ -5989,6 +6001,31 @@ export function closedInstructionEvent(sign: HpsgSign): HpsgEventSelection | und
   return event;
 }
 
+/** The lexical Action and its own Manner still owe an Activity. Only
+ * the nominal with the same amount range and relation can close it. */
+function mannerBeforeActivity(sign: HpsgSign, context: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  if (sign.type !== "instruction-sign") return;
+  const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
+  if (actions?.length !== 1 || head.dose || head.method || head.route || head.schedule || valence.prn || valence.site) return;
+  const action = actions[0];
+  if (action.force !== AdviceForce.Sequence || action.modality || action.polarity || action.args.length !== 2) return;
+  const [manner, activity] = action.args;
+  if (manner.role !== AdviceArgumentRole.Manner || !manner.span ||
+      activity.role !== AdviceArgumentRole.Activity || !activity.span ||
+      activity.relation !== AdviceRelation.Before && activity.relation !== AdviceRelation.After ||
+      manner.span.end >= activity.span.start || activity.span.end !== action.span.end) return;
+  const row = valence.instructionManners?.[0], start = sign.tokens[0].sourceStart;
+  if (row ? valence.instructionManners!.length !== 1 || row.frame !== action || row.argument !== manner || manner.span.start !== start ||
+      manner.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd :
+      valence.instructionDirectives?.[0]?.frame !== action || start !== action.span.start ||
+      context.tokens[sign.span.end]?.sourceStart !== manner.span.start) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return withLocalArgumentPort(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, row ? 0 : 1, owned, false, sign.tokens.length, false),
+    { mode: row ? "operand" : "required", role: manner.role, owner: action.span, argument: manner.span, activity });
+}
+
 function openMeasuredEvent(value: ScalarUnificationConstraint): boolean {
   return !!value.nestedAdministration?.measured && !value.nestedAdministration.bound;
 }
@@ -6010,9 +6047,15 @@ function nestedAdministrationOperand(sign: HpsgSign, existing?: ScalarUnificatio
   const value = existing ?? closedInstructionOperand(sign) ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     sign.synsem.cont.clauseKind, 0, owned, true, sign.tokens.length, false);
   const actions = nominal.action ? 1 : 0, schedule = !!inner.head.schedule;
+  const nominalRange = nominal.administrationRange;
+  // The Activity may include the dose's own Site. Its cadence still
+  // belongs to the Event and cannot extend the nominal argument.
+  const siteEnd = nominalRange && site?.range && site.range.start >= nominalRange.end ? site.range.end : undefined;
   const key = value.key + "|nested-administration:" + event.source.start + ":" + event.source.end +
-    ":" + actions + ":" + Number(schedule) + ":" + Number(!!dose);
-  return { ...value, nestedAdministration: { source: event.source, actions, schedule, measured: !!dose }, key, countFreeKey: key };
+    ":" + actions + ":" + Number(schedule) + ":" + Number(!!dose) +
+    (nominalRange ? ":" + daughter.relation + ":" + nominalRange.start + ":" + nominalRange.end + ":" + (siteEnd ?? "") : "");
+  return { ...value, nestedAdministration: { source: event.source, actions, schedule, measured: !!dose,
+    nominal: nominalRange, siteEnd, relation: daughter.relation }, key, countFreeKey: key };
 }
 
 export function ownsAdministrationNote(sign: HpsgSign, context?: HpsgClauseContext): boolean {
@@ -7914,7 +7957,8 @@ function independentActivityAnchor(context: HpsgClauseContext, start: number, sp
 // technique contradiction49199 is corrected by the shared native operation.
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
-    let value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign) ?? signedMeasuredCalendarOperand(sign);
+    let value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign) ??
+      signedMeasuredCalendarOperand(sign) ?? mannerBeforeActivity(sign, context);
     // An unowned Event can also fill a recurrence adjunct when its original
     // producer is a procedure Activity. Preserve that independent port.
     if (value?.kind === "scalar-unification" && context.clinicalCache.immediateSuccessors &&
@@ -8033,6 +8077,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.localProcedureAnchor && !state.localProcedureActivity) return {
           left: LocalProcedureActivityRole | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
           right: (receiving?.scopeTarget ? 64 : 0) | (state.independentAdvice ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0) };
+        if (state.kind === "scalar-unification" && state.localArgument?.activity) {
+          if (state.localArgument.mode === "attached") return { left: LocalProcedureActivityRole, right: 0 };
+          return state.localArgument.mode === "required" ? { left: 32, right: 0 } : { left: 0, right: 32 };
+        }
+        if (state.kind === "scalar-unification" && state.nestedAdministration?.selectedManner)
+          return { left: 0, right: 0 };
         if (state.procedurePeriod === "open") return { left: 32, right: 0 };
         if (state.preparedContinuation === "marked") return { left: 0, right: PreparedTransferRole };
         if (state.elapsedPoint) return { left: 0, right: RepeatModifier };
@@ -8183,6 +8233,23 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      const prefix = a.kind === "scalar-unification" ? a.localArgument : undefined;
+      const manner = b.kind === "scalar-unification" ? b.localArgument : undefined;
+      if (manner?.activity || prefix?.activity && prefix.mode !== "attached") {
+        if (a.kind !== "scalar-unification" || b.kind !== "scalar-unification" ||
+            !manner?.activity || !prefix?.activity || prefix.mode !== "required" || manner.mode !== "operand" ||
+            prefix.activity !== manner.activity || prefix.owner !== manner.owner || prefix.argument !== manner.argument) return;
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.construction.kind !== "generic") return;
+        return withLocalArgumentPort(scalarConstraint(schema, a.traits | b.traits, false, false, false, false,
+          "administration", 1, a.owned + b.owned, false, end - start, false), { ...prefix, mode: "attached" });
+      }
+      if (prefix?.activity) {
+        const event = b.kind === "scalar-unification" && b.nestedAdministration;
+        if (!event || event.bound || !event.nominal || !event.measured || event.relation !== prefix.activity.relation ||
+            event.nominal.start !== prefix.activity.span?.start ||
+            event.nominal.end !== prefix.activity.span.end && event.siteEnd !== prefix.activity.span.end) return;
+      }
       if (b.kind === "scalar-unification" && b.measuredProcedureStep === "operand")
         return measuredActionWithIndependentAdvice(a, b);
       const position = b.kind === "scalar-unification" && localCalendarOperand(b);
@@ -8364,6 +8431,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const nested = b.kind === "scalar-unification" ? b.nestedAdministration : undefined;
       if (b.kind === "scalar-unification" && nested && nested.source.end === context.tokens[end - 1].sourceEnd &&
           (a.kind === "procedure-sequence" && a.members === 1 && !a.markerSide && !a.events && a.sourceEnd <= nested.source.start ||
+           a.kind === "scalar-unification" && prefix?.activity ||
            // A single closed nominal procedure can select the measured
            // Before/After Event directly, without a Site or local cadence.
            a.kind === "scalar-unification" && a.procedureCadence === "owner" &&
@@ -8386,8 +8454,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const value = activity ?? scalarConstraint(selected, nested.measured ? a.traits | SIGN_TRAIT_BITS.dose : a.traits,
           false, nested.schedule, false, false, "administration", a.members + nested.actions, a.owned + b.owned,
           true, end - start, false);
-        const key = value.key + "|nested-administration-bound:" + nested.source.start + ":" + nested.source.end;
-        return { ...value, nestedAdministration: { ...nested, bound: true }, key, countFreeKey: key };
+        const selectedManner = prefix?.activity ? true : undefined;
+        const key = value.key + "|nested-administration-bound:" + nested.source.start + ":" + nested.source.end +
+          (selectedManner ? ":manner" : "");
+        return { ...value, nestedAdministration: { ...nested, bound: true, selectedManner }, key, countFreeKey: key };
       }
       if (a.kind === "scalar-unification" && a.type === "prn-sign" && a.prn && !a.members &&
           !(a.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.marker)) &&

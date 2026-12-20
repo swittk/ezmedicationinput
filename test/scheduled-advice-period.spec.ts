@@ -46,3 +46,20 @@ it.each([
     { frequency: 1, period: 1, periodUnit: "d" }
   ]);
 });
+
+it.each([
+  ["OD", "right eye"],
+  ["OS", "left eye"],
+  ["OU", "both eyes"]
+])("keeps the preparation before the dose for %s", (side, site) => {
+  const batch = parseSig(`Shake well before 1 drop ${side} BID.`);
+  expect(batch.count).toBe(1);
+  const item = batch.items[0];
+  expect(item.meta.leftoverText).toBeUndefined();
+  expect(item.fhir.site?.text).toBe(site);
+  expect(item.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+  expect(item.fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+  const graph = item.meta.canonical.clauses[0].instructionGraph;
+  expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["shake"]);
+  expect(graph?.relations).toMatchObject([{ kind: "before", administrationTarget: true, toActionIndex: 0 }]);
+});

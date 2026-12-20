@@ -23668,6 +23668,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
   }
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
       (scalar.signedAlternative === "closed-action" || scalar.independentLimit ||
+       scalar.kind === "scalar-unification" && scalar.nestedAdministration?.selectedManner ||
        scalar.directiveCoordination === "marked-ancillary" && scalar.independentAdvice && scalar.members === 1))
     return projectScalarReceiving(context, scalar, undefined, start);
   // A scheduled scalar may already carry an independent procedure.
