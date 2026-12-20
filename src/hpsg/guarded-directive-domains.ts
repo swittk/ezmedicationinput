@@ -34,6 +34,7 @@ import { selectedLexicalActionDefinition, nominalContainsSelectedAmount, selecte
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
 import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
@@ -3945,6 +3946,14 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     if (sign.type !== "instruction-sign" && !method || valence.site || directive.activityForm === "nonfinite" ||
         high !== directive.head.end || !authoredHead && directive.head.start !== action.span.start ||
         action.args[0].span.start < high || action.args[action.args.length - 1].span?.end !== action.span.end) return;
+    // A provider Time can name a complete instruction argument without
+    // licensing a separate timing Event over part of that argument.
+    const first = action.args[0];
+    if (first.role === AdviceArgumentRole.Time && first.conceptId && !argumentEventTiming(first) && !isClockTimeArgument(first)) {
+      const concept = context?.options?.instructionConceptMap && first.text
+        ? resolveMedicationInstructionConcept(first.text, context.options) : undefined;
+      if (concept?.role !== AdviceArgumentRole.Time || concept.code !== first.conceptId || concept.eventTiming === undefined) return;
+    }
     const time = timeArgumentIdentity(action.args, 0);
     if (!time) return;
     const head = scalarConstraint(sign.type, signTraits(sign), !!sign.synsem.head.route, false, false, false,
@@ -4944,6 +4953,9 @@ function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: Te
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
+  // The predicate recipient view alone cannot license a conjunction.
+  // The independent Action retains its own coordination port.
+  if (left.localProcedureScopeTarget && right.type === "connector-sign") return;
   // A bare cadence cannot supply the left Action of marked advice.
   // Its actual measured head still receives the cadence first.
   if (left.type === "schedule-sign" && right.directiveCoordination === "marked-ancillary" &&
@@ -5043,10 +5055,10 @@ function composeScalarConstraintFields(
         left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false));
       return left.scopeCoordination === "target" ? withScopeCoordination(timed, "target") : timed;
     }
-    // The local procedure anchor is only constructed for a selected finite
-    // Action. Attaching a second Activity cannot erase the same owner.
+    // A material or target can close an Action inside an Event. Only a
+    // separately licensed directive owns the Activity at this level.
     const ownsProcedureActivities = selectedTimeEvent && !left.siteBoundary?.nonfinite || timedProcedure || !!left.ownsProcedureActivities || independentlyLicensed ||
-      !!left.localProcedureAnchor || !!left.siteBoundary && !left.siteBoundary.nonfinite;
+      !!left.siteBoundary && !left.siteBoundary.nonfinite;
     const key = result.key + "|local-procedure-activity-bound" +
       (left.procedurePeriod === "bound" ? "|procedure-period-bound" : "") +
       (left.localProcedureAnchor ? "|bound-material" : "") + (ownsProcedureActivities ? "|owned-activities" : "");
