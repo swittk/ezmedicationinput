@@ -2106,6 +2106,18 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
     if (selectedEnd < 0) return false;
     return pendingOccurrenceExtent(context, selectedEnd + 1, action.span.end);
   }
+  // A selected course can close the first Amount before a coordinated
+  // Amount still inside this Action. The remaining extent stays open.
+  if (context && course?.end === end && explicitCourse && selectedCourse && !result && bound &&
+      authoredAmountEnd > 0 && authoredAmountEnd <= course.start && lastAuthoredTime <= course.start) {
+    const at = exactSourceTokenIndex(context.tokens, "ends", end) + 1;
+    const next = at > 0 && at + 1 < context.limit && context.tokens[at + 1];
+    const amountEnd = next && context.clinicalCache.lexicalAmountEnd?.get(next.sourceStart);
+    if (amountEnd && amountEnd <= action.span.end) {
+      const marker = coordinationConnectorKind(normalizeTokenLower(context.tokens[at]));
+      if (marker === "disjunction" || marker === "conjunction") return true;
+    }
+  }
   const extentEnd = result?.end ?? course?.end;
   return !!course && (explicitCourse || administrationDurationValence || authoredTime || selectedCourse) &&
     (extentEnd === action.span.end || administrationDurationValence && !result && extentEnd !== undefined && extentEnd < action.span.end) &&
