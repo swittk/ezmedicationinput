@@ -55,7 +55,7 @@ import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirecti
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { occurrenceCountLabels } from "../locale-realization";
-import { OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
+import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
@@ -19819,6 +19819,15 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       const indication = right.type === "prn-sign" && right.synsem.valence.prn?.enabled &&
         !right.synsem.cont.clinicalAdjunct && !right.synsem.valence.instructionCondition &&
         !left.synsem.valence.prn && carriesVerbAccompaniment(left);
+      // An offset Event can select its own introduced Course before
+      // the next Event opens. Keep both daughters on the measured head.
+      const offsetCourse = !!left.synsem.head.dose && left.span.start === 0 &&
+        (right.type === "event-complement-phrase" && selected?.representation === "schedule" &&
+          right.synsem.head.schedule?.offset !== undefined && right.span.end < context.limit &&
+          DURATION_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[right.span.end])) ||
+         right.type === "schedule-sign" && left.synsem.head.schedule?.offset !== undefined &&
+          right.synsem.head.schedule?.duration !== undefined &&
+          !!right.synsem.valence.temporal?.durations?.[0]?.introducer);
       const timed = !!left.synsem.head.dose && !((eventOffsetQuantityAt(context, right.span.end)?.minutes ?? 1440) < 1440) &&
         (right.type === "event-coordination-phrase" || indication ||
          right.type === "schedule-sign" && ((right.synsem.head.schedule?.timeOfDay?.length ?? 0) > 1 ||
@@ -19848,7 +19857,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
           event.daughters.every(daughter =>
             (daughter.relation === "with" || daughter.relation === "without") &&
             (right.type === "event-complement-phrase" || daughter.nominal.kind === "event")));
-      if (!marked && !timed && !closesMealState &&
+      if (!marked && !timed && !offsetCourse && !closesMealState &&
           !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },

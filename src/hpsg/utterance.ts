@@ -18779,8 +18779,19 @@ function datedPredicateStart(
  * same Method and Amount as its coordinated antecedent. */
 function inheritedEventOwner(value: HpsgUtterance, index: number, selected: HpsgSign, adjunct: HpsgSign) {
   const s = selected.synsem, event = adjunct.synsem.cont.eventSelections;
-  if (!s.head.dose?.actionBinding || event?.length !== 1 || event[0].representation !== "schedule" ||
-      event[0].owner || (s.cont.eventSelections?.indexOf(event[0]) ?? -1) < 0) return undefined;
+  if (!s.head.dose?.actionBinding) return undefined;
+  if (event?.length) {
+    if (event.length !== 1 || event[0].representation !== "schedule" ||
+        event[0].owner || (s.cont.eventSelections?.indexOf(event[0]) ?? -1) < 0) return undefined;
+  } else {
+    // A trailing Course can also close the elided position. Its exact
+    // daughter must have been selected on this same scheduled Event.
+    const events = s.cont.eventSelections;
+    if (events?.length !== 1 || !scheduleAdjunct(adjunct)) return undefined;
+    const course = selectedEventCourseRange(s, events[0]);
+    if (!course || course.start !== adjunct.tokens[0].sourceStart ||
+        course.end !== adjunct.tokens[adjunct.tokens.length - 1].sourceEnd) return undefined;
+  }
   const link = value.links[index - 1], prior = value.members[index - 1], position = value.members[index];
   if (!link || link.kind !== "coordination" || link.from !== index - 1 || link.to !== index ||
       !position.administrationGroup || position.administrationGroup !== prior.administrationGroup ||
@@ -19663,6 +19674,14 @@ function extendCore(
     const recipientMember = index === edge ? currentEdge : (edits ?? value.members)[index];
     if (index !== edge && !deferredPosition && (deferredSchedule || !distribute || !entirePhrase && recipientMember.phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
+    // In a coordinated Event list a position with its own selected
+    // Course is already bounded. Only unbounded siblings share the tail.
+    if (index < edge && headSide === "left" && boundSchedule?.duration !== undefined &&
+        recipientMember.administrationGroup && recipientMember.administrationGroup === currentEdge.administrationGroup &&
+        recipientMember.synsem.head.schedule?.duration !== undefined &&
+        onlyDefinedFields(boundSchedule, ["duration", "durationUnit", "durationMax", "sourceRanges"]) &&
+        recipientMember.synsem.cont.eventSelections?.some(event => selectedEventCourseRange(recipientMember.synsem, event)))
+      continue;
     // A following administration Time cannot turn an independent
     // preparation alternative into another scheduled Dose.
     if (index < edge && headSide === "left" && recipientMember.choice && boundSchedule &&
@@ -22759,7 +22778,7 @@ function postposedTime(sign: HpsgSign): UtterancePostposedTime | null {
       sign.warnings?.length || sign.selectedScheduleDaughters?.length || nonlocal && !onlyDefinedFields(nonlocal, []))
     return null;
   if (sign.type === "utterance-adjunct-phrase" && onlyDefinedFields(head, ["schedule"]) &&
-      onlyDefinedFields(head.schedule, ["when", "sourceRanges"]) && onlyDefinedFields(valence, ["temporal"]) &&
+      onlyDefinedFields(head.schedule, ["when", "offset", "sourceRanges"]) && onlyDefinedFields(valence, ["temporal"]) &&
       onlyDefinedFields(valence.temporal, ["eventAnchors", "coordinationRanges"]) &&
       onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) &&
       (!cont.eventSyntax || cont.eventSyntax.kind === "phrase")) {
@@ -27358,7 +27377,7 @@ function conjunctiveTimeAttachesToBoundAdministration(
   const event = amount.ownedEventRange, activity = amount.activityRange;
   if (event && (!lastLeft || event.end > lastLeft.end)) lastLeft = event;
   if (activity && (!lastLeft || activity.end > lastLeft.end)) lastLeft = activity;
-  if (!marker?.sourceRange || marker.implicit || marker.coordination !== "conjunction" ||
+  if (!marker?.sourceRange || marker.coordination !== "conjunction" ||
       !(amount.dimensions & position) || !lastLeft ||
       !next || next.kind !== "scalar-modifier" || next.coordinationMarker || next.route ||
       next.procedureSchedule || next.eventChoice || !(next.dimensions & position) ||
@@ -27372,6 +27391,8 @@ function conjunctiveTimeAttachesToBoundAdministration(
   if (!nextTime || !next.timeFrontier?.event && !next.timeFrontier?.activity && !next.independentClock) return false;
   if (next.dimensions & ScalarModifierDimension.StatedCount &&
       (!next.statedCount || nextTime.end > next.statedCount.range.start)) return false;
+  // A delimiter can introduce the next selected Event of a list.
+  if (marker.implicit && (!event || lastLeft !== event || nextTime !== next.timeFrontier?.event)) return false;
   const range = marker.sourceRange;
   return amount.doseRange.end <= lastLeft.start &&
     lastLeft.end <= range.start && range.end <= nextTime.start;

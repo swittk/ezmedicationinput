@@ -3369,9 +3369,11 @@ export function sharedEventArguments(
       selectedOffsetArgument(arg, next, right.tokens)));
   if (!head.quantity || head.quantity.bound || head.quantity.comparator || head.quantity.ranged ||
       !head.relation) return duration && [duration];
-  const activity = args.find(arg => arg.role === AdviceArgumentRole.Activity &&
+  // The left Event may already have discharged the provisional Activity
+  // on a preceding join. Its sibling can still carry the same lexical head.
+  const activity = other.frame.args.find(arg => arg.role === AdviceArgumentRole.Activity &&
     arg.relation === head.relation && candidateCoordinatedArgument(arg, false, link, false));
-  if (!activity?.span || other.frame.args.indexOf(activity) < 0 ||
+  if (!activity?.span || args.indexOf(activity) < 0 && selectedActionOrigin(binding.frame) !== selectedActionOrigin(other.frame) ||
       left.tokens.find(token => token.index === head.nominal.start)?.sourceStart !== activity.span.start)
     return duration && [duration];
   const ranges = [a.source, link, b.source];

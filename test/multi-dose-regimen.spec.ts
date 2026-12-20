@@ -1696,6 +1696,10 @@ describe("shared course bounds on dose-elliptic event lists", () => {
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.offset)).toEqual(offsets);
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.when?.[0])).toEqual(events);
     expect(parsed.items.every(item => item.fhir.timing?.repeat?.boundsDuration?.value === 7)).toBe(true);
+    expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual((offsets as number[]).map(() => 1));
+    expect(parsed.items.map(item => item.fhir.text?.match(/breakfast|lunch|dinner/g))).toEqual(
+      (events as string[]).map(code => [code === "ACM" ? "breakfast" : code === "ACD" ? "lunch" : "dinner"])
+    );
     const base = { orderedAt: "2026-11-02T00:00:00+07:00", from: "2026-11-02T00:00:00+07:00", timeZone: "Asia/Bangkok" };
     for (const dosage of [parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
       expect(calculateTotalUnits({ dosage, ...base, durationValue: 14, durationUnit: "d" }).totalUnits).toBe(7 * offsets.length);
