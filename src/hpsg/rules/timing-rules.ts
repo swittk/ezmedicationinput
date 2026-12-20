@@ -2509,6 +2509,8 @@ export function relativeAdministrationIntervalSign(
       });
     }
   }
+  const selectedRelation = relation ?? (!treatmentOrigin ? trailingRelation : undefined);
+  const selectedSurface = !hasLeadingRelation && !treatmentOrigin && trailing ? normalizeTokenLower(trailing) : relationLower;
   const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
     relativeAdministrationInterval: measure,
     ...(treatmentOrigin ? { treatmentStartOffsetDays: 0 } : {}) };
@@ -2519,13 +2521,14 @@ export function relativeAdministrationIntervalSign(
     synsem: {
       head: { schedule },
       valence: {
-        relativeInterval: { kind: "relative-interval", relation,
+        relativeInterval: { kind: "relative-interval", relation: selectedRelation,
           sourceRange: { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd } },
         temporal: { durations: [{
           kind: "relative-interval",
           sourceRange: { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd },
-          introducer: relationLower,
-          relation,
+          introducer: selectedSurface,
+          relation: selectedRelation,
+          ...(!hasLeadingRelation && !treatmentOrigin ? { timingReference: "previous" as const } : {}),
           ...(civilMonth ? { phaseOrigin: treatmentOrigin ? "treatment-start" : "unresolved" } : {}),
           ...(treatmentOrigin ? { treatmentOrigin: true } : {})
         }] }

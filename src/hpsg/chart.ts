@@ -942,6 +942,11 @@ function groundsCoordinatedDaughters(sign: HpsgSign, other: HpsgSign): boolean {
 }
 
 function openSelection(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  // A relative interval still selecting an administration is a modifier,
+  // not an independent order, even if it has combined with another Time.
+  if (valence.relativeInterval && !head.dose && !head.method && !cont.utterance &&
+      !valence.instructionActions?.length) return true;
   return Boolean(sign.synsem.cont.coordinationMarker || sign.synsem.cont.utterance?.pending || hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || sign.synsem.valence.opaqueInstruction || sign.synsem.valence.instructionCondition || sign.synsem.valence.instructionSiteEllipsis || sign.synsem.valence.site?.lateralComplementRequired ||
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }

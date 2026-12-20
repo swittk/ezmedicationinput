@@ -168,7 +168,7 @@ type CompleteInstructionExprFields = AssertNoMissingFields<
 >;
 type CompleteDurationComplementFields = AssertNoMissingFields<
   Exclude<keyof HpsgDurationComplement,
-    "kind" | "selectedScope" | "sourceRange" | "introducer" | "relation" | "pairedRange" | "treatmentOrigin" | "phaseOrigin" | "followsCourse">
+    "kind" | "selectedScope" | "sourceRange" | "introducer" | "relation" | "pairedRange" | "treatmentOrigin" | "timingReference" | "phaseOrigin" | "followsCourse">
 >;
 type CompleteClockDaughterFields = AssertNoMissingFields<
   Exclude<keyof HpsgClockDaughter, "sourceRange" | "values" | "arguments" | "relation" | "owner" | "selectedScope">
@@ -831,7 +831,7 @@ function equalDurationComplement(a: HpsgDurationComplement, b: HpsgDurationCompl
   return a === b || (a.kind === b.kind && a.selectedScope === b.selectedScope &&
     a.introducer === b.introducer && a.relation === b.relation &&
     a.pairedRange === b.pairedRange && a.treatmentOrigin === b.treatmentOrigin &&
-    a.followsCourse === b.followsCourse && a.phaseOrigin === b.phaseOrigin &&
+    a.followsCourse === b.followsCourse && a.phaseOrigin === b.phaseOrigin && a.timingReference === b.timingReference &&
     a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end);
 }
 
@@ -2242,6 +2242,7 @@ export class NativeRelationAdmissionHash {
       if (d.pairedRange !== undefined) { dh = (dh + Math.imul(K_PAIRED_RANGE ^ hashBool(d.pairedRange), 0x01000193)) >>> 0; cnt++; }
       if (d.treatmentOrigin !== undefined) { dh = (dh + Math.imul(K_TREATMENT_ORIGIN ^ hashBool(d.treatmentOrigin), 0x01000193)) >>> 0; cnt++; }
       if (d.followsCourse !== undefined) { dh = (dh + Math.imul(K_FOLLOWS_COURSE ^ hashBool(d.followsCourse), 0x01000193)) >>> 0; cnt++; }
+      if (d.timingReference !== undefined) { dh = (dh + Math.imul(K_TIMING_REF ^ hashStr(d.timingReference), 0x01000193)) >>> 0; cnt++; }
       if (d.phaseOrigin !== undefined) { dh = (dh + Math.imul(K_PHASE_ORIGIN ^ hashStr(d.phaseOrigin), 0x01000193)) >>> 0; cnt++; }
       hash = appendArrayHash(hash, (Math.imul(dh ^ cnt, 0x01000193) >>> 0));
     }

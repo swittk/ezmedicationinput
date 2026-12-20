@@ -17,6 +17,7 @@ export interface NativeElapsedPoint {
   readonly relation: AdviceRelation.After | AdviceRelation.In;
   readonly measure: NonNullable<HpsgScheduleFeature["relativeAdministrationInterval"]>;
   readonly range: TextRange;
+  readonly timingReference?: "previous";
 }
 
 export function intrinsicElapsedPoint(s: HpsgSynsem): NativeElapsedPoint | undefined {
@@ -31,7 +32,8 @@ export function intrinsicElapsedPoint(s: HpsgSynsem): NativeElapsedPoint | undef
       source[0].end !== interval.sourceRange.end || schedule.administrationOffsetMinutes === undefined) return;
   for (const key of Object.keys(schedule))
     if (key !== "administrationOffsetMinutes" && key !== "relativeAdministrationInterval" && key !== "sourceRanges") return;
-  return { relation: interval.relation, measure, range: interval.sourceRange };
+  return { relation: interval.relation, measure, range: interval.sourceRange,
+    ...(duration.timingReference ? { timingReference: duration.timingReference } : {}) };
 }
 
 /** The original elapsed IN daughter locates the start of this schedule,
@@ -80,11 +82,15 @@ interface DurationHeadSelection {
   interval?: HpsgScheduleFeature["relativeAdministrationInterval"];
 }
 
-function singleComplement(
-  temporal: HpsgTemporalValence, kind: HpsgDurationComplement["kind"]
+export function singleDurationComplement(
+  temporal: HpsgTemporalValence | undefined, kind: HpsgDurationComplement["kind"]
 ): HpsgDurationComplement | undefined {
-  const values = temporal.durations?.filter(value => value.kind === kind);
-  return values?.length === 1 ? values[0] : undefined;
+  let selected: HpsgDurationComplement | undefined;
+  if (temporal?.durations) for (const value of temporal.durations) if (value.kind === kind) {
+    if (selected) return;
+    selected = value;
+  }
+  return selected;
 }
 
 /** A civil interval carries its measure on the selected schedule and its origin
@@ -96,7 +102,7 @@ export function selectedRelativePhaseInterval(synsem: HpsgSynsem): {
   const interval = synsem.head.schedule?.relativeAdministrationInterval;
   if (!interval || interval.unit !== FhirPeriodUnit.Month ||
       !Number.isInteger(interval.value) || interval.value <= 0 || !synsem.valence.temporal) return undefined;
-  const daughter = singleComplement(synsem.valence.temporal, "relative-interval");
+  const daughter = singleDurationComplement(synsem.valence.temporal, "relative-interval");
   return daughter?.phaseOrigin ? { interval, daughter } : undefined;
 }
 
@@ -160,7 +166,7 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
   if (!schedule || !temporal || !head.valence?.administrationDurationIntroducers?.length ||
       schedule.administrationDuration !== undefined || schedule.administrationDurationUnit !== undefined)
     return schedule;
-  const duration = singleComplement(temporal, "duration");
+  const duration = singleDurationComplement(temporal, "duration");
   // The adjacent recurrence may be the other daughter of this construction.
   // Its selected temporal fact, rather than this duration-only schedule record,
   // determines whether FOR closes a course after an independent recurrence.
@@ -172,7 +178,7 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
     head.hasDose && frontedElapsedComplement(duration, temporal)) &&
     duration.introducer && schedule.duration !== undefined && schedule.durationUnit &&
     licensesAdministrationDuration(head.valence, duration.introducer, schedule.durationUnit) && !courseBound;
-  const interval = singleComplement(temporal, "relative-interval");
+  const interval = singleDurationComplement(temporal, "relative-interval");
   const intervalUnit = head.interval?.unit;
   const civilDelay = intervalUnit === FhirPeriodUnit.Day || intervalUnit === FhirPeriodUnit.Week ||
     intervalUnit === FhirPeriodUnit.Month || intervalUnit === FhirPeriodUnit.Year;
@@ -266,7 +272,7 @@ export function closeRelativeAdministrationPoint(synsem: HpsgSynsem): HpsgSynsem
       schedule.duration !== undefined || schedule.durationMax !== undefined || schedule.durationUnit !== undefined ||
       schedule.boundsEnd || schedule.openEndedStart || temporal?.continuingOnset ||
       schedule.timingReference === "previous" || synsem.valence.prn) return synsem;
-  const interval = temporal && singleComplement(temporal, "relative-interval");
+  const interval = temporal && singleDurationComplement(temporal, "relative-interval");
   const binding = dose.actionBinding, owner = binding?.administration ?? binding?.frame;
   if (!interval || !owner || !method || !selectedActionOwnsMethod(owner, method) ||
       synsem.valence.relativeInterval &&

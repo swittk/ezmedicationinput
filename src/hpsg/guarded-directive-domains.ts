@@ -2818,7 +2818,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       const value = scalarConstraint(sign.type, signTraits(sign), false, true, false, false,
         cont.clauseKind, 0, owned, false, sign.tokens.length, false);
       const key = value.key + (repeat ? "|elapsed-point|" : "|fronted-elapsed|") + elapsedPoint.relation + "|" + elapsedPoint.measure.value +
-        "|" + elapsedPoint.measure.unit + "|" + elapsedPoint.range.start + "|" + elapsedPoint.range.end;
+        "|" + elapsedPoint.measure.unit + "|" + elapsedPoint.range.start + "|" + elapsedPoint.range.end + "|" + (elapsedPoint.timingReference ?? "");
       return { ...value, ...(repeat ? { elapsedPoint } : { frontedElapsed: elapsedPoint }), key, countFreeKey: key };
     }
     const period = head.schedule?.attachmentClass === "procedure" &&

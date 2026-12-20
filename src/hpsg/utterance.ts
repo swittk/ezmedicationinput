@@ -1,3 +1,4 @@
+import { parseClockParts } from "../civil-clock";
 import { literalPortKey } from "./port-key";
 import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
@@ -79,7 +80,7 @@ import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurrin
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { selectedInstructionBoundaryRelation, guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectClauseDurationSynsem, selectedNextDayEventCount, selectedRelativePhaseInterval, civilPhaseIntervalDaughter, selectedElapsedStart } from "./duration-valence";
+import { singleDurationComplement, elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectClauseDurationSynsem, selectedNextDayEventCount, selectedRelativePhaseInterval, civilPhaseIntervalDaughter, selectedElapsedStart } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../event-alternatives";
 import { remainingDosePositions, selectHpsgClauseDefaults } from "./defaults";
@@ -14954,6 +14955,10 @@ function orderedPointCount(item: HpsgUtteranceMember, successor: HpsgUtteranceMe
   // Event must instead carry the positive independent-position proof above.
   return schedule.timeOfDay.length === 1 && !schedule.when?.length ? 1 : undefined;
 }
+function civilMillisecond(clock: string): number {
+  const { hour, minute, second, milliseconds } = parseClockParts(clock);
+  return ((hour * 60 + minute) * 60 + second) * 1000 + milliseconds;
+}
 function selectOrderedPoints(item: HpsgUtteranceMember, count: number,
   connective: NonNullable<HpsgUtterance["pending"]>, context: HpsgClauseContext): HpsgUtteranceMember {
   const original = memberSigns.get(item)!;
@@ -16582,7 +16587,20 @@ function join(
     next.synsem.head.dose.attachmentClass !== "procedure" &&
     nextSchedule.sourceRanges?.some(range => range.start === next.sourceRange.start &&
       connective.sourceRange.end <= range.start && range.end <= amount.start);
-  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || timeReplacement || onsetContinuation || indexedStart) && connective.kind !== "sequence") {
+  // A measured posterior interval selects the preceding administration as
+  // its time origin. Preserve the original connective and let the existing
+  // ordered-point construction resolve the Clock; OR supplies alternatives,
+  // not a preceding occurrence.
+  const previousElapsed = nextSchedule?.relativeAdministrationInterval &&
+    singleDurationComplement(next.synsem.valence.temporal, "relative-interval")?.timingReference === "previous" &&
+    !connective.condition && connective.kind !== "alternative" && !prior.choice && !next.choice &&
+    !!inheritedTimeOwner(next.synsem) && !!inheritedTimeOwner(prior.synsem);
+  const bareOrigin = previousElapsed && !prior.synsem.head.schedule && !prior.synsem.valence.prn &&
+    !prior.synsem.cont.guard && !prior.synsem.cont.condition;
+  const relativePoint = previousElapsed && (bareOrigin || orderedPointCount(prior, next) !== undefined ||
+    prior.synsem.head.schedule?.count === 1 || immediateMeasuredAntecedent(prior.synsem));
+  const recurringElapsed = previousElapsed && !relativePoint && hasAnchors(prior.synsem.head.schedule);
+  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || timeReplacement || onsetContinuation || indexedStart || relativePoint) && connective.kind !== "sequence") {
     const source = connectiveSigns.get(connective);
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
@@ -16687,6 +16705,34 @@ function join(
   }
   let predecessor = siteDonor;
   let successor = civilPhase ?? b.members[0];
+  if (relativePoint || recurringElapsed) {
+    const local = successor.synsem, schedule = local.head.schedule!;
+    const clocks = schedule.timeOfDay, origin = predecessor.synsem.head.schedule?.timeOfDay;
+    const own = local.valence.temporal?.clocks;
+    let bound: HpsgScheduleFeature | undefined;
+    if (clocks?.length && own?.length) {
+      const coincides = clocks.length === 1 && origin?.length === 1 && schedule.administrationOffsetMinutes !== undefined &&
+        (civilMillisecond(origin[0]) + schedule.administrationOffsetMinutes * 60000) % 86400000 === civilMillisecond(clocks[0]);
+      // The stated target Clock constrains the same endpoint. Never apply
+      // the elapsed interval to that Clock a second time. A conflicting
+      // target remains reviewable with its two original timing daughters.
+      if (coincides) {
+        bound = recurringElapsed || local.valence.prn ? { ...schedule, timingReference: "previous" } : { ...schedule };
+        delete bound.timeOfDay;
+      } else bound = { ...schedule, unresolvedClock: own[0].sourceRange };
+    } else if (!hasAnchors(schedule) && !schedule.timingReference)
+      bound = recurringElapsed || local.valence.prn ? { ...schedule, timingReference: "previous" } : schedule;
+    if (bound) {
+      if (bound !== schedule) successor = changedMember(successor, { ...local, head: { ...local.head, schedule: bound } });
+      if (recurringElapsed && !bound.unresolvedClock) {
+        successor = shareSchedule(successor, predecessor, CONTINUATION_TIME, context);
+        successor = shareSchedule(successor, predecessor, MONTHLY_CADENCE, context);
+        successor = shareSchedule(successor, predecessor, COURSE, context);
+      } else if (!bound.unresolvedClock && bound.count === undefined && bound.countMax === undefined &&
+          !hasScheduleKeys(bound, CADENCE) && !hasScheduleKeys(bound, COURSE))
+        successor = selectOrderedPoints(successor, 1, connective, context);
+    }
+  }
   if (indexedStart && !connectiveSigns.has(connective))
     predecessor = selectIndexedPredecessor(predecessor, successor, context);
   const connector = connectiveSigns.get(connective);
@@ -17158,7 +17204,7 @@ function join(
     !successor.choice && hasExactScheduleDuration(priorCourse) && priorCourse.duration > 0 &&
     statedProcedurePhaseDuration(successor.synsem.valence.instructionActions);
   const separate = periodBoundary || !!intervalRepeat || pauseBoundary || !!timedProcedurePhase ||
-    sequential && !procedureInPhase && !clockSequenceWithinPhase(predecessor, successor) ||
+    sequential && !recurringElapsed && !procedureInPhase && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
   const placement = b.members.length > 1 ? sequencePlacement(context) : undefined;
@@ -17343,9 +17389,9 @@ function join(
   // A left-open predecessor can still take a fronted Course. Leave
   // its cardinality to closeOrderedAdministrationPoints after scope
   // attachment, or an inferred count can truncate a written duration.
-  if (!left.span.start && sequential && separate && !replacement && hasAnchors(successor.synsem.head.schedule) &&
+  if (!left.span.start && sequential && separate && !replacement && (relativePoint || hasAnchors(successor.synsem.head.schedule)) &&
       !orderedClockAndDaypart(predecessor, successor)) {
-    const count = orderedPointCount(predecessor, successor);
+    const count = bareOrigin ? 1 : orderedPointCount(predecessor, successor);
     if (count !== undefined)
       finalLeft = selectOrderedPoints(predecessor, count, connective, context);
   }
