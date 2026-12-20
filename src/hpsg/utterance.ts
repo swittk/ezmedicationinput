@@ -282,7 +282,7 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
 /** A closed named Activity remains owned by its source Action. The
  * ordinary independent delimiter can concatenate it as an instruction,
  * without turning either side into an administration. */
-function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions): boolean {
+function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, independent?: HpsgClauseContext): boolean {
   const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
   const localAmount = head.dose?.actionBinding;
   if (frames?.length !== 1 || head.dose && (!localAmount?.preparation || localAmount.administration) || head.method?.headClass === "administration" ||
@@ -325,6 +325,12 @@ function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions): boo
     else if (arg === localAmount?.argument && arg.role === AdviceArgumentRole.Amount && amountClosed &&
         !!arg.quantity && arg.quantity.unit === head.dose?.unit && arg.quantity.value === head.dose?.value) continue;
     else if (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) return false;
+  }
+  // An independent marker must leave the selected Activity on its
+  // material procedure, not close the shorter material-only reading.
+  if (!head.dose && !hasSite && independent && sign.span.end < independent.limit) {
+    const relation = resolveAdviceRelationSurface(normalizeTokenLower(independent.tokens[sign.span.end]));
+    if (relation === AdviceRelation.Before || relation === AdviceRelation.After) return false;
   }
   return head.dose ? amountClosed && arguments_.has(localAmount!.argument) : hasSite ||
     !!head.method?.procedureHead && selectedActionOwnsMethod(frame, head.method) &&
@@ -548,7 +554,7 @@ function closedMaterialProcedure(sign: HpsgSign, options?: ParseOptions): boolea
     valence.instructionDirectives[0].activityForm !== "nonfinite" && closedIndependentProcedure(sign, options);
 }
 function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context.options) ||
+  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context.options, context) ||
       closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
@@ -31915,7 +31921,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         adjunctActions : undefined,
       preservesDose ? body.literalDoseRun : undefined,
       preservesDose && Boolean(body.hasLiteralClock || adjunctHead?.schedule?.timeOfDay?.length), position,
-      undefined, adjunctConstraints.selectedCalendarTarget);
+      // One hold can close its own recipient. A group still needs
+      // independent target selection for its other members.
+      undefined, body.members === 1 ? adjunctConstraints.selectedCalendarTarget : undefined);
   }
 };
 
