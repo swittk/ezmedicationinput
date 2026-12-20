@@ -1610,7 +1610,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly repeatSlots?: number;
   readonly courseResult?: TextRange;
   readonly pendingSignedResult?: TextRange;
-  readonly directCourseResult?: true;
+  readonly pendingCourseResult?: TextRange;
+  readonly directCourseResult?: true | "selected";
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
   /** Intrinsic Hold owns a named measured target without syntactic negation. */
@@ -3080,6 +3081,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (pendingLocalArgument === false) return; // The original branch must refine the ambiguous argument before projecting it.
   let requiresEventTail = false;
   let eventMeasure: BoundedEventMeasure | undefined;
+  let pendingCourseResult: TextRange | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
   let pendingActivity: TextRange | undefined;
   let selectedMethodTime: { identity: string; end: number } | undefined;
@@ -3301,6 +3303,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           }
         }
       }
+      // The measured Action still selects its own stopping Result. Keep
+      // that exact demand separate from a pending Time or withheld dose.
+      if (!guarded && binding && !binding.preparation && hold.target.dose && courseResultArgument(pending) &&
+          pending.span.end === action.span.end && binding.argument.span?.end === end &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) {
+        pendingCourseResult = pending.span;
+        continue;
+      }
       // The same selected administration has an authored elapsed-start
       // argument. Keep its measured Amount available while the native
       // adjunct binds that outstanding interval; do not close it here.
@@ -3497,6 +3507,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (pendingCourseResult) {
+    const key = result.key + "|pending-course-result:" + pendingCourseResult.start + ":" + pendingCourseResult.end;
+    result = { ...result, pendingCourseResult, key, countFreeKey: key };
+  }
   if (pendingEnd && action && !head.dose && method && action.args.some(arg => arg.role === AdviceArgumentRole.Site)) {
     const origin = siteAmountHead(action);
     if (origin) result = withPendingSiteHead(result, origin);
@@ -3725,7 +3739,12 @@ export function directCourseResultRange(sign: HpsgSign): TextRange | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem, bound = cont.clinicalAdjunct;
   if (!onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructions"]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
-      valence.instructions && (valence.instructions.length !== 1 || valence.instructions[0].frames?.length)) return;
+      valence.instructions && valence.instructions.length !== 1) return;
+  const frames = valence.instructions?.[0].frames;
+  if (frames?.length && (valence.instructions![0].attachment !== "administration" || frames.length !== 1 ||
+      frames[0].args.length !== 1 ||
+      !courseResultArgument(frames[0].args[0]) || frames[0].args[0].span.end !== frames[0].span.end ||
+      frames[0].span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)) return;
   const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (bound?.courseEnd && onlyProcedureFields(cont, ["clauseKind", "clinicalAdjunct"]) &&
       onlyProcedureFields(bound, ["courseEnd", "unresolved", "localRanges", "evidence"]) &&
@@ -3746,8 +3765,9 @@ function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | u
   if (range) {
     const owned = scalarSourceOwned(sign);
     if (owned === undefined) return;
+    const selected = valence.instructions?.[0].frames?.[0]?.args[0].span;
     return retainCourseResult(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
-      cont.clauseKind, 0, owned, false, sign.tokens.length, false), range, true);
+      cont.clauseKind, 0, owned, false, sign.tokens.length, false), selected ?? range, selected ? "selected" : true);
   }
   if (evidenceAt(sign, 0)?.rule !== "hpsg.lex.action.resultComplement") return;
   const owned = scalarSourceOwned(sign), actions = valence.instructionActions;
@@ -3766,8 +3786,8 @@ function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | u
 }
 
 function retainCourseResult<T extends ScalarUnificationConstraint | GuardedScalarConstraint>(source: T,
-  range: TextRange, direct?: true): T {
-  const key = source.key + (direct ? "|direct-course-result:" : "|course-result:") + range.start + ":" + range.end;
+  range: TextRange, direct?: true | "selected"): T {
+  const key = source.key + (direct === "selected" ? "|selected-course-result:" : direct ? "|direct-course-result:" : "|course-result:") + range.start + ":" + range.end;
   return { ...source, courseResult: range, directCourseResult: direct, key, countFreeKey: key };
 }
 
@@ -6823,7 +6843,10 @@ export function composeScalarScopeConstraint(
   const direct = right.directCourseResult;
   if (direct && (left.courseResult || !right.courseResult || left.members !== 1 ||
       !(left.traits & SIGN_TRAIT_BITS.dose) || !left.scopeOwner || left.preparationBinding || left.signedNegative ||
-      left.pendingEnd !== undefined || left.directiveScope || left.traits & (SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
+      direct === "selected" && (left.pendingCourseResult?.start !== right.courseResult.start ||
+        left.pendingCourseResult.end !== right.courseResult.end) ||
+      left.pendingEnd !== undefined && direct !== "selected" ||
+      left.directiveScope || left.traits & (SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const result = left.kind === "guarded-scalar" || right.kind === "guarded-scalar"
     ? composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed)
     : composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed);

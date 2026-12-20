@@ -29759,7 +29759,9 @@ function boundCourseResultRead(context: HpsgClauseContext, source: ScalarUnifica
   const read = marked?.body ?? (left.receiving?.kind === "scalar-administration" ? left.receiving : undefined);
   const link = marked?.marker.sourceRange ?? right.courseLink;
   const result = right.courseEnd;
-  if (source.directCourseResult) {
+  if (source.directCourseResult || source.type === "administration-clause" &&
+      left.source.pendingCourseResult?.end === result.end && !read?.boundCourse &&
+      context.tokens[start + left.source.sourceWidth]?.sourceStart === result.start) {
     if (!read?.bound || !read.doseRange || read.boundCourseResult || marked || link ||
         read.doseRange.end > result.start || source.pendingEnd !== undefined ||
         result.end !== context.tokens[end - 1].sourceEnd) return;
@@ -29778,9 +29780,17 @@ function boundCourseResultRead(context: HpsgClauseContext, source: ScalarUnifica
 function courseResultModifier(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): ScalarModifierReceivingRead | undefined {
-  if (!source.schedule || source.members || left.stage !== "scalar-source" || right.stage !== "instruction-text" ||
+  if (source.members || left.stage !== "scalar-source" || right.stage !== "instruction-text" ||
       !right.courseEnd || right.courseEndPrefix || left.receiving?.kind !== "scalar-modifier") return;
   const read = left.receiving, marker = read.coordinationMarker, course = read.selectedCourseRange;
+  // The lexical product form carries a route, not a second administration.
+  // An adjacent Until result retains its own range independently of cadence.
+  if (!source.schedule) {
+    if (!source.route || !read.productRoute || read.dimensions || marker || course || read.selectedCourseResult ||
+        right.courseLink || right.resultDestination || right.courseEnd.end !== context.tokens[end - 1].sourceEnd ||
+        right.courseEnd.start !== context.tokens[start + left.source.sourceWidth]?.sourceStart) return;
+    return scalarModifierReceivingAt(context, { ...read, selectedCourseResult: right.courseEnd }, start, end);
+  }
   if (marker && (marker.implicit || marker.coordination !== "disjunction" || right.courseLink)) return;
   const link = marker?.sourceRange ?? right.courseLink;
   if (!course || !link || read.selectedCourseResult || course.end > link.start || link.end > right.courseEnd.start) return;
