@@ -16,7 +16,7 @@ import { hasRegisteredReferenceWording } from "../advice-locale-adapter";
 import { getMedicationInstructionConcept, isReciprocalManner, repeatObject, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference } from "../advice";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, coordinationConnectorKind, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
@@ -30,6 +30,18 @@ import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSe
 import { canPlanNativeUnification } from "./native-unification-context";
 import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
+
+/** A permission offers an action; it does not require a change to a regimen. */
+export function permissiveAction(action: AdviceFrame): boolean {
+  if (action.polarity === AdvicePolarity.Negate) return false;
+  switch (action.modality) {
+    case AdviceModality.May:
+    case AdviceModality.Can:
+    case AdviceModality.Might:
+    case AdviceModality.Could: return true;
+    default: return false;
+  }
+}
 
 /** A procedure can close on its own clock, registered Event or selected object
  * duration. Both chart receivers use the original frame, not its wording. */

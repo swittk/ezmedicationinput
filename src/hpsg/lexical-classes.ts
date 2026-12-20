@@ -741,6 +741,9 @@ const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => (
 }));
 export const DIRECTIVES_BY_FIRST = byFirstToken(actionDirectivePrefixes, prefix => prefix.parts[0]);
 export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
+export const ACTION_MODAL_DIRECTIVE_LEADS = new Set<string>();
+for (const prefix of ACTION_DIRECTIVE_PREFIXES)
+  if (prefix.modality) ACTION_MODAL_DIRECTIVE_LEADS.add(prefix.parts[0]);
 type DirectiveSuffix = {
   next?: Map<string, DirectiveSuffix>;
   ordinal?: number;

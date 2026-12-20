@@ -82,7 +82,7 @@ import {
   parseClockAt, clockOperandEndsAt, relativeNoonAt, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt,
   isClockListSeparator, CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
-  ACTION_DIRECTIVE_PREFIXES,
+  ACTION_DIRECTIVE_PREFIXES, ACTION_MODAL_DIRECTIVE_LEADS,
   ACTION_COORDINATED_DIRECTIVE_PREFIXES, coordinatedProhibitionAt,
   DIRECTIVES_BY_FIRST,
   ACTION_DIRECTIVE_SUBJECTS,
@@ -7669,10 +7669,6 @@ export function negativeLocativeAt(parts: Lexeme[], start: number) {
 }
 
 type ActionDirectiveSelection = Omit<PrefixedActionMatch, "match"> & { match?: ActionMatch };
-
-const ACTION_MODAL_DIRECTIVE_LEADS = new Set(
-  ACTION_DIRECTIVE_PREFIXES.filter(prefix => prefix.modality).map(prefix => prefix.parts[0])
-);
 
 // Lexical admission consults only declarations. Construct the argument
 // once in its governor, after the full extent has been selected.

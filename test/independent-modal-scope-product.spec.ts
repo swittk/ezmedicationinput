@@ -89,3 +89,45 @@ it("retains a selected negative restriction on its actual scheduled dose", () =>
     expect(fhir[0].timing?.repeat?.timeOfDay).toEqual(["20:00:00"]);
   }
 });
+
+it.each([
+  { source: "If SBP > 160 may take 1 tablet before dinner twice daily. If rash may withhold the dose.", locale: "en", frequency: 2, rash: "rash" },
+  { source: "If rash may withhold the dose. If SBP > 160 may take 1 tablet before dinner twice daily.", locale: "en", frequency: 2, rash: "rash" },
+  { source: "If SBP > 160 you may take 1 tablet before dinner twice daily. May withhold the dose if rash.", locale: "en", frequency: 2, rash: "rash" },
+  { source: "ถ้าความดันตัวบนมากกว่า 160 อาจกิน 1 เม็ด ก่อนอาหารเย็น วันละครั้ง. ถ้ามีผื่นอาจงดยา.", locale: "th", frequency: 1, rash: "มีผื่น" }
+])("keeps permission to withhold distinct from the actual measured dose predicate: $source", fixture => {
+  const result = parseSig(fixture.source, { locale: fixture.locale });
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+    const { fhir } = projectCanonicalCourse(course);
+    const measured = fhir.filter(item => item.doseAndRate?.length);
+    expect(measured).toHaveLength(1);
+    expect(measured[0]).toMatchObject({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: fixture.frequency, when: ["ACV"] } } });
+    const members = course.stages.flatMap(stage => stage.administrations);
+    const dose = members.find(member => member.amounts?.length);
+    expect(dose?.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+    const graphs = members.flatMap(member => member.syntax?.instructionGraph ?? []);
+    const advice = graphs.find(graph => graph.actions.some(action => action.predicate.lemma === "withhold-administration"));
+    expect(advice?.actions).toContainEqual(expect.objectContaining({
+      modality: AdviceModality.May, predicate: expect.objectContaining({ lemma: "withhold-administration" })
+    }));
+    const target = advice?.actions.findIndex(action => action.predicate.lemma === "withhold-administration");
+    expect(advice?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: target,
+      condition: expect.objectContaining({ text: fixture.rash }) }));
+  }
+});
+
+it("retains a genuinely mandatory withholding predicate", () => {
+  const result = parseSig("Take 1 tablet daily. If rash must withhold the dose.");
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+    const dose = course.stages.flatMap(stage => stage.administrations).find(member => member.amounts?.length);
+    expect(dose?.predicate).toMatchObject({ kind: "not", condition: { kind: "state", text: "rash" } });
+    expect(projectCanonicalCourse(course).fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+  }
+});

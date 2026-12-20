@@ -30,7 +30,7 @@ import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, pr
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { closedProcedureTimeFrame, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { closedProcedureTimeFrame, permissiveAction, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -2729,6 +2729,7 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
     if (connector && next?.synsem.valence.instructionConditionAntecedents?.length &&
         next.synsem.valence.instructionActions?.[0]?.predicate.semanticClass !== "observe") {
       const recipient = memberSigns.get(next);
+      if (recipient && closedIndependentScopedAdvice(recipient)) return false;
       if (recipient && selectedClauseAdjunct(connector, recipient, context) &&
           !closedIndependentProcedure(recipient, context) &&
           !independentClosedWarningBody(connector, recipient, context) && independentDirectiveSentence(recipient, context)) {
@@ -21010,24 +21011,10 @@ function ownsAdviceCadence(sign: HpsgSign): boolean {
 function closedIndependentScopedAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   const actions = valence.instructionActions;
-  if (actions?.length !== 1 || head.dose || head.method) return false;
-  const action = actions[0], clinical = cont.clinicalAdjunct, withholding = clinical?.withholding;
-  if (!withholding) return positiveModalAdvice(action) && closedScopedInstruction(sign);
-  // The exact scope already consumed this optional Action's withholding
-  // valence. A source-only target is not a loan of a dose or schedule from
-  // an adjacent instruction; a typed recipient requirement stays open.
-  const modality = action.modality;
-  const predicate = valence.instructionConditionAntecedents?.[0], target = clinical.conditionTarget;
-  if (modality !== AdviceModality.May && modality !== AdviceModality.Can &&
-      modality !== AdviceModality.Might && modality !== AdviceModality.Could ||
-      action.polarity || head.schedule || head.route || valence.instructionReferences?.length ||
-      withholding.frames.length !== 1 || withholding.frames[0] !== action ||
-      predicate?.frames.length !== 1 || predicate.alternative || predicate.clinicalCondition !== withholding.antecedent ||
-      selectedActionOrigin(predicate.frames[0]) !== selectedActionOrigin(action) ||
-      !target || !onlyDefinedFields(target, ["sourceActionRanges"]) ||
-      target.sourceActionRanges?.length !== 1) return false;
-  const range = target.sourceActionRanges[0];
-  return action.span.start === range.start && action.span.end === range.end && closedScopedInstruction(sign);
+  if (actions?.length !== 1 || head.dose || head.method || cont.clinicalAdjunct?.withholding) return false;
+  const action = actions[0];
+  return (positiveModalAdvice(action) ||
+    action.predicate.semanticClass === "withhold-administration" && permissiveAction(action)) && closedScopedInstruction(sign);
 }
 
 /** A hard-delimited guard can be its own signed member, not an

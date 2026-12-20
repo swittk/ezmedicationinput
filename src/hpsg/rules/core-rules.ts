@@ -15,7 +15,7 @@ import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
-import { intrinsicActionDirective, selectActionArguments, selectedDoseObjectEnd } from "../action-binding";
+import { intrinsicActionDirective, selectActionArguments, selectedActionDoseArgument, selectedDoseObjectEnd } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
   phaseTargetRestrictors as fixedLexicalPhaseTargetRestrictors,
@@ -61,7 +61,7 @@ import {
   ACTION_SEQUENCE_MARKERS,
   sequenceConnectorEnd,
   ACTION_DIRECTIVE_PREFIXES,
-  ACTION_DIRECTIVE_SUBJECTS,
+  ACTION_DIRECTIVE_SUBJECTS, ACTION_MODAL_DIRECTIVE_LEADS,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
   BODY_SITE_PARTITIVE_CONNECTORS,
   BODY_SITE_PARTITIVE_HEADS,
@@ -394,20 +394,24 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
     const subject = ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(first));
     const markerIndex = subject ? start + 1 : start;
     const marker = context.tokens[markerIndex];
-    const positive = marker && POSITIVE_DIRECTIVE_MARKERS.has(normalizeTokenLower(marker));
-    if (!positive && !subject) return [];
-    const next = context.tokens[positive ? markerIndex + 1 : markerIndex];
+    const surface = marker ? normalizeTokenLower(marker) : "";
+    const positive = POSITIVE_DIRECTIVE_MARKERS.has(surface);
+    const modalLead = ACTION_MODAL_DIRECTIVE_LEADS.has(surface);
+    if (!positive && !subject && !modalLead) return [];
+    const next = context.tokens[positive || modalLead ? markerIndex + 1 : markerIndex];
     if (!next || context.state.consumed.has(next.index)) return [];
     const action = selectedActionValenceAt(context, first.sourceStart, next.sourceEnd);
     const directive = action && intrinsicActionDirective(action.frame);
     if (!action || action.frame.span.start !== first.sourceStart || !directive) return [];
-    // A subject can select a registered modal that is not a standalone
-    // directive marker. Only its actual affirmative head licenses the extra
-    // prefix token. Keep the same Action for its Method and Amount daughters.
-    const modal = subject && !positive && directive.explicit && action.frame.modality &&
+    // The original affirmative modal and its actual measured Action can
+    // license the same Method as a subject-prefixed directive. An undosed
+    // bare modal keeps its independent advice reading.
+    const modal = !positive && modalLead && directive.explicit && action.frame.modality &&
       action.frame.polarity !== AdvicePolarity.Negate &&
-      context.tokens[markerIndex + 1]?.sourceStart === directive.head.start;
-    const targetIndex = positive || modal ? markerIndex + 1 : markerIndex;
+      (subject || selectedActionDoseArgument(action.frame));
+    if (!subject && !positive && !modal) return [];
+    const targetIndex = modal ? tokenBoundaryAtOrAfter(context.tokens, "sourceStart", directive.head.start, markerIndex + 1) :
+      positive ? markerIndex + 1 : markerIndex;
     const available = tokensAvailable(context, start, targetIndex - start);
     const target = context.tokens[targetIndex];
     if (!available || !target || context.state.consumed.has(target.index) ||

@@ -6,7 +6,7 @@ import { absorbsIndicationAndPredicate, indicationDoseAt, prnAt } from "./prn-ru
 import { hasAdviceArgumentFacts } from "../../advice";
 import { canPlanNativeUnification } from "../native-unification-context";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
-import { intrinsicActionDirective } from "../action-binding";
+import { intrinsicActionDirective, permissiveAction } from "../action-binding";
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, unresolvedHourAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 export { actionArgumentSpan } from "../procedural-context";
@@ -1223,7 +1223,8 @@ export function selectedWithholdingDaughter(
   }
   const selected = adviceDose ? frame : selectMedicationWithholdingFrame(context, frame, definition, negative || pendingNegation, limit);
   if (!selected) return undefined;
-  const targetScope = adviceDose ? "advice" : limit ? "medication-target" : withholdingDirectionalTargetScope(context, selected);
+  const targetScope = adviceDose || !pendingNegation && permissiveAction(frame) ? "advice"
+    : limit ? "medication-target" : withholdingDirectionalTargetScope(context, selected);
   // A pending negative reading has a different valence. A refined
   // reference can also carry a newly selected nominal argument.
   const shared = !pendingNegation && selected === frame;
