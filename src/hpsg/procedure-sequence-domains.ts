@@ -2909,6 +2909,8 @@ export interface ProcedureSequenceBoundary {
 }
 
 export interface ProcedureSequenceConstraint extends HpsgActiveConstraint {
+  /** The same closed, unmeasured member can receive Need without losing its sequence ports. */
+  readonly localNeed?: import("./guarded-directive-domains").ScalarUnificationConstraint;
   readonly kind: "procedure-sequence";
   readonly type: HpsgType;
   readonly traits: number;

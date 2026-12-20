@@ -30648,7 +30648,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 function closedProcedureScopeReceipt(
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint
-): GuardedScalarConstraint | undefined {
+): GuardedScalarConstraint | ScalarUnificationConstraint | undefined {
+  // A Need received by a complete procedure refines the same selected
+  // procedural member. It cannot supply a dosage-level frequency or PRN.
+  if (source?.kind === "scalar-unification" && source.independentAdvice && source.procedureCadence === "indicated" &&
+      left.stage === "terminal-directive-observation" && right.stage === "scalar-source" &&
+      right.source.kind === "scalar-unification" && right.source.procedureCadence === "manner") return source;
   if (source?.kind === "guarded-scalar" && source.localProcedureScope &&
       left.stage === "scope-predicate" && left.source.marked && right.stage === "terminal-directive-observation") return source;
 }

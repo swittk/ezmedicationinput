@@ -10542,11 +10542,14 @@ export function instructionActionLexicalCandidates(
           (definition.argumentParserConfig?.directObjectCategory === "recipient" ||
             definition.semanticClass === "observe") && index > argumentStart &&
           !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index) &&
-          !resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options)) {
+          !resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options) &&
+          registeredArgumentEnd(parts, argumentStart, end, sourceText, options, AdviceArgumentRole.Object) <= index) {
         const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
           options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
         if (completed?.frame.args.some(argument => argument.role === AdviceArgumentRole.Object &&
-            argument.span?.end === parts[index - 1].sourceEnd && (argument.conceptId || argument.coding?.code))) {
+            argument.span?.end === parts[index - 1].sourceEnd && (argument.conceptId || argument.coding?.code ||
+              !primary && !argument.relation && completed.frame.args.length === 1 &&
+              argument.span.start === parts[argumentStart].sourceStart))) {
           completedValence = completed;
           end = index;
           break;

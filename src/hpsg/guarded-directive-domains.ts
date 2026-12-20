@@ -5156,7 +5156,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
 /** A procedure owning a selected nominal has two different latent complements:
  * its own Need and its own Time. Other Action or sequence ports take precedence.
  * A local modifier does not become a medication-level PRN or a prescription cadence. */
-function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext, asSequence = false): ScalarUnificationConstraint | undefined {
   if ((sign.type === "instruction-sign" || sign.type === "clause-sign") &&
       onlyProcedureFields(sign.synsem.head, []) && onlyProcedureFields(sign.synsem.cont, ["clauseKind"]) &&
       onlyProcedureFields(sign.synsem.valence, ["instructionActions", "instructionDirectives", "temporal"]) &&
@@ -5166,7 +5166,7 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
         frame.span.start === sign.tokens[0].sourceStart && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
       // A sequence with its own nominal already has an original receiving equation.
       // Do not replace it with a different scalar identity.
-      if (!context || procedureSequenceConstraint(context, sign)) return;
+      if (!context || !asSequence && procedureSequenceConstraint(context, sign)) return;
       const temporal = sign.synsem.valence.temporal;
       let slots = 0;
       if (temporal) {
@@ -6583,7 +6583,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     }
     // Preserve every existing native producer choice. Only a still
     // unclassified actual leaf can enter the separate sequence-only ingress.
-    if (!value) return procedureSequenceMarkerConstraint(sign) ?? procedureSequenceConstraint(context, sign) ?? repeatActionSource(sign, context);
+    if (!value) {
+      const marker = procedureSequenceMarkerConstraint(sign);
+      if (marker) return marker;
+      const sequence = procedureSequenceConstraint(context, sign);
+      if (!sequence) return repeatActionSource(sign, context);
+      const local = sequence.members === 1 && !sequence.markerSide && !sequence.events &&
+        independentNominalOperand(sign, context.options, context, true);
+      if (!local || local.procedureCadence !== "owner") return sequence;
+      const key = sequence.key + "|" + local.key;
+      return { ...sequence, localNeed: local, key, countFreeKey: key };
+    }
     if (value.kind === "procedure-action") {
       const sequence = procedureSequenceConstraint(context, sign);
       if (sequence) {
@@ -6612,9 +6622,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: sparse.left | RepeatMarker | (state.implicit ? LocalMeasureDelimiter : 0),
           right: sparse.right | (!state.implicit ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" && procedureBeforeAdministration(state))
-        return { left: sparse.left | MeasuredSuccessor, right: sparse.right };
+        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole : 0) | MeasuredSuccessor, right: sparse.right };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
-        return { left: sparse.left | 32, right: sparse.right | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
+        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole : 0) | 32, right: sparse.right | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
@@ -6779,20 +6789,24 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
       const position = b.kind === "scalar-unification" && localCalendarOperand(b);
-      if (a.kind === "scalar-unification" && b.kind === "scalar-unification" &&
-          ((a.procedureCadence === "owner" || a.procedureCadence === "indicated") &&
+      // The sequence already exposes its own time/coordination equations. Need
+      // selects the same original frame; it must not replace those equations.
+      const receiver = a.kind === "procedure-sequence" ? b.kind === "scalar-unification" &&
+        b.procedureCadence === "manner" && a.localNeed || undefined : a;
+      if (receiver?.kind === "scalar-unification" && b.kind === "scalar-unification" &&
+          ((receiver.procedureCadence === "owner" || receiver.procedureCadence === "indicated") &&
             (b.procedureCadence === "operand" || b.procedureCadence === "count" ||
-              b.procedureCadence === "manner" && a.procedureCadence === "owner") ||
-           position && a.independentAdvice && (a.procedureCadence === "owner" ||
-             a.procedureCadence === "indicated" || a.procedureCadence === "bound") &&
-             !((a.localCalendarSlots ?? 0) & position))) {
-        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+              b.procedureCadence === "manner" && receiver.procedureCadence === "owner") ||
+           position && receiver.independentAdvice && (receiver.procedureCadence === "owner" ||
+             receiver.procedureCadence === "indicated" || receiver.procedureCadence === "bound") &&
+             !((receiver.localCalendarSlots ?? 0) & position))) {
+        const schema = selectSchema(receiver.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
         return procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(
-          scalarConstraint(schema, a.traits, false, false, false, false, a.clause, 1,
-            a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), "ancillary"), !!a.independentAdvice),
-            position ? a.procedureCadence! : b.procedureCadence === "manner" ? "indicated" : "bound",
-            (a.localCalendarSlots ?? 0) | (position || 0));
+          scalarConstraint(schema, receiver.traits, false, false, false, false, receiver.clause, 1,
+            receiver.owned + b.owned, false, receiver.sourceWidth + b.sourceWidth, false), "ancillary"), !!receiver.independentAdvice),
+            position ? receiver.procedureCadence! : b.procedureCadence === "manner" ? "indicated" : "bound",
+            (receiver.localCalendarSlots ?? 0) | (position || 0));
       }
       const measureDelimiter = a.kind === "procedure-sequence-marker" ? a :
         a.kind === "implicit-then-marker" || a.kind === "predicate-boundary" ? a.sequence : undefined;
