@@ -4,7 +4,7 @@ import { disjointBodySiteSelections } from "../body-site-selection";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
-import { relativeDayOffset, selectedRelativePhaseInterval } from "./duration-valence";
+import { intrinsicElapsedPoint, singleDurationComplement, relativeDayOffset, selectedRelativePhaseInterval, type NativeElapsedPoint } from "./duration-valence";
 import { ownsSealedIndication } from "./sealed-indication";
 import { orderedRightOperands, sharedDaughterViews } from "./selected-operands";
 import { hardConditionDelimiter, implicitCoordinationDelimiter, nominalRepeat, predicateSelectsRepeat } from "./action-scope";
@@ -80,6 +80,7 @@ interface PhaseExtent {
   start: number;
   end: number;
   onset?: HpsgSign;
+  priorPoint?: NativeElapsedPoint;
   prefix?: HpsgSign;
   modifier?: HpsgSign;
   allowance?: HpsgSign;
@@ -132,6 +133,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
   let weekdayChoice: HpsgSign | undefined;
   let indicated: HpsgSign | undefined, exception: HpsgSign | undefined, need: HpsgSign | undefined;
   let onset: HpsgSign | undefined, allowance: HpsgSign | undefined;
+  let priorPoint: NativeElapsedPoint | undefined;
   let opaqueNeedEnd: number | undefined;
   let openNeed: PhaseExtent["openNeed"];
   let terminalGuard: HpsgSign | undefined;
@@ -241,13 +243,17 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
           !head.schedule?.sourceRanges?.length) return;
       replacement = sign;
     }
-    // A selected treatment origin locates a phase independently of its
-    // cadence. Its right edge may introduce the measured predicate.
-    if (!parallel && start && i === start && (civilInterval(sign) || valence.temporal?.independentPhaseOrigin &&
-        head.schedule?.phaseStartReference === "treatment-day-start" &&
-        head.schedule.treatmentStartOffsetDays !== undefined && head.schedule.sourceRanges?.length)) {
-      if (onset) return;
-      onset = sign;
+    // An onset selects its local measured recipient. A predecessor-dependent
+    // onset keeps its signed duration until the ordinary sequence binds it.
+    if (!parallel && start && i === start) {
+      const point = intrinsicElapsedPoint(sign.synsem);
+      if (point?.timingReference === "previous" || civilInterval(sign) || valence.temporal?.independentPhaseOrigin &&
+          head.schedule?.phaseStartReference === "treatment-day-start" &&
+          head.schedule.treatmentStartOffsetDays !== undefined && head.schedule.sourceRanges?.length) {
+        if (onset) return;
+        onset = sign;
+        if (point?.timingReference === "previous") priorPoint = point;
+      }
     }
     if (head.schedule?.timingReference === "previous") {
       if (parallel || !start || reference || !head.schedule.sourceRanges?.length) return;
@@ -320,8 +326,9 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
       if (!daughters.some(d => d.span.start <= i && i < d.span.end)) return;
   } else if (!start && (!amount || !timings.length)) return;
   if (onset && (!method || !amount || amounts || reference || replacement || method.span.end !== amount.span.start ||
-      (civilInterval(onset) ? !timings.length || !!alternatives || !!routes.length || !!need || !!allowance :
-        !!timings.length || !!bounds.length || amount.span.end !== end))) return;
+      (!priorPoint && civilInterval(onset) ? !timings.length || !!alternatives || !!routes.length || !!need || !!allowance :
+        !!timings.length || !!bounds.length || amount.span.end !== end && !(priorPoint && last &&
+          starts[amount.span.end]?.some(({ sign }) => sign?.span.end === end && terminalDelimiter(sign)))))) return;
   if (!parallel && !onset && (!amount || !timings.length)) {
     if (!start || method || routes.length || sites.length || !amount && !timings.length) return;
     // The overt daughters must exhaust an elliptical phase. A separate
@@ -366,7 +373,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
       else markedTimes.set(at, [timing]);
     }
   }
-  return { start, end, onset, allowance, replacement, reference, exception, indicated, need, terminalGuard, openNeed, alternatives, weekdayChoice, amount, amounts, markedTimes, positionMarkers, method,
+  return { start, end, onset, priorPoint, allowance, replacement, reference, exception, indicated, need, terminalGuard, openNeed, alternatives, weekdayChoice, amount, amounts, markedTimes, positionMarkers, method,
     routes, sites, timings: independentTimings, bounds };
 }
 
@@ -534,7 +541,12 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
       previous && (synsem.head.method !== previous.head.method || synsem.head.route !== previous.head.route)) return false;
   if (part.onset) {
     if (!ownsTime(part.onset, synsem)) return false;
-    if (civilInterval(part.onset)) {
+    const elapsed = part.priorPoint;
+    if (elapsed) {
+      const daughter = singleDurationComplement(synsem.valence.temporal, "relative-interval");
+      if (daughter?.timingReference !== "previous" || !equalStructuredValues(daughter.sourceRange, elapsed.range) ||
+          !equalStructuredValues(schedule?.relativeAdministrationInterval, elapsed.measure)) return false;
+    } else if (civilInterval(part.onset)) {
       const syn = part.onset.synsem;
       const days = relativeDayOffset(syn.head.schedule);
       if (days !== undefined ? !(schedule?.phaseStartReference === "treatment-day-start" &&
@@ -544,7 +556,7 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
     } else if (schedule?.phaseStartReference !== "treatment-day-start" ||
         schedule.treatmentStartOffsetDays !== part.onset.synsem.head.schedule!.treatmentStartOffsetDays) return false;
   }
-  if (!parallel && !part.timings.length && previous) {
+  if (!parallel && !part.timings.length && !part.priorPoint && previous) {
     const antecedent = previous.head.schedule;
     if (!antecedent || !antecedent.frequency && !antecedent.period && !antecedent.when?.length &&
         !antecedent.timeOfDay?.length && !antecedent.dayOfWeek?.length && !antecedent.dayOfMonth?.length) return false;
@@ -2193,9 +2205,14 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         operands.push(grouped);
         continue;
       }
-      if (part.onset && !civilInterval(part.onset)) {
+      if (part.onset && (part.priorPoint || !civilInterval(part.onset))) {
         const located = partners(adjacent).combine(part.onset, measured);
         if (!located || !phaseReading(part, located.synsem)) return;
+        if (located.span.end !== part.end) {
+          finalDelimiter = i === parts.length - 1 ? starts[located.span.end]?.find(({ sign }) =>
+            sign?.span.end === part.end && terminalDelimiter(sign))?.sign : undefined;
+          if (!finalDelimiter) return;
+        }
         operands.push(located);
         continue;
       }
@@ -2933,7 +2950,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // A distinct typed predicate first requires a complete native proof.
   // A missing or competing local witness must not narrow ordinary scope.
   if (!product && (alternativesAt !== undefined || typedLocalNeeds || links.some(link => link.synsem.cont.instructionRelationMarkers?.[0]?.implicit) ||
-      parts.some(p => p.onset && civilInterval(p.onset) ||
+      parts.some(p => p.onset && (p.priorPoint || civilInterval(p.onset)) ||
       p.bounds.some(b => b.synsem.head.schedule?.boundsEnd)))) return;
   // An unresolved local choice has not proved any narrower access.
   if ((localChoice || multi || counted) && !product && !openLocalNeeds) return;
