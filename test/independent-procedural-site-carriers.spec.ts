@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig } from "../src";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
 it.each([2, 6])("keeps the selected Site and material on every separately authored procedure (%i)", count => {
   const instructions = Array.from({ length: count }, (_, i) =>
@@ -36,5 +36,27 @@ it("keeps an explicit later conditional step as a linked procedure", () => {
       expect.objectContaining({ kind: "then", fromActionIndex: 0, toActionIndex: 1 }),
       expect.objectContaining({ kind: "if", toActionIndex: 1 })
     ]));
+  }
+});
+
+it.each([
+  ["Wash the face after exercise or wash the hands after exercise", false, "en"],
+  ["If irritated, wash the face after exercise or wash the hands after exercise", true, "en"],
+  ["ถ้าระคายเคือง ล้างมือ หลังออกกำลังกาย หรือล้างมือ หลังออกกำลังกาย", true, "th"]
+] as const)("coordinates independently owned procedure sites rather than making a site alternative: %s", (source, guarded, locale) => {
+  const result = parseSig(source, { locale });
+  for (const form of [result.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(result.fhir, result.course))),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    const rows = importCanonicalCourse(form).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const graph = rows[0].syntax?.instructionGraph!;
+    expect(graph.actions.map(f => f.args.map(a => [a.role, a.normalized]))).toEqual([
+      [["site", locale === "th" ? "hand" : "face"], ["activity", "exercise"]],
+      [["site", locale === "th" ? "hand" : "hands"], ["activity", "exercise"]]
+    ]);
+    expect(graph.connectorSpans?.map(c => [c.coordination, c.actionEndpoints])).toEqual([
+      ["disjunction", { leftActionIndex: 0, rightActionIndex: 1 }]
+    ]);
+    expect(graph.relations?.filter(r => r.kind === "if").map(r => r.toActionIndex) ?? []).toEqual(guarded ? [0, 1] : []);
   }
 });

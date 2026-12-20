@@ -4523,9 +4523,9 @@ function actionOperator(value: IndependentActionInput): ActionOperator | undefin
   if (value.kind === "scalar-unification" && value.signedAlternative === "connector") return value.pendingActionOperator;
 }
 function independentPositiveConjunct(term: ScalarUnificationConstraint): boolean {
-  return !!term.independentAdvice && !term.directiveScope && !term.signedNegative &&
-    !(term.traits & SIGN_TRAIT_BITS.dose) && (term.directiveCoordination === "ancillary" ||
-      term.directiveCoordination === "coordinated");
+  return !term.directiveScope && !term.signedNegative && !(term.traits & SIGN_TRAIT_BITS.dose) &&
+    (!!term.ownsProcedureActivities || !!term.independentAdvice &&
+      (term.directiveCoordination === "ancillary" || term.directiveCoordination === "coordinated"));
 }
 
 function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
@@ -4722,7 +4722,10 @@ function composeScalarConstraintFields(
         selected.construction.headSide !== "left") return;
     const result = scalarConstraint(selected, left.traits, false, left.procedurePeriod === "bound" ? left.schedule : false, false, false,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
-    const ownsProcedureActivities = timedProcedure || !!left.siteBoundary && !left.siteBoundary.nonfinite;
+    // The local procedure anchor is only constructed for a selected finite
+    // Action. Attaching a second Activity cannot erase the same owner.
+    const ownsProcedureActivities = timedProcedure || !!left.ownsProcedureActivities ||
+      !!left.localProcedureAnchor || !!left.siteBoundary && !left.siteBoundary.nonfinite;
     const key = result.key + "|local-procedure-activity-bound" +
       (left.procedurePeriod === "bound" ? "|procedure-period-bound" : "") +
       (left.localProcedureAnchor ? "|bound-material" : "") + (ownsProcedureActivities ? "|owned-activities" : "");
@@ -5707,6 +5710,16 @@ function retainIndependentAdvice(value: ScalarUnificationConstraint, advice: boo
   return { ...value, independentAdvice: true, key, countFreeKey: key };
 }
 
+/** A daughter refining a local procedure without adding an Action retains
+ * that procedure's closed scope; the same equation governs its receipt. */
+export function inheritsLocalProcedureScope(
+  left: ScalarUnificationConstraint | GuardedScalarConstraint,
+  right: ScalarUnificationConstraint | GuardedScalarConstraint, members: number
+): boolean {
+  return !!(left.localProcedureScope && !right.members && left.members === members ||
+    right.localProcedureScope && !left.members && right.members === members);
+}
+
 /** The same ordinary scalar schema equation receives a guarded source.
  * Its actual antecedents and PRN remain in D for C and all later receivers.
  * Source endpoints discharge only a real remaining owner extent, exactly
@@ -5729,9 +5742,7 @@ export function composeGuardedScalarConstraint(
     right.independentAdvice && !left.members && scalar.members === right.members);
   const exactAdvice = retainIndependentAdvice(original,
     independent && !((left.traits | right.traits) & SIGN_TRAIT_BITS.dose));
-  return guardedScalarDescriptor(
-    (left.localProcedureScope && !right.members && scalar.members === left.members ||
-     right.localProcedureScope && !left.members && scalar.members === right.members)
+  return guardedScalarDescriptor(inheritsLocalProcedureScope(left, right, scalar.members)
     ? retainLocalProcedureScope(exactAdvice) : exactAdvice);
 }
 

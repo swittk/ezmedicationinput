@@ -24,7 +24,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { timedFollowUp, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { inheritsLocalProcedureScope, timedFollowUp, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -26531,7 +26531,7 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
       (source.kind === "scalar-unification" && (source.positionedTime || source.calendarExclusion) &&
         measuredPreparationRecipient(source) || source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
-        independentProcedureCoordination(source) ||
+        source.kind === "guarded-scalar" && source.localProcedureScope || independentProcedureCoordination(source) ||
         source.scopeOwner && !source.preparationBinding &&
           (source.calendarHold === "attached" || source.calendarHold === "direct-attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "guarded-scalar" && source.members === 1 && !!(source.traits & SIGN_TRAIT_BITS.dose) &&
@@ -30854,7 +30854,9 @@ function closedProcedureScopeReceipt(
       (source.procedureCadence === "indicated" && right.source.procedureCadence === "manner" ||
        source.procedureCadence === "bound" && (right.source.procedureCadence === "count" || right.source.procedureCadence === "operand"))) return source;
   if (source?.kind === "guarded-scalar" && source.localProcedureScope &&
-      (left.stage === "scalar-source" && independentProcedureCoordination(source) === "open" &&
+      (left.stage === "scalar-source" && right.stage === "scalar-source" &&
+         inheritsLocalProcedureScope(left.source, right.source, source.members) ||
+       left.stage === "scalar-source" && independentProcedureCoordination(source) === "open" &&
         left.source.localProcedureScope && (right.stage === "alternative-marker" || right.stage === "conjunction-marker") ||
      left.stage === "scope-predicate" &&
         (left.source.marked && right.stage === "terminal-directive-observation" ||

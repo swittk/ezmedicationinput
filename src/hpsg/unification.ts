@@ -5930,7 +5930,7 @@ function independentlyGroundedProcedureSites(a: HpsgSynsem | IndependentActionSo
   const mark = ("producing" in a ? a.incoming : a.cont.coordinationMarker) ??
     ("producing" in b ? b.incoming : b.cont.coordinationMarker);
   const link = mark?.sourceRange;
-  if (!link || mark.implicit || mark.coordination !== "conjunction" ||
+  if (!link || mark.implicit ||
       first.actionOwner.span.end > link.start || second.actionOwner.span.start < link.end ||
       selectedActionOrigin(first.actionOwner) === selectedActionOrigin(second.actionOwner)) return false;
   return groundedProcedureSite(a, first) && groundedProcedureSite(b, second);
