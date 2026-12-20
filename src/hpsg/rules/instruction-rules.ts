@@ -195,6 +195,7 @@ export function negativeSiteEllipsisLexicalRule(): HpsgLexicalRule<HpsgClauseCon
         synsem: { head: {}, valence: {}, cont: {} } });
       const fs = combineSignFeatureStructures(head.fs, daughter.fs, "head-complement-phrase", "left", synsem);
       if (!fs) continue;
+      context.clinicalCache.hasSiteEllipsis = true;
       result.push({ ...lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction-site-ellipsis", tokens,
         synsem, score: daughter.score + heads.length }), type: "head-complement-phrase", fs,
         construction: { kind: "head-complement", operation: "unify", headSide: "left",

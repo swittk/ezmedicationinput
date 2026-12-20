@@ -14473,10 +14473,8 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     from = edge.span.end;
   }
   if (leaves.length < 2 || leaves.length !== marks.length + 1) return;
-  let root = joinIndependentOperands(leaves, (left, index, right) => {
-    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, marks[index - 1], right);
-    return marked && registeredNativeDaughter(UNIFY_ADJACENT, context, left, marked);
-  });
+  let root = joinIndependentOperands(leaves, (left, index, right) =>
+    joinMarkedProcedure(context, left, marks[index - 1], right));
   if (!root || root.span.start !== 0 || root.span.end !== (last?.span.start ?? limit) ||
       root.consumedTokenIndices.length !== root.span.end || !selectedDirectiveClosure(root).closed) return;
   const frames = root.synsem.valence.instructionActions;
@@ -14486,6 +14484,64 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
        !equalStructuredValues(frames[i].args, owners[i].args))) return;
   if (last) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
   if (root) offer(root);
+}
+
+function joinMarkedProcedure(context: HpsgClauseContext, left: HpsgSign, link: HpsgSign, right: HpsgSign) {
+  const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, link, right);
+  return marked && registeredNativeDaughter(UNIFY_ADJACENT, context, left, marked);
+}
+
+/** The exclusion construction needs a marked Site governor. Attach the
+ * conjunction to the final local daughter before requesting that governor.
+ * The registered rule alone selects the omitted verb and its polarity. */
+function closedSiteExclusion(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const head = starts[0]?.[0]?.sign;
+  const action = head?.synsem.valence.instructionActions?.[0];
+  if (!head?.synsem.head.method || !action) return;
+  const amount = sole(starts[head.span.end], sign => sign.type === "dose-sign" && selectedAmountGovernor(sign) === action);
+  const manner = sole(starts[head.span.end], sign => sign.synsem.valence.instructionManners?.[0]?.frame === action);
+  if (amount && manner) return;
+  const owner = amount ? registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, head, amount)
+    : manner ? registeredNativeDaughter(UNIFY_ADJACENT, context, head, manner) : head;
+  if (!owner) return;
+  const site = sole(starts[owner.span.end], sign => sign.type === "site-sign");
+  if (!site) return;
+  const cadence = sole(starts[site.span.end], sign => sign.type === "schedule-sign" && !!sign.synsem.head.schedule?.frequency);
+  const last = cadence ?? site;
+  const marker = sole(starts[last.span.end], sign => sign.type === "connector-sign");
+  if (!marker) return;
+  const exclusion = sole(starts[marker.span.end], sign => !!sign.synsem.valence.instructionSiteEllipsis);
+  if (!exclusion) return;
+  const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, last, marker);
+  const located = cadence ? registeredNativeDaughter(UNIFY_ADJACENT, context, owner, site) : owner;
+  const governor = located && marked && registeredNativeDaughter(UNIFY_ADJACENT, context, located, marked);
+  let result: HpsgSign | undefined = governor && registeredNativeDaughter(NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE, context, governor, exclusion);
+  if (!result) return;
+  const terminal = sole(starts[context.limit - 1], sign => terminalDelimiter(sign) && sign.span.end === context.limit);
+  const end = terminal?.span.start ?? context.limit;
+  while (result && result.span.end < end) {
+    const link = sole(starts[result.span.end], sign => sign.type === "connector-sign");
+    if (!link) return;
+    const next = sole(starts[link.span.end], sign => !!sign.synsem.valence.instructionSiteEllipsis);
+    if (next) {
+      const joined: HpsgSign | undefined = registeredNativeDaughter(UNIFY_ADJACENT, context, result, link);
+      result = joined && registeredNativeDaughter(NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE, context, joined, next);
+      continue;
+    }
+    if (alignedSequenceLink(starts, result.span.end) === link) {
+      const procedure = closedLocalProcedurePrefix(context, starts, link.span.end, end);
+      if (!procedure || procedure.span.end !== end) return;
+      result = joinMarkedProcedure(context, result, link, procedure);
+      break;
+    }
+    const time = !cadence && sole(starts[link.span.end], sign => sign.type === "schedule-sign" &&
+      !!sign.synsem.head.schedule?.frequency && sign.span.end === end);
+    const timed = time && registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, link, time);
+    if (!timed) return;
+    result = registeredNativeDaughter(UTTERANCE_RULE, context, result, timed);
+  }
+  if (!result || result.span.end !== end || result.consumedTokenIndices.length !== end) return;
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
 }
 
 /** A selected Manner can precede either the Site or an explicit Route.
@@ -17420,6 +17476,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      if (context.clinicalCache.hasSiteEllipsis) {
+        const exclusion = closedSiteExclusion(context, starts);
+        if (exclusion) return exclusion;
+      }
       const application = closedMannerApplication(context, starts);
       if (application) return application;
       const pair = guardedElapsedSuccessor(context, starts);
