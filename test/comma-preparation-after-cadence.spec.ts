@@ -22,3 +22,15 @@ describe("a preparation instruction after a comma", () => {
       .toBe("5 ml bid, shake well before use");
   });
 });
+
+describe("a preparation instruction after a verbless regimen", () => {
+  it.each([", ", " and "])("keeps the dose, cadence and instruction across %j", connector => {
+    const batch = parseSig(`5 ml bid${connector}shake well`);
+    const fhir = batch.fhir[0];
+    expect(batch.count).toBe(1);
+    expect(batch.items[0].meta.leftoverText).toBeUndefined();
+    expect(fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(5);
+    expect(fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(fhir.text).toContain("shake thoroughly");
+  });
+});
