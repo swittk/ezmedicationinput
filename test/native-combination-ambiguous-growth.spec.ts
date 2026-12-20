@@ -562,3 +562,43 @@ it.each([
   expect(extended.attempted).toEqual(four.attempted);
   expect(extended.retained).toEqual(four.retained);
 }, 30000);
+
+it("keeps an earlier Cadence and later Event on every independently scoped advice Action", () => {
+  const run = (n: number, options?: ParseOptions) => {
+    const source = Array.from({ length: n }, (_, i) => i % 2
+      ? "Should take every 2 days after breakfast when dizzy."
+      : "Should take daily before dinner if nausea.").join(" ");
+    const observed = observeStrategyWork(() => parseSig(source, options));
+    const parsed = observed.result;
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(n);
+      for (let i = 0; i < n; i++) {
+        const graph = rows[i].syntax?.instructionGraph, alternative = i % 2;
+        expect(rows[i].amounts).toBeUndefined();
+        expect(rows[i].schedule).toBeUndefined();
+        expect(graph?.relations).toContainEqual(expect.objectContaining({
+          kind: alternative ? "when" : "if", condition: expect.objectContaining({ text: alternative ? "dizzy" : "nausea" })
+        }));
+        const times = alternative ? ["recurrence-interval", "CM"] : ["QD", "CV"];
+        expect(graph?.actions[0]?.args).toEqual(expect.arrayContaining(times.map(normalized =>
+          expect.objectContaining({ role: AdviceArgumentRole.Time, normalized }))));
+      }
+    }
+    return observed;
+  };
+  const pair = run(2), four = run(4), eight = run(8);
+  expect(Math.abs((eight.totalAttempted - four.totalAttempted) - 2 * (four.totalAttempted - pair.totalAttempted)))
+    .toBeLessThanOrEqual(pair.totalAttempted);
+  const original = getMedicationInstructionAction("take")!, unused: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const name = "unreferencedclinicoperation" + i;
+    unused[name] = { ...original, code: name, aliases: [name] };
+  }
+  const extended = run(4, { instructionActionMap: unused });
+  expect(extended.attempted).toEqual(four.attempted);
+  expect(extended.retained).toEqual(four.retained);
+}, 30000);

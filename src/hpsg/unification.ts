@@ -4453,19 +4453,25 @@ function extendActionCondition(
     cont: { ...target.cont, scopedAdministrations: [{ ...scope, condition }] } };
 }
 
-/** Read the Action and exact Cadence already selected by this daughter.
- * The same typed source proof drives native scope ingress and ownership. */
-export function selectedAdviceCadenceSource(value: HpsgSynsem) {
-  const { head, valence, cont } = value, schedule = head.schedule;
-  if (!schedule || head.dose || head.method || head.route || valence.prn ||
+/** A positive modal Action without any selected administration head. */
+export function independentModalAdviceAction(value: HpsgSynsem): AdviceFrame | undefined {
+  const { head, valence, cont } = value, actions = valence.instructionActions;
+  if (head.dose || head.method || head.route || valence.prn || actions?.length !== 1 ||
       cont.utterance || cont.clinicalAdjunct?.withholding) return;
-  const actions = valence.instructionActions, temporal = valence.temporal;
-  const recurrences = temporal?.recurrenceRanges, sources = schedule.sourceRanges;
-  if (actions?.length !== 1 || recurrences?.length !== 1 || sources?.length !== 1 ||
-      !temporal?.independentCadence) return;
-  const action = actions[0], range = recurrences[0], source = sources[0];
-  if (!action.modality || action.polarity || action.force !== AdviceForce.Instruction ||
-      source.start !== range.start || source.end !== range.end) return;
+  const action = actions[0];
+  if (action.modality && !action.polarity && action.force === AdviceForce.Instruction) return action;
+}
+
+/** The same exact source proof drives native scope ingress and ownership. */
+export function selectedAdviceCadenceSource(value: HpsgSynsem) {
+  const { head, valence } = value, schedule = head.schedule;
+  if (!schedule) return;
+  const action = independentModalAdviceAction(value);
+  if (!action) return;
+  const temporal = valence.temporal, recurrences = temporal?.recurrenceRanges, sources = schedule.sourceRanges;
+  if (recurrences?.length !== 1 || sources?.length !== 1 || !temporal?.independentCadence) return;
+  const range = recurrences[0], source = sources[0];
+  if (source.start !== range.start || source.end !== range.end) return;
   for (const key in schedule) {
     if (schedule[key as keyof HpsgScheduleFeature] === undefined || key === "sourceRanges" ||
         key === "attachmentClass" || key === "frequency" || key === "frequencyMax" ||
@@ -4473,6 +4479,20 @@ export function selectedAdviceCadenceSource(value: HpsgSynsem) {
     return;
   }
   return { action, schedule, range };
+}
+
+/** The exact selected cadence is either an adjoining adjunct or
+ * precedes a different, already owned argument within this Action. */
+export function localUnboundAdviceCadence(action: AdviceFrame, range: TextRange): boolean {
+  if (range.start >= action.span.end) return true;
+  if (range.start <= action.span.start || range.end >= action.span.end) return false;
+  let followingArgument = false;
+  for (const argument of action.args) {
+    const span = argument.span;
+    if (!span || span.start < range.end && range.start < span.end) return false;
+    if (span.start >= range.end && span.end === action.span.end) followingArgument = true;
+  }
+  return followingArgument;
 }
 
 /** A discovered Condition can select this daughter in either direction.
@@ -4487,7 +4507,7 @@ export function selectedScopedAdviceCadence(value: HpsgSynsem, owner = value): T
   if (!cadence) return;
   const { schedule, range } = cadence, action = actions[0], guard = guards[0];
   const preposed = guard.sourceEnd <= guard.targetStart;
-  const postposed = guard.targetEnd <= guard.sourceStart && guard.targetEnd === range.end;
+  const postposed = guard.targetEnd <= guard.sourceStart && guard.targetEnd === Math.max(action.span.end, range.end);
   if (guard.alternative || !preposed && !postposed || guard.targetStart > action.span.start ||
       guard.frames.length !== 1 || selectedActionOrigin(guard.frames[0]) !== selectedActionOrigin(action) ||
       selectedActionOrigin(cadence.action) !== selectedActionOrigin(action) ||
@@ -4495,8 +4515,8 @@ export function selectedScopedAdviceCadence(value: HpsgSynsem, owner = value): T
   if (schedule.attachmentClass === "procedure") {
     for (const arg of action.args)
       if (arg.role === AdviceArgumentRole.Time && arg.span?.start === range.start && arg.span.end === range.end) return range;
-  } else if (range.start >= action.span.end && (guard.targetEnd === action.span.end || guard.targetEnd === range.end))
-    return range;
+  } else if (localUnboundAdviceCadence(action, range) &&
+    (guard.targetEnd === action.span.end || guard.targetEnd === range.end)) return range;
 }
 
 function selectScopedAdviceCadence(
@@ -4506,7 +4526,7 @@ function selectScopedAdviceCadence(
   if (!range || owner.head.schedule!.attachmentClass === "procedure") return value;
   const action = value.valence.instructionActions![0], guard = value.valence.instructionConditionAntecedents![0];
   const time = selectedCadenceTimeArgument(owner, range, action.args, source(range.start, range.end));
-  const frame = selectLocalActionAdjuncts(action, [time], range.end, source, undefined);
+  const frame = selectLocalActionAdjuncts(action, [time], Math.max(action.span.end, range.end), source, undefined);
   const selected = publishSelectedActionOccurrences(value, undefined, [frame]);
   const schedule: HpsgScheduleFeature = { ...owner.head.schedule!, attachmentClass: "procedure" };
   const scope = selected.cont.scopedAdministrations?.[0];

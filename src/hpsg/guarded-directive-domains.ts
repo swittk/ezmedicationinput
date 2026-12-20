@@ -33,7 +33,7 @@ import { closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalConta
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, selectedAdviceCadenceSource, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, independentModalAdviceAction, selectedAdviceCadenceSource, localUnboundAdviceCadence, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -1529,6 +1529,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureScopeTarget?: true;
   /** The already bound cadence refines a target to its left. */
   readonly postposedLocalProcedureScopeTarget?: true;
+  readonly bareModalAdvice?: true;
   readonly warningPredicateTarget?: true;
   readonly localMeasuredAdviceTarget?: true;
   /** One selected unsigned peer may discharge its own Time, then receive the shared directive. */
@@ -5786,14 +5787,18 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   const { head, cont, valence } = sign.synsem;
   const cadence = !cont.scopeClosed && !cont.coordinationMarker && !valence.instructionCondition &&
     head.schedule && selectedAdviceCadenceSource(sign.synsem);
-  const adviceCadence = cadence && cadence.range.start >= cadence.action.span.end &&
+  const adviceCadence = cadence && localUnboundAdviceCadence(cadence.action, cadence.range) &&
     cadence.action.span.start === sign.tokens[0].sourceStart &&
-    cadence.range.end === sign.tokens[sign.tokens.length - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
-  if (!adviceCadence && !unmeasuredProcedureRecipient(sign, context)) return;
+    Math.max(cadence.action.span.end, cadence.range.end) === sign.tokens[sign.tokens.length - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
+  const headAction = sign.type === "instruction-sign" && !head.schedule && !cont.scopeClosed &&
+    !cont.coordinationMarker && !valence.instructionCondition && independentModalAdviceAction(sign.synsem);
+  const bareAdvice = headAction && !headAction.args.length && headAction.span.start === sign.tokens[0].sourceStart &&
+    headAction.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
+  if (!adviceCadence && !bareAdvice && !unmeasuredProcedureRecipient(sign, context)) return;
   // Offer the predicate recipient only at an actual condition boundary.
   // An unguarded Action keeps its original coordination and Activity ports.
   const { start, end } = sign.span;
-  if (!context.clinicalCache.conditionLookahead?.get(end)?.length) {
+  if (!bareAdvice && !adviceCadence && !context.clinicalCache.conditionLookahead?.get(end)?.length) {
     if (selectedMaterialActivityAnchor(sign)) return;
     // A selected ordered prefix can receive its predicate on the whole
     // sequence. Its first Action ends at the actual local delimiter.
@@ -5806,8 +5811,11 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
   }
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
-  return localProcedureRecipient(scalarConstraint(sign.type, signTraits(sign), !!head.route, !!adviceCadence, false,
-    false, cont.clauseKind, 1, owned, false, sign.tokens.length, false), !!adviceCadence);
+  const state = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!adviceCadence, false,
+    false, cont.clauseKind, 1, owned, false, sign.tokens.length, false);
+  if (!bareAdvice) return localProcedureRecipient(state, !!adviceCadence && cadence.range.end >= cadence.action.span.end);
+  const key = state.key + "|bare-modal-advice";
+  return { ...state, key, countFreeKey: key, bareModalAdvice: true };
 }
 
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
@@ -6277,13 +6285,22 @@ export function composeScalarScopeConstraint(
   const result = left.kind === "guarded-scalar" || right.kind === "guarded-scalar"
     ? composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed)
     : composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed);
-  // Cadence refines the same closed Action. A following predicate meets
-  // that refined target; a preceding predicate already reaches the
-  // Action before its cadence joins, so it needs no second derivation.
-  if (result?.kind === "scalar-unification" && result.schedule && !left.schedule &&
-      localProcedureScopeTarget(left) && !(left.traits & SIGN_TRAIT_BITS.dose) &&
-      right.procedureCadence === "operand" && !right.localCalendarSlots)
-    return localProcedureRecipient(result, true);
+  if (result?.kind === "scalar-unification" && result.schedule &&
+      left.kind === "scalar-unification" && !(left.traits & SIGN_TRAIT_BITS.dose)) {
+    if (!left.schedule && (left.bareModalAdvice || localProcedureScopeTarget(left)) &&
+        right.procedureCadence === "operand" && !right.localCalendarSlots) {
+      // The same closed Action keeps its right predicate port. A predicate
+      // already to its left can close on the Action before a trailing cadence.
+      const scoped = localProcedureRecipient(result, true);
+      if (!left.bareModalAdvice) return scoped;
+      const key = scoped.key + "|bare-modal-advice";
+      return { ...scoped, key, countFreeKey: key, bareModalAdvice: true };
+    }
+    if (left.postposedLocalProcedureScopeTarget && !right.members && right.positionedTime && right.localTimeIdentity)
+      // Here the local Event finishes a previously bare Action after its
+      // cadence, so either outside predicate can reach the completed target.
+      return localProcedureRecipient(result, !left.bareModalAdvice);
+  }
   if (result && direct && right.courseResult)
     return retainCourseResult(result, right.courseResult, true);
   return result && right.courseResult && left.kind === "scalar-unification" &&

@@ -77,7 +77,7 @@ import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { independentActionPayload, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
+import { independentActionPayload, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -13263,16 +13263,43 @@ function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundar
  * that still owes its selected Site or Time. */
 function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
   let selected: HpsgSign | undefined;
+  const remember = (closed: HpsgSign): boolean => {
+    if (selected && !equalStructuredValues(selected.synsem, closed.synsem)) return false;
+    selected = closed;
+    return true;
+  };
+
   for (const { sign: lexical } of starts[start] ?? []) {
     if (!lexical || lexical.type !== "instruction-sign" || lexical.span.end >= end ||
         lexical.synsem.valence.instructionActions?.length !== 1) continue;
     const action = lexical.synsem.valence.instructionActions[0];
-    const scalar = action.span.end > lexical.tokens[lexical.tokens.length - 1].sourceEnd && !lexical.synsem.head.dose
-      ? scalarScopeConstraint(lexical, context.options, context) : undefined;
+    const scalar = !lexical.synsem.head.dose ? scalarScopeConstraint(lexical, context.options, context) : undefined;
     const timeIdentity = scalar?.kind === "scalar-unification" &&
       scalar.pendingProcedureAdjunctEnd === action.span.end && scalar.localTimeIdentity;
     for (const { sign: argument } of starts[lexical.span.end] ?? []) {
       if (!argument || argument.span.end > end) continue;
+      const temporal = scalar?.kind === "scalar-unification" && scalar.bareModalAdvice &&
+        argument.synsem.valence.temporal?.independentCadence && argument.span.end < end
+        ? scalarScopeConstraint(argument, context.options, context) : undefined;
+      if (temporal?.kind === "scalar-unification" && temporal.procedureCadence === "operand" && !temporal.localCalendarSlots) {
+        // The local cadence still owes its actual Action's Event. Prove
+        // both original daughters before using that source as a prefix.
+        const cadenced = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, argument);
+        if (!cadenced) continue;
+        const original = selectedAdviceCadenceSource(cadenced.synsem);
+        if (!original) continue;
+        for (const { sign: event } of starts[argument.span.end] ?? []) {
+          if (!event || event.span.end > end || !scalarUnificationConstraint(event, context)?.localTimeIdentity) continue;
+          const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, cadenced, event);
+          if (!closed || !selectedDirectiveClosure(closed).closed) continue;
+          const selected = selectedAdviceCadenceSource(closed.synsem);
+          if (!selected || selectedActionOrigin(selected.action) !== selectedActionOrigin(action) ||
+              selected.action.span.end !== event.tokens[event.tokens.length - 1].sourceEnd ||
+              !equalStructuredValues(selected.range, original.range)) continue;
+          if (!remember(closed)) return;
+        }
+        continue;
+      }
       const site = !!argument.synsem.valence.site?.coding;
       const time = !site && timeIdentity && !argument.warnings?.length &&
         argument.tokens[argument.tokens.length - 1].sourceEnd === action.span.end &&
@@ -13285,8 +13312,7 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
         if (!frame || closed.synsem.valence.instructionActions?.length !== 1 ||
             selectedActionOrigin(frame) !== selectedActionOrigin(action) || frame.span.end !== action.span.end) continue;
       } else if (!closedProcedure(context, closed)) continue;
-      if (selected && !equalStructuredValues(selected.synsem, closed.synsem)) return;
-      selected = closed;
+      if (!remember(closed)) return;
     }
   }
   return selected;
