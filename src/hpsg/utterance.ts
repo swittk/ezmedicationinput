@@ -2203,7 +2203,7 @@ function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bo
 /** A selected, closed Scope whose consequent is advice, not an
  * administration or an open withholding target. The actual caution stays
  * on the advice Action after joining an adjacent medication. */
-function closedScopedAdvice(sign: HpsgSign): boolean {
+export function closedScopedAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   const conditions = valence.instructionConditionAntecedents;
   const procedure = head.method?.headClass === "procedure" && !head.method.doseReference ? head.method : undefined;

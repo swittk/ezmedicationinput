@@ -184,3 +184,25 @@ it.each(["Continue", "Persist"] as const)(
         .find(x => x.role === "time")?.text)).toEqual(["breakfast", "dinner", "lunch"]);
     }
   });
+
+it.each([
+  ["Take 1 tablet daily. Continue for 4 days after breakfast if dizziness recurs. " +
+    "Take 2 capsules daily. Continue for 5 days before dinner.", [undefined, 5], ["dizziness recurs", undefined]],
+  ["Take 1 tablet daily. Continue for 4 days after breakfast if dizziness recurs. " +
+    "Take 2 capsules nightly. Continue for 5 days before dinner if pain returns. Take 1 capsule at bedtime.",
+    [undefined, undefined, undefined], ["dizziness recurs", "pain returns", undefined]]
+] as const)("preserves each guarded annex and the genuine next recipient: %s", (source, courseLengths, conditions) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+    const rows = course.stages.flatMap(s => s.administrations);
+    expect(rows.map(a => a.amounts?.[0].quantity.value)).toEqual(conditions.length === 2 ? [1, 2] : [1, 2, 1]);
+    expect(rows.map(a => a.schedule?.recurrence?.courseLength?.value)).toEqual(courseLengths);
+    expect(rows.map(a => a.syntax?.instructionGraph?.relations?.find(x => x.kind === "if")?.condition?.text))
+      .toEqual(conditions);
+    expect(rows[0].schedule?.recurrence?.anchors).toBeUndefined();
+    expect(rows[1].schedule?.recurrence?.anchors).toEqual(conditions.length === 2 ? ["ACV"] : ["NIGHT"]);
+    if (rows.length === 3) expect(rows[2].schedule?.recurrence?.anchors).toEqual(["HS"]);
+  }
+});

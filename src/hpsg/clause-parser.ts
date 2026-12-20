@@ -149,7 +149,7 @@ import {
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText,
-  selectedDetachedCourse, selectedCourseEventDaughters, selectedCourseConditionDaughters, coursePositionOwner,
+  selectedDetachedCourse, selectedCourseEventDaughters, selectedCourseConditionDaughters, coursePositionOwner, closedScopedAdvice,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -14303,19 +14303,33 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const localEvents = new Map<number, { end: number; witness: LocalMeasuredEventWitness | LocalTimeWitness }>();
   const timeChoices = new Map<number, LocalPositionChoiceWitness>();
   let timeChoiceMarkers = 0;
-  type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly duration: TextRange };
+  type AnnexObservation =
+    | { readonly kind: "course"; readonly duration: TextRange }
+    | { readonly kind: "guarded-advice"; readonly predicate: CanonicalInstructionCondition; readonly owner: AdviceFrame };
+  type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly observation: AnnexObservation };
   type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
     annex?: Annex; signed?: NonNullable<ReturnType<typeof localSignedSentence>> };
   const scopes: Scope[] = [];
   const dependentStarts = new Set<number>();
-  function detachedAnnex(marker: HpsgSign, sign: HpsgSign): Annex | undefined {
+  function annexObservation(sign: HpsgSign): AnnexObservation | undefined {
     const duration = selectedDetachedCourse(sign, context);
-    if (!duration) return;
+    if (duration) return { kind: "course", duration };
+    if (sign.synsem.nonlocal?.scopeRequirements?.length || !closedScopedAdvice(sign)) return;
+    const { valence, cont } = sign.synsem;
+    const condition = valence.instructionConditionAntecedents![0], frame = condition.frames?.length === 1 && condition.frames[0];
+    if (frame && condition.predicate && !cont.clinicalAdjunct?.conditionTarget && valence.instructionActions?.length === 1 &&
+        selectedActionOrigin(valence.instructionActions[0]) === selectedActionOrigin(frame))
+      return { kind: "guarded-advice", predicate: condition.predicate, owner: selectedActionOrigin(frame) };
+  }
+  function sameAnnex(a: AnnexObservation, b?: AnnexObservation): boolean {
+    return a.kind === "course" ? b?.kind === "course" && a.duration.start === b.duration.start && a.duration.end === b.duration.end :
+      b?.kind === "guarded-advice" && a.owner === b.owner && equalStructuredValues(a.predicate, b.predicate);
+  }
+  function detachedAnnex(marker: HpsgSign, sign: HpsgSign): Annex | undefined {
+    const observation = annexObservation(sign);
+    if (!observation) return;
     const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, sign);
-    if (!marked) return;
-    const retained = selectedDetachedCourse(marked, context);
-    if (retained?.start === duration.start && retained.end === duration.end)
-      return { source: sign, marked, duration };
+    if (marked && sameAnnex(observation, annexObservation(marked))) return { source: sign, marked, observation };
   }
   function localAnnex(marker: HpsgSign, start: number, end: number): Annex | undefined {
     let found: Annex | undefined;
@@ -14325,27 +14339,33 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       found ??= proof;
       return true;
     }
+    function complete(sign: HpsgSign): boolean {
+      if (sign.span.end === end) return admit(sign);
+      for (const { sign: predicate } of starts[sign.span.end] ?? []) {
+        if (!predicate || predicate.span.end !== end || !selectedCourseConditionDaughters(context, sign, predicate)) continue;
+        const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, predicate);
+        if (closed && !admit(closed)) return false;
+      }
+      return true;
+    }
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end > end) continue;
-      if (sign.span.end === end) {
-        if (!admit(sign)) return;
-        continue;
-      }
-      if (!coursePositionOwner(sign)) continue;
+      if (!complete(sign)) return;
+      if (sign.span.end === end || !coursePositionOwner(sign)) continue;
       const after = sign.span.end;
       for (const { sign: position } of starts[after] ?? []) {
         if (!position || position.span.end > end) continue;
-        if (position.span.end === end && selectedCourseEventDaughters(context, sign, position)) {
+        if (selectedCourseEventDaughters(context, sign, position)) {
           const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, position);
-          if (closed && !admit(closed)) return;
+          if (closed && !complete(closed)) return;
         }
         if (position.synsem.cont.eventSyntax?.kind !== "head" || position.span.end >= end) continue;
         for (const { sign: argument } of starts[position.span.end] ?? []) {
-          if (!argument || argument.span.end !== end || argument.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+          if (!argument || argument.span.end > end || argument.synsem.cont.eventSyntax?.kind !== "nominal") continue;
           const event = lexicalEventComplement(context, position, argument);
           if (!event || !selectedCourseEventDaughters(context, sign, event)) continue;
           const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, event);
-          if (closed && !admit(closed)) return;
+          if (closed && !complete(closed)) return;
         }
       }
     }
@@ -14752,8 +14772,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           if (!sign || sign.span.end !== scope.end || sign === annex.source ||
               sign.consumedTokenIndices.length !== scope.end - scope.start) continue;
           const candidate = detachedAnnex(marker, sign);
-          if (!candidate || candidate.duration.start !== annex.duration.start ||
-              candidate.duration.end !== annex.duration.end) return;
+          if (!candidate || !sameAnnex(annex.observation, candidate.observation)) return;
           marked.set(candidate.marked, candidate);
           annexCandidates.set(sign, candidate);
         }
@@ -14788,10 +14807,25 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const owner = predecessor?.[predecessor.length - 1]?.synsem ?? left.synsem;
         const members = made.synsem.cont.utterance?.members;
         const result = members?.[members.length - 1]?.synsem ?? made.synsem;
-        if (owner.head.dose?.actionBinding && owner.head.dose === result.head.dose)
-          for (const selected of result.valence.temporal?.durations ?? [])
-            if (selected.sourceRange.start === continued.duration.start &&
-                selected.sourceRange.end === continued.duration.end) return made;
+        const expected = continued.observation;
+        if (owner.head.dose?.actionBinding && owner.head.dose === result.head.dose) {
+          if (expected.kind === "course") {
+            for (const selected of result.valence.temporal?.durations ?? [])
+              if (selected.sourceRange.start === expected.duration.start && selected.sourceRange.end === expected.duration.end) return made;
+          } else {
+            const { predicate, owner: actionOwner } = expected;
+            function hasGuard(synsem: HpsgSynsem): boolean {
+              for (const guard of synsem.valence.instructionConditionAntecedents ?? []) {
+                if (!equalStructuredValues(guard.predicate, predicate)) continue;
+                for (const action of guard.frames) if (selectedActionOrigin(action) === actionOwner) return true;
+              }
+              return false;
+            }
+            if (owner.head.schedule !== result.head.schedule && !equalStructuredValues(owner.head.schedule, result.head.schedule)) return;
+            if (hasGuard(result)) return made;
+            for (const adjunct of made.synsem.cont.utterance?.adjuncts ?? []) if (hasGuard(adjunct.synsem)) return made;
+          }
+        }
         return undefined;
       };
       const original: HpsgSign[] = [];
