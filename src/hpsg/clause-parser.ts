@@ -20119,11 +20119,16 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         !left.synsem.head.dose &&
         (left.type === "method-sign"
           ? right.type === "site-sign" && left.tokens[left.tokens.length - 1].sourceEnd === right.tokens[0].sourceStart &&
-            right.span.end < context.limit && (context.clinicalCache.lexicalAmountEnd?.has(context.tokens[right.span.end].sourceStart) ||
-              isPerDoseMarker(normalizeTokenLower(context.tokens[right.span.end])))
+            right.span.end < context.limit &&
+            // The Amount follows the organ, or one Time written between them.
+            (context.clinicalCache.lastLexicalAmountStart ?? -1) >= context.tokens[right.span.end].sourceStart
           : left.type === "head-complement-phrase" && !!left.synsem.valence.site &&
             left.tokens[0].sourceEnd === left.tokens[1]?.sourceStart &&
-            (right.type === "dose-sign" || right.type === "head-marker-phrase" && !!right.synsem.head.dose));
+            (right.type === "dose-sign" || right.type === "head-marker-phrase" && !!right.synsem.head.dose ||
+             (right.type === "event-complement-phrase" || right.type === "schedule-sign") &&
+               !!right.synsem.head.schedule && right.span.end < context.limit &&
+               (context.clinicalCache.lexicalAmountEnd?.has(context.tokens[right.span.end].sourceStart) ||
+                 isPerDoseMarker(normalizeTokenLower(context.tokens[right.span.end])))));
       // A meal or bedtime may stand between the opening verb and its Amount
       // ("กินหลังอาหาร 1 เม็ด"). The pair then takes that Amount.
       const timesVerb = left.span.start === 0 && left.synsem.head.method?.headClass === "administration" &&
