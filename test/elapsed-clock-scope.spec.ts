@@ -113,7 +113,9 @@ describe("a bare elapsed measure and its local clock", () => {
       }
     });
 
-  it.each(["2 at 20:00", "2 at night", "30 minutes later take 2 tablets"])(
+  // A bare “2 at night” may also be 02:00; neither it nor an inherited
+  // dose is proved without a unit. These controls do license a second dose.
+  it.each(["2 at 20:00", "2 tablets at night", "2 in the evening", "30 minutes later take 2 tablets"])(
     "retains an actual second dose in %s", tail => {
       const p = parseSig("Take 1 tablet at 08:00 and " + tail + ".");
       for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {

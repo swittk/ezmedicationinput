@@ -4,7 +4,7 @@ import { preserveSelectedActionOrigin, selectedActionOrigin } from "../../action
 import { mapIntervalUnit } from "../../timing-period";
 import { courseTotalAmountAt } from "./timing-rules";
 import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
-import { parseClockAt, clockOperandEndsAt, clockOperandStartBefore, clockRangeAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
+import { parseClockAt, isClockListSeparator, clockOperandEndsAt, clockOperandStartBefore, clockRangeAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
@@ -38,7 +38,7 @@ import { getRouteMeaning, getDayOfWeekMeaning } from "../../lexer/meaning";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
 import { selectNativeAdditionalInstruction } from "../instruction-wording";
 import { LexKind } from "../../lexer/token-types";
-import { organRestatedAfterAmount } from "../../instruction-action-parser";
+import { governedScalarTime, organRestatedAfterAmount } from "../../instruction-action-parser";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type ParseOptions } from "../../types";
@@ -2532,6 +2532,12 @@ function isClockDoseContext(
   const leadLower = lead ? normalizeTokenLower(lead) : "";
   if (context.tokens[start]?.kind === LexKind.Number &&
       (pendingClockRange(context, start) || pendingClockEndpoint(context, start))) return true;
+  // After an actual coordinated Clock, the same ambiguous scalar/daypart
+  // that cannot license an elliptical Amount on the Action cannot acquire
+  // one through the standalone numeric production either.
+  if (start > 1 && context.tokens[start]?.kind === LexKind.Number && isClockListSeparator(leadLower) &&
+      !unitAfter(context, start + 1) && clockOperandEndsAt(context.tokens, start - 1, context.state.consumed) &&
+      governedScalarTime(context.tokens, start, context.limit, context.state.input, context.options) === "possible-clock") return true;
   const comparator = comparative || lead &&
     (DOSE_COMPARATOR_PREFIXES.has(leadLower) || DOSE_COMPARATOR_SYMBOLS[leadLower]);
   if (comparator && (isClockLikeLower(lower) ||

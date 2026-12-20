@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const day = "2027-01-02T00:00:00Z";
 const query = {
@@ -63,6 +63,25 @@ it("does not turn a possible civil hour into an inherited dose", () => {
     const members = importCanonicalCourse(dosage).stages[0].administrations;
     const coded = members.flatMap(row => row.amounts ?? []).map(amount => amount.quantity?.value);
     expect(coded).toEqual([1]);
+  }
+});
+
+it.each([
+  ["6 am", "8 at night", "06:00:00"],
+  ["08:00", "2 at night", "08:00:00"],
+  ["5 pm", "7 in the morning", "17:00:00"]
+])("keeps the authored ambiguous coordinate and the earlier clock: %s and %s", (first, ambiguous, clock) => {
+  const source = "Take 1 tablet at " + first + " and " + ambiguous;
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toContain(ambiguous);
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(wire));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.flatMap(row => row.amounts ?? []).map(amount => amount.quantity.value)).toEqual([1]);
+    expect(rows[0].schedule?.recurrence?.clocks).toEqual([clock]);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+      .toContain(ambiguous);
+    expect(nextDueDosesDetailed(dosage, query).map(x => x.time.slice(11, 19))).toEqual([clock, clock]);
   }
 });
 

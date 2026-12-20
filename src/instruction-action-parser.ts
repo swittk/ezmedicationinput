@@ -6870,6 +6870,21 @@ function governedTimeOperand(parts: Lexeme[], lead: number, limit: number, input
   } : undefined;
 }
 
+/** A governed daypart can select a bare civil hour. Without an authored unit
+ * this does not prove an amount, or a particular clock interpretation. */
+export function governedScalarTime(parts: Lexeme[], start: number, end: number, source: string, options?: ParseOptions):
+    "timed-amount" | "possible-clock" | undefined {
+  const scalar = plainClinicalNumberAt({ tokens: parts, options, limit: end }, start);
+  const time = scalar && governedTimeOperand(parts, scalar.numericIndex + 1, end, source, options);
+  if (!scalar || !time) return;
+  const daypart = time.direct && time.event && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(time.event);
+  const hour = scalar.value;
+  return daypart && scalar.numericIndex === start && Number.isInteger(hour) && hour >= 0 && hour < 24 &&
+    (clockHourInRange(hour, daypart) || hour > 0 && hour <= 12 &&
+      (clockHourInRange(hour % 12, daypart) || clockHourInRange(hour % 12 + 12, daypart)))
+    ? "possible-clock" : "timed-amount";
+}
+
 /** A verb can name the unsided organ before the Amount while its side follows
  * it. The organ then belongs to the head; the sided phrase is the Site. */
 export function organRestatedAfterAmount(
@@ -10092,17 +10107,7 @@ export function instructionActionLexicalCandidates(
             atomicMeasuredTimeEnd = governedTimeOperand(parts, lead, end, sourceText, options)?.end ?? false;
           if (atomicMeasuredTimeEnd === index) {
             coordinatedTimeEnd = index;
-            const scalar = plainClinicalNumberAt({ tokens: parts, options, limit: end }, nextStart);
-            const timing = scalar && governedTimeOperand(parts, scalar.numericIndex + 1, end, sourceText, options);
-            const daypart = timing?.direct && timing.event && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(timing.event);
-            // A bare whole hour selected by a compatible daypart is
-            // not an independent Amount witness. Keep the existing lexical
-            // readings instead of licensing unit inheritance from it.
-            const hour = scalar?.numericIndex === nextStart ? scalar.value : undefined;
-            const possibleClock = daypart && hour !== undefined && Number.isInteger(hour) && hour >= 0 && hour < 24 &&
-              (clockHourInRange(hour, daypart) || hour > 0 && hour <= 12 &&
-                (clockHourInRange(hour % 12, daypart) || clockHourInRange(hour % 12 + 12, daypart)));
-            if (timing && !possibleClock) {
+            if (governedScalarTime(parts, nextStart, end, sourceText, options) === "timed-amount") {
               const left = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
                 options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
               const args = left?.frame.args;
