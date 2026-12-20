@@ -239,3 +239,53 @@ it("does not invent a signed route or a PRN dose for an incompatible route daugh
     expect(nextDueDoses(input, query)).toEqual([]);
   }
 });
+
+it.each([
+  ["Do not crush or take by mouth after dinner PRN pain", "dinner"],
+  ["Do not crush or take by mouth before breakfast PRN pain", "breakfast"],
+  ["Do not crush or take by mouth at bedtime PRN pain", "bedtime"],
+  ["Do not chew or take by mouth after dinner PRN pain", "dinner"]
+])("consumes a signed peer's Route, actual Event and indication in %s", (text, time) => {
+  for (const { actions, row } of warnings(text)) {
+    expect(actions[0].args).toMatchObject([{ role: "time", text: time }]);
+    expect(actions[1].args).toMatchObject([
+      { role: "object", text: "by mouth" },
+      { role: "time", text: time },
+      { role: "manner", text: "PRN pain", components: [{ coding: { code: "22253000" } }] }
+    ]);
+    expect(row.route).toBeUndefined();
+    const source = actions[1].args[0].span!;
+    expect(text.slice(source.start, source.end)).toBe("by mouth");
+  }
+});
+
+it("separates a standing dose from a signed Route, Event, and provider indication", () => {
+  const text = "Take 2 mL every morning. Do not crush or take via clinic route at bedtime PRN flare";
+  const coding = { system: "urn:clinic", code: "flare" };
+  for (const { row, input, actions } of views(text, {
+    routeMap: { "clinic route": RouteCode["Oral route"] }, prnReasonMap: { flare: { text: "flare", coding } }
+  })) {
+    expect(actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["crush", "negate"], ["take", "negate"]]);
+    expect(actions[1].args).toMatchObject([
+      { role: "object", text: "via clinic route" },
+      { role: "time", text: "bedtime" },
+      { role: "manner", components: [{ coding }] }
+    ]);
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["MORN"]);
+    expect(row.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});
+
+it("retains the independent affirmative medicine with the same Route, Event and indication", () => {
+  const p = parseSig("Take 1 tablet by mouth after dinner PRN pain");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const input of [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)]) {
+    const row = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(row.asNeeded).toBe(true);
+    expect(row.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(row.schedule?.recurrence?.anchors).toEqual(["PCV"]);
+    expect(row.syntax?.prn?.reason?.coding?.code).toBe("22253000");
+  }
+});

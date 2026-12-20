@@ -22697,6 +22697,15 @@ function leadingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalar
     !(slots & (RepeatFields.Marked | RepeatFields.Attached));
 }
 
+/** A local adjunct can bind before the original signed coordinator,
+ * but its still-open peer is not an independent Utterance. */
+function awaitingSignedCoordinator(input: HpsgActiveConstraint): boolean {
+  const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
+  return (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
+    (scalar.signedAlternative === "action" || scalar.signedAlternative === "peer") &&
+    !!scalar.localAdjunctSlots && !scalar.scopeOwner && !scalar.directiveScope;
+}
+
 function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
@@ -31700,7 +31709,7 @@ export function utteranceCurrentQuery(
     },
     project(producer, active, queryInput, start, end, premises) {
       const query = queryInput as UtteranceCurrentConstraint;
-
+      if (producer === independentActions && awaitingSignedCoordinator(active)) return undefined;
 
       if (producer === independentActions && query.stage === "instruction-text" &&
           query.courseEnd && scalarProcedureSource(active)?.courseResult)
@@ -32451,6 +32460,7 @@ export function utterancePhraseRule(
         return registeredNativeDaughter(rule, context, left, right, acceptMother);
     },
     project(context, producer, active, start, end, inputs?: HpsgDaughterProjectionInputs) {
+      if (producer === independentActions && awaitingSignedCoordinator(active)) return undefined;
       const scalar = active as ScalarUnificationConstraint | GuardedScalarConstraint;
       if (producer === independentActions && (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
           measuredPreparationRecipient(scalar) && (scalar.traits & SIGN_TRAIT_BITS.site)) {
