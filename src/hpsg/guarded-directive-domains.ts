@@ -4732,7 +4732,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // Use the same registered owner for an independent preparation or
   // wait and for the cadence on that procedure. A medial Wait remains
   // available as a pause between two medication recipients.
-  const localProcedure = sequence && (frame.predicate.semanticClass === "prepare" ||
+  const localProcedure = sequence && (!frame.args.length && frame.predicate.semanticClass === "prepare" ||
     !sign.span.start && frame.predicate.semanticClass === "wait")
     ? independentNominalDirective(sign.synsem, options) : undefined;
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
