@@ -153,11 +153,16 @@ function sourceRange(sign: HpsgSign): TextRange {
   return { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
 }
 const admitClosedScope: HpsgMotherAcceptance = (_type, _start, _end, s) => closedScope(s);
+/** A selected positive medication Method with an authored as-needed indication
+ * can receive a constraint even though the prescriber supplied no Amount. */
+function indicatedAdministrationHead(head: HpsgSynsem["head"], valence: HpsgSynsem["valence"]): boolean {
+  return head.method?.headClass === "administration" && !!(valence.prn?.enabled && valence.prn.sourceRange);
+}
 function administrationDaughter(sign: HpsgSign | HpsgSynsem): boolean {
   const { head, valence, cont } = "synsem" in sign ? sign.synsem : sign;
   return Boolean(cont.utterance ||
     head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.unresolvedAmount) ||
-    head.method && (head.schedule || valence.site || head.method.doseReference ||
+    head.method && (head.schedule || valence.site || indicatedAdministrationHead(head, valence) || head.method.doseReference ||
       valence.patientInstruction?.selectedBy && hasSelectedQualifiedProduct("synsem" in sign ? sign.synsem : sign) ||
       cont.eventSelections?.some(event => event.coordination === "disjunction")));
 }
@@ -607,7 +612,7 @@ function administration(sign: HpsgSign | NativeUnificationSource): boolean {
     }
   }
   if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.unresolvedAmount) ||
-      head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(s) || hasSelectedQualifiedProduct(s))) return true;
+      head.method && (head.schedule || valence.site || indicatedAdministrationHead(head, valence) || repeatedEventHeadAdjunct(s) || hasSelectedQualifiedProduct(s))) return true;
   const reference = head.method?.doseReference;
   if (!reference || head.method?.headClass !== "administration") return false;
   // A complete selected medication reference is an administration without
@@ -20501,6 +20506,8 @@ function closeTerminalSource(
  * Agreement licenses a full composition attempt, including all native
  * ownership, position, scope and shared-identity checks. */
 const enum UtteranceRole {
+  SequenceMarker = 4,
+  AnyMarker = 8,
   ImplicitIndependent = 16,
   Terminal = 32,
   Link = 64,
@@ -20526,10 +20533,10 @@ const enum UtteranceRole {
   ExplicitProcedureConjunction = 67108864
 }
 function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number {
-  return 8 | (connective.kind === "coordination" ? 1 |
+  return UtteranceRole.AnyMarker | (connective.kind === "coordination" ? 1 |
       (!connective.implicit && !connective.condition ? UtteranceRole.ExplicitProcedureConjunction : 0) :
     connective.kind === "alternative" ? 2 :
-    connective.kind === "sequence" ? 4 : connective.implicit ? UtteranceRole.ImplicitIndependent : 0);
+    connective.kind === "sequence" ? UtteranceRole.SequenceMarker : connective.implicit ? UtteranceRole.ImplicitIndependent : 0);
 }
 /** An implicit sequence marker can select an application whose direct
  * object is still waiting for its measured antecedent. Neither daughter
@@ -21187,6 +21194,10 @@ function unboundUtteranceOperand(sign: HpsgSign, context: HpsgClauseContext): bo
     signed.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd && !head.dose && !head.schedule;
 }
 
+const administrationLeftRoles = UtteranceRole.Pending | UtteranceRole.Juxtaposition |
+  UtteranceRole.Terminal | UtteranceRole.Following;
+const administrationRightRoles = UtteranceRole.AnyMarker | UtteranceRole.Juxtaposition | UtteranceRole.Warning;
+
 /** Right-side roles of the original registered Sign, shared by ordinary
  * chart joins and native leaves in the bounded graph. */
 function utteranceRightRoles(context: HpsgClauseContext, sign: HpsgSign, marked: boolean | undefined): number {
@@ -21201,7 +21212,7 @@ function utteranceRightRoles(context: HpsgClauseContext, sign: HpsgSign, marked:
       (directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
   const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
   const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
-  if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
+  if (administration(sign)) return administrationRightRoles | recipient | delimiter;
   if (closedMaterialProcedure(sign))
     return recipient | delimiter | UtteranceRole.Following | UtteranceRole.AfterPhrase | acceptedUtteranceLinks(sign, false, context);
   if (postposedAuthoredText(sign, context)) return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
@@ -21261,8 +21272,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
           (body.pending ? 0 : UtteranceRole.Pending | UtteranceRole.Juxtaposition);
       }
       const recipient = administration(sign);
-      let roles = recipient ? UtteranceRole.Pending | UtteranceRole.Juxtaposition |
-        UtteranceRole.Terminal | UtteranceRole.Following : 0;
+      let roles = recipient ? administrationLeftRoles : 0;
       if (!recipient && (!sign.span.start && leadingChoiceOperand(sign) || localSiteProcedure(sign, context)))
         roles |= UtteranceRole.LeadingChoice;
       if (!recipient) {
@@ -24524,25 +24534,18 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       right?.kind === "scalar-modifier" && right.dimensions === ScalarModifierDimension.Prn &&
       right.initialIndicationRange && !right.coordinationMarker && !right.procedureSchedule &&
       !right.route && !right.leadingMarker) {
-    // An unmeasured administration Method receiving a bare PRN indication stays
-    // an Amount-open PRN sequence fragment without becoming an Amount owner.
-    const baseConstraints = left ? left.constraints : {
-      administration: false, juxtaposition: false, terminalBody: false,
-      acceptsMarker: 4, adjunct: true, terminal: false, frontedPendingRight: 0 };
-    const acceptsMarker = (baseConstraints.acceptsMarker & ~UtteranceRole.ImplicitIndependent) | 4;
-    return scalarAdministrationReceiving(context, left ? { ...left,
-      boundPrn: right.initialIndicationRange,
-      dimensions: left.dimensions | right.dimensions,
-      left: UtteranceRole.BeforePhrase,
-      right: (left.right & ~UtteranceRole.ImplicitIndependent) | 4,
-      constraints: { ...left.constraints, acceptsMarker } } : {
-      kind: "scalar-administration", key: "", unmeasured: true, directiveClosed: true,
-      guarded: false, indicationEligible: false, timed: false, hasClock: false,
-      boundPrn: right.initialIndicationRange,
-      dimensions: right.dimensions,
-      left: UtteranceRole.BeforePhrase,
-      right: UtteranceRole.AfterPhrase | UtteranceRole.ClockRecipient | 4,
-      constraints: { ...baseConstraints, acceptsMarker } }, start, end);
+    // The selected PRN closes the medication Method, not its optional Amount.
+    // Preserve the ordinary recipient ports, including the explicit successor.
+    const acceptsMarker = UtteranceRole.AnyMarker | UtteranceRole.SequenceMarker;
+    return scalarAdministrationReceiving(context, {
+      ...(left ?? { kind: "scalar-administration" as const, key: "", unmeasured: true,
+        guarded: false, indicationEligible: false, timed: false, hasClock: false }),
+      directiveClosed: true, boundPrn: right.initialIndicationRange, dimensions: right.dimensions,
+      left: administrationLeftRoles | UtteranceRole.TreatmentIndex,
+      right: administrationRightRoles | UtteranceRole.ClockRecipient,
+      constraints: { administration: true, juxtaposition: false, terminalBody: true, acceptsMarker,
+        adjunct: false, terminal: false, frontedPendingRight: 0 }
+    }, start, end);
   }
   // This tag belongs to the original scoped construction, whether its
   // selected dose has an authored Action or just an unheaded Amount.
