@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
+  AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
   parseSig, type ParseOptions, RouteCode, toFhirR5Dosages
 } from "../src";
 
@@ -49,6 +49,8 @@ it.each([
       text: "PRN pain", components: [{ coding: { code: "22253000" } }]
     });
     expect(label("th")).toContain("เมื่อปวด");
+    const event = text.includes("at bedtime") ? "bedtime" : text.includes("in the morning") ? "the morning" : undefined;
+    if (event) expect(args.find(a => a.role === "time")).toMatchObject({ text: event });
     if (text.includes("every morning")) {
       expect(args.find(a => a.role === "time")).toMatchObject({ text: "every morning" });
       expect(label("th")).toContain("ทุกเช้า");
@@ -115,5 +117,38 @@ it.each([
     expect(row.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
     expect(nextDueDoses(input, query)).toHaveLength(4);
     expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});
+
+it("keeps a registered action's complete Event and independent provider Manner", () => {
+  const text = "Take 2 mL every morning. Do not crush or triturate after dinner PRN flare";
+  const coding = { system: "urn:clinic", code: "flare" };
+  for (const { input, row, actions } of views(text, {
+    instructionActionMap: { triturate: { code: "triturate", display: "Triturate", procedural: true,
+      semanticClass: "procedure", administrationMethod: true, definesDose: false, acceptsAmount: false } },
+    prnReasonMap: { flare: { text: "flare", coding } }
+  })) {
+    expect(actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["crush", "negate"], ["triturate", "negate"]]);
+    expect(actions[1].args).toMatchObject([
+      { role: "time", relation: "after", text: "dinner" },
+      { role: "manner", text: "PRN flare", components: [{ coding }] }
+    ]);
+    for (const { span, text: argument } of actions[1].args)
+      expect(text.slice(span!.start, span!.end)).toBe(argument);
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(nextDueDoses(input, query)).toHaveLength(4);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});
+
+it("does not treat an indication-shaped suffix inside a declared complete Time as a separate Manner", () => {
+  const compound = "bedtime PRN flare";
+  for (const { actions, row } of views("Crush at " + compound, {
+    instructionConceptMap: { [compound]: { role: AdviceArgumentRole.Time, code: "compound-time", display: compound } },
+    prnReasonMap: { flare: { text: "flare", coding: { system: "urn:clinic", code: "flare" } } }
+  })) {
+    expect(actions.map(action => action.args.map(arg => [arg.role, arg.text]))).toEqual([[["time", compound]]]);
+    expect(row.asNeeded).toBeFalsy();
   }
 });

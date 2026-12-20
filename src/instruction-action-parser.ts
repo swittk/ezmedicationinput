@@ -9368,6 +9368,16 @@ export function instructionActionLexicalCandidates(
     let sharedCourseSelected = false;
     let cadenceBoundary: number | undefined;
     let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
+    // A bare Action can enter native composition before its Time. When
+    // the selected Event closes at an explicit Manner lead, that Manner
+    // is not part of the preceding lexical Time. Keep the closed lexical
+    // Action + Time and the bare Action for independently selected scope.
+    const governedTime = !prefix && !wholeNominal && argumentStart < end
+      ? governedTimeOperand(parts, argumentStart, end, sourceText, options) : undefined;
+    const needAfterTime = governedTime?.event && governedTime.end < end &&
+      !PRN_STANDALONE_REASON_LEADS.has(key(parts[governedTime.end])) &&
+      isExplicitPrnClauseLead(parts, governedTime.end);
+    if (needAfterTime) end = governedTime.end;
     if (!wholeNominal) for (let index = objectEnd; index < end; index++) {
       // A delimited fronted Clock selects the following Action. Keep it
       // out of the preceding lexical frame, which would otherwise assign
@@ -11210,6 +11220,11 @@ export function instructionActionLexicalCandidates(
       directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
+    if (needAfterTime && end === governedTime.end) {
+      const local = buildActionFrame(parts, start, argumentStart, argumentStart, sourceText, 0, 0,
+        options, prefix, undefined, undefined, undefined, match, routeEndAt);
+      if (local && !local.frame.args.length) candidates.push(local);
+    }
     // A following independent measure can select the competing verbal head.
     // It cannot prevent this head from closing its already complete nominal.
     if (measuredProductNominal && built.frame.span.end !== measuredProductNominal.frame.span.end &&
