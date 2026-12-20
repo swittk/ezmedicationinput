@@ -10497,8 +10497,12 @@ function completeSelectedProcedureCoordination(
   const first = actions?.[0];
   // A local PRN Manner and its own Time can select that same
   // antecedent without introducing a separate condition scope.
-  const coordinated = local || !scopes?.length && (!marker!.implicit || first && nominalRepeat(first)) &&
-    timedRepeatWithProcedure(b, true);
+  // An explicit conjunction can also introduce a disjunction whose
+  // predicate selects the timed Repeat alone, leaving its peer independent.
+  const coordinated = local || (scopes?.length
+    ? !marker!.implicit && first && scopes.length === 1 && predicateSelectsRepeat(first, scopes[0].condition) &&
+      timedRepeatWithProcedure(b)
+    : (!marker!.implicit || first && nominalRepeat(first)) && timedRepeatWithProcedure(b, true));
   // A complete predicate can license the same measured dependency
   // without an interval. Use its actual selected action, also when
   // the right side coordinates a distinct procedure with the Repeat.
