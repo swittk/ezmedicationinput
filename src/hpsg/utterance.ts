@@ -1990,6 +1990,28 @@ function standaloneStep(sign: HpsgSign): boolean {
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
+/** Handling, care and intake verbs. Taking a dose and stopping a course keep
+ * their own receivers. */
+function handlingPredicate(action: AdviceFrame): boolean {
+  const semantic = action.predicate.semanticClass!;
+  return action.predicate.lemma !== "stop" && (semantic === "ingest" || semantic === "prepare" || FOLLOWING_STEP_CLASSES.has(semantic));
+}
+
+/** A closed permission or recommendation about handling the medicine, such
+ * as "you may crush the tablet". It never supplies an Amount or a calendar. */
+function standaloneHandlingAdvice(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
+  if (actions?.length !== 1 || head.dose || head.method?.headClass === "administration" || head.schedule ||
+      valence.prn || valence.instructionWithholding?.length || cont.condition || cont.guard ||
+      cont.clinicalAdjunct || cont.utterance) return false;
+  const owner = actions[0];
+  return !!owner.modality && !owner.polarity && handlingPredicate(owner) &&
+    !owner.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time) &&
+    owner.span.start === sign.tokens[0].sourceStart &&
+    owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    closed(sign) && selectedDirectiveClosure(sign).closed;
+}
+
 /** One complete warning, affirmative or negated, with its own predicate. */
 function standaloneWarning(sign: HpsgSign): boolean {
   return independentWarningAdvice(sign) || independentInstructionHead(sign, true);
@@ -2222,7 +2244,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // adjunct across an overt conjunction, including after terminal
   // closure. Its own cadence cannot license a medication member.
   const localSafety = implicit
-    ? scopedSafetyInstruction(right) || ownStep ||
+    ? scopedSafetyInstruction(right) || ownStep || standaloneHandlingAdvice(right) ||
         negative && (sharedProhibition(right) || independentInstructionHead(right, true)) ||
         independentWarningAdvice(right)
     : coordination && (ownWarning || negative && sharedProhibition(right) &&
@@ -25893,9 +25915,10 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   // A closing care step or warning keeps its own Action too. Without this observation a
   // scheduled recipient cannot reach the terminal delimiter after it.
   const step = owners?.length === 1 ? owners[0] : undefined;
-  if (step && (independentSafetyAdvice(step) ||
+  if (step && (step.modality ? handlingPredicate(step) &&
+        !step.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time) : independentSafetyAdvice(step) ||
         FOLLOWING_STEP_CLASSES.has(step.predicate.semanticClass!) && step.force === AdviceForce.Sequence) &&
-      !step.polarity && !step.modality && !valence.prn && !valence.instructionWithholding?.length &&
+      !step.polarity && !valence.prn && !valence.instructionWithholding?.length &&
       !cont.condition && !cont.guard &&
       !(selected && (selected.condition || selected.conditionTarget || selected.withholding || selected.unresolved)) &&
       step.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
