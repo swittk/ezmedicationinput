@@ -21061,7 +21061,13 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
 /** Owning the final delimiter does not license this scoped Action as a
  * free adjunct of an unrelated administration. */
 function terminalDelimiterOperand(sign: HpsgSign): boolean {
-  return closedTerminalInstruction(sign) || sign.span.start === 0 && closedScopedInstruction(sign);
+  if (closedTerminalInstruction(sign)) return true;
+  if (!closedScopedInstruction(sign)) return false;
+  // A trailing cessation still selects its treatment. Leave its delimiter
+  // with the enclosing recipient instead of separating the last condition.
+  const actions = sign.synsem.valence.instructionActions!;
+  return !sign.span.start || actions.length !== 1 || actions[0].predicate.semanticClass !== "stop" ||
+    !!actions[0].polarity || !!actions[0].modality;
 }
 /** The selected terminal delimiter closes the last authored constituent's source. */
 function closeTerminalSource(
