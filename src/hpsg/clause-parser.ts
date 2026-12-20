@@ -53,7 +53,7 @@ import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, 
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
-import { unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
+import { signedPostfixIndex, unownedRelativeClock, implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
 import { visitConditionSyntax } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
@@ -15324,9 +15324,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const expected = required.guard.synsem.valence.instructionCondition!;
     const delimiterEnd = required.from > required.guard.span.end
       ? context.tokens[required.from - 1].sourceEnd : expected.sourceEnd;
+    const members = required.signed.members;
+    const first = required.guard.span.start >= required.to ? signedPostfixIndex(members) : 0;
     return guard.sourceStart === expected.sourceStart && guard.relation === expected.relation &&
       (guard.sourceEnd === expected.sourceEnd || guard.sourceEnd === delimiterEnd) &&
-      guard.targetStart === context.tokens[required.from].sourceStart &&
+      guard.targetStart === (first ? members[first].span.start : context.tokens[required.from].sourceStart) &&
       guard.targetEnd === context.tokens[required.to - 1].sourceEnd &&
       equalStructuredValues(guard.predicate, expected.predicate);
   }

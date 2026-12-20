@@ -75,7 +75,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedLexicalActionDefinition, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod } from "./action-binding";
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { signedPostfixIndex, selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
@@ -21005,9 +21005,9 @@ function closedScopedSignedAction(sign: HpsgSign, context: HpsgClauseContext): b
   const { instructionActions: actions, instructionConditionAntecedents: scopes } = sign.synsem.valence;
   const scope = scopes![0];
   if (scope.alternative || !selectedConditionPredicateSign(scope) ||
-      Math.min(scope.sourceStart, scope.targetStart) !== sign.tokens[0].sourceStart ||
+      Math.min(scope.sourceStart, context.tokens[grounded.from].sourceStart) !== sign.tokens[0].sourceStart ||
       Math.max(scope.sourceEnd, scope.targetEnd) !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
-      scope.targetStart !== context.tokens[grounded.from].sourceStart ||
+      scope.targetStart !== (scope.frames.length < actions!.length ? scope.frames[0].span.start : context.tokens[grounded.from].sourceStart) ||
       scope.targetEnd !== context.tokens[grounded.to - 1].sourceEnd) return false;
   for (const action of actions!)
     if (action.polarity !== AdvicePolarity.Negate || action.modality) return false;
@@ -21024,8 +21024,10 @@ export function closedScopedInstruction(sign: HpsgSign): boolean {
       scopes?.length !== 1 || !actions?.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   if (withholding && actions.length === 1) return true;
   const scope = scopes[0], selected = selectedActionOccurrences(actions);
-  if (scope.frames.length !== actions.length) return false;
-  for (let i = 0; i < actions.length; i++) if (selected.current(scope.frames[i]) !== actions[i]) return false;
+  const offset = actions.length - scope.frames.length;
+  if (offset && (offset < 0 || scope.sourceStart < scope.targetEnd || offset !== signedPostfixIndex(actions) ||
+      scope.targetStart !== actions[offset].span.start)) return false;
+  for (let i = 0; i < scope.frames.length; i++) if (selected.current(scope.frames[i]) !== actions[i + offset]) return false;
   return true;
 }
 

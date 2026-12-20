@@ -29,6 +29,18 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventT
 import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
+/** A postfix condition selects the last independently signed group.
+ * Members with inherited polarity remain under their own governor. */
+export function signedPostfixIndex(actions: readonly AdviceFrame[]): number {
+  for (let i = actions.length - 1; i > 0; i--) {
+    const current = actions[i];
+    if (current.polaritySource === "shared") continue;
+    return current.polarity === AdvicePolarity.Negate && actions[i - 1].polarity === AdvicePolarity.Negate &&
+      intrinsicActionDirective(current)?.explicit ? i : 0;
+  }
+  return 0;
+}
+
 /** A refinement keeps the coordination selected by its lexical heads. */
 export function selectedActionLink(synsem: HpsgSynsem, left: AdviceFrame, right: AdviceFrame) {
   for (const edge of synsem.valence.instructionCoordinations ?? []) {

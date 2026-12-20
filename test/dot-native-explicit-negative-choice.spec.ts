@@ -132,3 +132,19 @@ it.each([
       expect(nextDueDoses(wire, due)).toEqual(control);
     }
   });
+
+it.each([
+  ["Do not rub the eye or do not wash the face if itchy.", [1]],
+  ["Do not rub the eye or wash the face if itchy.", [0, 1]],
+  ["If itchy, do not rub the eye or do not wash the face.", [0, 1]]
+] as const)("binds the condition to its independently signed group in %s", (source, targets) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["rub", "wash"]);
+    expect(graph?.relations?.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex)).toEqual(targets);
+  }
+});
