@@ -7561,28 +7561,49 @@ export function ownsSafetyCondition(local: HpsgSign, other: HpsgSign): boolean {
   const scopes = target?.cont.scopedAdministrations;
   if (scopes?.length !== 1 || !target.head.dose || target.valence.prn || a?.pending) return false;
   const { condition } = scopes[0], state = condition.predicateDaughter?.clinicalCondition;
-  if (condition.frames.length !== 1 || condition.boundWithholdingActions?.length ||
-      state?.kind !== "state" || !state.finding || condition.targetStart < condition.sourceEnd) return false;
+  if (!condition.frames.length || state?.kind !== "state" || !state.finding) return false;
   const b = other.synsem.cont.utterance, size = b?.members.length ?? 1;
   if (b?.pending || size < count || size > count + 1) return false;
   const rival = b ? b.members[count - 1].synsem : other.synsem;
   const owner = target.head.dose.actionBinding?.frame;
   if (!owner || rival.head.dose?.actionBinding?.frame !== owner || target.head.method !== rival.head.method ||
       owner.span.end > condition.sourceStart) return false;
+  if (size === count && condition.frames.length > 1 && condition.targetEnd <= condition.sourceStart) {
+    const rivalScopes = rival.cont.scopedAdministrations;
+    if (rivalScopes?.length === 1 && !rival.valence.prn) {
+      const rc = rivalScopes[0].condition;
+      if (rc.sourceStart === condition.sourceStart && rc.sourceEnd === condition.sourceEnd &&
+          rc.frames.length < condition.frames.length &&
+          equalStructuredValues(rc.predicateDaughter?.clinicalCondition, state) &&
+          rc.frames.every(rf => {
+            const ro = selectedActionOrigin(rf);
+            return condition.frames.some(cf => selectedActionOrigin(cf) === ro);
+          }) &&
+          condition.frames.every(cf => {
+            const co = selectedActionOrigin(cf);
+            return rival.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === co);
+          })) return true;
+    }
+  }
+  if (condition.targetStart < condition.sourceEnd) return false;
+  const singleNonWithhold = condition.frames.length === 1 && !condition.boundWithholdingActions?.length;
   const last = b ? b.members[size - 1].synsem : other.synsem;
   const action = selectedActionOrigin(condition.frames[0]);
   // A measured object of the warning may inherit a Method or
   // bind directly to its own Action. Neither creates a new dose.
   if (size > count) {
-    if (last.head.method && last.head.method !== target.head.method ||
+    if (!singleNonWithhold || last.head.method && last.head.method !== target.head.method ||
         last.valence.instructionActions?.length !== 1) return false;
     const binding = last.head.dose?.actionBinding;
     if (binding && (!condition.safety || binding.administration || binding.preparation ||
         binding.argument.role !== AdviceArgumentRole.Object || selectedActionOrigin(binding.frame) !== action)) return false;
   }
-  if (!last.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === action)) return false;
+  if (!condition.frames.every(f => {
+    const origin = selectedActionOrigin(f);
+    return last.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === origin);
+  })) return false;
   let repeated = false;
-  if (a && b) for (let i = 0; i < count - 1; i++) {
+  if (singleNonWithhold && a && b) for (let i = 0; i < count - 1; i++) {
     const left = a.members[i], right = b.members[i];
     if (left.choice || right.choice || !left.synsem.head.dose ||
         left.synsem.head.dose !== right.synsem.head.dose || left.synsem.cont.scopedAdministrations?.length) return false;
@@ -7592,7 +7613,7 @@ export function ownsSafetyCondition(local: HpsgSign, other: HpsgSign): boolean {
   }
   if (repeated) return true;
   const need = rival.valence.prn?.sourceRange;
-  return condition.safety && !!need && condition.sourceStart === need.start && condition.sourceEnd >= need.end &&
+  return (condition.safety || !!condition.boundWithholdingActions?.length) && !!need && condition.sourceStart === need.start && condition.sourceEnd >= need.end &&
     !!rival.valence.instructionConditionAntecedents?.some(guard => guard.prnReading?.conditional &&
       guard.sourceStart === need.start && guard.sourceEnd === need.end && guard.targetEnd <= guard.sourceStart &&
       equalStructuredValues(guard.clinicalCondition, state));
@@ -22157,6 +22178,7 @@ interface NativeUtteranceConstraints {
   measuredProhibition?: boolean;
   localAlternateDirective?: true;
   conditionedCalendar?: true;
+  conditionedWithholding?: true;
   readonly selectedCalendarTarget?: "sequence" | "coordination";
   administration: boolean; juxtaposition: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
@@ -26386,7 +26408,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | clause,
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
   }
-  if (source.sequencedDirective || source.directiveCoordination && source.signedAlternative !== "closed-action") {
+  if (!source.directiveScope && (source.sequencedDirective || source.directiveCoordination && source.signedAlternative !== "closed-action")) {
     // The marked Action is an adjunct, not another administration. The
     // original source retains the explicit Then or coordination marker.
     return { key: "foreign-action-adjunct:" + source.key, members: 1, rankMode: 12,
@@ -26437,9 +26459,11 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody,
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight,
+        conditionedWithholding: !target ? true : undefined,
         closedSignedWarning: source.signedAlternative === "closed-action" && source.signedNegative || undefined },
       nativeRoles: { left: closedDirectivePorts.read(source) | (source.signedAlternative === "closed-action" &&
-        source.signedNegative && beginsIndependentDirective(context, start) ? UtteranceRole.Following : 0), right: UtteranceRole.AfterPhrase } };
+        source.signedNegative && beginsIndependentDirective(context, start) ? UtteranceRole.Following : 0),
+        right: UtteranceRole.AfterPhrase | (!target ? UtteranceRole.Following : 0) } };
   }
   if (!read || read.kind !== "scalar-modifier" && read.kind !== "scalar-administration" && read.kind !== "scalar-recipient" && read.kind !== "marked-bound-modifier") return null;
   // A clock on a concrete event is not an incomplete weekly position.
@@ -30419,6 +30443,18 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const foldedHold = right.stage === "marked-directive-observation" && right.postposedHold;
   const terminalHold = right.stage === "terminal-directive-observation" && right.postposedHold &&
     !right.selectedAdministration && !right.precedingTiming && !right.outerPending && !right.prefix;
+  if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.directiveClosed &&
+      !left.receiving.guarded && !left.receiving.requiredSite && left.receiving.doseRange &&
+      left.receiving.doseRange.end <= context.tokens[split].sourceStart &&
+      right.stage === "scalar-source" && right.source.kind === "guarded-scalar" &&
+      right.source.directiveScope && right.source.directiveScope !== "target" &&
+      right.source.pendingEnd === undefined) {
+    const receipt = terminalDirectiveBound(left.source.features + right.source.features + 4);
+    const guarded = scalarAdministrationReceiving(context, { ...left.receiving, guarded: true }, start, end);
+    return { ...receipt, selectedAdministration: guarded,
+      key: receipt.key + ":conditioned-withholding:" + guarded.key + ":" + right.source.key };
+  }
   const bareHold = right.stage === "scalar-source" && right.source.kind === "guarded-scalar" &&
     right.source.unboundWithholdTarget && right.source.directiveScope === "postposed" && right.source.members === 1;
   if (bareHold || foldedHold || terminalHold) {
@@ -33815,7 +33851,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return make(undefined, undefined, left.members);
     if (ac?.administration && !left.pending && bc?.postposedClosedProcedure)
       return make(undefined, undefined, left.members + right.members);
-    const adjunctInput = (leftComposed || ac?.administration && (bc?.conditionedCalendar || bc?.selectedCalendarTarget)) && bc ? right : ac && rightComposed ? left :
+    const adjunctInput = (leftComposed || ac?.administration && (bc?.conditionedCalendar || bc?.selectedCalendarTarget || bc?.conditionedWithholding)) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
         markedInstructionWarning(b) && (a ? independentInstructionBody(a, context, b) :
           beginsIndependentDirective(context, _start) && (ac?.measuredProhibition || ac?.closedSignedWarning) || ac?.independentInstructionHost)) &&

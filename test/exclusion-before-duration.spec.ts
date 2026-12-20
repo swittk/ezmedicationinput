@@ -20,3 +20,31 @@ it.each([
     expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 14, quantityKind: "maximum" });
   }
 });
+
+it("retains a non-tail bounded reference exception and its successor stage dose and clocks", () => {
+  const source = "Take 1 tablet at 07:30 and 19:30 for 7 days, " +
+    "then take 2 tablets at the same times except the morning dose for 7 days, " +
+    "then take 3 tablets at the same times";
+  const p = parseSig(source);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const dosage of [p.meta.canonical.course!, structuredClone(p.fhirNext),
+    structuredClone(toFhirR5Dosages(p.fhir, p.course))]) {
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(3);
+    expect(stages.map(s => s.administrations[0].amounts?.[0]?.quantity?.value)).toEqual([1, 2, 3]);
+    expect(stages.map(s => s.administrations[0].schedule?.recurrence?.clocks)).toEqual([
+      ["07:30:00", "19:30:00"], ["19:30:00"], ["19:30:00"]
+    ]);
+    expect(nextDueDoses(dosage, { ...query, from: "2027-01-18T00:00:00Z" })).toEqual(["2027-01-18T19:30:00+00:00"]);
+  }
+});
+
+it("does not bridge an unrelated token between a timing reference and an exception before a bound", () => {
+  const source = "Take 1 tablet at 07:30 and 19:30 for 7 days, " +
+    "then take 2 tablets at the same times foo except the morning dose for 7 days, " +
+    "then take 3 tablets at the same times";
+  const p = parseSig(source);
+  const { stages } = importCanonicalCourse(p.meta.canonical.course!);
+  expect(stages).toHaveLength(2);
+  expect(stages[1].administrations[0].schedule?.recurrence?.clocks).toBeUndefined();
+});

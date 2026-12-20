@@ -1249,9 +1249,21 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     if (part.allowance) return !part.bounds.length && part.allowance.span.start === part.reference.span.end
       ? part.allowance : undefined;
     if (!part.bounds.length) return;
+    let exceptionBoundStart: number | undefined;
+    if (part.exception && part.exception.span.start >= part.reference.span.end) {
+      let pos = part.reference.span.end;
+      while (pos < part.exception.span.start) {
+        const next = part.timings.find(t =>
+          t !== part.reference && referenceQualifier(t) &&
+          t.span.start === pos && t.span.end <= part.exception!.span.start);
+        if (!next) break;
+        pos = next.span.end;
+      }
+      if (pos === part.exception.span.start) exceptionBoundStart = part.exception.span.end;
+    }
     let selectedBound: HpsgSign | undefined;
     for (const bound of part.bounds) {
-      if (bound.span.start !== part.reference.span.end) continue;
+      if (bound.span.start !== part.reference.span.end && bound.span.start !== exceptionBoundStart) continue;
       if (selectedBound && selectedBound !== bound) return;
       selectedBound = bound;
     }
@@ -1267,7 +1279,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     }
     return selectedBound;
   }
-  const localReferenceBound = selectReferenceBound(tail);
+  const referenceBounds = parts.map(selectReferenceBound);
   function selectReferenceOrigin(part: PhaseExtent): HpsgSign | undefined {
     if (!part.amount || !part.reference || part.amount.span.end >= part.reference.span.start) return;
     let origin: HpsgSign | undefined;
@@ -1290,22 +1302,27 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     }
     return origin;
   }
-  const localReferenceOrigin = selectReferenceOrigin(tail);
-  const qualifiers = tail.reference && tail.timings.every(time => time === tail.reference || referenceQualifier(time));
-  const tailReferenceEnd = localReferenceBound?.span.end ?? tail.reference?.span.end;
-  const tailReferenceComplete = tailReferenceEnd === tail.end || tailReferenceEnd !== undefined &&
-    starts[tailReferenceEnd]?.some(({ sign }) => sign?.span.end === tail.end && terminalDelimiter(sign));
-  const boundTailReference = !parallel && !multi && !opening && tail.reference && qualifiers &&
-    tail.amount &&
-    (tail.method ? tail.method.span.start === tail.start && tail.method.span.end === tail.amount.span.start
-      : !tail.amount.synsem.head.dose?.actionBinding && tail.amount.span.start === tail.start) &&
-    (tail.amount.span.end <= tail.reference.span.start || localReferenceOrigin) &&
-    (tailReferenceComplete || tail.timings.length > 1 || !!tail.exception) &&
-    (!(tail.bounds.length || tail.allowance) || localReferenceBound) && !tail.indicated &&
-    parts.every(part => part === tail || part.bounds.length && (closedPointPhase(part) || !!part.replacement));
+  const referenceOrigins = parts.map(selectReferenceOrigin);
+  const isBoundReferencePhase = (part: PhaseExtent, refBound: HpsgSign | undefined, refOrigin: HpsgSign | undefined): boolean => {
+    const qualifiers = part.reference && part.timings.every(time => time === part.reference || referenceQualifier(time));
+    const refEnd = refBound?.span.end ?? part.reference?.span.end;
+    const refComplete = refEnd === part.end || refEnd !== undefined &&
+      starts[refEnd]?.some(({ sign }) => sign?.span.end === part.end && terminalDelimiter(sign));
+    return !!(part.reference && qualifiers && part.amount &&
+      (part.method ? part.method.span.start === part.start && part.method.span.end === part.amount.span.start
+        : !part.amount.synsem.head.dose?.actionBinding && part.amount.span.start === part.start) &&
+      (part.amount.span.end <= part.reference.span.start || refOrigin) &&
+      (refComplete || part.timings.length > 1 || !!part.exception) &&
+      (!(part.bounds.length || part.allowance) || refBound) && !part.indicated);
+  };
+  const boundReferencePhases = parts.map((part, i) => isBoundReferencePhase(part, referenceBounds[i], referenceOrigins[i]));
+  const boundTailReference = !parallel && !multi && !opening && boundReferencePhases.some(Boolean) &&
+    parts.every((part, i) => part === tail
+      ? boundReferencePhases[i] || closedPointPhase(part)
+      : part.bounds.length && (closedPointPhase(part) || !!part.replacement || boundReferencePhases[i]));
   const boundedReplacement = replacements && !parallel && !multi && !opening &&
-    parts.every(part => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
-      !!boundTailReference && part === tail);
+    parts.every((part, i) => part.bounds.length && (closedPointPhase(part) || !!part.replacement) ||
+      !!boundTailReference && part === tail && boundReferencePhases[i]);
   const pointOnly = !parallel && !dependent && !multi && parts.every((part, i) => closedPointPhase(part, i !== 0));
   // A caller requesting a source-local proved product cannot reuse this
   // reader's wider span restrictions for the enclosing clause.
@@ -2236,7 +2253,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         if (!phrase) return;
         amount = phrase;
       }
-      if (head ? head.span.end !== amount.span.start : !pointOnly && (!boundTailReference || part !== tail)) return;
+      if (head ? head.span.end !== amount.span.start : !pointOnly && (!boundTailReference || !boundReferencePhases[i])) return;
       let measured = head ? registeredNativeDaughter(adjacent, context, head, amount) : amount;
       if (!measured) return;
       if (part.allowance && !part.reference) {
@@ -2271,9 +2288,10 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       }
       if (part.reference) {
         const time = part.reference;
-        if (boundTailReference && part === tail && localReferenceOrigin) {
-          const located = registeredNativeDaughter(adjacent, context, measured, localReferenceOrigin);
-          if (!located || !ownsTime(localReferenceOrigin, located.synsem) ||
+        const refOrigin = referenceOrigins[i], refBound = referenceBounds[i];
+        if (boundTailReference && boundReferencePhases[i] && refOrigin) {
+          const located = registeredNativeDaughter(adjacent, context, measured, refOrigin);
+          if (!located || !ownsTime(refOrigin, located.synsem) ||
               located.synsem.head.schedule?.phaseStartReference !== "treatment-day-start") return;
           measured = located;
         }
@@ -2291,7 +2309,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
             return selected?.span.end === right.span.end && ownsTime(right, selected.synsem) ? selected : undefined;
           };
           if (at === time.span.start) referring = offer(time);
-          else if (localReferenceBound?.span.start === at && part === tail) referring = offer(localReferenceBound);
+          else if (refBound?.span.start === at) referring = offer(refBound);
           else if (part.exception?.span.start === at) {
             const actual = part.exception, evidence = actual.synsem.cont.clinicalAdjunct!.evidence[0];
             const selected = plan.combine(referring, actual);
