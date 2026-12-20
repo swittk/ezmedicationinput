@@ -7403,8 +7403,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const nested = b.kind === "scalar-unification" ? b.nestedAdministration : undefined;
       if (b.kind === "scalar-unification" && nested && nested.source.end === context.tokens[end - 1].sourceEnd &&
           (a.kind === "procedure-sequence" && a.members === 1 && !a.markerSide && !a.events && a.sourceEnd <= nested.source.start ||
-           a.kind === "scalar-unification" && a.selectedProcedureSite === "closed" && !a.localClockIdentity && a.pendingProcedureAdjunctEnd !== undefined &&
-             a.pendingProcedureAdjunctEnd > nested.source.start && a.pendingProcedureAdjunctEnd <= nested.source.end)) {
+           a.kind === "scalar-unification" && a.selectedProcedureSite === "closed" && !a.localClockIdentity &&
+             (a.pendingProcedureAdjunctEnd === undefined
+               // A complete selected finite procedure can govern its adjacent
+               // before/after Event without an outstanding lexical adjunct.
+               ? a.members === 1 && a.siteBoundary && !a.siteBoundary.nonfinite &&
+                 a.siteBoundary.actionEnd === context.tokens[_split - 1].sourceEnd
+               : a.pendingProcedureAdjunctEnd > nested.source.start && a.pendingProcedureAdjunctEnd <= nested.source.end))) {
         const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
             selected.construction.headSide !== "left") return;
@@ -7427,6 +7432,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             return { ...marked, indicatedConsequent: true, key, countFreeKey: key };
           }
         }
+      }
+      // The already selected Event remains a procedure-local dependency
+      // when a separate measured daughter occupies the original right port.
+      // The unifier, not this receipt, decides which administration is primary.
+      if (a.kind === "scalar-unification" && a.nestedAdministration?.bound && independentMeasuredRecipient(b) &&
+          a.nestedAdministration.source.end === context.tokens[_split - 1].sourceEnd) {
+        const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (selected?.construction.operation === "unify" && selected.construction.kind === "procedure-sequence")
+          return retainProceduralAdministration(scalarConstraint(selected, b.traits,
+            b.route, b.schedule, b.prn, b.cycle, b.clause, a.members + b.members, a.owned + b.owned,
+            true, end - start, false));
       }
       const procedure = composeProcedureEventConstraint(a, b);
       if (procedure) return procedure;
