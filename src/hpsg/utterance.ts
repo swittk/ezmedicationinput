@@ -31059,7 +31059,7 @@ function closedProcedureScopeReceipt(
        left.stage === "scalar-source" && independentProcedureCoordination(source) === "open" &&
         left.source.localProcedureScope && (right.stage === "alternative-marker" || right.stage === "conjunction-marker") ||
      left.stage === "scope-predicate" &&
-        (left.source.marked && right.stage === "terminal-directive-observation" ||
+        (right.stage === "terminal-directive-observation" ||
          left.source.localPredicate && right.stage === "scalar-source" && independentProcedureCoordination(right.source) === "closed") ||
        source.procedureCadence && left.stage === "terminal-directive-observation" && right.stage === "scope-predicate")) return source;
 }

@@ -104,3 +104,39 @@ it("preserves the registered compound nominal and both independent recipients", 
       relations: [{ kind: "if", toActionIndex: 0, condition: { text: "tired" } }] });
   }
 });
+
+describe("a registered fronted predicate on a procedure without a comma", () => {
+  it.each([
+    ["If dizzy monitor blood pressure", "404640003", undefined],
+    ["ถ้าเวียนศีรษะ สังเกตอาการปวด", "404640003", undefined],
+    ["If lights or shadows monitor blood pressure", "contrast", { symptomMap: {
+      "lights or shadows": { text: "Contrast", coding: { system: "urn:provider:finding", code: "contrast" } }
+    } }]
+  ] as const)("places the selected condition on the observation in %s", (source, code, options) => {
+    const p = parseSig(source, options);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(s => s.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].asNeeded).toBeFalsy();
+      expect(rows[0].syntax?.instructionGraph).toMatchObject({ actions: [{ predicate: { lemma: "observe" } }],
+        relations: [{ kind: "if", toActionIndex: 0, condition: { coding: { code } } }] });
+    }
+  });
+
+  it("keeps neighboring medication unguarded and preserves its dose", () => {
+    const p = parseSig("If smoky monitor blood pressure. Take 2 tablets", {
+      symptomMap: { smoky: { text: "Smoke", coding: { system: "urn:provider:finding", code: "smoke" } } }
+    });
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(s => s.administrations);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].syntax?.instructionGraph).toMatchObject({ actions: [{ predicate: { lemma: "observe" } }],
+        relations: [{ kind: "if", toActionIndex: 0, condition: { coding: { code: "smoke" } } }] });
+      expect(rows[1].amounts?.[0].quantity?.value).toBe(2);
+      expect(rows[1].predicate).toBeUndefined();
+      expect(rows[1].asNeeded).toBeFalsy();
+    }
+  });
+});

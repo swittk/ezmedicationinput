@@ -5745,7 +5745,7 @@ export function composeScopePredicateConstraint(
   // A registered local predicate selects this existing unmeasured member. It
   // does not turn its local cadence into an administration-level guard.
   const nominalNeed = !predicate.leadingDelimiter &&
-    (leftPredicate ? predicate.clinical && predicate.marked && predicate.localPredicate :
+    (leftPredicate ? predicate.clinical && (predicate.marked || fronted) && predicate.localPredicate :
       !predicate.marked && (!predicate.clinical || predicate.localPredicate)) &&
     target.kind === "scalar-unification" && target.members === 1 && target.independentAdvice &&
     (target.procedureCadence === "owner" || target.procedureCadence === "bound");
@@ -7310,7 +7310,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scope-predicate")
         return composeScopePredicateConstraint(a.localNeed, b);
       if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && b.localNeed)
-        return composeScopePredicateConstraint(a, b.localNeed);
+        return composeScopePredicateConstraint(a, b.localNeed, start === 0 || afterSentenceBoundary(context, start));
       const receiver = a.kind === "procedure-sequence" ? b.kind === "scalar-unification" &&
         (b.procedureCadence || position) && a.localNeed || undefined : a;
       if ((receiver?.kind === "scalar-unification" || receiver?.kind === "guarded-scalar" && receiver.localProcedureScope) &&
