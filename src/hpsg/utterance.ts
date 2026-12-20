@@ -2589,19 +2589,21 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
   const actions = valence.instructionActions, directives = valence.instructionDirectives;
   const links = valence.instructionCoordinations ?? [];
   if (!actions?.length || directives?.length !== actions.length || links.length && links.length !== actions.length - 1 ||
-      head.dose || head.schedule || head.method || valence.prn || valence.instructionCondition ||
+      head.dose || head.method || valence.prn || valence.instructionCondition ||
       valence.instructionConditionAntecedents?.length || cont.guard || cont.condition ||
       nonlocal?.scopeRequirements?.length || actions[0].span.start !== source.start || actions[actions.length - 1].span.end !== source.end ||
       !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", source.start))) return false;
+  const fronted = head.schedule && frontedSignedClockArguments(synsem, source.start);
+  if (head.schedule && !fronted) return false;
   const members = links.length ? selectedActionOccurrences(actions) : undefined;
-  let shared: Set<AdviceArgument> | undefined;
+  let shared = fronted ? new Set(fronted) : undefined;
   if (links.length) {
     if (valence.instructionWithholding?.length) return false;
     const last = actions[actions.length - 1];
     // A qualified argument may leave an earlier Action's span only
     // when that exact argument is selected on the terminal Action.
     // The original typed coordination determines which roles are shared.
-    let qualified = false;
+    let qualified = !!fronted;
     for (const argument of last.args) {
       if (!argument.span || argument.span.start < last.span.start || argument.span.end > source.end) continue;
       if (signedSentenceQualifier(argument)) qualified = true;
@@ -18471,31 +18473,39 @@ function frontedTimeOnDirective(sign: HpsgSign, owner: AdviceFrame): boolean {
   return false;
 }
 
+/** The same authored Time daughters cover each member of the selected
+ * warning group. A source cut additionally names its exact first Clock. */
+function frontedSignedClockArguments(synsem: HpsgSynsem, sourceStart?: number): AdviceArgument[] | undefined {
+  const { head, valence, cont } = synsem;
+  const actions = valence.instructionActions, clocks = valence.temporal?.clocks;
+  if (head.schedule?.attachmentClass !== "procedure" || !actions || actions.length < 2 || !clocks?.length ||
+      cont.coordinationMarker || cont.instructionRelationMarkers?.length ||
+      sourceStart !== undefined && clocks[0].sourceRange.start !== sourceStart ||
+      !sharedSignedClockRecipients(synsem, actions)) return;
+  let explicit: TextRange | undefined;
+  for (const directive of valence.instructionDirectives!) if (directive.explicit) { explicit = directive.head; break; }
+  if (!explicit) return;
+  const governor = actions[0], args: AdviceArgument[] = [];
+  for (const p of clocks) {
+    if (p.selectedScope !== "procedure" || p.owner !== governor || !p.arguments?.length ||
+        p.sourceRange.start < governor.span.start || p.sourceRange.end > explicit.start) return;
+    for (const arg of p.arguments) args.push(arg);
+  }
+  for (const frame of actions) {
+    let at = 0;
+    for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Time && arg !== args[at++]) return;
+    if (at !== args.length) return;
+  }
+  return args;
+}
+
 /** A complete warning can precede a separately measured administration.
  * The following Then selects that recipient, not the negative Action. */
 function completedSequenceWarning(sign: HpsgSign, context: HpsgClauseContext): boolean {
   const { cont, valence } = sign.synsem;
   const local = cont.clinicalAdjunct, guards = valence.instructionConditionAntecedents;
-  const group = valence.instructionActions, points = valence.temporal?.clocks;
-  if (group && group.length > 1 && points?.length && !local && !guards?.length &&
-      beginsIndependentDirective(context, sign.span.start) && !cont.coordinationMarker &&
-      !cont.instructionRelationMarkers?.length && sign.synsem.head.schedule?.attachmentClass === "procedure" &&
-      sharedSignedClockRecipients(sign.synsem, group)) {
-    const governor = group[0], head = valence.instructionDirectives?.find(d => d.explicit)?.head;
-    if (!head) return false;
-    const args = [];
-    for (const p of points) {
-      if (p.selectedScope !== "procedure" || p.owner !== governor || !p.arguments?.length ||
-          p.sourceRange.start < governor.span.start || head.start < p.sourceRange.end) return false;
-      for (const arg of p.arguments) args.push(arg);
-    }
-    for (const frame of group) {
-      let at = 0;
-      for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Time && arg !== args[at++]) return false;
-      if (at !== args.length) return false;
-    }
-    return selectedDirectiveClosure(sign).closed;
-  }
+  if (!local && !guards?.length && beginsIndependentDirective(context, sign.span.start) &&
+      frontedSignedClockArguments(sign.synsem)) return selectedDirectiveClosure(sign).closed;
   // An independent sentence boundary opens a new directive domain. A comma
   // after a condition does not release its measured consequent.
   if (beginsIndependentDirective(context, sign.span.start) && !local && !guards?.length && !valence.instructionCondition &&
@@ -33355,6 +33365,21 @@ export function utterancePhraseRule(
         if (selected) return makeMother(left, right, selected, context, this.id, acceptMother);
       }
     }
+    // The actual following measured recipient gets the already closed
+    // clock warning through the original scope receiver. A failed
+    // observation of this receiver does not publish a separate advice
+    // row for the same pair. Other grammatical associations remain.
+    const projection = acceptMother?.nativeInstructionRelations || acceptMother?.sharedDaughterDemand
+      ? composeSharedAdjunct : composeAdjunct;
+    const first = right.synsem.cont.utterance?.members[0];
+    if (pending?.kind === "independent" && pending.implicit && !pending.condition &&
+        first && measuredAdministrationOwner(first.synsem) &&
+        signedProcedureClock(left) && completedSequenceWarning(left, context)) {
+      const bound = extend(right, left, "right", context, projection, acceptMother);
+      const selected = bound && composeUtteranceDaughters(bound, context,
+        left.span.start === 0 && right.span.end === context.limit);
+      return selected && makeMother(left, right, selected, context, this.id, acceptMother);
+    }
     const pendingBody = pending?.kind === "sequence" && !pending.condition && bareProcedurePredecessor(left) &&
       right.synsem.cont.utterance?.members.length === 1 ? memberSigns.get(right.synsem.cont.utterance.members[0]) : undefined;
     if (pending && (administration(left) || leadingProcedureOperand(left, pending, context) ||
@@ -33417,13 +33442,11 @@ export function utterancePhraseRule(
     if (acceptMother && (left.synsem.cont.utterance && right.synsem.cont.instructionRelationMarkers?.length ||
         right.synsem.cont.utterance?.adjuncts && left.synsem.cont.instructionRelationMarkers?.length) &&
         admittedRecipient(context, left, right, acceptMother)) return undefined;
-    const scope = acceptMother?.nativeInstructionRelations || acceptMother?.sharedDaughterDemand
-      ? composeSharedAdjunct : composeAdjunct;
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" || postposedAuthoredText(right, context) ||
       pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right) || markedRecipientCalendar(right)
-      ? extend(left, right, "left", context, scope, acceptMother)
+      ? extend(left, right, "left", context, projection, acceptMother)
       : right.synsem.cont.utterance || frontedCalendarWarning(left)
-        ? extend(right, left, "right", context, scope) : undefined;
+        ? extend(right, left, "right", context, projection) : undefined;
     const selected = value && composeUtteranceDaughters(value, context,
       left.span.start === 0 && right.span.end === context.limit);
     return selected && makeMother(left, right, selected, context, this.id, acceptMother);

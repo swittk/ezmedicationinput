@@ -14141,6 +14141,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   // The same native modifier and Action must close before using the
   // entire signed interval as a daughter of an independent sentence.
   let fronted: HpsgSign | undefined;
+  let pointHead: { start: number; source: TextRange } | undefined;
   for (const { sign: clock } of starts[start] ?? []) {
     if (!clock || clock.span.end >= end) continue;
     const point = scalarScopeConstraint(clock, context.options, context);
@@ -14149,6 +14150,10 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       if (!marker || marker.span.end >= end || !implicitCoordinationDelimiter(marker)) continue;
       const marked = plan().combine(clock, marker);
       if (!marked) continue;
+      const source = { start: context.tokens[start].sourceStart, end: context.tokens[clock.span.end - 1].sourceEnd };
+      if (pointHead && (pointHead.start !== marker.span.end ||
+          pointHead.source.end !== source.end)) return;
+      pointHead ??= { start: marker.span.end, source };
       for (const { sign: warning } of starts[marker.span.end] ?? []) {
         const original = warning?.synsem.valence.instructionDirectives?.[0];
         if (!warning || warning.span.end !== end || !original?.explicit || original.dependent ||
@@ -14188,7 +14193,8 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
       closed: lexical, localCadence, tail: undefined } as const;
   }
-  let at = start;
+  const first = pointHead?.start ?? start;
+  let at = first;
   for (;;) {
     let owner: AdviceFrame | undefined;
     for (const { sign } of starts[at] ?? []) {
@@ -14196,7 +14202,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       if (!sign || directives?.length !== 1) continue;
       const d = directives[0], frame = d.frame;
       if (frame.span.start !== context.tokens[at].sourceStart || frame.modality) continue;
-      if (d.dependent || d.complementRelation || (at === start
+      if (d.dependent || d.complementRelation || (at === first
         ? !d.explicit || frame.polarity !== AdvicePolarity.Negate
         : d.explicit || frame.polarity)) return;
       const actual = selectedActionOrigin(frame);
@@ -14229,13 +14235,13 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     at = after;
   }
   if (members.length > 1) {
-    // A delimiter by itself does not turn an attached signed list into
-    // an independent sentence. Its final Action must supply the same
-    // qualifier required by the closed sentence receiver.
-    if (!beginsIndependentDirective(context, start) &&
+    // A delimiter alone does not make an attached signed list independent.
+    // The original selected fronted point or the terminal qualifier must
+    // witness it when it is not otherwise an independent directive.
+    if (!pointHead && !beginsIndependentDirective(context, start) &&
         !members[members.length - 1].args.some(signedSentenceQualifier)) return;
-    return { members, separators, polarity: AdvicePolarity.Negate, owners, links,
-      tail: undefined, closed: undefined } as const;
+    return { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail: undefined, closed: undefined,
+      ...(pointHead ? { frontedTime: true as const, frontedSource: pointHead.source } : undefined) } as const;
   }
   return single();
 }
@@ -14543,9 +14549,14 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const actions = valence.instructionActions, edges = valence.instructionCoordinations;
     if (scope.closed) return actions?.length === 1 && selectedActionOrigin(actions[0]) === scope.members[0] &&
       !sign.warnings?.length && equalStructuredValues(sign.synsem, scope.closed.synsem);
+    const clock = "frontedSource" in scope ? scope.frontedSource : undefined;
     return actions?.length === scope.members.length && !!edges &&
       edges.length === scope.separators.length && !sign.warnings?.length && !nonlocal?.scopeRequirements?.length &&
-      selectedDirectiveClosure(sign).closed && ownsSignedMembers(actions, edges, scope, scope.tail);
+      selectedDirectiveClosure(sign).closed &&
+      (!clock || valence.temporal?.clocks?.[0]?.sourceRange.end === clock.end &&
+        closedSignedSentenceMember(sign.synsem, { start: clock.start,
+          end: context.tokens[sign.span.end - 1].sourceEnd }, context)) &&
+      ownsSignedMembers(actions, edges, scope, scope.tail, clock);
   };
   // A grouped signed Action closes as a full independent body.
   // A run of single instruction adjuncts keeps its established
@@ -19910,7 +19921,8 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
 
 function ownsSignedMembers(actions: readonly AdviceFrame[],
   edges: NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>,
-  proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">, tail?: SignedSentenceTail): boolean {
+  proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">,
+  tail?: SignedSentenceTail, fronted?: TextRange): boolean {
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i], left = actions[i], right = actions[i + 1];
     const anchor = proof.separators[i], frame = proof.members[i];
@@ -19919,7 +19931,7 @@ function ownsSignedMembers(actions: readonly AdviceFrame[],
         edge.sourceRange.start !== anchor.sourceRange!.start || edge.sourceRange.end !== anchor.sourceRange!.end ||
         selectedActionOrigin(left) !== selectedActionOrigin(frame) ||
         selectedActionOrigin(right) !== selectedActionOrigin(next) ||
-        left.span.start !== frame.span.start || left.span.end !== frame.span.end ||
+        left.span.start !== (!i && fronted ? fronted.start : frame.span.start) || left.span.end !== frame.span.end ||
         right.span.start !== next.span.start || right.span.end !== (i + 1 === edges.length && tail ? tail.extent.end : next.span.end) ||
         selectedActionOrigin(edge.left) !== selectedActionOrigin(left) ||
         selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||

@@ -134,3 +134,58 @@ it("retains the original timed warning and an independent untimed warning across
     }
   }
 });
+
+it.each([2, 4, 8])("retains all %i explicit timed warning groups on their own measured recipients", count => {
+  const clauses: string[] = [], times: string[] = [], due: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const warningHour = String(i + 7).padStart(2, "0") + ":00";
+    const doseHour = String(i + 16) + ":00";
+    const warning = i % 2 ? "rub or rinse" : "crush or chew or swallow";
+    clauses.push("At " + warningHour + ", do not " + warning + ". Take " + (i + 1) + " tablet" +
+      (i ? "s" : "") + " at " + doseHour + ".");
+    times.push(warningHour + ":00");
+    due.push("2027-01-04T" + doseHour + ":00+00:00");
+  }
+  const parsed = parseSig(clauses.join(" "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(projection));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(count);
+    for (let i = 0; i < count; i++) {
+      expect(rows[i].amounts?.[0].quantity.value).toBe(i + 1);
+      expect(rows[i].schedule?.recurrence?.clocks).toEqual([String(i + 16) + ":00:00"]);
+      const actions = rows[i].syntax?.instructionGraph?.actions;
+      const expected = i % 2 ? ["rub", "rinse"] : ["crush", "chew", "swallow"];
+      expect(actions?.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])).toEqual(
+        expected.map(name => [name, "negate", [times[i]]])
+      );
+    }
+    expect(nextDueDoses(wire, { ...query, limit: count })).toEqual(due);
+  }
+});
+
+it.each([
+  ["At 08:00, do not crush or chew. At 09:00, do not shake or dilute.", ["crush", "chew"], ["shake", "dilute"], false],
+  ["At 08:00, do not crush or chew or swallow. At 09:00, do not shake or dilute.", ["crush", "chew", "swallow"], ["shake", "dilute"], false],
+  ["เวลา 08:00, ห้ามบดหรือเคี้ยว. เวลา 09:00, ห้ามเขย่าหรือเจือจาง.", ["crush", "chew"], ["shake", "dilute"], false],
+  ["At 08:00, do not lavage or chew. At 09:00, do not rub or rinse.", ["clinic-lavage", "chew"], ["rub", "rinse"], true]
+] as const)("keeps independent groups without inventing a medication: %s", (source, first, second, custom) => {
+  const parsed = parseSig(source, custom ? provider : undefined);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(projection));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    for (let i = 0; i < rows.length; i++) {
+      expect(rows[i].amounts).toBeFalsy();
+      expect(rows[i].schedule).toBeFalsy();
+      expect(rows[i].syntax?.instructionGraph?.actions.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])).toEqual(
+        (i ? second : first).map(name => [name, "negate", [i ? "09:00:00" : "08:00:00"]])
+      );
+    }
+    expect(nextDueDoses(wire, query)).toEqual([]);
+  }
+});
