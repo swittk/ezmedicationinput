@@ -20678,6 +20678,23 @@ function companionFollows(context: HpsgClauseContext, next: number): boolean {
   return false;
 }
 
+function nativeAmountAt(context: HpsgClauseContext, index: number): boolean {
+  const token = context.tokens[index], amounts = context.clinicalCache.lexicalAmountEnd;
+  if (!token || index >= context.limit || !amounts) return false;
+  if (amounts.has(token.sourceStart)) return true;
+  return isPerDoseMarker(normalizeTokenLower(token)) && index + 1 < context.limit &&
+    amounts.has(context.tokens[index + 1].sourceStart);
+}
+
+/** An organ's Amount follows it directly or after one actual Time daughter;
+ * an amount in the next command cannot license this lexical head. */
+function organAmountFollows(context: HpsgClauseContext, index: number): boolean {
+  if (nativeAmountAt(context, index)) return true;
+  const ends = context.clinicalCache.lexicalCompanionTimeEnds?.get(index);
+  if (ends) for (const end of ends) if (nativeAmountAt(context, end)) return true;
+  return false;
+}
+
 export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   daughterPorts(context) {
     // Membership in an exterior source domain can distinguish signs
@@ -20870,25 +20887,19 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         !left.synsem.head.dose &&
         (left.type === "method-sign"
           ? right.type === "site-sign" && left.tokens[left.tokens.length - 1].sourceEnd === right.tokens[0].sourceStart &&
-            right.span.end < context.limit &&
-            // The Amount follows the organ, or one Time written between them.
-            (context.clinicalCache.lastLexicalAmountStart ?? -1) >= context.tokens[right.span.end].sourceStart
+            organAmountFollows(context, right.span.end)
           : left.type === "head-complement-phrase" && !!left.synsem.valence.site &&
             left.tokens[0].sourceEnd === left.tokens[1]?.sourceStart &&
             (right.type === "dose-sign" || right.type === "head-marker-phrase" && !!right.synsem.head.dose ||
              (right.type === "event-complement-phrase" || right.type === "schedule-sign") &&
-               !!right.synsem.head.schedule && right.span.end < context.limit &&
-               (context.clinicalCache.lexicalAmountEnd?.has(context.tokens[right.span.end].sourceStart) ||
-                 isPerDoseMarker(normalizeTokenLower(context.tokens[right.span.end])))));
+               !!right.synsem.head.schedule && nativeAmountAt(context, right.span.end)));
       // A meal or bedtime may stand between the opening verb and its Amount
       // ("กินหลังอาหาร 1 เม็ด"). The pair then takes that Amount.
       const timesVerb = left.span.start === 0 && left.synsem.head.method?.headClass === "administration" &&
         !left.synsem.head.dose && right.span.start < context.limit &&
         (left.type === "method-sign"
           ? (right.type === "event-complement-phrase" || right.type === "schedule-sign") &&
-            !!right.synsem.head.schedule && right.span.end < context.limit &&
-            (context.clinicalCache.lexicalAmountEnd?.has(context.tokens[right.span.end].sourceStart) ||
-              isPerDoseMarker(normalizeTokenLower(context.tokens[right.span.end])))
+            !!right.synsem.head.schedule && nativeAmountAt(context, right.span.end)
           : !!left.synsem.head.schedule?.when &&
             (right.type === "dose-sign" || right.type === "head-marker-phrase" && !!right.synsem.head.dose));
       // A Time or cadence that completes the input also closes a measured
