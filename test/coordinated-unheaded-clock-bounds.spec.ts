@@ -63,3 +63,32 @@ it.each(["and", "or"])("keeps every measured %s position with one registered Met
     } else expect(rows.every(r => !r.choice)).toBe(true);
   }
 });
+
+it.each([
+  ["Apply 1 g to treatment patch 30 minutes before 08:30 or 3 g to left elbow 5 minutes after 09:00.",
+    "treatment patch", "left elbow", "6064005", "6064005", 3, "30 minutes before 08:30", "5 minutes after 09:00", true],
+  ["Take 1 tablet by mouth 15 minutes before 08:30 and 3 g to left elbow 5 minutes after 09:00.",
+    undefined, "left elbow", "26643006", undefined, 3, "15 minutes before 08:30", "5 minutes after 09:00", false],
+  ["Take 1 tablet by mouth 15 minutes before 08:30 or 2 drops in left eye 5 minutes before 10:15.",
+    undefined, "left eye", "26643006", "54485002", 2, "15 minutes before 08:30", "5 minutes before 10:15", true],
+  ["หยอด 1 หยด ในตาขวา 15 นาที หลัง 08:30 หรือ 2 หยด ตาซ้าย 5 นาที ก่อน 10:15.",
+    "right eye", "left eye", "54485002", "54485002", 2, "15 นาที หลัง 08:30", "5 นาที ก่อน 10:15", true]
+] as const)("keeps the two measured clocks on the separately selected recipients: %s",
+  (source, site1, site2, route1, route2, amount, bound1, bound2, choice) => {
+    const parsed = parseSig(source, { siteCodeMap: { "treatment patch": { text: "treatment patch",
+      coding: { system: "urn:clinic:sites", code: "custom", display: "Treatment patch" }, routeHint: "6064005" } } });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(r => [r.amounts?.[0].quantity.value, r.target?.text, r.route?.coding?.[0].code,
+        r.schedule?.recurrence?.clocks])).toEqual([[1, site1, route1, undefined], [amount, site2, route2, undefined]]);
+      expect(rows[0].syntax?.instructionGraph?.actions[0].args.find(a => a.role === "time")?.text).toBe(bound1);
+      expect(rows[1].additionalInstructions?.map(x => x.text)).toEqual([bound2]);
+      if (choice) {
+        expect(rows[0].choice?.groupId).toBeTruthy();
+        expect(rows[1].choice?.groupId).toBe(rows[0].choice!.groupId);
+        expect(rows[1].choice?.branchId).not.toBe(rows[0].choice!.branchId);
+      } else expect(rows.map(r => r.choice)).toEqual([undefined, undefined]);
+    }
+  });

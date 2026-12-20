@@ -3697,7 +3697,15 @@ function appendDefaultRelationArguments(
   const { parts, segmentEnd, input, offset, options, relation, relIndex, relationTargetEnd, duration } = c;
   const times = relationTimes;
   if (times) {
-    appendSelectedTemporalArguments(args, times, relation, measuredEventOffset ? duration : undefined);
+    // A single directed civil clock owns its adjacent displacement.
+    const time = times[0];
+    if (measuredEventOffset && times.length === 1 && duration?.span && duration.quantity &&
+        !duration.relation && time.span && time.relation === relation && isClockTimeArgument(time) &&
+        duration.span.end === offset + parts[relIndex - 1]?.sourceEnd &&
+        time.span.start === offset + parts[relIndex + 1]?.sourceStart) {
+      const span = { start: duration.span.start, end: time.span.end };
+      pushArgument(args, { ...time, quantity: duration.quantity, text: input.slice(span.start - offset, span.end - offset), span });
+    } else appendSelectedTemporalArguments(args, times, relation, measuredEventOffset ? duration : undefined);
     // A separate governed course duration follows the complete Time
     // daughter; keep both selected arguments instead of dropping the tail.
     if (duration?.span && duration.relation &&
@@ -10303,21 +10311,26 @@ export function instructionActionLexicalCandidates(
       // A timed application with a Site or a self-contained routed Method
       // is complete before the next conjunct selects its own Amount.
       if (index > argumentStart + 1 && index + 1 < end &&
-          coordinationConnectorKind(key(parts[index])) === "conjunction") {
+          coordinationConnectorKind(key(parts[index])) !== "unknown") {
         const startsMeasuredSite = !checkedMeasuredSiteBoundary && primaryAmount?.unit &&
           primaryAmount.end < index && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
-          hasSiteMeaningCandidate(parts[primaryAmount.end]);
+          (hasSiteMeaningCandidate(parts[primaryAmount.end]) || activityRelationStart !== undefined &&
+            activityRelationStart >= primaryAmount.end);
         const next = (undosed && definition.applicationVerb || startsMeasuredSite)
           ? medicationAmountAt({ tokens: parts, options, limit: end }, index + 1) : undefined;
-        if (next?.unit) {
+        if (next?.unit && !eventOffsetQuantityAt({ tokens: parts, options, limit: next.end }, index + 1) &&
+            !(options?.instructionConceptMap && activityRelationStart !== undefined &&
+              registeredArgumentEnd(parts, activityRelationStart + 1, end, sourceText, options) > index)) {
           if (startsMeasuredSite) checkedMeasuredSiteBoundary = true;
           const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
             options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
           const args = completed?.frame.args;
           let typedSite = false, endsWithTime = false, timeOnly = true, amountCount = 0, ownsAmount = false;
+          let firstTime: number | undefined;
           if (args) for (const argument of args) {
             if (argument.role === AdviceArgumentRole.Site && (argument.conceptId || argument.coding?.code)) typedSite = true;
             if (argument.role === AdviceArgumentRole.Time) {
+              if (argument.span && firstTime === undefined) firstTime = argument.span.start;
               if (argument.span?.end === parts[index - 1].sourceEnd) endsWithTime = true;
             } else {
               timeOnly = false;
@@ -10329,7 +10342,10 @@ export function instructionActionLexicalCandidates(
           }
           const timedProduct = undosed && definition.methodRouteOverride && args?.length && timeOnly &&
             completed?.frame.span.end === parts[index - 1].sourceEnd;
-          const selectedSite = typedSite && endsWithTime && (undosed && amountCount === 0 ||
+          const routeEnd = !typedSite && firstTime !== undefined && startsMeasuredSite && primaryAmount
+            ? routeEndAt?.(primaryAmount.end, false) : undefined;
+          const localRoute = routeEnd !== undefined && routeEnd < index && parts[routeEnd].sourceStart === firstTime;
+          const selectedSite = (typedSite || localRoute) && endsWithTime && (undosed && amountCount === 0 ||
             startsMeasuredSite && amountCount === 1 && ownsAmount);
           if (timedProduct || selectedSite) {
             completedValence = completed;

@@ -11,7 +11,7 @@ import { displacedTime } from "./calendar-position-domains";
 import { orderedRightOperands } from "./selected-operands";
 import { joinIndependentOperands } from "./closed-native-product";
 import { licensesTrailingEventOffset } from "./event-lexicon";
-import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
+import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, measuredClockOf, EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
 import { anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
 import { uniqueIndependentMaximum, type HpsgChartProvisional } from "./chart";
@@ -727,9 +727,14 @@ function measuredActivity(context: HpsgClauseContext, starts: Daughters, measure
   const right = orderedRightOperands(rule, context, "port");
   let result: HpsgSign | undefined;
   for (const { sign } of right(measure, starts[measure.span.end])) {
-    if (sign.type !== "event-head-sign") continue;
     const head = right.combine(measure, sign);
     if (!head) continue;
+    if (measuredClockOf(head)) {
+      if (result && !equalStructuredValues(result.synsem, head.synsem)) return;
+      result = head;
+      continue;
+    }
+    if (sign.type !== "event-head-sign") continue;
     for (const { sign: noun } of right(head, starts[head.span.end])) {
       if (noun.synsem.cont.eventSyntax?.kind !== "nominal") continue;
       const phrase = right.combine(head, noun);
@@ -1656,6 +1661,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       }
       if (!actual) break;
       const { head, valence, cont } = actual.synsem;
+      const measuredClock = offset && measuredClockOf(actual);
       const event = cont.eventSelections?.[0];
       const activity = (unify || inputs) && member.owner && event?.representation === "instruction" && event.daughters.length === 1 &&
         event.daughters[0].nominal.kind === "activity" && event.daughters[0].nominal.temporalActivity &&
@@ -1678,6 +1684,9 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
             break;
           }
         }
+      } else if (!head.schedule && measuredClock) {
+        if (time) return;
+        time = actual;
       } else if (head.schedule) {
         if (!head.schedule.sourceRanges?.length ||
             event && (cont.eventSelections!.length !== 1 || event.kind !== "complement" ||
@@ -1831,9 +1840,11 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         // A signed Route can contain a locative nominal. Require
         // agreement with the measured Method and hold only the
         // shorter Site, keeping the entire Route on that Action.
-        const routeNominal = inputs && i > at && sign.span.end === end && sign.type === "site-sign" &&
+        const routeNominal = i > at && sign.span.end === end && sign.type === "site-sign" &&
           s.valence.site && head.route?.sourceRange && head.route.code && member.owner &&
-          member.daughters.some(d => d.synsem.head.method && d.synsem.head.route?.code === head.route!.code);
+          (inputs && member.daughters.some(d => d.synsem.head.method && d.synsem.head.route?.code === head.route!.code) ||
+           dose && sign.synsem.valence.site?.routeHint === head.route.code &&
+           s.valence.site.range?.end === head.route.sourceRange.end && s.valence.site.range.start > head.route.sourceRange.start);
         // Follow the actual argument spans of a signed Clock list.
         // A numeral belongs inside its Time and a coordinator between
         // Times stays within the same local schedule.
@@ -1868,7 +1879,10 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
             s.nonlocal?.scopeRequirements?.length || s.cont.coordinationMarker || s.cont.eventSyntax?.kind === "connector" ||
             s.cont.guard || s.cont.condition || s.valence.prn && !valence.prn || s.valence.instructionCondition ||
             sign !== actual && (s.head.method || s.valence.instructionActions?.length ||
-              s.head.schedule && !head.schedule && sign !== homograph && !(actual === exclusion && i > at &&
+              s.head.schedule && !head.schedule && sign !== homograph &&
+                !(measuredClock && i === offset.span.end && sign.span.end === end && s.valence.temporal?.clocks?.length === 1 &&
+                  s.valence.temporal.clocks[0].relation === measuredClock.relation &&
+                  equalStructuredValues(s.valence.temporal.clocks[0].values, measuredClock.values)) && !(actual === exclusion && i > at &&
                 sign.span.end === end && (s.head.schedule.dayOfWeek?.length || s.head.schedule.calendarEvents?.length &&
                   s.head.schedule.calendarEvents.every(event =>
                     (cont.clinicalAdjunct?.excludedDates?.indexOf(event.isoDate) ?? -1) >= 0))) ||
@@ -3720,6 +3734,19 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           i > 0 && (!source.marker || source.link !== "alternative" && source.link !== "coordination")) return false;
       const dose = head.dose, time = head.schedule, owner = valence.instructionActions?.[0];
       if (!dose?.unit) return false;
+      const bound = measuredClockOf(source.time);
+      if (bound) {
+        const clock = valence.temporal?.clocks?.[0];
+        if (valence.temporal?.clocks?.length !== 1 || !clock || clock.selectedScope !== "procedure" ||
+            clock.owner !== owner && (!owner || !clock.owner || selectedActionOrigin(clock.owner) !== selectedActionOrigin(owner)) ||
+            clock.relation !== bound.relation || !equalStructuredValues(clock.sourceRange, bound.sourceRange) ||
+            !equalStructuredValues(clock.values, bound.values) || !equalStructuredValues(clock.arguments, bound.arguments)) return false;
+        if (owner) {
+          let belongs = false;
+          for (const arg of owner.args) if (equalStructuredValues(arg, clock.arguments![0])) { belongs = true; break; }
+          if (!belongs) return false;
+        }
+      }
       const bare = complete && !source.owner && i > 0 && explicit;
       if (explicit && !bare) {
         if (omittedMethod) return false;
@@ -3730,22 +3757,51 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             head.method?.headClass !== "administration" || head.method.procedureHead) return false;
         owners.add(source.owner);
       } else {
-        if (owner || source.owner || head.method || dose.actionBinding || dose.clinicalQuantity ||
-            head.route || valence.site || source.daughters.length !== 2) return false;
+        if (owner || source.owner || head.method || dose.actionBinding || dose.clinicalQuantity) return false;
+        if (valence.site) {
+          if (!bound || source.daughters.length !== 3) return false;
+          let local = false;
+          for (const daughter of source.daughters) {
+            if (!daughter.synsem.valence.site) continue;
+            local = equalStructuredValues(daughter.synsem.valence.site, valence.site) &&
+              equalStructuredValues(daughter.synsem.head.route, head.route);
+            break;
+          }
+          if (!local) return false;
+        } else if (head.route || source.daughters.length !== 2) return false;
         if (bare) {
           if (owners.size !== 1) return false;
           omittedMethod = true;
         }
       }
-      if (!!head.route !== hasRoute && !(bare && methodRoute) ||
-          !time?.timeOfDay?.length || time.timeOfDay.length !== 1 ||
-          Object.keys(time).some(key => key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass") ||
-          !!valence.site !== hasSite || valence.site?.coordination || valence.prn || valence.instructions?.length ||
+      if (!!head.route !== hasRoute && !(bare && (methodRoute || bound && valence.site && complete && (hasSite || first.route))) ||
+          (time ? time.timeOfDay?.length !== 1 ||
+            Object.keys(time).some(key => key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass") : !bound) ||
+          !!valence.site !== hasSite && !(complete && bound && valence.site && !hasSite) || valence.site?.coordination || valence.prn || valence.instructions?.length ||
           valence.patientInstruction || valence.instructionCondition || valence.instructionWithholding?.some(h => !h.requiresNegation) ||
           cont.clauseKind !== "administration" || cont.guard || cont.condition ||
           cont.scopedAdministrations?.length || cont.clinicalAdjunct || cont.eventSelections?.length ||
           cont.instructionRelationMarkers?.length || cont.regimenAdjustment || cont.utterance ||
           sign.synsem.nonlocal?.scopeRequirements?.length) return false;
+    }
+    return true;
+  }
+  /** A locally measured Time belongs to the original Amount and Site.
+   * A coordinated instruction must retain that bound without donating a
+   * Route or promoting the clock anchor to an exact administration time. */
+  function retainedMeasuredRecipients(operands: readonly HpsgSign[], root: HpsgSign): boolean {
+    const rows = root.synsem.cont.utterance?.members;
+    for (let i = 0; i < operands.length; i++) {
+      const bound = measuredClockOf(members[i].time);
+      if (!bound) continue;
+      const before = operands[i].synsem, after = rows?.[i]?.synsem;
+      if (!after || !equalStructuredValues(before.valence.site, after.valence.site) || after.head.schedule?.timeOfDay?.length ||
+          before.valence.site && after.head.route?.code !== before.head.route?.code &&
+          after.head.route?.code !== before.valence.site.routeHint) return false;
+      const clock = after.valence.temporal?.clocks?.[0];
+      if (after.valence.temporal?.clocks?.length !== 1 || clock?.relation !== bound.relation ||
+          !equalStructuredValues(clock?.arguments, bound.arguments) || !equalStructuredValues(clock?.sourceRange, bound.sourceRange))
+        return false;
     }
     return true;
   }
@@ -4885,7 +4941,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             } else tail = registeredNativeDaughter(utterance, context, marker!, operands[i]);
             joined = tail && registeredNativeDaughter(utterance, context, joined, tail);
           }
-          if (joined && joined.consumedTokenIndices.length === limit && this.owns(joined)) {
+          if (joined && joined.consumedTokenIndices.length === limit && this.owns(joined) && retainedMeasuredRecipients(operands, joined)) {
             if (!course) return joined;
             const rows = joined.synsem.cont.utterance?.members;
             if (!joined.warnings?.length && rows?.length === members.length && rows.every((r, i) =>

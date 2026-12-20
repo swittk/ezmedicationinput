@@ -1,3 +1,4 @@
+import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { selectNativeAdditionalInstruction } from "./instruction-wording";
 import type { HpsgInstructionFeature } from "./signature";
 import type { CanonicalEvidence } from "../types";
@@ -59,6 +60,21 @@ import {
 import { combineSignFeatureStructures } from "./feature-structure";
 import { directArticleSite, registeredArticleSiteSynsem } from "./rules/site-rules";
 import { intrinsicActionDirective, publishSelectedActionOccurrences, selectedActionOwnsMethod } from "./action-binding";
+
+/** Measured Clock complements carry their bound on temporal valence,
+ * not in a timeOfDay schedule. Only the registered complete phrase and
+ * its exact quantity-bearing, normalized daughter prove the bound. */
+export function measuredClockOf(sign: HpsgSign | undefined) {
+  if (!sign || !HPSG_TYPE_SYSTEM.isSubtype(sign.type, "event-complement-phrase") ||
+      sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+  const clocks = sign.synsem.valence.temporal?.clocks;
+  if (clocks?.length !== 1) return;
+  const clock = clocks[0], arg = clock.arguments?.[0];
+  if (clock.arguments?.length === 1 && clock.values.length === 1 && arg?.quantity &&
+      arg.role === AdviceArgumentRole.Time && arg.normalized === clock.values[0] &&
+      arg.relation === clock.relation && arg.span?.start === clock.sourceRange.start &&
+      arg.span.end === clock.sourceRange.end) return clock;
+}
 
 export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {
