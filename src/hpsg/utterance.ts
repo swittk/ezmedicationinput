@@ -2174,8 +2174,9 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // A written conjunction can also join one complete warning of its own.
   // A conjoined rinse can still belong to the preceding instruction.
   // An implicit coordination still belongs to the procedure series.
-  // Only an independent link or an overt conjunction marks a closing step.
-  const ownStep = (slot === AdjunctSlot.Independent || slot === AdjunctSlot.Conjunction) &&
+  // An ingestion with its own Manner can also close after a comma.
+  const ownStep = (slot === AdjunctSlot.Independent || slot === AdjunctSlot.Conjunction ||
+    right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "ingest") &&
     standaloneStep(right) && (implicit ||
     right.synsem.valence.instructionActions![0].predicate.semanticClass !== "cleanse");
   const ownWarning = standaloneWarning(right) || ownStep;

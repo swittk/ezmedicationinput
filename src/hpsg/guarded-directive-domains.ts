@@ -3386,7 +3386,9 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
-  if (result && plainScopeTarget(sign.synsem)) {
+  // A marked schedule alone still needs its recipient. It does not
+  // supply the leading marker of a medication condition target.
+  if (result && (result.members || !result.schedule) && plainScopeTarget(sign.synsem)) {
     // Only a real explicit coordinator occupying the left source boundary
     // is an outstanding left dependency through a following head refinement.
     if (marker && !marker.implicit && marker.sourceRange &&
