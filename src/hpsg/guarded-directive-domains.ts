@@ -5204,7 +5204,8 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     const marker = markerFirst ? a : b;
     const operator = markerFirst ?? markerLast;
     if (marker.kind !== "conjunction-marker" && marker.kind !== "predicate-boundary" && marker.kind !== "scalar-unification") return;
-    if (operator === "disjunction" && source.kind === "scalar-unification" && !independentPositiveConjunct(source)) return;
+    if (operator === "disjunction" && source.kind === "scalar-unification" && !independentPositiveConjunct(source) &&
+        !signedConjunct(source) && source.directiveCoordination !== "ancillary") return;
     const connector = marker.kind === "scalar-unification" ? marker.traits : SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker;
     const schema = selectSchema(markerFirst ? connector : source.traits, markerFirst ? source.traits : connector);
     if (schema?.construction.kind !== "head-marker" ||
@@ -5227,8 +5228,9 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   if (leftMarked === rightMarked) return;
   const marked = leftMarked ? first : second, plain = leftMarked ? second : first;
   const target = marked.directiveCoordination === "marked-target" ? marked : plain;
-  if (marked.pendingActionOperator === "disjunction" && !independentPositiveConjunct(plain)) return;
-  const procedureToAdmin = first === marked && marked.directiveCoordination === "marked-ancillary" &&
+  if (marked.pendingActionOperator === "disjunction" && !independentPositiveConjunct(plain) &&
+      !signedConjunct(plain) && plain.directiveCoordination !== "ancillary") return;
+  const procedureToAdmin = marked.pendingActionOperator !== "disjunction" && first === marked && marked.directiveCoordination === "marked-ancillary" &&
     (marked.localProcedureActivity === "bound" || marked.independentAdvice) && positiveAdministrationRecipient(plain);
   const independent = marked.directiveCoordination === "marked-ancillary" &&
     (marked.ownsProcedureActivities && plain.ownsProcedureActivities ||
@@ -6596,7 +6598,7 @@ function afterSentenceBoundary(context: HpsgClauseContext, start: number): boole
 }
 
 export function guardedSequenceAdvice(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
-  return value.kind === "guarded-scalar" && (value.followUp || value.declaredSafetyScope) === true && value.members === 1 && !value.prn &&
+  return value.kind === "guarded-scalar" && (value.followUp || value.declaredSafetyScope) === true && value.members > 0 && !value.prn &&
     !value.schedule && !value.signedNegative && !(value.traits & SIGN_TRAIT_BITS.dose);
 }
 
@@ -7065,7 +7067,7 @@ function retainProceduralAdministration(value: ScalarUnificationConstraint): Sca
 }
 
 function closedSignedConsequent(value: IndependentActionInput): value is GuardedScalarConstraint {
-  return value.kind === "guarded-scalar" && value.directiveScope === "fronted" && !!value.signedNegative &&
+  return value.kind === "guarded-scalar" && value.directiveScope === "fronted" &&
     value.scopeOwner && value.members > 0 && !value.measuredProhibition && !value.measuredWithholdTarget &&
     !value.preparationBinding && !value.schedule && !value.prn && !value.cycle &&
     value.pendingStart === undefined && value.pendingEnd === undefined;

@@ -2623,6 +2623,7 @@
         "นอนราบ"
       ],
       "procedural": true,
+      "safetyScopeTarget": true,
       "argumentParser": "duration-activity",
       "realizer": "duration-activity"
     },
