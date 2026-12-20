@@ -1320,6 +1320,17 @@ export function resolveBodySiteLexemeMeaning(
   return bodySiteLexeme(text, customSiteMap, context, requireDefinition, true);
 }
 
+/** A detached suffix can only complete an exact lexical site. */
+export function suffixedSiteAt(parts: readonly import("./lexer/token-types").LexToken[], organ: number,
+  start: number, limit: number, map?: Record<string, BodySiteDefinition>) {
+  const length = parts[start]?.siteSuffixLength;
+  if (!length || start + length > limit || organ < 0) return;
+  let name = parts[organ].original;
+  for (let i = start; i < start + length; i++) name += parts[i].original;
+  const definition = resolveBodySiteLexemeMeaning(name, map, undefined, true)?.definition;
+  if (definition) return { name, definition, length };
+}
+
 function bodySiteLexeme(
   text: string, customSiteMap: Record<string, BodySiteDefinition> | undefined,
   context: BodySitePhraseContext | undefined, requireDefinition: boolean, deferred: boolean

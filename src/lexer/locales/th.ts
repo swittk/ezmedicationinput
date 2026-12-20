@@ -1434,6 +1434,8 @@ export function applyThaiLocaleLexicon(
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
       (durationRangeStarts ??= []).push(end);
     token.index = end;
+    if (token.lower === "ข้างขวา" || token.lower === "ข้างซ้าย") token.siteSuffixLength = 1;
+    else if (token.lower === "ข้าง" && (dot?.lower === "ขวา" || dot?.lower === "ซ้าย")) token.siteSuffixLength = 2;
     for (const suffix of fixedLexicalClockSuffixSequences) {
       if (clockSuffixMatches(normalized, index, token, suffix)) {
         token.clockSuffixLength = suffix.length;

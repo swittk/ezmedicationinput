@@ -15,7 +15,7 @@ import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, longest
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
-  resolveBodySiteLexemeMeaning, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
+  suffixedSiteAt, resolveBodySiteLexemeMeaning, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
   registeredBodySitePrefixes, registeredBodySiteSuffix,
   resolveBodySitePhraseMeaning,
@@ -6847,6 +6847,8 @@ export function organRestatedAfterAmount(
   for (let start = organ + 1; start < end && start <= organ + 2; start++) {
     const amount = medicationAmountAt({ tokens: parts, options, limit: end }, start);
     if (!amount) continue;
+    if (parts[amount.end]?.siteSuffixLength && suffixedSiteAt(parts, organ, amount.end, end, options?.siteCodeMap))
+      return true;
     for (let stop = Math.min(end, amount.end + 4); stop > amount.end; stop--) {
       const sided = siteCodingAt(parts, amount.end, stop, options);
       if (sided && lateralizesBodySite({ coding: region }, { coding: sided })) return true;

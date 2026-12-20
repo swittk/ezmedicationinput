@@ -17,7 +17,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition, type TextRange } from "../../types";
-import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexemeMeaning, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { suffixedSiteAt, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexemeMeaning, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, registeredBodySitePrefixes, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -1275,6 +1275,18 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
           synsem, siteTokenIndices: tokens.map(token => token.index), score: 8 + tokens.length }));
       });
   }
+  if (!sites.length && first?.siteSuffixLength) {
+    // A unit can also be a Method. Use the measured daughter ending
+    // here, without looking past its adjacent organ and per-dose marker.
+    for (let amount = start - 1; amount > 0 && start - amount <= 3; amount--) {
+      if (explicitDoseLexicalEnd(context.tokens, amount, context.options, start) !== start) continue;
+      const organ = amount - (isPerDoseMarker(normalizeTokenLower(context.tokens[amount - 1])) ? 2 : 1);
+      const site = suffixedSiteAt(context.tokens, organ, start, context.limit, map);
+      const tokens = site && tokensAvailable(context, start, site.length);
+      if (site && tokens) return [lateralEllipsisSign(context, tokens, site.definition, site.name)];
+      break;
+    }
+  }
   if (sites.length || !first || !start || !pairedSide) return sites;
   // The lexical lookahead used by generic advice must see the same open
   // complement. Only the selected measured site can discharge it.
@@ -1296,6 +1308,32 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
   return sites;
 }
 
+function lateralEllipsisSign(context: HpsgClauseContext, tokens: Token[], definition: BodySiteDefinition, name?: string) {
+  const sourceText = joinTokenText(tokens), range = rangeFromTokens(tokens);
+  return lexicalSign({
+    type: "site-sign", rule: "hpsg.lex.site.lateral-ellipsis", tokens,
+    synsem: {
+      head: { route: definition.routeHint ? { code: definition.routeHint } : undefined },
+      valence: { site: {
+        text: definition.text ?? name, i18n: definition.i18n, coding: definition.coding,
+        treatmentLocus: definition.treatmentLocus ? true : undefined,
+        routeHint: definition.routeHint, administrationTargetCount: definition.administrationTargetCount ??
+          getBodySiteAdministrationTargetCount(definition),
+        source: "text", range,
+        lookupRequest: {
+          originalText: sourceText, text: sourceText, normalized: sourceText.toLowerCase(),
+          canonical: normalizeBodySiteKey(definition.text ?? name ?? sourceText), isProbe: false,
+          inputText: context.state.input,
+          sourceText: range ? context.state.input.slice(range.start, range.end) : sourceText,
+          range
+        }
+      } },
+      cont: { clauseKind: "administration" }
+    },
+    siteTokenIndices: tokens.map(token => token.index), score: 9
+  });
+}
+
 function closedBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     const signs: HpsgSign[] = [];
     const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1306,31 +1344,7 @@ function closedBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     if (start === 0 && context.inheritedSite &&
         explicitDoseLexicalEnd(context.tokens, start + 1, context.options, context.limit) !== undefined) {
       const definition = inheritedLateralSite(context, first);
-      if (definition) {
-        const sourceText = joinTokenText([first]), range = rangeFromTokens([first]);
-        return [lexicalSign({
-          type: "site-sign", rule: "hpsg.lex.site.lateral-ellipsis", tokens: [first],
-          synsem: {
-            head: { route: definition.routeHint ? { code: definition.routeHint } : undefined },
-            valence: { site: {
-              text: definition.text, i18n: definition.i18n, coding: definition.coding,
-              treatmentLocus: definition.treatmentLocus ? true : undefined,
-              routeHint: definition.routeHint, administrationTargetCount: definition.administrationTargetCount ??
-                getBodySiteAdministrationTargetCount(definition),
-              source: "text", range,
-              lookupRequest: {
-                originalText: sourceText, text: sourceText, normalized: sourceText.toLowerCase(),
-                canonical: normalizeBodySiteKey(definition.text ?? sourceText), isProbe: false,
-                inputText: context.state.input,
-                sourceText: range ? context.state.input.slice(range.start, range.end) : sourceText,
-                range
-              }
-            } },
-            cont: { clauseKind: "administration" }
-          },
-          siteTokenIndices: [first.index], score: 9
-        })];
-      }
+      if (definition) return [lateralEllipsisSign(context, [first], definition)];
     }
     if (BODY_SITE_LATERALITIES.some(value => value.textPrefix === firstLower) &&
         explicitDoseLexicalEnd(context.tokens, start + 1, context.options, context.limit) !== undefined &&

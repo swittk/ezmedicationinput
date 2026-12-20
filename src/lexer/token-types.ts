@@ -33,6 +33,8 @@ export interface LexToken {
   parenthesis?: { start: number; end: number; previousEnd?: number };
   /** Provider-owned clock suffix extent, starting at this token and retaining all source tokens. */
   clockSuffixLength?: number;
+  /** Provider-owned extent of a detached anatomical suffix after a dose. */
+  siteSuffixLength?: number;
   /** Provider-owned period denominator, distinct from a frequency adverb with the same canonical lexeme. */
   unitDenominator?: true;
   /** This frequency lexeme states its own count and cannot accept another cardinal. */
