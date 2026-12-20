@@ -149,7 +149,7 @@ import {
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText,
+  beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, selectedCourseConditionDaughters, coursePositionOwner, closedScopedAdvice,
 } from "./utterance";
 
@@ -13010,11 +13010,7 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
     const sentence = isSentenceBoundaryChar(context.state.input, token.sourceStart);
     const row = starts[i];
     if (!sentence && (!includeClosedSequence || !hardConditionDelimiter(token) ||
-        !row?.some(({ sign }) => {
-          const edges = sign?.synsem.cont.instructionRelationMarkers;
-          return sign?.span.end === i + 1 && edges?.length === 1 &&
-            edges[0].kind === AdviceRelation.Then && edges[0].implicit;
-        }))) continue;
+        !row?.some(({ sign }) => sign && implicitSequenceDelimiter(sign)))) continue;
     let link: HpsgSign | undefined, dependentEnd: number | undefined;
     for (const { sign } of row ?? []) {
       if (!sign) return;

@@ -21055,6 +21055,13 @@ function postposedTextCandidate(sign: HpsgSign): boolean {
 }
 const closedAuthoredSource = new WeakMap<HpsgClauseContext, WeakSet<HpsgSign>>();
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, boolean>>();
+/** A single original separator can carry a registered independent Then even
+ * when it is a scope delimiter rather than sentence-ending punctuation. */
+export function implicitSequenceDelimiter(sign: HpsgSign): boolean {
+  const edges = sign.synsem.cont.instructionRelationMarkers;
+  return sign.span.end === sign.span.start + 1 && edges?.length === 1 &&
+    edges[0].kind === AdviceRelation.Then && !!edges[0].implicit;
+}
 export function beginsIndependentDirective(context: HpsgClauseContext, start: number): boolean {
   return start === 0 || independentDirectiveStarts.get(context)?.has(start) === true;
 }
@@ -21069,12 +21076,13 @@ export function certifyAuthoredText(
   let independent: Map<number, boolean> | undefined;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
-    if (!isSentenceBoundaryChar(token.original, 0)) continue;
+    const sentence = isSentenceBoundaryChar(token.original, 0);
+    if (!sentence && !hardConditionDelimiter(token)) continue;
     for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
-      if (!sawCandidate && postposedTextCandidate(sign)) sawCandidate = true;
+      if (sentence && !sawCandidate && postposedTextCandidate(sign)) sawCandidate = true;
       if (sign.span.end === i + 1 && utteranceLink(sign)?.kind === "independent" &&
-          isSentenceBoundaryChar(context.state.input, token.sourceStart)) {
+          (isSentenceBoundaryChar(context.state.input, token.sourceStart) || !sentence && implicitSequenceDelimiter(sign))) {
         independent ??= new Map();
         if (!independent.has(sign.span.end)) {
           let predicate = false;

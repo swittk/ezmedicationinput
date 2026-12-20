@@ -200,7 +200,9 @@ it.each([
 
 it.each([
   ["If irritated, clean skin. If redness develops, wash hands. If needed, rinse the eye.", ["clean skin", "wash hands", "rinse the eye"], ["irritated", "redness develops", "needed"]],
-  ["If flagstone, wash hands. If sapphire, clean skin.", ["wash hands", "clean skin"], ["flagstone", "sapphire"]]
+  ["If flagstone, wash hands. If sapphire, clean skin.", ["wash hands", "clean skin"], ["flagstone", "sapphire"]],
+  ["If irritated, clean skin; if redness develops, wash hands; if needed, rinse the eye;", ["clean skin", "wash hands", "rinse the eye"], ["irritated", "redness develops", "needed"]],
+  ["If flagstone, wash hands; if sapphire, clean skin;", ["wash hands", "clean skin"], ["flagstone", "sapphire"]]
 ] as const)("retains each guarded sentence before a separate measured instruction: %s", (prefix, actions, guards) => {
   const source = prefix + " Take 1 tablet by mouth daily";
   const p = parseSig(source, { symptomMap: {
