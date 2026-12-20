@@ -90,6 +90,8 @@ export type ForestSpanAdmission = ((start: number, end: number,
   /** A sealed lexical cover can prove a permanent absence, independently
    * of any live source publication. A false result never enters deferral. */
   readonly sealed?: {
+    /** Original chart constituents with independently closed local dependencies. */
+    readonly constituents?: readonly HpsgSign[];
     readonly association?: ForestSourceAssociation;
     admits(start: number, end: number): boolean;
     end(start: number): number;

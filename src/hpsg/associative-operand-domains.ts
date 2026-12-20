@@ -5,11 +5,11 @@ import { joinIndependentOperands } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
 import { eventDaughterRelation, lexicalEventComplement } from "./event-constituents";
 import { unboundConjunctiveClockPositions } from "./action-scope";
-import type { ForestSpanAdmission } from "./constraint-forest";
-import type { PredicateBoundaryConstraint, PreparedConjunctionConstraint, ScalarUnificationConstraint } from "./guarded-directive-domains";
 import { scalarEventAt } from "./utterance";
+import type { ForestSpanAdmission } from "./constraint-forest";
+import { scalarUnificationConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint } from "./guarded-directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
-import { ProhibitionSlot, type HpsgActiveConstraint, type HpsgDaughterJoin, type HpsgMotherAcceptance, type HpsgRestrictedProduction, type HpsgPhraseRule, type HpsgSign } from "./signature";
+import { ProhibitionSlot, type HpsgActiveConstraint, type HpsgMotherAcceptance, type HpsgDaughterJoin, type HpsgRestrictedProduction, type HpsgPhraseRule, type HpsgSign } from "./signature";
 
 type Rows = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -341,4 +341,92 @@ export function closedEventCoordination(context: HpsgClauseContext, rows: Rows, 
   if (at !== hi || links.length === 0) return;
   const group = closedCoordination(context, rule, terms, links);
   return group?.span.start === lo && group.span.end === hi ? group : undefined;
+}
+
+/** Share a constituent, not a sentence verdict. All registered operations
+ * outside its two closed frontiers still compete, with the original HPSG sign. */
+export function closedArgumentConstituents(signs: readonly HpsgSign[], limit: number): ForestSpanAdmission | undefined {
+  if (!signs.length) return;
+  const interior = new Uint8Array(limit + 1);
+  let previousEnd = 0;
+  for (const { span: { start, end } } of signs) {
+    // Overlapping certificates are not independent outside frontiers.
+    if (start < previousEnd || start >= end || end > limit) return;
+    interior.fill(1, start + 1, end);
+    previousEnd = end;
+  }
+  const admits = (i: number, j: number) => !interior[i] && !interior[j];
+  return Object.assign(admits, {sealed: {constituents: signs, admits,
+    end: (i: number) => interior[i] ? i : limit,
+    admitsOperation: (_rule: object, i: number, split: number, j: number) => !interior[split] && admits(i, j)
+  }});
+}
+
+/** A registered governor already requires one exact ordered Time argument.
+ * Certify that every local alternative is a daughter of that argument, not
+ * another scope. Use the registered constituent rule for every actual join
+ * and the unifier's own receiving identity for the complete result. */
+export function witnessedSelectedEventArgument(context: HpsgClauseContext, rows: Rows,
+  rule: HpsgPhraseRule<HpsgClauseContext>): ForestSpanAdmission | undefined {
+  let owner: AdviceFrame | undefined, identity: string | undefined;
+  for (const {sign} of rows[0] ?? []) {
+    if (!sign) return;
+    for (const action of sign.synsem.valence.instructionActions ?? []) {
+      const origin = selectedActionOrigin(action);
+      if (origin.args.length < 2 || origin.args[origin.args.length - 2].role !== AdviceArgumentRole.Time ||
+          origin.args[origin.args.length - 1].role !== AdviceArgumentRole.Time) return;
+      if (owner && origin !== owner) return;
+      owner = origin;
+      const slot = scalarUnificationConstraint(sign, context);
+      if (slot?.kind !== "scalar-unification" || !slot.localTimeIdentity ||
+          identity && identity !== slot.localTimeIdentity) return;
+      identity = slot.localTimeIdentity;
+    }
+  }
+  if (!identity || !owner || owner.span.end !== context.tokens[context.limit - 1].sourceEnd) return;
+  let firstTime = 0;
+  while (firstTime < owner.args.length && owner.args[firstTime].role !== AdviceArgumentRole.Time) firstTime++;
+  if (owner.args.length - firstTime < 2) return;
+  // Every other lexical reading in the prefix must be either an inert
+  // Event word or this very Action's selected Site. A registered competing
+  // Dose, Method, schedule or cross-boundary lexeme keeps its full chart.
+  let lo = -1;
+  for (let i = 0; i < context.limit && lo < 0; i++) {
+    for (const {sign} of rows[i] ?? []) {
+      if (!sign) return;
+      if (sign.synsem.cont.eventSyntax?.kind === "phrase") { lo = i; break; }
+    }
+  }
+  if (lo < 0) return;
+  for (let i = 0; i < lo; i++) for (const {sign} of rows[i] ?? []) {
+    if (!sign || sign.warnings?.length || sign.span.end > lo) return;
+    const s = sign.synsem, syntax = s.cont.eventSyntax;
+    if (s.nonlocal && !only(s.nonlocal)) return;
+    if (s.valence.instructionActions?.length) {
+      if (i !== 0 || !only(s.head, "method", "route") ||
+          !only(s.valence, "instructionActions", "instructionDirectives") || !only(s.cont, "clauseKind")) return;
+      for (const action of s.valence.instructionActions) if (selectedActionOrigin(action) !== owner) return;
+    } else if (only(s.head) && only(s.valence) && only(s.cont, "eventSyntax") && syntax &&
+        (syntax.kind === "modifier" || syntax.kind === "nominal" && i === 0 &&
+          syntax.nominal.kind === "activity" && !syntax.nominal.action && !syntax.nominal.siteValence)) {
+      continue;
+    } else {
+      const site = s.valence.site, range = site?.range;
+      if (!site?.coding?.code || !range || !only(s.head, "route") || !only(s.valence, "site") || !only(s.cont, "clauseKind") ||
+          site.coordination || site.restrictions?.length || site.lateralComplementRequired || site.spatialRelation) return;
+      let selected = false;
+      for (let j = 0; j < firstTime; j++) {
+        const arg = owner.args[j];
+        if (arg.role === AdviceArgumentRole.Site && arg.coding?.code === site.coding.code &&
+            arg.coding.system === site.coding.system && arg.span && arg.span.start <= range.start &&
+            arg.span.end === range.end) { selected = true; break; }
+      }
+      if (!selected) return;
+    }
+  }
+  const group = closedEventCoordination(context, rows, lo, context.limit, rule, "conjunction");
+  if (!group) return;
+  const supply = scalarUnificationConstraint(group, context);
+  return supply?.kind === "scalar-unification" && supply.localTimeIdentity === identity
+    ? closedArgumentConstituents([group], context.limit) : undefined;
 }

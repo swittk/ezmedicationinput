@@ -4339,6 +4339,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   lexicalClosure?.prepare?.(context, agenda.length, start => byStart[start]);
   const dependencyCut = options.bestOnly && !grammar.observedFeatureStructure
     ? lexicalClosure?.nativeDependencyCut?.(context, grammar, byStart) : undefined;
+  if (dependencyCut?.sealed?.constituents)
+    for (const sign of dependencyCut.sealed.constituents) enqueue(sign);
 
   let forestRelations: ForestDaughterRelations<TContext> | undefined;
   if (!postings) {

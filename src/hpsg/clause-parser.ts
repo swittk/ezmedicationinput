@@ -1,4 +1,4 @@
-import { associativeArgumentFrontiers, witnessedPositionArgument, witnessedSiteArgument } from "./associative-operand-domains";
+import { associativeArgumentFrontiers, witnessedPositionArgument, witnessedSiteArgument, witnessedSelectedEventArgument } from "./associative-operand-domains";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -15029,8 +15029,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
-      if (grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1)
+      if (grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1) {
         context.clinicalCache.governedMarkerRelation = governedMarkerRelation(context, starts);
+        const selected = witnessedSelectedEventArgument(context, starts, EVENT_CONSTITUENT_PHRASE_RULE);
+        if (selected) return selected;
+      }
       const closedTail = (start: number, end: number) =>
         groundedSentenceRegion(context, starts, start, end, true, true, false, true);
       return witnessedSiteArgument(context, starts, UNIFY_ADJACENT) ?? anchoredSiteCoverage(context, starts, UNIFY_ADJACENT, closedTail) ??
