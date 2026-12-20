@@ -24,7 +24,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { timedFollowUp, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -25226,7 +25226,7 @@ function independentProcedureCoordination(source: ScalarUnificationConstraint | 
 function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(context, source, start);
-  if (source.precedingProcedure && source.type === "head-marker-phrase")
+  if ((source.precedingProcedure || timedFollowUp(source)) && source.type === "head-marker-phrase")
     return { key: "foreign-marked-procedure-administration:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
@@ -30834,6 +30834,10 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
   if (source?.kind === "scalar-unification" && source.precedingProcedure && source.type === "head-marker-phrase" &&
       left.stage === "scalar-source" && left.source.precedingProcedure &&
       (right.stage === "alternative-marker" || right.stage === "conjunction-marker" || right.stage === "sequence-marker")) return source;
+  if (source?.kind === "scalar-unification" && left.stage === "scalar-source" && timedFollowUp(left.source) &&
+      (source.type === "head-marker-phrase" && timedFollowUp(source) && right.stage === "implicit-then-marker" ||
+       source.precedingProcedure && right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose))
+    return source;
   const prior = source?.kind === "scalar-unification" ? source.nestedAdministration : undefined;
   const operand = right.stage === "scalar-source" ? right.source.nestedAdministration : undefined;
   if (source?.kind === "scalar-unification" && source.precedingProcedure &&

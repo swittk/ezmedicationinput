@@ -3,7 +3,7 @@ import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { AdviceForce, type AdviceFrame, type FhirDosage } from "../src/types";
 import {
   AdviceArgumentRole, AdviceRelation, FhirPeriodUnit, calculateTotalUnits,
-  formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
+  formatSig, getMedicationInstructionAction, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
   toFhirR5Dosages, type CanonicalCourse, type ParseOptions
 } from "../src";
 
@@ -222,6 +222,25 @@ it.each([
     expect(nextDueDoses(input, query)).toEqual(["2027-01-01T12:00:00+00:00", "2027-01-02T12:00:00+00:00"]);
     expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 2, unit: "tab" });
+  }
+});
+
+it.each([
+  ["daily at 07:00. Take 1 tablet at noon.", ["QD", "07:00:00"], "12:00"],
+  ["at 07:00. Take 1 tablet at noon.", ["07:00:00"], "12:00"],
+  ["daily. At 07:00 take 1 tablet.", ["QD"], "07:00"]
+] as const)("keeps the provider action's Time on its own side of the stop in %s", (suffix, times, due) => {
+  const pagex = { ...getMedicationInstructionAction("call")!, code: "pagex", i18n: { en: "pagex" } };
+  for (const input of views("Pagex the clinic " + suffix, { instructionActionMap: { pagex } })) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    const actions = rows[0].syntax!.instructionGraph!.actions;
+    expect(actions).toHaveLength(1);
+    expect(actions[0].predicate.lemma).toBe("pagex");
+    expect(actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Time).map(arg => arg.normalized)).toEqual(times);
+    expect(nextDueDoses(input, { from: start, orderedAt: start, timeZone: "UTC", limit: 1 }))
+      .toEqual(["2027-01-01T" + due + ":00+00:00"]);
   }
 });
 
