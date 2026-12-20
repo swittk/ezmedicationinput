@@ -349,11 +349,17 @@ function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, inde
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
   if (closedLiteralInstructionOperand(sign)) return true;
+  // A methodless procedure inside a temporal complement is the
+  // governor's Activity, not an independent head of the next sequence.
+  const prior = !sign.synsem.head.method && sign.span.start > 0
+    ? resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[sign.span.start - 1])) : undefined;
   // A Site inside a larger nominal stays a complement of the preparatory
   // instruction. A standalone location can head its own procedure.
   if (scheduledNominalAction(sign) ||
       (link.kind === "independent" && link.implicit || link.kind === "sequence") &&
-        (closedSelectedProcedureSite(sign) && !sign.synsem.valence.site?.nominalRange || closedIndependentProcedure(sign, context.options) || closedLocalSiteQualifier(sign) ||
+        (closedSelectedProcedureSite(sign) && !sign.synsem.valence.site?.nominalRange ||
+          prior !== AdviceRelation.Before && prior !== AdviceRelation.After && closedIndependentProcedure(sign, context.options) ||
+          closedLocalSiteQualifier(sign) ||
           closedElapsedProcedureStep(sign, context))) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
   if (sign.span.start !== 0) return false;
