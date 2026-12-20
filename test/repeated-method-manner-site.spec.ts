@@ -47,6 +47,21 @@ describe("repeated administration with a selected Manner and Site", () => {
     expect(parsed.fhir[1].doseAndRate?.[0]?.doseQuantity?.value).not.toBe(1);
   });
 
+  it("keeps the second site's need indication off the scheduled cream", () => {
+    const p = parseSig("Apply 1 g cream BID; apply thinly to affected area as needed");
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const wire of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(rows[0].schedule?.recurrence?.frequency).toBe(2);
+      expect(rows[0].asNeeded).toBeFalsy();
+      expect(rows[1].target?.text).toBe("affected area");
+      expect(rows[1].asNeeded).toBe(true);
+      expect(rows[1].amounts?.length ?? 0).toBe(0);
+    }
+  });
+
   it("never treats a negative instruction as the dose's Site", () => {
     const parsed = parseSig("Apply 1 g cream BID; do not apply thinly to affected area");
     expect(parsed.fhir).toHaveLength(1);

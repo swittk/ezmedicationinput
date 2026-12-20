@@ -24654,6 +24654,20 @@ function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
   if (duration.kind === "duration") return duration.sourceRange;
 }
 
+/** A Manner can intervene between the selected Method and its Site.
+ * Both arguments belong to the same original Action. */
+function mannerBeforeSelectedSite(owner: AdviceFrame, site?: TextRange): TextRange | undefined {
+  if (owner.args.length !== 2) return;
+  const [first, second] = owner.args;
+  const manner = first.role === AdviceArgumentRole.Manner ? first : second;
+  const recipient = manner === first ? second : first;
+  if (manner.role !== AdviceArgumentRole.Manner || !manner.span ||
+      recipient.role !== AdviceArgumentRole.Site || !recipient.span || recipient.span.end !== owner.span.end ||
+      manner.span.end > recipient.span.start ||
+      site && (recipient.span.start !== site.start || recipient.span.end !== site.end)) return;
+  return manner.span;
+}
+
 /** The Method itself can carry temporal arguments without an authored Amount.
  * This observation preserves the selected positive Action; it supplies no Dose. */
 function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, source: ScalarUnificationConstraint): ScalarAdministrationReceivingRead | undefined {
@@ -24688,6 +24702,9 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       const range = argument.span;
       if (!range || range.end <= end) continue;
       if (argument === nominal && action.args.length === 2) continue;
+      if (argument.role === AdviceArgumentRole.Manner && source.pendingSiteHead === selectedActionOrigin(action) &&
+          mannerBeforeSelectedSite(action) === range &&
+          context.tokens[sign.span.end]?.sourceStart === range.start) continue;
       if (range.start < end || requiredSite && (!selectedProcedureTime || argument.role !== AdviceArgumentRole.Time || requiredSite.end > range.start) || requiredIndication) return;
       if (argument.role === AdviceArgumentRole.Site && !valence.site && !requiredTime && !requiredCourse &&
           (range.end === action.span.end || selectedProcedureTime)) requiredSite = range;
@@ -25217,6 +25234,14 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         dimensions: left.dimensions | ScalarModifierDimension.ActivityTime,
         openDirectiveEnd: source.pendingEnd, directiveClosed: source.pendingEnd === undefined }, start, end);
   }
+  if (source.pendingSiteHead && source.type === "head-adjunct-phrase" && left?.kind === "scalar-administration" &&
+      left.unmeasured && left.requiredSite && !right && source.pendingEnd === left.requiredSite.end &&
+      source.pendingSiteHead.span.start === context.tokens[start].sourceStart) {
+    const manner = mannerBeforeSelectedSite(source.pendingSiteHead, left.requiredSite);
+    // Only the Manner was discharged. The same Site is still required.
+    if (manner?.start === context.tokens[split].sourceStart && manner.end === context.tokens[end - 1].sourceEnd)
+      return left;
+  }
   if (source.localArgument?.mode === "attached" && left?.kind === "scalar-administration" &&
       left.doseRange && !left.guarded && !left.requiredSite && !right &&
       source.localArgument.argument.start === context.tokens[split].sourceStart &&
@@ -25438,11 +25463,18 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     if (prior && left === prior && modifier?.initialIndicationRange &&
         modifier.dimensions === ScalarModifierDimension.Prn && !modifier.coordinationMarker &&
         !prior.dimensions && !prior.requiredTime && !prior.requiredSite && !prior.requiredCourse &&
-        !prior.unmeasuredObject && !prior.selectedSiteRange && !prior.incoming && !prior.outgoing &&
+        !prior.unmeasuredObject && !prior.incoming && !prior.outgoing &&
         source.kind === "scalar-unification" && source.scopeOwner && source.members === 1 && source.prn &&
         (source.type === "head-adjunct-phrase" || source.type === "head-complement-phrase") && source.pendingEnd === undefined) {
       const range = modifier.initialIndicationRange, selected = prior.requiredIndication;
       if (selected ? selected.start !== range.start || selected.end !== range.end : !prior.directiveClosed) return;
+      if (prior.selectedSiteRange) {
+        // The complete located Method keeps its own indication. Its Site
+        // cannot become a restatement of an earlier measured recipient.
+        if (selected || source.type !== "head-adjunct-phrase" || prior.selectedSiteRange.end > range.start ||
+            range.start !== context.tokens[split].sourceStart || range.end !== context.tokens[end - 1].sourceEnd) return;
+        return scalarAdministrationReceiving(context, { ...prior, boundPrn: range, dimensions: modifier.dimensions }, start, end);
+      }
       // The selected condition or free indication closes the original Action.
       // Its omitted Amount remains a valence on the sequence, never a new Dose.
       const acceptsMarker = 4;
