@@ -91,6 +91,9 @@ export interface MedicationConditionLexicalFeatures {
   contextDayNominal: RegExp;
   measurement: RegExp;
   headlessMeasurement: RegExp;
+  /** Prefix form of the same comparison, value and unit lexical groups.
+   * Emits operand endpoints; an actual complete predicate still selects them. */
+  measurementOperandPrefix?: RegExp;
   measurementChange: RegExp;
   observationWindow: RegExp;
   circumstantialGuard: RegExp;
@@ -299,7 +302,10 @@ export interface ConditionSourceLexeme {
 }
 
 /** Lexicalize Boolean connective surfaces without assigning a tree or scope. */
-export function conditionSourceLexemes(source: string, start: number, end: number, lexicon = medicationConditionLexicalFeatures()): ConditionSourceLexeme[] {
+export function conditionSourceLexemes(
+  source: string, start: number, end: number, lexicon = medicationConditionLexicalFeatures(),
+  observeMeasurement?: (operatorStart: number, valueEnd: number, unitEnd?: number) => void
+): ConditionSourceLexeme[] {
   const result: ConditionSourceLexeme[] = [];
   const text = source.slice(start, end);
   const flags = lexicon.connectors.flags;
@@ -313,8 +319,16 @@ export function conditionSourceLexemes(source: string, start: number, end: numbe
   if (operatorPattern) {
     const operators = new RegExp(operatorPattern.source,
       operatorPattern.flags.includes("g") ? operatorPattern.flags : operatorPattern.flags + "g");
+    const operand = observeMeasurement && lexicon.measurementOperandPrefix;
     for (let operator = operators.exec(text); operator && operator[0].length; operator = operators.exec(text)) {
       comparisonSpans.push({ start: operator.index, end: operator.index + operator[0].length });
+      if (!operand) continue;
+      const selected = operand.exec(text.slice(operator.index));
+      if (selected?.index !== 0 || selected[1].length !== operator[0].length) continue;
+      const startOfValue = selected[0].indexOf(selected[2], selected[1].length);
+      const sourceStart = start + operator.index;
+      observeMeasurement(sourceStart, sourceStart + startOfValue + selected[2].length,
+        selected[3] ? sourceStart + selected[0].length : undefined);
     }
   }
   let cursor = 0;

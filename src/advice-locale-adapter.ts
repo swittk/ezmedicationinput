@@ -141,6 +141,8 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       contextDayNominal: singleConditionMatch(features.contextDayNominal),
       measurement: singleConditionMatch(features.measurement),
       headlessMeasurement: singleConditionMatch(features.headlessMeasurement),
+      measurementOperandPrefix: features.measurementOperandPrefix &&
+        singleConditionMatch(features.measurementOperandPrefix),
       measurementChange: singleConditionMatch(features.measurementChange),
       observationWindow: singleConditionMatch(features.observationWindow),
       circumstantialGuard: singleConditionMatch(features.circumstantialGuard),
@@ -313,7 +315,9 @@ requiredGuardHeads.set(CONTEXT_DAY_IF_GUARD, BARE_CONDITIONAL_LEAD);
 const CONTEXT_DAY_NOMINAL = new RegExp(stockLetterClass(conditionLexicon.contextDayNominal), "iu");
 const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
 const MEASUREMENT = new RegExp(`^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
-const HEADLESS_MEASUREMENT = new RegExp(`^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+const MEASUREMENT_OPERAND = `^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?`;
+const HEADLESS_MEASUREMENT = new RegExp(MEASUREMENT_OPERAND + "$", "iu");
+const MEASUREMENT_OPERAND_PREFIX = new RegExp(MEASUREMENT_OPERAND, "iu");
 // A change observation and its lookback duration are one conditional
 // constituent, not an administration amount followed by a treatment course.
 const MEASUREMENT_CHANGE = new RegExp(
@@ -396,6 +400,7 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
     contextDayNominal: CONTEXT_DAY_NOMINAL,
     measurement: MEASUREMENT,
     headlessMeasurement: HEADLESS_MEASUREMENT,
+    measurementOperandPrefix: MEASUREMENT_OPERAND_PREFIX,
     measurementChange: MEASUREMENT_CHANGE,
     observationWindow: OBSERVATION_WINDOW,
     circumstantialGuard: CIRCUMSTANTIAL_GUARD_LEAD,

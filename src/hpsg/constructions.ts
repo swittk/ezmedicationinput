@@ -1664,16 +1664,18 @@ function instructionConditionEndings(
   return result;
 }
 
-/** Candidate endpoints of a named predicate chain use the original
- * registered predicates and their actual Boolean lexical daughters. Walk
- * the disjoint terms once; the native Guard still decides each attachment. */
-function namedPredicateChainEndings(
+/** Nominal and numeric predicate endpoints come from the original
+ * registered lexical daughters. Walk each Boolean term and comparison
+ * once; the complete native Guard still decides every attachment. */
+function predicateChainEndings(
   context: Pick<GuardConstituentContext, "source" | "lexicon" | "options" | "lexicalFacts">,
   from: number, to: number
 ): ReadonlySet<number> | undefined {
-  const terms = conditionSourceLexemes(context.source, from, to, context.lexicon);
-  if (terms.length < 3) return;
-  let eligible: Set<number> | undefined;
+  const measurements: { start: number; valueEnd: number; unitEnd?: number }[] = [];
+  const terms = conditionSourceLexemes(context.source, from, to, context.lexicon,
+    (start, valueEnd, unitEnd) => measurements.push({ start, valueEnd, unitEnd }));
+  if (terms.length < 3 && !measurements.length) return;
+  let eligible: Set<number> | undefined, measurement = 0;
   for (let index = 0; index < terms.length; index += 2) {
     const term = terms[index];
     if (term.operator) break;
@@ -1682,6 +1684,20 @@ function namedPredicateChainEndings(
     for (const end of endings) {
       if (index) (eligible ??= new Set()).add(end);
       if (end === term.end) complete = true;
+    }
+    // A measurement atom owns one comparison and its value. A following
+    // comparison can get a separate operand only through the registered
+    // Boolean boundary, not by using the earlier threshold as its name.
+    let ownsComparison = false;
+    while (measurement < measurements.length && measurements[measurement].start < term.end) {
+      const candidate = measurements[measurement++];
+      if (candidate.start < term.start || candidate.valueEnd > term.end || ownsComparison) continue;
+      ownsComparison = true;
+      if (candidate.start === term.start && !index) continue;
+      (eligible ??= new Set()).add(candidate.valueEnd);
+      if (candidate.unitEnd !== undefined && candidate.unitEnd <= term.end)
+        (eligible ??= new Set()).add(candidate.unitEnd);
+      if (candidate.valueEnd === term.end || candidate.unitEnd === term.end) complete = true;
     }
     if (!complete || !terms[index + 1]?.operator) break;
   }
@@ -2969,7 +2985,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   if (modalPredicateEnds) {
     let last = markerEnd;
     for (const end of modalPredicateEnds.keys()) if (end > last) last = end;
-    const selected = namedPredicateChainEndings({ source: context.state.input, lexicon, options: context.options,
+    const selected = predicateChainEndings({ source: context.state.input, lexicon, options: context.options,
       lexicalFacts: context.clinicalCache }, markerEnd, last);
     if (selected) for (const [end, maxima] of modalPredicateEnds) {
       if (!selected.has(end)) continue;
