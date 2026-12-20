@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { parseSig } from "../src/index";
+
+describe("a preparation instruction after a comma", () => {
+  it.each([
+    ["Take 1 tablet daily", "shake well", 1],
+    ["Take 5 ml daily", "shake well", 5],
+    ["Take 1 tablet daily", "stir well", 1],
+    ["Take 1 tablet daily", "mix well", 1]
+  ])("keeps the dose, cadence and instruction: %s, %s", (order, advice, dose) => {
+    const batch = parseSig(`${order}, ${advice}`);
+    const fhir = batch.fhir[0];
+    expect(batch.count).toBe(1);
+    expect(batch.items[0].meta.leftoverText).toBeUndefined();
+    expect(fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(dose);
+    expect(fhir.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(fhir.text).toContain(`then ${advice.split(" ")[0]} thoroughly`);
+  });
+
+  it("does not throw without an opening verb", () => {
+    expect(parseSig("5 ml bid, shake well before use").fhir[0].patientInstruction)
+      .toBe("5 ml bid, shake well before use");
+  });
+});

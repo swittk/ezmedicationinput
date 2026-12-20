@@ -4944,6 +4944,10 @@ function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: Te
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
+  // A bare cadence cannot supply the left Action of marked advice.
+  // Its actual measured head still receives the cadence first.
+  if (left.type === "schedule-sign" && right.directiveCoordination === "marked-ancillary" &&
+      right.independentAdvice && right.members === 1) return;
   // The existing scalar operation still unifies the two actual Actions:
   // distinct occurrence origins cannot fill this typed source interval.
   if (left.pendingSignedResult) {

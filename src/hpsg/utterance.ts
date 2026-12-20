@@ -23168,7 +23168,9 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
         (closedMeasuredMember ? UtteranceRole.Pending | UtteranceRole.Following : 0) | (choice ? UtteranceRole.LeadingChoice : 0),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker === 8 ? UtteranceRole.Juxtaposition : 0) } };
   }
-  if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.signedAlternative === "closed-action" || scalar.independentLimit))
+  if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
+      (scalar.signedAlternative === "closed-action" || scalar.independentLimit ||
+       scalar.directiveCoordination === "marked-ancillary" && scalar.independentAdvice && scalar.members === 1))
     return projectScalarReceiving(context, scalar, undefined, start);
   const program = input as ProcedureSequenceConstraint | ProcedureAtomConstraint;
   if (program.kind === "procedure-atom" ||
