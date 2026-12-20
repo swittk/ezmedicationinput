@@ -14489,13 +14489,29 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
 
 /** The actual authored sequence daughters, including a separator-prefixed
  * spelling as one link. Discovering one nominates, but never seals, a cut. */
-function explicitPhaseLinks(context: HpsgClauseContext, starts: LexicalBoundaries, end: number): HpsgSign[] {
+function explicitPhaseLinks(context: HpsgClauseContext, starts: LexicalBoundaries, end: number,
+  requireCourse = false): HpsgSign[] {
   const cuts: HpsgSign[] = [];
+  let courseEnd = 0, amountStart: number | undefined;
   if (context.clinicalCache.explicitPhaseSequence) for (let at = 1; at < end; at++) {
+    if (requireCourse) for (const { sign } of starts[at] ?? []) {
+      // A duration following several Amounts belongs to their own
+      // coordinated phase product, not a single measured head.
+      if (sign?.synsem.head.dose) {
+        if (amountStart !== undefined && amountStart !== at) courseEnd = -1;
+        amountStart = at;
+      }
+      if (courseEnd >= 0 && sign?.synsem.head.schedule?.duration !== undefined) courseEnd = sign.span.end;
+    }
     const edge = alignedSequenceLink(starts, at);
     if (!edge || edge.span.end >= end || edge.synsem.cont.instructionRelationMarkers![0].implicit) continue;
     const preceding = cuts[cuts.length - 1];
     if (preceding?.span.end === edge.span.end && preceding.span.start < edge.span.start) continue;
+    if (requireCourse) {
+      if (courseEnd !== edge.span.start) return [];
+      courseEnd = 0;
+      amountStart = undefined;
+    }
     cuts.push(edge);
   }
   return cuts;
@@ -14995,11 +15011,14 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (amount && starts[amount.span.end]?.some(({ sign }) => sign?.synsem.valence.instructionCondition?.predicate))
         return selectedActionOrigin(action);
     };
-    let prior = guardedHead(0);
+    // An authored Duration can instead close a measured phase at its
+    // actual link. Each successor must still supply its own measured head.
+    const guarded = guardedHead(0);
+    let prior = guarded ?? selectedMeasuredAction(starts, 0);
     if (prior) {
-      const ordered = explicitPhaseLinks(context, starts, context.limit);
+      const ordered = explicitPhaseLinks(context, starts, context.limit, !guarded);
       for (const link of ordered) {
-        const next = guardedHead(link);
+        const next = guarded ? guardedHead(link) : selectedMeasuredAction(starts, link);
         if (!next || next === prior) { prior = undefined; break; }
         prior = next;
       }
