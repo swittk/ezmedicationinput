@@ -1581,11 +1581,11 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly activityDay?: "operand" | "selected";
   readonly treatmentInterruption?: { state: "local" | "marked" | "coordinated" | "bound"; range: TextRange };
   readonly procedureCadence?: "owner" | "operand" | "bound";
-  readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "unmarked" | "conditioned" | "marked" | "selected" | "attached";
+  readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "fronted" | "unmarked" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
   readonly calendarSiteReference?: true;
   readonly calendarNominalStart?: number;
-  readonly calendarDay?: "nominal" | "governed";
+  readonly calendarDay?: "nominal" | "governed" | "delimited";
   readonly measuredProhibition?: ProhibitionSlot;
   readonly relativeTime?: true;
   readonly lexicalSiteTarget?: string;
@@ -2349,7 +2349,7 @@ function boundedRecurrenceSource(source: ScalarUnificationConstraint): ScalarUni
   return { ...source, key, countFreeKey: key, boundedRecurrence: true };
 }
 
-function calendarDaySource(source: ScalarUnificationConstraint, day: "nominal" | "governed"): ScalarUnificationConstraint {
+function calendarDaySource(source: ScalarUnificationConstraint, day: "nominal" | "governed" | "delimited"): ScalarUnificationConstraint {
   const key = source.key + "|calendar-day:" + day;
   return { ...source, key, countFreeKey: key, calendarDay: day };
 }
@@ -6527,6 +6527,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return { left: scalar | DirectiveConjunctLeft, right: scalar | DirectiveMarkerFromLeft };
         if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
           state.treatmentInterruption.state !== "bound" ? ScheduledDirectiveRecipient : 0 };
+        if (state.calendarHold === "fronted") return { left: 0, right: HoldBoundary };
+        if (state.calendarDay === "delimited") return { left: SignedTimeScopeRole, right: 0 };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
         if (state.calendarHold === "direct-target" && state.signedAlternative !== "closed-action") return { left: 0, right: ScheduledDirectiveRecipient };
@@ -6567,12 +6569,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // A marked independent Action admits a scalar host on its left;
         // a measured host already advertises ordinary scalar unification.
         const markedAdvice = state.directiveCoordination === "marked-ancillary" && state.independentAdvice;
-        return { left: (temporalHead ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
+        return { left: (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: (markedSafetyOperand(state) || guardedSequenceAdvice(state) ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+          right: (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequenceAdvice(state) ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
@@ -6882,12 +6884,31 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const calendarBoundary = a.kind === "predicate-boundary" ? a :
         a.kind === "implicit-then-marker" ? a.calendarBoundary : undefined;
-      if (calendarBoundary && b.kind === "scalar-unification" && b.calendarHold === "targeted") {
+      if (a.kind === "scalar-unification" && a.calendarDay === "governed" && !a.members &&
+          b.kind === "predicate-boundary" && b.localDelimiter && b.scalar?.kind === "scalar-unification" &&
+          end < context.limit && framesStartingAt(context, context.tokens[end].sourceStart).some(frame =>
+            frame.predicate.semanticClass === "withhold-administration")) {
+        const day = composeScalarUnificationConstraint(a, b.scalar, context.tokens[start].sourceStart,
+          context.tokens[end - 1].sourceEnd);
+        if (day?.type === "head-marker-phrase") return calendarDaySource(day, "delimited");
+      }
+      if (a.kind === "scalar-unification" && a.calendarDay === "delimited" &&
+          b.kind === "scalar-unification" && b.positionedWithholdTarget && !b.measuredWithholdTarget &&
+          b.members === 1 && b.directiveScope === "target" && !b.schedule && !b.prn && b.pendingEnd === undefined) {
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
+        return calendarState(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["clinical-adjunct"],
+          false, false, false, false, b.clause, 1, a.owned + b.owned, true, end - start, false,
+          undefined, undefined, "target"), "fronted");
+      }
+      if (calendarBoundary && b.kind === "scalar-unification" &&
+          (b.calendarHold === "targeted" || b.calendarHold === "fronted" && a.kind === "implicit-then-marker")) {
         const schema = selectSchema(calendarBoundary.traits, b.traits, undefined, undefined, false);
         if (schema?.motherType !== "head-marker-phrase") return;
         return calendarState(scalarConstraint(schema, b.traits | SIGN_TRAIT_BITS.marked,
           false, false, false, false, b.clause, 1, calendarBoundary.owned + b.owned, true,
-          calendarBoundary.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"), "marked",
+          calendarBoundary.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"),
+          b.calendarHold === "fronted" ? "selected" : "marked",
           a.kind === "implicit-then-marker" ? true : undefined, b.calendarNominalStart);
       }
       if (b.kind === "scalar-unification" && (b.calendarHold === "selected" || b.calendarHold === "direct-target") &&

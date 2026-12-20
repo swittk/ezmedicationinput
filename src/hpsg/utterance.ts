@@ -68,7 +68,7 @@ import { buildDurationScheduleFeature } from "./timing-lexicon";
 import { elapsedDurationInUnit, occurrenceWindowOwns, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { frontedHoldWeekday, signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
@@ -9237,7 +9237,8 @@ function hasSelectedCalendarRecipient(sign: HpsgSign): boolean {
 function markedRecipientCalendar(sign: HpsgSign): boolean {
   const markers = sign.synsem.cont.instructionRelationMarkers, boundary = markers?.[0];
   const first = sign.tokens[0];
-  if (sign.type !== "clause-sign" || sign.synsem.head.method || sign.synsem.head.dose ||
+  const fronted = sign.type === "head-marker-phrase" && frontedHoldWeekday(sign.synsem);
+  if (!fronted && sign.type !== "clause-sign" || sign.synsem.head.method || sign.synsem.head.dose ||
       sign.synsem.head.schedule || sign.synsem.cont.utterance ||
       markers?.length !== 1 || !boundary?.implicit ||
       boundary.sourceRange.start !== first.sourceStart || boundary.sourceRange.end !== first.sourceEnd ||
@@ -25755,6 +25756,14 @@ function measuredRepeatObservation(active: HpsgActiveConstraint | undefined): Me
   return { stage: "measured-repeat", source, key: "measured-repeat:" + source.key };
 }
 
+function markedCalendarSource(source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
+  return right.stage === "scalar-source" &&
+    (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+    (source?.calendarHold === "marked" || source?.calendarHold === "selected" &&
+      right.source.calendarHold === "fronted" && left.stage === "implicit-then-marker");
+}
+
 /** Transport the actual Then and its selected directive, not just a matching abstract key. */
 function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
@@ -31361,7 +31370,7 @@ export function utteranceCurrentQuery(
       if ((scalar?.treatmentInterruption?.state === "marked" || scalar?.treatmentInterruption?.state === "coordinated") && right.stage === "scalar-source" &&
           (left.stage === "sequence-marker" || left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker"))
         return scalarSourceQuery(scalar, right.memberFields);
-      if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
+      if (scalar && markedCalendarSource(scalar, left, right))
         return scalarSourceQuery(scalar, 0);
       if (scalar && left.stage === "scalar-source" && right.stage === "detached-amount") {
         const read = boundSelectedAmount(context, scalar, left.source, right, start, split, end);
@@ -31611,7 +31620,7 @@ export function utteranceCurrentQuery(
       if ((scalar?.treatmentInterruption?.state === "marked" || scalar?.treatmentInterruption?.state === "coordinated") && right.stage === "scalar-source" &&
           (left.stage === "sequence-marker" || left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker"))
         return { stage: "scalar-source", source: scalar, memberRead: right.memberRead };
-      if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
+      if (scalar && markedCalendarSource(scalar, left, right))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
       if (scalar && left.stage === "scalar-source" && right.stage === "detached-amount") {
         const receiving = boundSelectedAmount(context, scalar, left.source, right, start, split, end);

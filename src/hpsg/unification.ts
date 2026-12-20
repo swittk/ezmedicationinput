@@ -10054,6 +10054,21 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
     !!calendar.span && end <= calendar.span.start && calendar.span.end === action.span.end;
 }
 
+/** A preposed weekday can already fill the withholding Action's Time
+ * before its leading sentence marker joins. The marked Action still
+ * needs the administration whose daypart it selects. */
+export function frontedHoldWeekday(s: HpsgSynsem): boolean {
+  const target = s.cont.clinicalAdjunct?.conditionTarget, actions = s.valence.instructionActions;
+  if (!target?.excludedWeekdays?.length || !target.when?.length || target.dose || target.members ||
+      actions?.length !== 1 || s.head.dose || s.head.method || s.head.schedule) return false;
+  const action = actions[0], [object, day] = action.args;
+  return action.predicate.semanticClass === "withhold-administration" && action.args.length === 2 &&
+    object.role === AdviceArgumentRole.Object && object.span?.end === action.span.end &&
+    s.valence.temporal?.constraints?.[0]?.sourceRange.start === action.span.start &&
+    !!day.span && day.span.end <= object.span.start &&
+    selectedActionWeekdayTime(action, s.valence.temporal?.constraints, selectedActionOccurrences(actions)) === day;
+}
+
 function independentCommand(daughter: HpsgConditionInput, before: boolean): boolean {
   const synsem = daughter.synsem;
   const actions = synsem.valence.instructionActions;
@@ -10065,6 +10080,7 @@ function independentCommand(daughter: HpsgConditionInput, before: boolean): bool
     // following Calendar. The leading marker does not close that port.
     if (!before && !synsem.head.schedule) {
       const end = conditionInputToken(daughter.tokens, daughter.tokens.length - 1)!.sourceEnd;
+      if (withholding && action.span.end === end && frontedHoldWeekday(synsem)) continue;
       if (action.span.end > end) {
         if (selectsHoldCalendar(daughter)) continue;
         if (!withholding) return true;
