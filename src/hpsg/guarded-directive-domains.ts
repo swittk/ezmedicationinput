@@ -5,7 +5,7 @@ import { ProhibitionSlot } from "./signature";
 import { conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
 import { literalPortKey } from "./port-key";
 import { isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
-import { isWeekdayTimeArgument } from "../action-complements";
+import { isClockTimeArgument, isWeekdayTimeArgument } from "../action-complements";
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
@@ -1585,6 +1585,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly unboundWithholdTarget?: true;
   readonly activityDay?: "operand" | "selected";
   readonly treatmentInterruption?: { state: "local" | "marked" | "coordinated" | "bound"; range: TextRange };
+  readonly localCalendarSlots?: number;
   readonly procedureCadence?: "owner" | "operand" | "bound" | "manner" | "count" | "indicated";
   readonly calendarHold?: "direct-target" | "direct-attached" | "open" | "closed" | "targeted" | "dated" | "fronted" | "unmarked" | "conditioned" | "marked" | "selected" | "attached";
   readonly calendarSequence?: true;
@@ -5157,7 +5158,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
 function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if ((sign.type === "instruction-sign" || sign.type === "clause-sign") &&
       onlyProcedureFields(sign.synsem.head, []) && onlyProcedureFields(sign.synsem.cont, ["clauseKind"]) &&
-      onlyProcedureFields(sign.synsem.valence, ["instructionActions", "instructionDirectives"]) &&
+      onlyProcedureFields(sign.synsem.valence, ["instructionActions", "instructionDirectives", "temporal"]) &&
       selectedDirectiveClosure(sign).closed) {
     const frame = independentNominalDirective(sign.synsem, options, true);
     if (frame?.args[0]?.role === AdviceArgumentRole.Object && sign.synsem.valence.instructionDirectives?.length === 1 &&
@@ -5165,23 +5166,43 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
       // A sequence with its own nominal already has an original receiving equation.
       // Do not replace it with a different scalar identity.
       if (!context || procedureSequenceConstraint(context, sign)) return;
+      const temporal = sign.synsem.valence.temporal;
+      let slots = 0;
+      if (temporal) {
+        if (!temporal.constraints || !onlyProcedureFields(temporal, ["constraints"])) return;
+        const args = temporal.constraints.length > 1 ? new Set(frame.args) : undefined;
+        for (const constraint of temporal.constraints) {
+          if (constraint.owner !== frame || constraint.selectedScope !== "procedure" || !constraint.argument ||
+              !(args ? args.has(constraint.argument) : frame.args.indexOf(constraint.argument) >= 0)) return;
+          if (constraint.value.dayOfWeek?.length) slots |= LocalProcedureCalendar.Day;
+        }
+      }
       const owned = scalarSourceOwned(sign);
       if (owned !== undefined) {
         const timed = !independentNominalDirective(sign.synsem, options);
         let manner = false;
-        for (const arg of frame.args) if (ownsProcedureIndication(frame, arg)) { manner = true; break; }
+        for (const arg of frame.args) {
+          if (ownsProcedureIndication(frame, arg)) manner = true;
+          else if (isClockTimeArgument(arg)) slots |= LocalProcedureCalendar.Clock;
+          else if (isWeekdayTimeArgument(arg)) slots |= LocalProcedureCalendar.Day;
+        }
         return procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(scalarConstraint(sign.type,
           signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind, 1, owned, false,
-          sign.tokens.length, false), "ancillary"), true), timed ? "bound" : manner ? "indicated" : "owner");
+          sign.tokens.length, false), "ancillary"), true), timed ? "bound" : manner ? "indicated" : "owner", slots);
       }
     }
   }
 }
 
+const enum LocalProcedureCalendar { Day = 1, Clock = 2 }
+function localCalendarOperand(value: ScalarUnificationConstraint): LocalProcedureCalendar | 0 {
+  return value.calendarDay === "governed" ? LocalProcedureCalendar.Day :
+    value.displacedClock === "point" && value.positionedTime ? LocalProcedureCalendar.Clock : 0;
+}
 function procedureCadenceState(value: ScalarUnificationConstraint,
-  procedureCadence: NonNullable<ScalarUnificationConstraint["procedureCadence"]>): ScalarUnificationConstraint {
-  const suffix = "|procedure-cadence:" + procedureCadence;
-  return { ...value, procedureCadence, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+  procedureCadence: NonNullable<ScalarUnificationConstraint["procedureCadence"]>, slots = 0): ScalarUnificationConstraint {
+  const suffix = "|procedure-cadence:" + procedureCadence + (slots ? ":" + slots : "");
+  return { ...value, procedureCadence, localCalendarSlots: slots || undefined, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
 /** Named candidate roles for this descriptor union only. The registered
@@ -6662,7 +6683,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
-            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" ? SignedTimeScopeRole : 0) |
+            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && state.independentAdvice ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequenceAdvice(state) ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
@@ -6739,14 +6760,21 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
-      if (a.kind === "scalar-unification" && (a.procedureCadence === "owner" || a.procedureCadence === "indicated") &&
-          b.kind === "scalar-unification" && (b.procedureCadence === "operand" || b.procedureCadence === "count" ||
-            b.procedureCadence === "manner" && a.procedureCadence === "owner")) {
+      const position = b.kind === "scalar-unification" && localCalendarOperand(b);
+      if (a.kind === "scalar-unification" && b.kind === "scalar-unification" &&
+          ((a.procedureCadence === "owner" || a.procedureCadence === "indicated") &&
+            (b.procedureCadence === "operand" || b.procedureCadence === "count" ||
+              b.procedureCadence === "manner" && a.procedureCadence === "owner") ||
+           position && a.independentAdvice && (a.procedureCadence === "owner" ||
+             a.procedureCadence === "indicated" || a.procedureCadence === "bound") &&
+             !((a.localCalendarSlots ?? 0) & position))) {
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
         return procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(
           scalarConstraint(schema, a.traits, false, false, false, false, a.clause, 1,
-            a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), "ancillary"), !!a.independentAdvice), b.procedureCadence === "manner" ? "indicated" : "bound");
+            a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), "ancillary"), !!a.independentAdvice),
+            position ? a.procedureCadence! : b.procedureCadence === "manner" ? "indicated" : "bound",
+            (a.localCalendarSlots ?? 0) | (position || 0));
       }
       const measureDelimiter = a.kind === "procedure-sequence-marker" ? a :
         a.kind === "implicit-then-marker" || a.kind === "predicate-boundary" ? a.sequence : undefined;

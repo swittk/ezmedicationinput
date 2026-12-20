@@ -5221,7 +5221,11 @@ function selectedActionCalendarDaughters(
     if (anchored && edge && !selectedPrnRepeatTime(edge) && !weekdays && !calendar.head.method && !calendar.head.dose &&
         !calendar.valence.instructionActions?.length && !adjunct && targetSign.span.end === calendarSign.span.start &&
         target.valence.temporal?.constraints?.some(day => day.owner === edge &&
-          day.selectedScope === "procedure" && day.sourceRange.end === edge.span.end)) return null;
+          day.selectedScope === "procedure" && day.sourceRange.end === edge.span.end &&
+          // An individual positive procedure has already received this selected weekday.
+          // A following clock qualifies it rather than supplying a medication time.
+          !(day.argument && edge.args.indexOf(day.argument) >= 0 && day.value.dayOfWeek?.length &&
+            independentNominalDirective(target, context.options, true) === edge))) return null;
     // A complete occurrence count can fill an independent procedure's
     // Time before a neighbouring dose acquires any schedule. A marked
     // dose limit or a compound schedule retains its own recipient.
@@ -5678,7 +5682,13 @@ function selectedActionCalendarDaughters(
         : timeRange || restricted && !measured
         ? { ...calendar, head: { ...calendar.head, schedule: undefined },
           ...((dated || alternatives || preposed) && calendarMarker ? { cont: { ...content, coordinationMarker: undefined } } : {}),
-          valence: { ...calendar.valence, temporal: undefined,
+          valence: { ...calendar.valence,
+            // A selected weekday list is one Time argument but may carry several
+            // lexical days. Keep the typed daughter and its exact owner instead
+            // of requiring consumers to identify the list by its wording.
+            temporal: weekdays && !member && procedureObjectHead(action) ? {
+              constraints: constraints!.map(value => ({ ...value, owner: frame, argument, selectedScope: "procedure" as const }))
+            } : undefined,
             ...(incomplete ? { instructions: undefined } : {}),
             ...(elapsed ? { relativeInterval: undefined } : {}) } }
         : weekdays
