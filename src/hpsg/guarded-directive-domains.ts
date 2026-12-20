@@ -6675,6 +6675,9 @@ export function timedFollowUp(value: IndependentActionInput): boolean {
  * does not license an unmarked next administration just by being complete. */
 export function procedureSequenceHead(value: IndependentActionInput): value is ScalarUnificationConstraint | GuardedScalarConstraint {
   return (value.kind === "scalar-unification" || value.kind === "guarded-scalar" && value.localProcedureScope === true) &&
+    // A timed duration already binds the preparation to its administration.
+    // Its trailing marker belongs to the measured sequence.
+    !(value.procedureCadence === "bound" && value.procedureSequence?.singleDuration) &&
     value.members === 1 && !value.preparationBinding &&
     value.pendingStart === undefined && value.pendingEnd === undefined && value.pendingProcedureAdjunctEnd === undefined &&
     !value.directiveScope && !(value.traits & (SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose)) &&

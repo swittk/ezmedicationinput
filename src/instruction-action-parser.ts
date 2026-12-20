@@ -895,10 +895,8 @@ function timeArgumentFromParts(
   }
   // Keep the selected nominal and its executable timing on the same argument.
   // Distinct registered concepts can legitimately use the same timing code.
-  const selected = declared ?? (!options?.instructionConceptMap
-    ? resolveMedicationInstructionConcept(canonicalParts.slice(first).join(" "), options) : undefined);
-  if (selected?.role === AdviceArgumentRole.Time && selected.eventTiming === event)
-    return { ...argumentFromConceptDefinition(selected, text), normalized: event };
+  if (declared?.role === AdviceArgumentRole.Time && declared.eventTiming === event)
+    return { ...argumentFromConceptDefinition(declared, text), normalized: event };
   return { role: AdviceArgumentRole.Time, text, normalized: event };
 }
 
@@ -6704,7 +6702,8 @@ function appendFrameTemporalTail(
       offset + parts[temporalIndex].sourceStart < selectedTimeSpan.end) ? relationTimes
     : temporalIndex >= 0 && relationHasGrammarFeature(temporalRelation, "timeComplement")
       ? timeArgumentsFromParts(parts, temporalIndex + 1, temporalEnd, input, offset, temporalRelation, temporalEnd, options,
-          false, definition.semanticClass === "course" || temporalRelation === AdviceRelation.Until) : undefined;
+          args[1]?.role === AdviceArgumentRole.Material || args[1]?.role === AdviceArgumentRole.Substance,
+          definition.semanticClass === "course" || temporalRelation === AdviceRelation.Until) : undefined;
   // The Action can select both a Time and a separately governed Course.
   // Retain both original daughters, not one Activity spanning both intervals.
   let followingCourse: AdviceArgument | undefined;
