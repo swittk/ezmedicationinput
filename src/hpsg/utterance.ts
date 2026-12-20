@@ -29527,6 +29527,20 @@ function courseResultModifier(context: HpsgClauseContext, source: ScalarUnificat
     selectedCourseResult: right.courseEnd }, start, end);
 }
 
+/** A procedure plus its cadence and a trailing coordinator still
+ * requires the coordinated daughter. It has no closed utterance port. */
+function openProcedureCadence(source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  if (left.stage !== "terminal-directive-observation" || !left.positiveProcedure ||
+      !source.schedule || source.scopeOwner || source.members !== 1 ||
+      right.stage !== "scalar-source" || right.receiving?.kind !== "scalar-modifier") return false;
+  const { coordinationMarker, selectedCadenceRange } = right.receiving;
+  return !!coordinationMarker?.sourceRange && !coordinationMarker.implicit &&
+    coordinationMarker.coordination === "conjunction" && !!selectedCadenceRange &&
+    selectedCadenceRange.end <= coordinationMarker.sourceRange.start;
+}
+
 /** An Until result closes the preceding course. A competing longer
  * reading still pending past this endpoint cannot project a closed course.
  * The next overt disjunction belongs to the choice, not to the result. */
@@ -32677,7 +32691,8 @@ export function utteranceCurrentQuery(
       if (complement !== undefined && scalar) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), complement ?? undefined);
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return scalarSourceQuery(scopedProcedure, 0);
-      if (scalar && crossesCourseAlternative(scalar, left, right)) return undefined;
+      if (scalar && (crossesCourseAlternative(scalar, left, right) ||
+          openProcedureCadence(scalar, left, right))) return undefined;
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
           right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
         const link = left.receiving.marker.sourceRange;
@@ -32930,7 +32945,8 @@ export function utteranceCurrentQuery(
         memberRead: { fields: scalarProcedureFields(scalar, 0) } };
       const scopedProcedure = closedProcedureScopeReceipt(scalar, left, right);
       if (scopedProcedure) return { stage: "scalar-source", source: scopedProcedure, memberRead: { fields: 0 } };
-      if (scalar && crossesCourseAlternative(scalar, left, right)) return undefined;
+      if (scalar && (crossesCourseAlternative(scalar, left, right) ||
+          openProcedureCadence(scalar, left, right))) return undefined;
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
           right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
         const link = left.receiving.marker.sourceRange;
