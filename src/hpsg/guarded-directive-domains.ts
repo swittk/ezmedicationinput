@@ -2778,8 +2778,8 @@ export function qualifiedMaterialManner(sign: HpsgSign, context?: HpsgClauseCont
 function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext): LocalArgumentPort | undefined {
   const {head, valence} = sign.synsem, method = head.method;
   const actions = valence.instructionActions;
-  if (head.dose || head.schedule || !method?.procedureHead || method.headClass !== "administration" ||
-      !method.sourceRange || actions?.length !== 1) return;
+  if (head.dose || head.schedule || method?.headClass !== "administration" ||
+      !method.procedureHead && (!method.verb || method.doseReference) || !method.sourceRange || actions?.length !== 1) return;
   const frame = actions[0], arg = frame.args[0], span = arg?.span;
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality || frame.args.length !== 1 ||
       arg.role !== AdviceArgumentRole.Manner || !span || span.end !== frame.span.end ||
@@ -2949,7 +2949,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const hasFrontedPhase = phase?.sourceRange.start === sign.tokens[0].sourceStart;
   const presentation = !guarded ? qualifiedMaterialManner(sign, context) : undefined;
   const mannerPort = presentation ?? (!guarded ? unmeasuredMethodMannerPort(sign, context) : undefined);
-  const unmeasuredManner = mannerPort?.mode === "attached" || !head.dose && !head.schedule && !!valence.instructionManners?.length &&
+  // A lexical Manner alone is still an operand of its selected Method.
+  // Leave it to selectedLocalArgumentOperand until that head is present.
+  const mannerRow = sign.type === "instruction-sign" && valence.instructionManners?.[0];
+  const selectedMannerOnly = mannerRow && !valence.instructionActions?.length &&
+    mannerRow.frame.args.length === 1 && mannerRow.frame.args[0] === mannerRow.argument &&
+    mannerRow.frame.span.start < sign.tokens[0].sourceStart;
+  const unmeasuredManner = mannerPort?.mode === "attached" || !head.dose && !head.schedule &&
+    !!valence.instructionManners?.length && !selectedMannerOnly &&
     !hasFollowingAuthoredClause(context, sign.span.end) &&
     valence.instructionManners.every(manner => manner.frame.predicate.semanticClass === "administration" &&
       manner.frame.args.every(argument => argument.role === AdviceArgumentRole.Manner ||

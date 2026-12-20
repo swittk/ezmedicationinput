@@ -27026,7 +27026,7 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
     return markedDirectiveBound(2 * sign.tokens.length + 4, undefined, true);
   if (head.dose) return;
   if (markedClosedAdviceScope(sign)) return markedDirectiveBound(2 * sign.tokens.length + 4);
-  if (localMannerAdvice(sign)) {
+  if (mannerFragment(sign) || localMannerAdvice(sign)) {
     const bound = markedDirectiveBound(2 * sign.tokens.length + 4);
     return { ...bound, independentAdvice: true, key: bound.key + ":local-manner:" + (head.route?.code ?? head.method?.defaultRoute ?? "") };
   }
