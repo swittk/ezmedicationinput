@@ -1176,7 +1176,7 @@ function measurementPrimitiveLabels(element: FhirExtension["_valueString"]): Rec
   for (const extension of element?.extension ?? []) {
     if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
     const { locale, content } = getTranslationParts(extension);
-    if (locale && content) (labels ??= Object.create(null))[locale] ??= content;
+    if (locale && content) (labels ??= {})[locale] ??= content;
   }
   return labels;
 }
