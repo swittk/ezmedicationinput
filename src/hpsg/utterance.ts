@@ -341,7 +341,7 @@ function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, inde
     if (relation === AdviceRelation.Before || relation === AdviceRelation.After) return false;
   }
   return head.dose ? amountClosed && arguments_.has(localAmount!.argument) : hasSite ||
-    !!head.method?.procedureHead && selectedActionOwnsMethod(frame, head.method) &&
+    (!head.method || !!head.method.procedureHead && selectedActionOwnsMethod(frame, head.method)) &&
     valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === frame &&
     valence.instructionDirectives[0].activityForm !== "nonfinite";
 }
@@ -2118,13 +2118,13 @@ function oneAmount(amounts: ReadonlyMap<number, number> | undefined): boolean {
 }
 
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
-  context: HpsgClauseContext | undefined, meaning?: object): {
+  context: HpsgClauseContext, meaning?: object): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
   let selected = meaning && markedAdjunctMeanings.get(meaning);
   if (selected === undefined) {
     const slot = adjunctSlot(left);
-    selected = (slot && selectedAdjunctOperand(right, slot, left.span.end === right.span.start)) || false;
+    selected = (slot && selectedAdjunctOperand(right, slot, left.span.end === right.span.start, context)) || false;
     if (meaning) markedAdjunctMeanings.set(meaning, selected);
   }
   if (!selected || selected.standaloneAdvice && context &&
@@ -2153,16 +2153,20 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
 // Declaration lookup and construction read the same finite relation.
 // The eight observations contain no rank, source or supporting daughter;
 // those remain on the actual application, including after retirement.
-const markedOperandSelections = new WeakMap<HpsgSign, (MarkedAdjunctSelection | false | undefined)[]>();
-function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): MarkedAdjunctSelection | undefined {
+// Prefix chart views can share a daughter but have different open right
+// boundaries. Never reuse another view's decision about that boundary.
+const markedOperandSelections = new WeakMap<HpsgClauseContext, WeakMap<HpsgSign, (MarkedAdjunctSelection | false | undefined)[]>>();
+function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean, context: HpsgClauseContext): MarkedAdjunctSelection | undefined {
   // A sequence can introduce closed advice. It cannot turn a new phase's
   // schedule, adjustment or allowance into a modifier of the prior dose.
   const base = slot === AdjunctSlot.Sequence ? AdjunctSlot.Independent : slot;
-  let values = markedOperandSelections.get(right);
-  if (!values) markedOperandSelections.set(right, values = []);
+  let signs = markedOperandSelections.get(context);
+  if (!signs) markedOperandSelections.set(context, signs = new WeakMap());
+  let values = signs.get(right);
+  if (!values) signs.set(right, values = []);
   const key = base | (adjacent ? 0 : 16);
   let selected = values[key];
-  if (selected === undefined) values[key] = selected = deduceAdjunctOperand(right, base, adjacent) ?? false;
+  if (selected === undefined) values[key] = selected = deduceAdjunctOperand(right, base, adjacent, context) ?? false;
   if (slot === AdjunctSlot.Sequence && selected && !sequenceAdvice(selected)) return;
   return selected || undefined;
 }
@@ -2219,7 +2223,9 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
 
 /** A non-dosing follow-up or complete local instruction stays on its own
  * Action when attached as advice to an existing medication. */
-function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.Independent): boolean {
+function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.Independent, context?: HpsgClauseContext): boolean {
+  if (!offset && slot === AdjunctSlot.Independent && !sign.synsem.head.dose &&
+      closedIndependentProcedure(sign, context?.options, context)) return true;
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
@@ -2234,7 +2240,7 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.In
         directive.dependent || directive.complementRelation) return false;
   }
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    (slot === AdjunctSlot.Independent && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action)) &&
+    (slot === AdjunctSlot.Independent && isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action, context?.options)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
     selectedDirectiveClosure(sign).closed;
@@ -2247,12 +2253,12 @@ function finiteMaterialInstruction(sign: HpsgSign): boolean {
   return sign.type === "instruction-sign" && closedRecipientAdvice(sign, 0, AdjunctSlot.Conjunction);
 }
 
-function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): MarkedAdjunctSelection | undefined {
+function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean, context?: HpsgClauseContext): MarkedAdjunctSelection | undefined {
   const implicit = slot !== AdjunctSlot.Conjunction;
   const coordination = slot !== AdjunctSlot.Independent;
   if (!coordination && indicatedLimit(right)) return;
   if (adjacent && right.type !== "utterance-adjunct-phrase" &&
-      (implicit && closedRecipientAdvice(right, 0, slot) ||
+      (implicit && closedRecipientAdvice(right, 0, slot, context) ||
         slot === AdjunctSlot.Conjunction && finiteMaterialInstruction(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct",
       standaloneAdvice: true };
@@ -2427,7 +2433,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
 /** Project the actual adjunct grammar over its finite connector domain.
  * Chart and forest admit only adjacent daughters of this rule. Keep the
  * complete signed operand until the selected connector supplies its source. */
-function markedAdjunctDaughterRelation(): HpsgDaughterJoin {
+function markedAdjunctDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
   return {
     keys: overlapKeys,
     left: adjunctSlot,
@@ -2436,16 +2442,16 @@ function markedAdjunctDaughterRelation(): HpsgDaughterJoin {
       // Every other reading requires the complete selected operand.
       if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign) && !localMannerAdvice(sign)) return 0;
       let slots = 0;
-      const independent = selectedAdjunctOperand(sign, AdjunctSlot.Independent, true);
+      const independent = selectedAdjunctOperand(sign, AdjunctSlot.Independent, true, context);
       if (independent) {
         slots |= AdjunctSlot.Independent;
         if (sequenceAdvice(independent)) slots |= AdjunctSlot.Sequence;
       }
-      if (selectedAdjunctOperand(sign, AdjunctSlot.Implicit, true))
+      if (selectedAdjunctOperand(sign, AdjunctSlot.Implicit, true, context))
         slots |= AdjunctSlot.Implicit | AdjunctSlot.Counted;
       else if (sign.synsem.head.schedule && selectedOccurrenceCount(sign) &&
-          selectedAdjunctOperand(sign, AdjunctSlot.Counted, true)) slots |= AdjunctSlot.Counted;
-      if (selectedAdjunctOperand(sign, AdjunctSlot.Conjunction, true)) slots |= AdjunctSlot.Conjunction;
+          selectedAdjunctOperand(sign, AdjunctSlot.Counted, true, context)) slots |= AdjunctSlot.Counted;
+      if (selectedAdjunctOperand(sign, AdjunctSlot.Conjunction, true, context)) slots |= AdjunctSlot.Conjunction;
       return slots;
     },
     admits(left, right) { return !!((left as number) & (right as number)); }
@@ -2508,6 +2514,9 @@ function independentClosedWarningBody(left: HpsgSign, right: HpsgSign): boolean 
 
 function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
   if (!selectedClauseAdjunct(left, right, context) || independentClosedWarningBody(left, right)) return false;
+  // The delimiter can attach this procedure to a measured recipient. Its
+  // independently closed Action is still a valid next procedure or phase.
+  if (closedIndependentProcedure(right, context.options, context)) return false;
   // A complete local Day+Time is also a potential coordinated position.
   // Its earlier measured recipient decides whether it coalesces. Keep
   // the ordinary adjunct reading live, but do not discard the clause.
@@ -2637,7 +2646,7 @@ function utteranceHistory(left: HpsgSign, right: HpsgSign, tokens: SourceVector<
 }
 
 function markedClauseAdjunct(
-  left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance, context?: HpsgClauseContext,
+  left: HpsgSign, right: HpsgSign, acceptMother: HpsgMotherAcceptance | undefined, context: HpsgClauseContext,
   deduction?: HpsgDaughterDeduction
 ): HpsgSign | undefined {
   const selected = selectedClauseAdjunct(left, right, context, deduction?.meaning);
@@ -19310,7 +19319,7 @@ function extendCore(
   // A closed advice scope has an authored Action and predicate of its
   // own. It does not distribute that Action across preceding dose phases.
   const localAdvice = headSide === "left" && (localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
-    closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0));
+    closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0, AdjunctSlot.Independent, context));
   const distribute = !localAdvice && (earlier !== undefined || preparation || markedCalendar && anatomical || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
   // The pending conjunct retains its actual Clock while the shared head and

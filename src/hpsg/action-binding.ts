@@ -32,7 +32,7 @@ import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } 
 /** A complete selected participant belongs to its own Action, not to the
  * medication's Amount. A selected local Time qualifies the same material
  * Action; time alone, an open nominal or a reference is not this proof. */
-export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame): boolean {
+export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame, options?: ParseOptions): boolean {
   let owned = false;
   for (const row of source.valence.instructions ?? []) {
     if (row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action) {
@@ -40,14 +40,18 @@ export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame):
       break;
     }
   }
-  if (!owned) return false;
   // An independent lexical Action's direct material cannot select the
   // medication. Its typed local arguments retain the scope already assigned
   // by that same Action; the receiver need not reimplement their grammar.
   const direct = action.args[0];
-  const selected = direct && !direct.relation && !direct.quantity &&
+  const governor = direct?.relation === AdviceRelation.With ? frameActionDefinition(action, options) : undefined;
+  const selected = direct && (!direct.relation || governor?.procedural && !governor.primaryAdministrationHead) && !direct.quantity &&
     selectedMaterialNominal(direct) &&
     intrinsicActionDirective(action)?.frame === action && !selectedActionDoseArgument(action);
+  // A registered procedural head can own its WITH material and local
+  // complements without emitting a separate display instruction.
+  if (!owned && !(selected && governor && !source.valence.instructions?.length &&
+      source.valence.instructionDirectives?.length === 1 && source.valence.instructionDirectives[0].frame === action)) return false;
   let material = false;
   for (const arg of action.args) {
     if (!arg.span || arg.span.start < action.span.start || action.span.end < arg.span.end ||
