@@ -3,7 +3,7 @@ import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
 import { doseAllocationForTargets } from "../body-site-selection";
-import { publishSignedActionContinuations, selectedOpaqueActionEnd } from "./action-directives";
+import { publishSignedActionContinuations, requiresSharedNegativeCoordination, selectedOpaqueActionEnd } from "./action-directives";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
@@ -14684,7 +14684,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (coordination && !coordination.membership.continuationOnly) closedCoordinations.set(context, coordination);
     else if (region && !region.continuationOnly) closedProcedureRegions.set(context, region);
     const proof = coordination?.membership ?? region;
-    if (proof?.polarity && (proof.opaqueEnd || proof.separators.some(marker => marker.implicit)))
+    if (proof?.polarity && (proof.sharedPair || proof.opaqueEnd || proof.separators.some(marker => marker.implicit)))
       publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
@@ -18120,6 +18120,7 @@ interface ClosedActionMembership {
   directiveBody?: AdviceFrame;
   /** Local Amounts support original signed peers, but do not prove that the other lexical parses can be cut. */
   continuationOnly?: true;
+  sharedPair?: true;
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
 function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -18205,7 +18206,10 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
   }
   let uniform: "conjunction" | "disjunction" | undefined;
   let opaqueEnd: ClosedActionMembership["opaqueEnd"];
+  const pair = signedList && graph.cuts[limit] === 1;
+  let governor: HpsgSign | undefined, peer: HpsgSign | undefined;
   function certifiedMember(start: number, end: number, first: boolean, final = false) {
+    if (final) peer = undefined;
     let owner: AdviceFrame | undefined;
     let firstPolarity: ClosedActionMembership["polarity"];
     let selectedEnd: ClosedActionMembership["opaqueEnd"];
@@ -18220,7 +18224,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
         sign.consumedTokenIndices.length === end - start ?
         selectedOpaqueActionEnd(sign.synsem.valence, head, endOfMember) : undefined;
       if (tail && uniform && uniform !== tail.coordination) continue;
-      if (head.dependent || head.complementRelation || head.frame !== frame || frame.modality ||
+      if (head.dependent || head.complementRelation || head.frame !== frame || frame.modality && !(pair && first && head.explicit) ||
           frame.span.start !== tokens[start].sourceStart || (!tail && endOfMember !== frame.span.end) ||
           !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) &&
             !(signedList && !frame.args.length && head.head.end === frame.span.end &&
@@ -18236,6 +18240,10 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
         if (owner && (owner !== next || firstPolarity !== frame.polarity)) return;
         owner = next;
         firstPolarity = frame.polarity === AdvicePolarity.Negate ? frame.polarity : undefined;
+        if (pair && sign.span.end === end) {
+          if (first) governor = sign;
+          else peer = sign;
+        }
       }
     }
     if (opaqueOwner && selectedEnd) {
@@ -18302,20 +18310,35 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     }
   }
   if (members.length < (signedList ? 1 : 2) || members.length !== graph.cuts[limit] || signedList && !polarity) return;
-  const minimum = () => (!signedList || uniform || opaqueEnd) && (members.length >= 2 || opaqueEnd !== undefined);
+  // A complete two-Action warning can share the original signed
+  // continuation without sealing any competing lexical reading.
+  function complete(last: AdviceFrame, end: number): ClosedActionMembership | undefined {
+    let sharedPair: true | undefined;
+    if (pair && !opaqueEnd) {
+      const marker = separators[0];
+      if (!governor || !peer || marker.implicit || !marker.sourceRange || uniform !== "conjunction" ||
+          !requiresSharedNegativeCoordination(governor.synsem, peer.synsem,
+            marker.sourceRange, uniform, members[0].span, last.span)) return;
+      continuationOnly = sharedPair = true;
+    } else if (signedList && !uniform && !opaqueEnd || members.length < 2 && !opaqueEnd ||
+        members[0].modality) return;
+    if (!localDurationAliases(last, end) ||
+        !amountAliases(last)) return;
+    return { members: members.concat(last), separators, polarity, entry: scopeEnd, scope, opaqueEnd, continuationOnly, sharedPair };
+  }
   const final = certifiedMember(memberStart, limit, false, true);
-  if (final && minimum() && localDurationAliases(final, limit) && amountAliases(final))
-    return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope, opaqueEnd, continuationOnly };
+  const whole = final && complete(final, limit);
+  if (whole) return whole;
   // A complete final Action may precede exactly one native terminal Then
   // with no explicit semantic recurrence; it is not an interior separator.
   const close = limit - 1;
   opaqueEnd = undefined;
   const last = close > memberStart ? certifiedMember(memberStart, close, false, true) : undefined;
-  return last && minimum() && localDurationAliases(last, close) && amountAliases(last) && starts[close]?.some(({ sign }) => {
+  return last && starts[close]?.some(({ sign }) => {
       const links = sign?.synsem.cont.instructionRelationMarkers;
       return sign?.type === "connector-sign" && sign.span.end === limit &&
         links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit;
-    }) ? { members: members.concat(last), separators, polarity, entry: scopeEnd, scope, opaqueEnd, continuationOnly } : undefined;
+    }) ? complete(last, close) : undefined;
 }
 
 function workflowTextStart(context: HpsgClauseContext, sign: HpsgSign) {

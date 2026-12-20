@@ -47,3 +47,18 @@ describe("shared prohibition after two independently timed sites", () => {
     }
   );
 });
+
+it.each(["", "."])("keeps a shared modal on both actions after a daily dose, ending %j", stop => {
+  const value = parseSig("Take 1 tablet daily. Must not crush and chew the tablet" + stop, { locale: "en" });
+  expect(value.meta.leftoverText).toBeFalsy();
+  for (const input of [value.meta.canonical.course!, value.fhir, value.fhirNext]) {
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(members[0].syntax?.instructionGraph?.actions.map(action =>
+      [action.predicate.lemma, action.polarity, action.modality])).toEqual([
+      ["crush", "negate", "must"], ["chew", "negate", "must"]
+    ]);
+  }
+});
