@@ -2384,7 +2384,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // daughter on the existing administration before a later phase can join.
   const namedCycle = schedule && Boolean(right.synsem.head.schedule?.cycleDayConstraint?.cycleConcept);
   const calendar = schedule && Boolean(right.synsem.head.schedule?.calendarEvents?.length) || namedCycle || exclusion;
-  const course = continuationCourseAdjunct(right);
+  const course = continuationCourseAdjunct(right) || context && selectedDetachedCourse(right, context);
   // An already closed administration instruction selects its local delimiter
   // without supplying a numeric limit or another administration Amount.
   const rows = right.synsem.valence.instructions;
@@ -17674,7 +17674,7 @@ const COURSE_CONTINUATION_COMPLEMENTS = new Set<AdviceArgumentRole>([
 ]);
 /** One affirmative continuation Action has one selected course Duration.
  * The same rule admits caller-registered surface forms by action identity. */
-function courseContinuationDuration(frame: AdviceFrame): {
+function courseContinuationDuration(frame: AdviceFrame, position?: AdviceArgument): {
   argument: AdviceArgument; span: TextRange; quantity: NonNullable<AdviceArgument["quantity"]> & { unit: string };
 } | undefined {
   if (frame.predicate.semanticClass !== "course" || frame.predicate.lemma !== "continue-treatment" ||
@@ -17684,7 +17684,7 @@ function courseContinuationDuration(frame: AdviceFrame): {
     if (argument.role === AdviceArgumentRole.Duration) {
       if (duration) return undefined;
       duration = argument;
-    } else if (!COURSE_CONTINUATION_COMPLEMENTS.has(argument.role)) return undefined;
+    } else if (argument !== position && !COURSE_CONTINUATION_COMPLEMENTS.has(argument.role)) return undefined;
   }
   return duration?.span && duration.quantity && duration.quantity.unit !== undefined
     ? { argument: duration, span: duration.span, quantity: { ...duration.quantity, unit: duration.quantity.unit } } : undefined;
@@ -17717,26 +17717,79 @@ function selectedLeadingImplicitThen(sign: HpsgSign): HpsgInstructionRelationMar
  * quantified Duration can supply that course to a preceding administration.
  * The generated schedule is the same native feature a lexical Duration uses;
  * the original Action keeps its authored argument. */
-function courseContinuationOperand(s: HpsgSynsem) {
-  const actions = s.valence.instructionActions;
-  if (s.head.method || s.head.dose || s.head.schedule || s.valence.site || actions?.length !== 1) return;
-  return courseContinuationDuration(actions[0]);
+function coursePosition(frame: AdviceFrame, event: HpsgEventSelection): AdviceArgument | undefined {
+  if (event.representation !== "schedule" || event.coordination || event.daughters.length !== 1 ||
+      !event.daughters[0].nominal.event || event.daughters[0].unresolved || event.condition) return;
+  const daughter = event.daughters[0], relation = daughter.argumentRelation ?? daughter.relation;
+  for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Time && arg.relation === relation && arg.span &&
+      event.source.start < arg.span.start && arg.span.end === event.source.end) return arg;
 }
-function courseContinuationAdjunct(sign: HpsgSign): HpsgSign | undefined {
-  const s = sign.synsem, argument = courseContinuationOperand(s);
-  if (!argument) return;
-  const selectedMarker = selectedLeadingImplicitThen(sign);
-  if (!closed(sign, false, undefined, selectedMarker)) return;
-  const frame = s.valence.instructionActions![0];
-  const closure = selectedDirectiveClosure(sign);
-  if (!closure.closed || !closure.heads.some(head => selectedActionOrigin(head.frame) === selectedActionOrigin(frame))) return undefined;
+
+function courseContinuationOperand(s: HpsgSynsem) {
+  const actions = s.valence.instructionActions, schedule = s.head.schedule;
+  if (s.head.method || s.head.dose || s.valence.site || actions?.length !== 1) return;
+  if (!schedule) return courseContinuationDuration(actions[0]);
+  const events = s.cont.eventSelections, event = events?.[0], owner = event?.owner;
+  if (schedule.duration !== undefined || schedule.frequency !== undefined || schedule.period !== undefined ||
+      events?.length !== 1 || !event || !owner || selectedActionOrigin(owner) !== selectedActionOrigin(actions[0])) return;
+  const position = coursePosition(actions[0], event);
+  if (position) return courseContinuationDuration(actions[0], position);
+}
+
+/** A partial positive Course cannot outrank the actual signed Action
+ * that covers its head, or discharge an unselected trailing predicate. */
+function courseScopeClosed(context: HpsgClauseContext, frame: AdviceFrame, end: number): boolean {
+  if (end < context.limit && intrinsicConditionMarkerAt(context, end)) return false;
+  const head = intrinsicActionDirective(frame)?.head;
+  if (!head) return false;
+  for (const { frame: governor } of coveringActionValences(context, head.start, head.end)) {
+    if (!(governor.modality || governor.polarity) || governor.span.start >= frame.span.start ||
+        governor.span.end < frame.span.end || governor.predicate.lemma !== frame.predicate.lemma) continue;
+    const selected = intrinsicActionDirective(governor)?.head;
+    if (selected?.start === head.start && selected.end === head.end) return false;
+  }
+  return true;
+}
+
+export function selectedCourseEventDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
+  const a = left.synsem, b = right.synsem, actions = a.valence.instructionActions, events = b.cont.eventSelections;
+  if (a.head.method || a.head.dose || a.head.schedule || a.valence.site || actions?.length !== 1 ||
+      events?.length !== 1 || events[0].owner || events[0].start !== right.span.start || events[0].end !== right.span.end) return false;
+  const position = coursePosition(actions[0], events[0]);
+  return !!position && !!courseContinuationDuration(actions[0], position) &&
+    courseScopeClosed(context, actions[0], right.span.end);
+}
+/** The native marker and the ordinary adjunct consume the same closed
+ * Course argument. A guarded continuation remains advice, never a limit. */
+function selectedDetachedCourseArgument(sign: HpsgSign, context: HpsgClauseContext) {
+  const s = sign.synsem;
+  if (s.cont.utterance || s.cont.guard || s.valence.instructionCondition) return;
+  const argument = courseContinuationOperand(s);
+  const marker = selectedLeadingImplicitThen(sign);
+  if (!argument || !closed(sign, false, undefined, marker)) return;
+  const selected = selectedDirectiveClosure(sign), frame = s.valence.instructionActions![0];
+  if (selected.closed && selected.heads.length === 1 &&
+      selectedActionOrigin(selected.heads[0].frame) === selectedActionOrigin(frame) &&
+      courseScopeClosed(context, frame, sign.span.end))
+    return { argument, marker };
+}
+
+export function selectedDetachedCourse(sign: HpsgSign, context: HpsgClauseContext): TextRange | undefined {
+  return selectedDetachedCourseArgument(sign, context)?.argument.span;
+}
+
+function courseContinuationAdjunct(sign: HpsgSign, context: HpsgClauseContext): HpsgSign | undefined {
+  const selected = selectedDetachedCourseArgument(sign, context);
+  if (!selected) return;
+  const s = sign.synsem, { argument, marker: selectedMarker } = selected;
   const quantity = argument.quantity;
   const low = quantity.value ?? quantity.range?.low, high = quantity.range?.high;
   const schedule = buildDurationScheduleFeature(low, quantity.unit as FhirPeriodUnit, high);
   if (!schedule) return undefined;
   const synsem: HpsgSynsem = { ...s,
     ...(selectedMarker ? { cont: { ...s.cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } } : {}),
-    head: { ...s.head, schedule: { ...schedule, sourceRanges: [argument.span] } },
+    head: { ...s.head, schedule: { ...s.head.schedule, ...schedule,
+      sourceRanges: [argument.span, ...(s.head.schedule?.sourceRanges ?? [])] } },
     valence: { ...s.valence, temporal: { ...s.valence.temporal, durations: [{
       kind: "duration", sourceRange: argument.span,
       ...(argument.argument.relation ? { relation: argument.argument.relation } : {})
@@ -21285,7 +21338,8 @@ function utteranceRightRoles(context: HpsgClauseContext, sign: HpsgSign, marked:
   if (administration(sign)) return administrationRightRoles | recipient | delimiter;
   if (closedMaterialProcedure(sign))
     return recipient | delimiter | UtteranceRole.Following | UtteranceRole.AfterPhrase | acceptedUtteranceLinks(sign, false, context);
-  if (postposedAuthoredText(sign, context)) return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
+  if (selectedDetachedCourse(sign, context) || postposedAuthoredText(sign, context))
+    return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
   if (openTemporalGovernor(sign)) return recipient | delimiter;
   let roles = acceptedUtteranceLinks(sign, false, context) | recipient | delimiter |
     (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
@@ -21414,6 +21468,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
+  detachedCourse?: TextRange;
   readonly frontedCommand?: true;
   readonly closedSignedWarning?: true;
   /** Original Method and dimensional Rate closed with their own run time. */
@@ -21570,6 +21625,7 @@ export const positionAgreement = {
   }
 };
 interface UtteranceConstraint extends HpsgActiveConstraint {
+  readonly attachedCourse?: TextRange;
   /** Selected projected Route can constrain an adjacent Amount incidence. */
   readonly detachedRoute?: true;
   selectedPositionCadence?: PositionCadence;
@@ -26223,6 +26279,11 @@ function procedureProgramObservation(active: HpsgActiveConstraint | undefined): 
   return { stage: "procedure-program-observation", source, key: "utterance-program-observation:" + source.key };
 }
 
+interface DetachedCourseObservation extends HpsgActiveConstraint {
+  readonly stage: "detached-course";
+  readonly course: TextRange;
+  readonly memberCount?: number;
+}
 interface PostposedLimitObservation extends HpsgActiveConstraint {
   readonly stage: "postposed-limit";
   readonly featureBound: number;
@@ -26610,7 +26671,7 @@ function selectedCalendarScopeObservation(active: HpsgActiveConstraint | undefin
     return { stage: "selected-calendar-scope", key: source.key, closedMembers: source.pending ? undefined : source.members };
 }
 
-export type UtteranceCurrent = MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -26727,7 +26788,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = DetachedCourseObservation | MeasuredSiteObligation | SharedEventPositions | RegimenAdjustmentObservation | OrderedMeasureObservation | SelectedCalendarScopeObservation | ConditionalLinkObservation | InstructionTextObservation | ClosedProceduralConjunct | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | MeasuredRepeatObservation | ProcedureMaterialObservation | OpenPreparedRecipient | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -31489,6 +31550,8 @@ export function utteranceCurrentQuery(
   return {
     operation: procedureMemberInputs,
     native(sign) {
+      const course = selectedDetachedCourse(sign, context);
+      if (course) return { stage: "detached-course", course, key: "detached-course:" + course.start + ":" + course.end };
       const site = sign.synsem.valence.site;
       if (site?.lateralComplementRequired && site.range && lateralSiteFragment(sign))
         return { stage: "measured-site-obligation", key: "measured-site:" + site.range.start + ":" + site.range.end + ":" + site.lateralComplement };
@@ -31692,7 +31755,7 @@ export function utteranceCurrentQuery(
       return procedureProgramObservation(input) ?? procedureMaterialObservation(input) ?? openPreparedRecipient(input) ?? null;
     },
     classify(current): UtteranceCurrentConstraint {
-      if (current.stage === "measured-site-obligation") return current;
+      if (current.stage === "measured-site-obligation" || current.stage === "detached-course") return current;
       if (current.stage === "shared-event-positions" || current.stage === "regimen-adjustment" || current.stage === "ordered-measure-owner" || current.stage === "selected-calendar-scope" || current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
           current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
           current.stage === "recipient" || current.stage === "procedure-program-observation" || current.stage === "procedure-material-observation" || current.stage === "measured-repeat") return current;
@@ -31765,6 +31828,15 @@ export function utteranceCurrentQuery(
 
 
       if (producer === utteranceProduction) {
+        if (isConstructedUtterance(active)) {
+          const state = active as UtteranceConstraint;
+          if (right.stage === "detached-course" && !right.memberCount && state.attachedCourse &&
+              equalStructuredValues(state.attachedCourse, right.course))
+            return { ...right, memberCount: state.members, key: right.key + ":attached:" + state.members };
+          if (left.stage === "detached-course" && left.memberCount === state.members && !state.pending &&
+              right.stage === "implicit-delimiter" && end === context.limit)
+            return left;
+        }
         if (openCadenceBeforeWarning(active, left, right)) return undefined;
         // A left scalar adjunct without an Action member does not add or
         // replace the sole member of a constructed utterance.
@@ -32399,6 +32471,9 @@ export function utteranceCurrentQuery(
           : query.body.source.features + Number(!!query.localSite) * 4 };
       if (producer === utteranceProduction && isConstructedUtterance(active)) {
         const state = active as UtteranceConstraint;
+        if (query.stage === "detached-course" && query.memberCount === state.members && !state.pending &&
+            state.attachedCourse && equalStructuredValues(state.attachedCourse, query.course))
+          return state;
         if (query.stage === "selected-calendar-scope" && state.selectedCalendarScope && query.key === state.key)
           return state;
         if (query.stage === "closed-procedural-conjunct" && query.pending && state.members === 1 &&
@@ -32546,6 +32621,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       (measuredWarning ? UtteranceRole.BeforeIndependent : 0);
     const postposedText = postposedAuthoredText(sign, context);
     const nativeConstraints: NativeUtteranceConstraints = {
+      detachedCourse: selectedDetachedCourse(sign, context),
       dependentManner: dependentUtteranceManner(sign, context) ? true : undefined,
       administration: isAdministration, postposedText: postposedText ? true : undefined,
       independentInstructionHost: !isAdministration && independentInstructionBody(sign, context) ? true : undefined,
@@ -32683,9 +32759,12 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (a && b && (preparationDayChoice(a.synsem) && markedConsumer(b) ||
         clockRecipient(b.synsem) && clockPositionChoice(a.synsem)))
       return make(undefined, undefined, 2, undefined);
-    if (bc?.terminal && end === context.limit && (leftComposed || ac?.terminalBody))
-      return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
+    if (bc?.terminal && end === context.limit && (leftComposed || ac?.terminalBody)) {
+      const value = make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
         left.literalDoseRun, Boolean(left.hasLiteralClock), left.position, left.pendingDirectiveAlternative);
+      const course = left.attachedCourse;
+      return course ? { ...value, attachedCourse: course, key: value.key + ":course:" + course.start + ":" + course.end } : value;
+    }
     const connective = ac?.connective;
     const linker = rightComposed && punctuatedLinker(connective, right.pending);
     if (linker)
@@ -32740,6 +32819,10 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
+    if (!left.pending && bc?.detachedCourse && (leftComposed || ac?.administration)) {
+      const value = make(undefined, undefined, left.members, left.rankMode), course = bc.detachedCourse;
+      return { ...value, attachedCourse: course, key: value.key + ":course:" + course.start + ":" + course.end };
+    }
     if (ac?.administration && !left.pending && bc?.postposedMaterialAdjunct)
       return make(undefined, undefined, left.members);
     if (ac?.administration && !left.pending && bc?.postposedClosedProcedure)
@@ -32975,7 +33058,7 @@ function continuationCourseJoin(
   if (!(administration(left) || left.synsem.cont.utterance) ||
       right.synsem.cont.utterance || right.synsem.valence.instructionCondition ||
       right.synsem.cont.guard) return undefined;
-  const adjunct = courseContinuationAdjunct(right);
+  const adjunct = courseContinuationAdjunct(right, context);
   if (!adjunct) return undefined;
   const base = left.synsem.cont.utterance ?? utterance(left);
   if (!base || !base.members.length) return undefined;

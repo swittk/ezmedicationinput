@@ -149,6 +149,7 @@ import {
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText,
+  selectedDetachedCourse, selectedCourseEventDaughters,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -20927,6 +20928,11 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     // coordinated times, then one meal or event adjunct after them.
     seed(context, left, right, acceptMother) {
       if (left.span.end !== right.span.start) return;
+      if (selectedCourseEventDaughters(context, left, right))
+        return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+      const courseLink = left.type === "connector-sign" && left.synsem.cont.instructionRelationMarkers?.[0];
+      if (courseLink && courseLink.implicit && courseLink.kind === AdviceRelation.Then && selectedDetachedCourse(right, context))
+        return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
       const marker = left.type === "connector-sign" && left.tokens.length === 1 && right.type === "dose-sign"
         ? left.tokens[0] : left.type === "method-sign" && right.type === "head-marker-phrase" ? right.tokens[0] : undefined;
       const marked = !!marker && !!right.synsem.head.dose && isPerDoseMarker(normalizeTokenLower(marker));

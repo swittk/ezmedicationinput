@@ -46,3 +46,26 @@ it("does not turn a negated continuation into an affirmative course", () => {
     expect(course.instruction).toContain("do not continue for 3 days");
   }
 });
+
+it("keeps a registered closed Course and its selected product beside the existing amount", () => {
+  const source = "Take 2 tablets every evening. Persist this medication for 5 days.";
+  const parsed = parseSig(source, { instructionActionMap: { persist: {
+    code: "continue-treatment", semanticClass: "course", display: "Continue treatment",
+    procedural: true, argumentParser: "result", realizer: "result"
+  } } });
+  const q = { ...query, durationValue: 8, limit: 12 };
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const wire = JSON.parse(JSON.stringify(form)), course = importCanonicalCourse(wire);
+    const members = course.stages.flatMap(s => s.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(members[0].schedule?.recurrence?.courseLength?.value).toBe(5);
+    const action = members[0].syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "continue-treatment");
+    const productStart = source.indexOf("this medication");
+    expect(action?.args).toContainEqual(expect.objectContaining({ text: "this medication", conceptId: "product",
+      span: { start: productStart, end: productStart + "this medication".length } }));
+    expect(nextDueDosesDetailed(wire, q)).toHaveLength(5);
+    expect(calculateTotalUnits({ dosage: wire, ...q }).totalUnits).toBe(10);
+  }
+});
