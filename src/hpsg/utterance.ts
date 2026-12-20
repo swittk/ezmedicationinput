@@ -24549,7 +24549,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   const course = selectedScalarCourseRange(sign.synsem);
   const nominal = source.selectedMethodNominal ? action?.args[0] : undefined;
   if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead && !nominal && !selectedProcedureTime) ||
-      method.requiresPreparation || method.doseReference || !action ||
+      method.requiresPreparation || !action ||
       !selectedActionOwnsMethod(action, method) || closure.heads.length !== 1 ||
       action.polarity || action.modality && !selectedProcedureTime || valence.instructionActions?.length !== 1 ||
       valence.site && (valence.site.coordination || valence.site.attachmentClass === "procedure" ||
@@ -24559,6 +24559,11 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "unresolvedClock",
         "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
         ...(course ? ["duration", "durationMax", "durationUnit"] as const : [])])) return;
+  // A closed reference to the selected product is already an
+  // administration. An open reference or an authored unit is not this read.
+  const reference = method.doseReference;
+  if (reference && (reference.unit || reference.argument.quantity || !closure.closed ||
+      selectedActionOrigin(reference.frame) !== selectedActionOrigin(action) || !administration(sign))) return;
   const dimensions = scalarModifierDimensions(sign);
   let requiredSite: TextRange | undefined, requiredTime: TextRange | undefined, requiredCourse: TextRange | undefined;
   let requiredIndication: TextRange | undefined;
@@ -25342,6 +25347,14 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       // constituent. The Method still receives the same Site and position.
       if (!recipient?.siteRange || recipient.siteRange.start < span.start || recipient.siteRange.end !== span.end) return;
     }
+    // An intervening Route can complete the Method before its Site
+    // or cadence arrives. Preserve the same closed owner and ports.
+    if (prior && prior === left && prior.directiveClosed && !prior.unmeasuredObject &&
+        !prior.incoming && !prior.outgoing && modifier?.route && !modifier.dimensions &&
+        !modifier.coordinationMarker && !modifier.procedureSchedule &&
+        source.kind === "scalar-unification" && source.type === "head-complement-phrase" &&
+        source.scopeOwner && source.members === 1 && source.route && !source.prn)
+      return scalarAdministrationReceiving(context, prior, start, end);
     if (prior && local && source.kind === "scalar-unification" && source.scopeOwner &&
         source.members === 1 && (source.type === "head-adjunct-phrase" || source.type === "head-complement-phrase" ||
           source.type === "clause-sign") &&

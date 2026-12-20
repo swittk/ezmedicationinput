@@ -50,3 +50,20 @@ it.each([
     expect(actions?.[0].args.map(arg => [arg.role, arg.text])).toEqual([["object", object]]);
   }
 });
+
+it.each(["Apply the medication", "Apply"])("keeps the route and daily skin target separate from the eye warning after %s", method => {
+  const parsed = parseSig(method + " topically once daily to affected skin. Avoid contact with eyes.");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.amounts ?? []).toEqual([]);
+    expect(row.route?.coding?.[0].code).toBe("6064005");
+    expect(row.target?.text).toBe("affected skin");
+    expect(row.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    const warnings = row.syntax?.instructionGraph?.actions.filter(action => action.force === "warning");
+    expect(warnings?.map(action => [action.predicate.lemma, action.args.map(arg => [arg.role, arg.text])]))
+      .toEqual([["avoid", [["object", "contact"], ["site", "eyes"]]]]);
+  }
+});
