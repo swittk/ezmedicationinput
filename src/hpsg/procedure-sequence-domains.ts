@@ -322,8 +322,12 @@ function serialPrefixEnd(context: HpsgClauseContext, starts: Inventory, adjacent
   for (let i = 1; i < end; i++) if (starts[i]?.length) return 0;
   const boundary = starts[end];
   if (boundary?.length !== 1 || !boundary[0].sign) return end;
-  const marker = boundary[0].sign, b = native.classify(context, marker, 0);
-  if (!b || !("kind" in b) || b.kind !== "predicate-boundary") return end;
+  const marker = boundary[0].sign;
+  if (!(signTraits(marker) & SIGN_TRAIT_BITS.marker)) return end;
+  // The registered binder, not the producer's name, decides whether
+  // this original marker closes every reading of the same predicate.
+  const b = native.classify(context, marker, 0);
+  if (!b) return end;
   for (const predicate of predicates) {
     const marked = native.compose(context, predicate, b, 0, end, marker.span.end, true);
     if (!marked || !("kind" in marked) || marked.kind !== "scope-predicate") return 0;
