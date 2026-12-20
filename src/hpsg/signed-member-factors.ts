@@ -93,6 +93,8 @@ export interface SignedArgumentSpan {
   readonly end: number;
   readonly owner?: AdviceFrame;
   readonly event?: HpsgSign;
+  /** The unmodified lexical Event when its verbal daughter selects an elapsed measure. */
+  readonly lexicalEvent?: HpsgSign;
 }
 
 type Obligation = SignedMemberDependency | SignedArgumentSpan;
@@ -251,6 +253,31 @@ function realizesClockList(context: HpsgClauseContext, dep: SignedMemberDependen
         !realizes(context, dep, actual, i)) return false;
   }
   return true;
+}
+
+// A bare Activity remains a possible noun. If the only following
+// argument is a nominal Duration selected by its verbal reading,
+// that Action must be completed before the Event can close.
+export function selectedActivityDuration(starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[], time: HpsgSign) {
+  const end = time.span.end, row = starts[end];
+  if (row?.length !== 1) return;
+  const duration = row[0].sign, argument = duration?.synsem.valence.nominalArgument;
+  if (duration?.type !== "procedure-duration-sign" || argument?.role !== AdviceArgumentRole.Duration ||
+      !argument.quantity || duration.warnings?.length) return;
+  const event = time.synsem.cont.eventSelections?.[0], nominal = event?.daughters[0].nominal;
+  if (event?.daughters.length !== 1 || nominal?.kind !== "activity" || nominal.end !== end) return;
+  let owner: AdviceFrame | undefined, method: HpsgSign | undefined, multiple = false;
+  for (const { sign } of starts[nominal.start] ?? []) {
+    if (sign?.type !== "method-sign" || sign.span.end !== end) continue;
+    const actions = sign.synsem.valence.instructionActions;
+    if (actions?.length !== 1 || actions[0].args.indexOf(argument) < 0) continue;
+    const selected = selectedActionOrigin(actions[0]);
+    if (owner && owner !== selected) return;
+    owner = selected;
+    if (method && method !== sign) multiple = true;
+    method = sign;
+  }
+  if (owner) return { owner, duration, method: multiple ? undefined : method };
 }
 
 /** Only consecutive, separately headed arguments enter the join. A gap,
@@ -422,28 +449,9 @@ export function signedMemberFactors(context: HpsgClauseContext,
       for (let i = d.span.start + 1; i < d.span.end; i++) if (i !== boundary) lexical[i] = dep;
     }
   }
-  // A bare Activity remains a possible noun. If the only following
-  // argument is a nominal Duration selected by its verbal reading,
-  // that Action must be completed before the Event can close.
   function elapsedActivity(input: ClinicalMemberInput) {
-    const { time, end } = input, row = starts[end];
-    if (!time || time.span.end !== end || !input.owner || input.antecedent || input.groupBound ||
-        row?.length !== 1) return;
-    const duration = row[0].sign, argument = duration?.synsem.valence.nominalArgument;
-    if (duration?.type !== "procedure-duration-sign" || argument?.role !== AdviceArgumentRole.Duration ||
-        !argument.quantity || duration.warnings?.length) return;
-    const event = time.synsem.cont.eventSelections?.[0], nominal = event?.daughters[0].nominal;
-    if (event?.daughters.length !== 1 || nominal?.kind !== "activity" || nominal.end !== end) return;
-    let owner: AdviceFrame | undefined;
-    for (const { sign } of starts[nominal.start] ?? []) {
-      if (sign?.type !== "method-sign" || sign.span.end !== end) continue;
-      const actions = sign.synsem.valence.instructionActions;
-      if (actions?.length !== 1 || actions[0].args.indexOf(argument) < 0) continue;
-      const selected = selectedActionOrigin(actions[0]);
-      if (owner && owner !== selected) return;
-      owner = selected;
-    }
-    if (owner) return { owner, duration };
+    if (input.time?.span.end === input.end && input.owner && !input.antecedent && !input.groupBound)
+      return selectedActivityDuration(starts, input.time);
   }
   function measuredTransfer(span: SignedArgumentSpan | undefined) {
     return span?.owner?.args.some(a => a.role === AdviceArgumentRole.Amount) &&

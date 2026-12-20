@@ -37,7 +37,7 @@ import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedB
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { closedMeasuredCondition, measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
-import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
+import { signedMemberFactors, selectedActivityDuration, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
@@ -9123,13 +9123,26 @@ function procedureArguments(context: HpsgClauseContext, starts: LexicalBoundarie
 /** Preserve actual heads, including instructions without a Method
  * reading. The same Activity may be selected by an adjacent head. */
 function signedArguments(context: HpsgClauseContext, starts: LexicalBoundaries, stop: number,
-  entrance?: HpsgSign) {
+  entrance?: HpsgSign, grammar?: HpsgGrammar<HpsgClauseContext>) {
   const spans: SignedArgumentSpan[] = [];
+  let hasDuration: boolean | undefined;
   for (let at = 0; at < stop;) {
     const readings = starts[at];
-    const event = readings?.find(entry => entry.sign?.type === "event-complement-phrase")?.sign;
-    if (event && event.span.end <= stop) {
-      spans.push({ start: at, end: event.span.end, event });
+    const lexical = readings?.find(entry => entry.sign?.type === "event-complement-phrase")?.sign;
+    if (lexical && lexical.span.end <= stop) {
+      let event = lexical;
+      const elapsed = grammar && selectedActivityDuration(starts, lexical);
+      const verb = elapsed?.method;
+      if (grammar && elapsed && verb && elapsed.duration.span.end <= stop &&
+          (hasDuration ??= grammar.phraseRules.indexOf(PROCEDURE_DURATION_RULE) >= 0)) {
+        const governor = sole(readings, sign => sign.type === "event-head-sign" && sign.span.end === verb.span.start);
+        if (governor) {
+          const inner = registeredNativeDaughter(PROCEDURE_DURATION_RULE, context, verb, elapsed.duration);
+          const measured = inner && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, inner);
+          if (measured?.synsem.cont.eventSelections?.length === 1) event = measured;
+        }
+      }
+      spans.push({ start: at, end: event.span.end, event, ...(event !== lexical ? { lexicalEvent: lexical } : {}) });
       at = event.span.end;
       continue;
     }
@@ -9417,7 +9430,7 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
  * introduces an independent recipient. A conjunct with no Method can
  * instead close an Activity inside that recipient, before selection of
  * the next branch. The outer sequence has no choice aliases. */
-function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBoundaries, offer: (sign: HpsgSign) => void) {
+function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBoundaries, grammar: HpsgGrammar<HpsgClauseContext>, offer: (sign: HpsgSign) => void) {
   const lexical = sole(starts[0], sign => !!sign.synsem.head.dose?.actionBinding?.preparation);
   const projected = context.clinicalCache.explicitConjunction && context.clinicalCache.preparationDestinations?.size === 1;
   const bare = !lexical && !projected;
@@ -9439,7 +9452,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
     const bound = activityCourse(starts[at]);
     if (bound?.span.end === context.limit) { course = bound; break; }
   }
-  const spans = run?.spans ?? signedArguments(context, starts, course?.span.start ?? context.limit, entrance);
+  const spans = run?.spans ?? signedArguments(context, starts, course?.span.start ?? context.limit, entrance, bare ? grammar : undefined);
   if (!spans?.length || !bare && !run && (!binding || !preparation || spans[0]?.owner !== selectedActionOrigin(binding.frame) ||
       spans[0].end !== preparation.span.end || spans[1]?.start !== (entrance ?? preparation).span.end)) return;
 
@@ -9625,7 +9638,7 @@ function selectedRecipientProduct(context: HpsgClauseContext, starts: LexicalBou
       if (!member) return;
     }
     if (event) {
-      if (event.span.start !== end || localActivity(starts, end)?.phrase !== event) return;
+      if (event.span.start !== end || localActivity(starts, end)?.phrase !== (spans[i + 1].lexicalEvent ?? event)) return;
       i++;
       const other = spans[i + 1], second = spans[i + 2]?.event;
       if (run && alternative && !other) shared = event;
@@ -15842,6 +15855,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   independentMembers(context, starts, grammar, partial, offer) {
     const native = nativePhraseGrammar(context, grammar);
+    // A provisional domain can precede discovery of another registered whole
+    // reading. Offer that reading before choosing which deductions to stage.
+    const recipients = native && !partial ? selectedRecipientProduct(context, starts, grammar, offer) : undefined;
     const frontedCourse = native && !partial ? selectedFrontedCourse(context, starts) : undefined;
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
@@ -15950,7 +15966,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (projected) return projected;
       const calendar = calendarPositionDomains(context, starts, UTTERANCE_RULE);
       if (calendar) return calendar;
-      const prepared = native && (selectedRecipientProduct(context, starts, offer) ??
+      const prepared = native && (recipients ??
         preparedProcedureProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE,
           (start, end) => measuredConsequent(context, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end)));
       if (prepared) return prepared;
