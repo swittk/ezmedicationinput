@@ -61,3 +61,48 @@ it.each(cases)("retains a branch’s compound predicate without absorbing its pe
     }
   }
 });
+
+it.each([
+  { text: before + "Take 1 tablet at 22:00 on Wednesdays or take 2 tablets at 23:00 on Mondays." + after },
+  { text: before + "Take 1 tablet at 22:00 or take 2 tablets at 23:00 on Mondays." + after, open: true },
+  { text: before + "Take 1 tablet at 22:00 on Wednesdays or take 2 tablets before dinner on Mondays." + after, meal: true },
+  { text: "รับประทาน 3 เม็ดเวลา 21:00. เวลา 08:00, ห้ามบดหรือเคี้ยว. " +
+      "รับประทาน 1 เม็ดเวลา 22:00 วันพุธ หรือรับประทาน 2 เม็ดเวลา 23:00 วันจันทร์. รับประทาน 4 เม็ดเวลา 12:00." },
+  { text: "Take 3 tablets at 21:00. Take 1 tablet at 22:00 on Wednesdays or take 2 tablets at 23:00 on Mondays." + after,
+    noWarning: true }
+])("keeps the actual calendar and time together on the selected alternative: $text", config => {
+  const parsed = parseSig(config.text);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(projection));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([3, 1, 2, 4]);
+    expect(rows.map(row => row.schedule?.recurrence?.dayOfWeek ?? [])).toEqual([[], config.open ? [] : ["wed"], ["mon"], []]);
+    expect(rows.map(row => row.schedule?.recurrence?.clocks ?? []))
+      .toEqual([["21:00:00"], ["22:00:00"], config.meal ? [] : ["23:00:00"], ["12:00:00"]]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors ?? [])).toEqual([[], [], config.meal ? ["ACV"] : [], []]);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[3].choice).toBeUndefined();
+    expect(rows[0].syntax?.instructionGraph?.actions).toBeFalsy();
+    expect(rows[3].syntax?.instructionGraph?.actions).toBeFalsy();
+    const group = rows[1].choice!.groupId;
+    expect(rows[2].choice!.groupId).toBe(group);
+    expect(rows[1].choice!.branchId).not.toBe(rows[2].choice!.branchId);
+    const clocks = ["22:00:00", config.meal ? "17:00:00" : "23:00:00"];
+    for (const i of [1, 2]) {
+      const row = rows[i];
+      expect(row.syntax?.instructionGraph?.actions?.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)]) ?? []).toEqual(config.noWarning ? [] : [
+        ["crush", "negate", ["08:00:00"]], ["chew", "negate", ["08:00:00"]]
+      ]);
+      const due = nextDueDoses(wire, { ...query, limit: 8, eventClock: { ACV: "17:00" },
+        alternativeChoices: { [group]: row.choice!.branchId } });
+      const day = i === 1 && !config.open ? "2027-01-06" : "2027-01-04";
+      expect(due.filter(time => time.endsWith(clocks[i - 1] + "+00:00"))[0])
+        .toBe(day + "T" + clocks[i - 1] + "+00:00");
+      expect(due.some(time => time.endsWith(clocks[2 - i] + "+00:00"))).toBe(false);
+      expect(due).toContain("2027-01-04T12:00:00+00:00");
+      expect(due).toContain("2027-01-04T21:00:00+00:00");
+    }
+  }
+});

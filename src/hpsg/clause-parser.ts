@@ -15146,7 +15146,14 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
     const local = groundedSentenceRegion(context, starts, start, end, true, true, true, true)
       ? measuredPhaseDomains(bounded, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start) : undefined;
     if (local?.openLocalNeeds) return;
-    const term = local?.product ?? closedMeasuredIndication(bounded, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start);
+    let term = local?.product ?? closedMeasuredIndication(bounded, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start);
+    if (!term) {
+      // This production already owns a complete measured consequent,
+      // including local directional, calendar or route arguments. Pass
+      // its original full-source Sign to the same native branch proof.
+      const measured = measuredConsequent(bounded, starts, start, UNIFY_ADJACENT, UTTERANCE_RULE, end);
+      if (measured?.end === end && !measured.delimiter) term = measured.assemble();
+    }
     const b = term?.synsem.head.dose?.actionBinding;
     const owner = b && selectedActionOrigin(b.administration ?? b.frame);
     const indication = term?.synsem.valence.prn?.sourceRange;
