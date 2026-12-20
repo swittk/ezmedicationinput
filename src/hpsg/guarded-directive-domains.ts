@@ -25,7 +25,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type TextRange } from "../types";
-import { selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1540,7 +1540,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time argument occurrence and value: the receiving Clock must match both. */
   readonly localClockIdentity?: string;
+  readonly pendingSiteHead?: AdviceFrame;
   readonly amountOwner?: TextRange & {
+    readonly siteHead?: AdviceFrame;
     readonly site: boolean; readonly measuredNominal?: true; readonly directObject?: true;
   };
   readonly expectsOwnAmount?: true;
@@ -2576,6 +2578,20 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
     return { mode: "attached", role: arg.role, owner: frame.span, argument: span };
 }
 
+function siteAmountHead(action: AdviceFrame): AdviceFrame | undefined {
+  const origin = selectedActionOrigin(action);
+  return intrinsicActionDirective(origin)?.head ? origin : undefined;
+}
+
+function siteHeadKey(origin: AdviceFrame): string {
+  return "|site-head:" + origin.span.start + ":" + intrinsicActionDirective(origin)!.head.end;
+}
+
+function withPendingSiteHead(value: ScalarUnificationConstraint, origin: AdviceFrame): ScalarUnificationConstraint {
+  const suffix = siteHeadKey(origin);
+  return { ...value, pendingSiteHead: origin, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (ownsPredicateNumericOperand(sign, context)) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -2943,9 +2959,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         site || directObject ? frame.span.end < span.end : frame.span.end !== boundary) return;
     const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false);
+    const siteHead = site ? siteAmountHead(frame) : undefined;
     const key = scalar.key + "|amount-owner:" + frame.span.start + ":" + frame.span.end + ":" + Number(site) +
-      (measuredNominal ? ":measured-nominal" : directObject ? ":direct-object" : "");
-    return { ...scalar, key, countFreeKey: key, amountOwner: { ...frame.span, site,
+      (measuredNominal ? ":measured-nominal" : directObject ? ":direct-object" : "") + (siteHead ? siteHeadKey(siteHead) : "");
+    return { ...scalar, key, countFreeKey: key, amountOwner: { ...frame.span, site, siteHead,
       measuredNominal: measuredNominal ? true : undefined, directObject: directObject ? true : undefined } };
   }
   if (binding && (!action || binding.preparation && !prepared && !localPreparation ||
@@ -3019,6 +3036,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let result = scalarConstraint(scalarType, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (pendingEnd && action && !head.dose && method && action.args.some(arg => arg.role === AdviceArgumentRole.Site)) {
+    const origin = siteAmountHead(action);
+    if (origin) result = withPendingSiteHead(result, origin);
+  }
   const material = localPreparation && context && pendingEnd !== undefined && pendingMaterialParticipant(context, binding!.frame, previousEnd);
   if (material) result = withMaterialValence(result, { ...material, amount: binding!.argument.span! });
   if (materialEvent) result = withMaterialAttachment(result, materialEvent.arguments![0].role, binding!.argument.span!);
@@ -4449,6 +4470,11 @@ function composeScalarConstraintFields(
   // final native unification verifies the actual Action identity.
   if (left.amountOwner) return;
   const amountOwner = right.amountOwner;
+  // The same directive head cannot select a different lexical owner's
+  // Amount. A leading marker can conceal the difference in source starts.
+  if (amountOwner?.siteHead && left.pendingSiteHead &&
+      amountOwner.siteHead.span.start !== left.pendingSiteHead.span.start &&
+      !selectedArgumentHeads([left.pendingSiteHead])(amountOwner.siteHead)) return;
   if (amountOwner && (left.members !== 1 || left.traits & SIGN_TRAIT_BITS.dose ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||
       (amountOwner.site ? !(left.traits & SIGN_TRAIT_BITS.site) || left.pendingEnd !== amountOwner.end :
@@ -4558,6 +4584,8 @@ function composeScalarConstraintFields(
   let result = scalarConstraint(selected, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  if (owner?.pendingSiteHead && pendingEnd && members === 1 && !(traits & SIGN_TRAIT_BITS.dose))
+    result = withPendingSiteHead(result, owner.pendingSiteHead);
   if (left.materialAttachment && !right.members && right.schedule && selected.construction.headSide === "left")
     result = withMaterialAttachment(result, left.materialAttachment.role, left.materialAttachment.amount);
   if (owner?.materialValence && pendingEnd === owner.materialValence.end && sourceEnd < owner.materialValence.start)
@@ -6156,6 +6184,10 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
  * A comma-separated predicate cannot close back onto the preceding dose
  * over an overt consequent boundary. Use the same declared action and
  * consequent-prefix readers as the predicate grammar. */
+export function indicationSelectsConsequent(context: HpsgClauseContext, boundary: HpsgSign): boolean {
+  return !!predicateBoundaryConstraint(boundary)?.localDelimiter && hasSelectedConsequent(context, boundary.span.end);
+}
+
 function hasSelectedConsequent(context: HpsgClauseContext, end: number): boolean {
   const tokens = context.tokens, edge = tokens[end];
   if (!edge || end >= context.limit) return false;
