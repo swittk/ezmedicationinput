@@ -1,5 +1,6 @@
 import { EvidenceHistory } from "./evidence-history";
 import type { HpsgEvidence, HpsgSign, HpsgGuardFeature } from "./signature";
+import type { CanonicalInstructionCondition, TextRange } from "../types";
 import type { Token } from "../parser-state";
 
 /** Each fixed guard edge adds one proof. The ordinary projection reads
@@ -56,6 +57,32 @@ function coverage(edge: Edge): Token[] {
   return result.sort((a, b) => a.index - b.index);
 }
 
+// A closed Boolean predicate owns its original lexical operators, not every
+// coordinator in its printed extent. Retain only their source ranges.
+type GuardChoices = TextRange | { left: GuardChoices; right: GuardChoices };
+const choiceSources = new WeakMap<HpsgSign["fs"] | CanonicalInstructionCondition, GuardChoices>();
+function choiceSupport(sign: HpsgSign): GuardChoices | undefined {
+  if (sign.type === "guard-operator-sign" && sign.synsem.cont.guard?.operator === "any") {
+    const tokens = sign.tokens;
+    if (tokens.length) return { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+  }
+  return choiceSources.get(sign.fs);
+}
+export function retainConditionChoices(predicate: CanonicalInstructionCondition, sign: HpsgSign): void {
+  const source = choiceSources.get(sign.fs);
+  if (source) choiceSources.set(predicate, source);
+}
+export function visitConditionChoices(predicate: CanonicalInstructionCondition, visit: (range: TextRange) => void): void {
+  const root = choiceSources.get(predicate);
+  if (!root) return;
+  const pending = [root];
+  while (pending.length) {
+    const next = pending.pop()!;
+    if ("start" in next) visit(next);
+    else pending.push(next.right, next.left);
+  }
+}
+
 export function guardSupport(left: HpsgSign, right: HpsgSign, rule: string,
   mother: Omit<HpsgSign, "tokens" | "consumedTokenIndices" | "evidence">): HpsgSign {
   let tokens: Token[] | undefined, indices: number[] | undefined;
@@ -73,6 +100,8 @@ export function guardSupport(left: HpsgSign, right: HpsgSign, rule: string,
     get consumedTokenIndices() { return edge.contribution.tokenIndices; },
     get evidence() { return history.read(); }
   };
+  const lChoice = choiceSupport(left), rChoice = choiceSupport(right);
+  if (lChoice || rChoice) choiceSources.set(result.fs, lChoice && rChoice ? { left: lChoice, right: rChoice } : (lChoice ?? rChoice)!);
   edges.set(result, edge);
   return history.attach(result);
 }

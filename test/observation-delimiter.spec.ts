@@ -148,3 +148,42 @@ it("keeps a guarded contact and an observation course from becoming a prescripti
     expect(nextDueDoses(wire, query)).toEqual([]);
   }
 });
+
+it.each([
+  ["If dizzy OR nauseous", "any"],
+  ["If dizzy OR if nauseous", "any"],
+  ["If dizzy AND if nauseous", "all"],
+] as const)("keeps both findings of %s on the observation, not the following medication", (lead, operator) => {
+  const text = lead + ", check blood pressure daily. Take 1 tablet twice daily.";
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const course = importCanonicalCourse(structuredClone(wire));
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    const procedure = rows.find(row => row.syntax?.instructionGraph?.actions.some(action => action.predicate.semanticClass === "observe"));
+    const graph = procedure?.syntax?.instructionGraph;
+    expect(graph?.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: 0, condition: expect.objectContaining({ operator,
+        operands: [expect.objectContaining({ text: "dizzy", coding: expect.objectContaining({ code: "404640003" }) }),
+          expect.objectContaining({ text: "nauseous" })] })
+    }));
+    const dose = rows.find(row => row.amounts?.[0].quantity?.value === 1);
+    expect(dose?.schedule?.recurrence?.frequency).toBe(2);
+    expect(dose?.asNeeded || dose?.predicate || dose?.syntax?.instructionGraph?.relations?.length).toBeFalsy();
+    expect(nextDueDoses(course, query)).toHaveLength(6);
+  }
+});
+
+it("keeps a nested conjunction and a provider finding inside the observing action's disjunction", () => {
+  const options: ParseOptions = { instructionActionMap: { inspect: registered },
+    symptomMap: { glarfy: { text: "local symptom", coding: { system: "urn:example:finding", code: "local-finding" } } } };
+  const source = "If dizzy or glarfy and tired, inspect temperature daily. Take 1 tablet twice daily.";
+  for (const wire of views(source, options)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    const graph = rows.find(row => row.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "inspect"))?.syntax?.instructionGraph;
+    expect(graph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0, condition: { operator: "any", operands: [
+      { text: "dizzy" }, { operator: "all", operands: [{ text: "glarfy", coding: { code: "local-finding" } }, { text: "tired" }] }
+    ] } });
+    expect(rows.find(row => row.amounts?.length)?.asNeeded).toBeFalsy();
+  }
+});

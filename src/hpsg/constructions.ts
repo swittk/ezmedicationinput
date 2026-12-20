@@ -8,7 +8,7 @@ import { SourceCursor, nativeSourceMeaning } from "./source-history";
 export type HpsgConstructionInput = HpsgConditionInput & Pick<HpsgSign, "construction" | "warnings">;
 import { conditionAffixEnd } from "../condition-morphology";
 import { EvidenceHistory, evidenceHistory } from "./evidence-history";
-import { guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
+import { retainConditionChoices, guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
 import { conditionCommandStart, medicationLimit, plainScopeTarget, conditionCanCloseMarker, markerPrecedesPredicate, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
 import { medicationConditionalExclusionLead } from "../medication-condition";
@@ -2294,6 +2294,7 @@ function instructionConditionFromSign(
   const expression = guard?.instructionExpression ?? guard?.expression;
   const predicate = expression && instructionConditionValue(expression, { source, cursor: start, end })?.condition;
   if (predicate && "operator" in predicate) {
+    retainConditionChoices(predicate, sign);
     let first = 0, last = sign.tokens.length - 1;
     while (first <= last && sign.tokens[first].sourceStart < start) first++;
     while (last >= first && sign.tokens[last].sourceEnd > end) last--;

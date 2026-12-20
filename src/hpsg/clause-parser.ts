@@ -43,13 +43,14 @@ import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guarde
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
-import type { FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
+import type { CanonicalInstructionCondition, FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
 import { fixedScheduleFrequency, ScheduleConstituents } from "./schedule-constituents";
 import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { acceptsElidedRepeatDose, getMedicationInstructionAction, definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
 import { implicitCoordinationDelimiter, independentlyGuardedConjunct, markedRepeatIndication, selectedActivityCondition } from "./action-scope";
+import { visitConditionChoices } from "./guard-support";
 import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
@@ -13136,12 +13137,13 @@ function groundedSentenceRegion(
   proveSplitHead: boolean, requireIndependentSupport: boolean,
   allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination") => void,
   signed?: ReturnType<typeof localSignedSentence>,
-  observeCondition?: (start: number, end: number) => boolean
+  observeCondition?: (start: number, end: number, predicate?: CanonicalInstructionCondition) => boolean
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
   let anchored = !!signed, covered = start, witnessed = signed?.closed ? end : start, localInstructionStart = end;
+  let predicateChoices: Map<number, number> | undefined;
   let localDay = false, localDayConjunction = false, hasLocalReference = false;
   if (requireIndependentSupport && allowSelectedLocalInstruction && retainPhaseDependencies) {
     scan: for (let i = start; i < end; i++) {
@@ -13290,7 +13292,9 @@ function groundedSentenceRegion(
       if (observeCondition && condition && i <= witnessed && scopePredicateConstraint(sign)?.localPredicate &&
           condition.sourceStart === tokens[i].sourceStart && condition.sourceEnd === tokens[sign.span.end - 1].sourceEnd) {
         const selected = condition.predicate?.span;
-        if (!observeCondition(selected?.start ?? condition.sourceStart, selected?.end ?? condition.sourceEnd)) return false;
+        if (!observeCondition(selected?.start ?? condition.sourceStart, selected?.end ?? condition.sourceEnd, condition.predicate)) return false;
+        if (condition.predicate && "operator" in condition.predicate)
+          visitConditionChoices(condition.predicate, range => (predicateChoices ??= new Map()).set(range.start, range.end));
         witnessed = Math.max(witnessed, sign.span.end);
       }
       const syntax = cont.eventSyntax;
@@ -13300,7 +13304,9 @@ function groundedSentenceRegion(
       // native obligation visible until its scoped product is proved.
       const localSignedLink = !!signed && cont.coordinationMarker?.coordination === "disjunction" &&
         signed.links.has(cont.coordinationMarker);
-      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink ||
+      const choiceRange = cont.coordinationMarker?.sourceRange;
+      const localPredicateLink = !!choiceRange && predicateChoices?.get(choiceRange.start) === choiceRange.end;
+      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink && !localPredicateLink ||
           head.schedule?.eventAlternatives?.length ||
           syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return false;
       let ownedEvent = !syntax;
@@ -13778,7 +13784,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   if (!cuts?.length) return;
   const ends = new Int32Array(context.limit + 1);
   const scalarEnds = new Map<number, number>();
-  const localConditions = new Map<number, Map<number, number>>();
+  type ConditionWitness = { predicate?: CanonicalInstructionCondition };
+  type ConditionClaims = { starts: Map<number, Map<number, ConditionWitness>>; count: number };
+  const localConditions = new Map<number, ConditionClaims>();
   const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
   let start = 0, hasProduct = false, hasSigned = false;
   const last = starts[context.limit - 1]?.[0]?.sign;
@@ -13792,12 +13800,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, kind => {
       if (kind === "scalar") scalar = true;
       else coordinated = true;
-    }, signed, (from, to) => {
-      let ranges = localConditions.get(start);
-      if (!ranges) localConditions.set(start, ranges = new Map());
-      const previous = ranges.get(from);
-      if (previous !== undefined && previous !== to) return false;
-      ranges.set(from, to);
+    }, signed, (from, to, predicate) => {
+      let claims = localConditions.get(start);
+      if (!claims) localConditions.set(start, claims = { starts: new Map(), count: 0 });
+      let ends = claims.starts.get(from);
+      if (!ends) claims.starts.set(from, ends = new Map());
+      const previous = ends.get(to);
+      if (previous) return equalStructuredValues(previous.predicate, predicate);
+      ends.set(to, { predicate });
+      claims.count++;
       return true;
     })) return;
     if (coordinate) {
@@ -13846,19 +13857,35 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const signedCadenceRun = signedScopes.size === scopes.length && scopes.some(scope =>
     scope.signed?.localCadence && scope.signed.members.length > 1);
   let local = true;
-  function closesLocalConditions(sign: HpsgSign, ranges: Map<number, number>, from: number, to: number): boolean {
-    const received = new Set<number>();
+  function closesLocalConditions(sign: HpsgSign, claims: ConditionClaims, from: number, to: number): boolean {
+    const received = new Set<ConditionWitness>();
     function accept(synsem: HpsgSynsem) {
       for (const condition of synsem.valence.instructionConditionAntecedents ?? []) {
-        const selected = condition.predicate?.span, start = selected?.start ?? condition.sourceStart;
-        if (ranges.get(start) !== (selected?.end ?? condition.sourceEnd) || !condition.frames?.length ||
-            condition.targetStart < from || condition.targetEnd > to) continue;
-        received.add(start);
+        if (!condition.frames?.length || condition.targetStart < from || condition.targetEnd > to) continue;
+        const root = condition.predicate;
+        const range = root?.span;
+        const witness = claims.starts.get(range?.start ?? condition.sourceStart)?.get(range?.end ?? condition.sourceEnd);
+        if (!witness || !equalStructuredValues(witness.predicate, root)) continue;
+        received.add(witness);
+        if (!root || !("operator" in root) || received.size === claims.count) continue;
+        // Shorter lexical predicates may be actual operands of this selected
+        // compound, not separately owed consequents. Identical source alone
+        // does not discharge them: the selected typed meaning must agree too.
+        const pending = [root as CanonicalInstructionCondition];
+        while (pending.length) {
+          const current = pending.pop()!;
+          if ("operator" in current) for (const child of current.operands) {
+            if ("operator" in child) pending.push(child);
+            const source = child.span;
+            const claim = source && claims.starts.get(source.start)?.get(source.end);
+            if (claim && equalStructuredValues(claim.predicate, child)) received.add(claim);
+          }
+        }
       }
     }
     accept(sign.synsem);
     for (const member of sign.synsem.cont.utterance?.members ?? []) accept(member.synsem);
-    return received.size === ranges.size;
+    return received.size === claims.count;
   }
   const closed = (sign: HpsgSign) => {
     const ranges = localConditions.get(sign.span.start);
