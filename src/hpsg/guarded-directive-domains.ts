@@ -1,3 +1,4 @@
+import { selectedAnchoredSites } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
@@ -1574,7 +1575,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** Overt conjunction available to the registered scalar Site rule. */
   readonly siteCoordinator?: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>["coordination"];
   /** Non-default construction bound by this deduction, not its daughters. */
-  readonly sourceOperation?: "coordinate-actions" | "form-site-relative" | "restrict-site";
+  readonly sourceOperation?: Exclude<HpsgConstructionSelection["construction"]["operation"],
+    "compose-utterance" | "repeat-course" | "scope" | "unify">;
   /** The compatible source-backed relative must cover the complete selected Site. */
   readonly restrictedSiteDemand?: true;
   readonly restrictedSiteStart?: number;
@@ -1664,8 +1666,8 @@ function scalarConstraint(
   const operation = typeof selection === "string" ? undefined : selection.construction.operation;
   // These special scalar equations have their own native deduction. Scope
   // is separately executed against the actual predicate Sign.
-  const sourceOperation = operation === "coordinate-actions" || operation === "form-site-relative" ||
-    operation === "restrict-site" ? operation : undefined;
+  const sourceOperation = operation !== "compose-utterance" && operation !== "repeat-course" &&
+    operation !== "scope" && operation !== "unify" ? operation : undefined;
   // Registered scalar lexical sources have R <= T frame-free rows: an
   // invalid-fraction Amount can own one row on one token, and presentation
   // with strength adds one row with a nonempty source complement. Every
@@ -2378,7 +2380,8 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
     } else if (argument.role === AdviceArgumentRole.Site && !site) {
       site = span;
       rawSite = !argument.coding?.code;
-    } else if (isFixedElapsedStartArgument(argument) && span.start >= timeEnd) {
+    } else if ((isFixedElapsedStartArgument(argument) || expectsAmount && affirmative() &&
+        pendingRegisteredWeekday(argument, context)) && span.start >= timeEnd) {
       timeStart = Math.min(timeStart, span.start);
       timeEnd = span.end;
     } else if (argument.role === AdviceArgumentRole.Time && argument.normalized &&
@@ -2408,8 +2411,21 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
   if (!context || argumentEnd >= action.span.end) return false;
   const at = exactSourceTokenIndex(context.tokens, "ends", argumentEnd) + 1;
   if (at <= 0) return false;
-  if (timeEnd < 0) return registeredElapsedStartEndAt(context, at) === action.span.end ||
-    expectsAmount && affirmative() && boundedRecipientTimingSuffix(context, at, action.span.end);
+  // A qualified recipient ends at its own locative daughter, not at the
+  // selected nominal's coding. Retain the actual lexical port; the native
+  // locate-site equation must still combine both source-owned Sites.
+  if (timeEnd < 0 && (registeredElapsedStartEndAt(context, at) === action.span.end ||
+      expectsAmount && affirmative() && boundedRecipientTimingSuffix(context, at, action.span.end))) return true;
+  if (site.end === argumentEnd && timeEnd < 0 && expectsAmount && affirmative()) {
+    for (const location of selectedAnchoredSites(context, at)) {
+      if (!(signTraits(location) & SIGN_TRAIT_BITS["site-location"])) continue;
+      const last = location.synsem.valence.site?.range?.end;
+      if (last === action.span.end || last !== undefined && last < action.span.end &&
+          (boundedRecipientTimingSuffix(context, location.span.end, action.span.end) ||
+           completePendingWeekdaySuffix(context, last, action.span.end))) return true;
+    }
+  }
+  if (timeEnd < 0) return false;
   if (!affirmative()) return false;
   // A selected Event may leave a course suffix outside its argument.
   // Retain this exact outstanding headed duration on the same Action;
@@ -5374,6 +5390,14 @@ function composeScalarConstraintFields(
     operation === "unify" && selected.construction.headSide !== "right";
   if (left.calendarExclusion && !carryExclusion || right.calendarExclusion && !exclusion) return;
 
+  // The registered anatomical head takes an adjacent selected locative Site.
+  // It is the head, not its spatial target, that supplies the result's Route.
+  if (operation === "locate-site" && !members) {
+    if (left.sourceOperation === "locate-site") return;
+    return scalarConstraint(selected, left.traits & ~SIGN_TRAIT_BITS["site-location"],
+      left.route, left.schedule, left.prn, left.cycle, left.clause, 0, left.owned + right.owned,
+      left.scopeOwner, left.sourceWidth + right.sourceWidth, false);
+  }
   const leftRelative = left.type === "site-relative-marker-sign" ||
     left.type === "site-predicate-sign" || left.type === "site-relative-clause";
   const rightRelative = right.type === "site-relative-marker-sign" ||

@@ -15347,7 +15347,7 @@ export function unificationDaughterPorts(context: HpsgUnificationContext, routes
 /** The original semantic/source deduction, before its result shell is
  * requested. Native local constructors and ordinary Sign publication use
  * the same selection, preparation, cache, and completion operation. */
-type NativeUnificationOperation = "unify" | "scope" | "coordinate-actions" | "coordinate-sites" | "form-site-relative" | "restrict-site";
+type NativeUnificationOperation = "unify" | "scope" | "coordinate-sites" | NonNullable<ScalarUnificationConstraint["sourceOperation"]>;
 
 /** Site coordination has its own selected mother, even though the shared
  * construction table declares its operation under unification. */

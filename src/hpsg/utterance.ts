@@ -25267,7 +25267,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return scalarAdministrationReceiving(context, left, start, end);
     return;
   }
-  if (source.type === "restricted-site-phrase" && left?.kind === "scalar-recipient" && !right)
+  if (source.type === "restricted-site-phrase" && left?.kind === "scalar-recipient" &&
+      (!right || source.sourceOperation === "locate-site" && right.kind === "scalar-recipient" &&
+        right.siteRange && !right.dimensions))
     // Keep the core Site range for anatomy and separately carry the
     // actual complete selected restriction's source extent.
     return scalarRecipientReceiving({ ...left,
