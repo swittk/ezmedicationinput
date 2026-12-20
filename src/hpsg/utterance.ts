@@ -26464,6 +26464,7 @@ function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: S
  * an outstanding administration reference. Its link awaits the
  * preceding phase; this observation never fills that reference. */
 interface OpenMeasuredPhase {
+  readonly frontedTiming?: true;
   readonly stage: "open-measured-phase";
   readonly dose?: TextRange;
   readonly link: TextRange;
@@ -26477,7 +26478,7 @@ interface OpenMeasuredPhaseQuery extends HpsgActiveConstraint, OpenMeasuredPhase
 function openMeasuredPhaseQuery(body: OpenMeasuredPhase): OpenMeasuredPhaseQuery {
   return { ...body, key: "open-measured-phase:" + [
     body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied, body.courseOrigin?.start, body.courseOrigin?.end, body.courseRange?.start, body.courseRange?.end, body.phasePredicate?.start, body.phasePredicate?.end
-  ].join(":") };
+  ].join(":") + (body.frontedTiming ? ":fronted-time" : "") };
 }
 
 function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
@@ -26492,6 +26493,7 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
         ScalarModifierDimension.Cadence | ScalarModifierDimension.CalendarDate) || localIndication) &&
         observesPendingScalarTiming(dose, !!localIndication))
       return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions,
+        frontedTiming: !localIndication && !dose.leadingMarker ? true : undefined,
         courseOrigin: dose.courseStartOnly ? dose.selectedCourseRange : undefined, courseRange: dose.selectedCourseRange };
     if (localIndication && dose.route && dose.dimensions === ScalarModifierDimension.Prn && !dose.procedureSchedule)
       return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
@@ -31950,13 +31952,24 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return value;
     }
   }
-  if (left.stage === "sequence-marker" && state.pending && state.members === 1 &&
-      retainsScalarMemberMarker(active, left) && right.stage === "scalar-source" &&
-      right.source.selectedProcedureSite === "closed" && right.source.pendingProcedureAdjunctEnd === undefined &&
-      state.pending.sourceRange.end === context.tokens[split - 1].sourceEnd) {
-    const receipt = terminalDirectiveBound(right.source.features);
-    const orderedProcedureEnd = context.tokens[end - 1].sourceEnd;
-    return { ...receipt, orderedProcedureEnd, key: receipt.key + ":ordered-procedure:" + orderedProcedureEnd };
+  if (state.pending?.kind === "sequence" && state.members === 1 && right.stage === "scalar-source" &&
+      right.source.pendingProcedureAdjunctEnd === undefined) {
+    const selectedSite = left.stage === "sequence-marker" && retainsScalarMemberMarker(active, left) &&
+      right.source.selectedProcedureSite === "closed" &&
+      state.pending.sourceRange.end === context.tokens[split - 1].sourceEnd;
+    // Then plus a single fronted Time still needs the Method. Its own
+    // closed Activity supplies that head without taking the prior Dose.
+    const timedActivity = left.stage === "open-measured-phase" && left.frontedTiming && !left.dose && !left.phasePredicate &&
+      !left.courseRange && !state.pending.condition && !state.pending.implicit &&
+      left.link.start === state.pending.sourceRange.start && left.link.end === state.pending.sourceRange.end &&
+      (left.occupied === ScalarModifierDimension.Time || left.occupied === ScalarModifierDimension.Day ||
+       left.occupied === ScalarModifierDimension.Cadence || left.occupied === ScalarModifierDimension.CalendarDate) &&
+      right.source.localProcedureActivity === "bound" && right.source.ownsProcedureActivities;
+    if (selectedSite || timedActivity) {
+      const receipt = terminalDirectiveBound(timedActivity ? featureMaskBound(state) : right.source.features);
+      const orderedProcedureEnd = context.tokens[end - 1].sourceEnd;
+      return { ...receipt, orderedProcedureEnd, key: receipt.key + ":ordered-procedure:" + orderedProcedureEnd };
+    }
   }
   // An explicit phase or alternative keeps the closed Method with its Site.
   // The original Utterance still owns the link and the preceding Amount.
