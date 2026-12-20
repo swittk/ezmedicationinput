@@ -7015,7 +7015,7 @@ function localNeed(prn: HpsgSynsem["valence"]["prn"], range: TextRange, normaliz
   const args = prn.instructionArguments;
   if (args && (args.length !== 1 || args[0].role !== AdviceArgumentRole.Manner ||
       args[0].span?.start !== range.start || args[0].span.end !== range.end)) return false;
-  if (!prn.reasonText) return onlyDefinedFields(prn, ["enabled", "conditional", "sourceRange", "instructionArguments"]) &&
+  if (!prn.reasonText) return onlyDefinedFields(prn, ["enabled", "conditional", "sourceRange", "instructionArguments", "authoredNeed"]) &&
     (!args || onlyDefinedFields(args[0], ["role", "text", "authoredPhrase", "span"]));
   const lookup = prn.lookupRequest;
   if (!lookup?.range || lookup.isProbe || lookup.triggerPhase || lookup.range.start <= range.start ||
@@ -7023,7 +7023,7 @@ function localNeed(prn: HpsgSynsem["valence"]["prn"], range: TextRange, normaliz
       prn.reasons?.length !== 1 || prn.reasons[0].lookupRequest !== lookup ||
       prn.reasons[0].text !== prn.reasonText && !(normalized && prn.reasons[0].text === lookup.text) ||
       !onlyDefinedFields(prn.reasons[0], ["text", "lookupRequest"]) ||
-      !onlyDefinedFields(prn, ["enabled", "conditional", "sourceRange", "instructionArguments",
+      !onlyDefinedFields(prn, ["enabled", "conditional", "sourceRange", "instructionArguments", "authoredNeed",
         "reasonText", "reasons", "lookupRequest", "lookupRequests"])) return false;
   // Conditional attachment consumes its marker but keeps the original lookup.
   if (!args) return true;
@@ -20671,21 +20671,27 @@ function closedAlternativeStop(sign: HpsgSign): boolean {
     !!valence.instructionConditionAntecedents[0].antecedent && closed(sign);
 }
 
+/** A bound advice scope keeps its actual action occurrences after the
+ * terminal delimiter is attached. It has no medical administration or open obligation. */
+export function closedScopedInstruction(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, withholding = cont.clinicalAdjunct?.withholding;
+  const actions = valence.instructionActions, scopes = valence.instructionConditionAntecedents;
+  if (head.dose || !cont.scopeClosed || !withholding && (head.method || head.schedule || valence.prn) ||
+      scopes?.length !== 1 || !actions?.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  if (withholding && actions.length === 1) return true;
+  const scope = scopes[0], selected = selectedActionOccurrences(actions);
+  if (scope.frames.length !== actions.length) return false;
+  for (let i = 0; i < actions.length; i++) if (selected.current(scope.frames[i]) !== actions[i]) return false;
+  return true;
+}
+
 /** A procedure can own a measured quantity without prescribing it.
  * An implicit utterance boundary closes that sign with its daughter
  * bindings intact. It does not introduce an administration or a link. */
 function closedTerminalInstruction(sign: HpsgSign): boolean {
-  if (terminalInstruction(sign) || closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign) || closedLocalSiteQualifier(sign)) return true;
-  const { head, valence, cont } = sign.synsem;
-  if (!head.dose && cont.scopeClosed && cont.clinicalAdjunct?.withholding &&
-      valence.instructionConditionAntecedents?.length === 1 && valence.instructionActions?.length &&
-      closed(sign) && selectedDirectiveClosure(sign).closed) {
-    const actions = valence.instructionActions, scope = valence.instructionConditionAntecedents[0];
-    if (actions.length === 1) return true;
-    const selected = selectedActionOccurrences(actions);
-    if (scope.frames.length === actions.length &&
-        scope.frames.every((frame, index) => selected.current(frame) === actions[index])) return true;
-  }
+  if (terminalInstruction(sign) || closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign) ||
+      closedLocalSiteQualifier(sign) || closedScopedInstruction(sign)) return true;
+  const { head, valence } = sign.synsem;
   if (sign.type === "procedure-sequence-phrase" && sign.construction?.kind === "procedure-sequence" &&
       !head.method && !head.dose && !head.schedule && valence.instructionActions?.length &&
       closed(sign) && selectedDirectiveClosure(sign).closed) {
@@ -24172,7 +24178,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead && !nominal && !selectedProcedureTime) ||
       method.requiresPreparation || method.doseReference || !action ||
       !selectedActionOwnsMethod(action, method) || closure.heads.length !== 1 ||
-      action.polarity || action.modality || valence.instructionActions?.length !== 1 ||
+      action.polarity || action.modality && !selectedProcedureTime || valence.instructionActions?.length !== 1 ||
       valence.site && (valence.site.coordination || valence.site.attachmentClass === "procedure" ||
         !valence.site.range || !valence.site.actionOwner ||
         selectedActionOrigin(valence.site.actionOwner) !== selectedActionOrigin(action)) ||
@@ -30170,7 +30176,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return left;
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
       left.source.pendingEnd === undefined && left.receiving?.kind === "scalar-administration" &&
-      left.receiving.bound && left.receiving.directiveClosed && left.receiving.doseRange &&
+      left.receiving.directiveClosed && (left.receiving.bound && left.receiving.doseRange ||
+        left.source.prn && left.receiving.unmeasured && left.receiving.boundPrn && left.receiving.constraints.administration) &&
       right.stage === "implicit-delimiter" && end === context.limit)
     return left;
   if (state.members === 1 && state.pending?.kind === "sequence" && !state.pending.condition) {

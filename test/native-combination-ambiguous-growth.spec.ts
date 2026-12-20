@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, importCanonicalCourse, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { AdviceArgumentRole, AdviceModality, getMedicationInstructionAction, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages, type ParseOptions } from "../src";
 import {
   nativeCombinationStrategies,
   type NativeCombinationStrategy
@@ -378,5 +378,107 @@ it("extends a closed preparation prefix with a measured administration without e
     }
     if (previous) expect(run.totalAttempted).toBeLessThanOrEqual(previous * 2.1);
     previous = run.totalAttempted;
+  }
+});
+
+it("bounds native pair work across separate modal doses without losing their clocks", () => {
+  const method = getMedicationInstructionAction("take")!;
+  const unrelated: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const code = "extension-method-" + i;
+    unrelated[code] = { ...method, code, aliases: [code] };
+  }
+  for (const count of [4, 8, 16]) {
+    const sentences: string[] = [], clocks: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const time = String(i + 6).padStart(2, "0") + ":00";
+      clocks.push(time + ":00");
+      sentences.push("Should " + (i % 2 ? "give " : "take ") + (i + 1) +
+        (i % 2 ? " capsules at " : i ? " tablets at " : " tablet at ") + time + ".");
+    }
+    const source = sentences.join(" ");
+    const run = observeStrategyWork(() => parseSig(source));
+    expect(run.result.meta.leftoverText).toBeFalsy();
+    for (const raw of [run.result.meta.canonical.course!, run.result.fhir, run.result.fhirNext]) {
+      const rows = importCanonicalCourse(structuredClone(raw)).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(count);
+      for (let i = 0; i < count; i++) {
+        expect(rows[i].amounts?.[0]?.quantity).toMatchObject({ value: i + 1, unit: i % 2 ? "cap" : "tab" });
+        expect(rows[i].schedule?.recurrence?.clocks).toEqual([clocks[i]]);
+        expect(rows[i].syntax?.instructionGraph?.actions[0]?.modality).toBe(AdviceModality.Should);
+      }
+    }
+    expect(run.totalAttempted).toBeLessThanOrEqual(24 * count);
+    if (count === 8) {
+      const extended = observeStrategyWork(() => parseSig(source, { instructionActionMap: unrelated }));
+      expect(extended.totalAttempted).toBe(run.totalAttempted);
+      expect(extended.result.fhirNext).toEqual(run.result.fhirNext);
+    }
+  }
+});
+
+it("retains every separately conditioned advice Time after the native terminal join", () => {
+  const times = ["dinner", "breakfast", "lunch", "lunch", "breakfast", "dinner"];
+  for (const count of [4, 8, 16]) {
+    const sentences: string[] = [];
+    for (let i = 0; i < count; i++)
+      sentences.push((i % 2 ? "When nauseous should take after " : "When in pain should take before ") +
+        times[i % times.length] + ".");
+    const source = sentences.join(" ");
+    const run = observeStrategyWork(() => parseSig(source));
+    expect(run.result.meta.leftoverText).toBeFalsy();
+    for (const raw of [run.result.meta.canonical.course!, run.result.fhir, run.result.fhirNext]) {
+      const imported = importCanonicalCourse(structuredClone(raw));
+      const rows = imported.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(count);
+      for (let i = 0; i < count; i++) {
+        const row = rows[i], graph = row.syntax?.instructionGraph;
+        expect(row.amounts).toBeUndefined();
+        expect(row.schedule).toBeUndefined();
+        expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "when" }));
+        expect(graph?.actions).toHaveLength(1);
+        expect(graph?.actions[0]).toMatchObject({
+          predicate: { lemma: "take" }, modality: AdviceModality.Should,
+          relation: i % 2 ? "after" : "before",
+          args: [{ role: AdviceArgumentRole.Time, text: times[i % times.length] }]
+        });
+      }
+    }
+    // A complete Method-Time reading may now compete with authored advice.
+    // Its typed local selection must not create cross-sentence products.
+    expect(run.totalAttempted).toBeLessThanOrEqual(26 * count);
+  }
+});
+
+it("folds separate typed Need and Time owners without exchanging indications", () => {
+  const method = getMedicationInstructionAction("take")!;
+  const unrelated: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const code = "extension-need-method-" + i;
+    unrelated[code] = { ...method, code, aliases: [code] };
+  }
+  for (const count of [4, 8, 16]) {
+    const sentences: string[] = [];
+    for (let i = 0; i < count; i++)
+      sentences.push(i % 2 ? "Should take after breakfast when needed for nausea." :
+        "Should take before dinner if needed for pain.");
+    const source = sentences.join(" "), run = observeStrategyWork(() => parseSig(source));
+    expect(run.result.meta.leftoverText).toBeFalsy();
+    for (const raw of [run.result.meta.canonical.course!, run.result.fhir, run.result.fhirNext]) {
+      const { fhir } = projectCanonicalCourse(importCanonicalCourse(structuredClone(raw)));
+      expect(fhir).toHaveLength(count);
+      for (let i = 0; i < count; i++) {
+        expect(fhir[i].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+        expect(fhir[i].asNeeded).toBe(true);
+        expect(fhir[i].asNeededFor?.[0]?.text).toBe(i % 2 ? "nausea" : "pain");
+        expect(fhir[i].timing?.repeat?.when).toEqual([i % 2 ? "PCM" : "ACV"]);
+      }
+    }
+    expect(run.totalAttempted).toBeLessThanOrEqual(18 * count);
+    if (count === 4) {
+      const expanded = observeStrategyWork(() => parseSig(source, { instructionActionMap: unrelated }));
+      expect(expanded.result.fhirNext).toEqual(run.result.fhirNext);
+      expect(expanded.totalAttempted).toBe(run.totalAttempted);
+    }
   }
 });

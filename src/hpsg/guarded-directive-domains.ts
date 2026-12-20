@@ -39,7 +39,7 @@ import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
-import { closesCoordinatedIndication, pendingRepeatIndication, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
+import { closesCoordinatedIndication, pendingRepeatIndication, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
@@ -71,7 +71,7 @@ function hasAuthoredEventMeasure(context: HpsgClauseContext | undefined, boundar
 /** A source-complete registered Event leaves a Method waiting for
  * one exact Time daughter, not an arbitrary untyped adjacent schedule. */
 function hasSelectedEventNominal(context: HpsgClauseContext | undefined, boundary: number,
-  argument: AdviceFrame["args"][number], target: readonly EventTiming[] | undefined): boolean {
+  argument: AdviceFrame["args"][number], target: readonly EventTiming[] | undefined, receivesAuthoredNeed = false): boolean {
   const range = argument.span, relation = argument.relation;
   const token = context?.tokens[boundary], first = context?.tokens[boundary + 1];
   if (!context || !token || !first || !range || argument.quantity || argument.conceptId ||
@@ -81,7 +81,7 @@ function hasSelectedEventNominal(context: HpsgClauseContext | undefined, boundar
   const { parts, members } = eventExpressionPartsAt(context, boundary + 1);
   const event = relatedEventTimingExpression(parts, relation);
   return !!event && event.timing === target[0] && members[event.length - 1]?.sourceEnd === range.end &&
-    !pendingMethodPredicate(context, range.end);
+    (receivesAuthoredNeed || !pendingMethodPredicate(context, range.end));
 }
 
 /** An independently closed Method cannot also supply the still-open
@@ -2937,10 +2937,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (prepared) action = prepared;
   else if (localPreparation) action = binding!.frame;
   else if (actions?.length) {
+    // The selected Method owns its arguments with or without modality.
+    // Scope and finalization decide whether that reading is executable.
     if (actions.length !== 1 || (measuredFollowUp ? actions[0] !== measuredFollowUp : !method || !selectedActionOwnsMethod(actions[0], method)) ||
         directives?.length !== 1 || selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(actions[0]) ||
-        actions[0].polarity === AdvicePolarity.Negate || actions[0].modality ||
-        valence.instructionCoordinations?.length) return;
+        actions[0].polarity === AdvicePolarity.Negate || valence.instructionCoordinations?.length) return;
     action = actions[0];
   } else if (directives?.length || valence.instructionCoordinations?.length) return;
   const nextStart = context?.tokens[sign.span.end]?.sourceStart;
@@ -2952,6 +2953,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   let eventMeasure: BoundedEventMeasure | undefined;
   let elapsedDemand: AdviceFrame["args"][number] | undefined;
   let pendingActivity: TextRange | undefined;
+  let selectedMethodTime: { identity: string; end: number } | undefined;
   // The installed lexical reader retains the positive owner's latent target.
   // A completed target needs no source completion and cannot select a clinical
   // withholding operation without negating this same administration Action.
@@ -3052,11 +3054,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         }
       }
       let pending: AdviceFrame["args"][number] | undefined;
+      let pendingIndex = -1;
       const selectedAmount = !guarded && !head.dose && hold.target.dose
         ? selectedActionDoseArgument(action) : undefined;
       let pendingWeekdays = true;
-      for (const argument of action.args) {
-        const span = argument.span;
+      for (let i = 0; i < action.args.length; i++) {
+        const argument = action.args[i], span = argument.span;
         if (!span || span.end <= end || argument === pendingLocalArgument) continue;
         // The original nominal daughter discharges the product and its
         // contained Amount together. Do not count them as two requirements.
@@ -3082,6 +3085,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             hasSelectedNominalEvent(context, sign.span.end, argument)) continue;
         if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
         pending = argument;
+        pendingIndex = i;
       }
       // A governed recipient can exhaust the frame's authored arguments
       // before its ordinary Clock/Course daughters have combined. Both
@@ -3210,10 +3214,28 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (guarded || pending.role !== AdviceArgumentRole.Time || hold.target.dose) return;
         const clock = pending.normalized && hold.target.timeOfDay?.length === 1 &&
           hold.target.timeOfDay[0] === pending.normalized;
+        // An explicit Need after the exact Time keeps the native Method
+        // open. Ordinary condition advice still has its own Action reading.
+        const endOfTime = pending.span?.end;
+        let receivesAuthoredNeed = false;
+        if (context && endOfTime !== undefined && method.headClass === "administration" && !head.schedule) {
+          const last = exactSourceTokenIndex(context.tokens, "ends", endOfTime);
+          if (last >= sign.span.end && last + 1 < context.limit && intrinsicConditionMarkerAt(context, last + 1)) {
+            for (const daughter of prnAt(context, last + 1)) {
+              if (!daughter.synsem.valence.prn?.conditional || !daughter.synsem.valence.prn.authoredNeed) continue;
+              receivesAuthoredNeed = true;
+              break;
+            }
+          }
+        }
         if (!clock && !unresolvedWindow && (!hold.target.when?.length ||
             (pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After) ||
             !hasAuthoredEventMeasure(context, sign.span.end, pending) &&
-              !hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when))) return;
+              !hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when, receivesAuthoredNeed))) return;
+        if (endOfTime !== undefined && method.headClass === "administration" && !head.schedule && !unresolvedWindow) {
+          const identity = timeArgumentIdentity(action.args, pendingIndex);
+          if (identity) selectedMethodTime = { identity, end: endOfTime };
+        }
       }
     }
   }
@@ -3345,6 +3367,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (requiresEventTail) return withEventTail(result, "required");
   if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
       fullUnownedEventTail(sign, context)) result = withEventTail(result, "whole");
+  if (selectedMethodTime)
+    return procedureAdjunctExtent(withLocalTimeIdentity(result, selectedMethodTime.identity), selectedMethodTime.end);
   if (mannerPort) return withLocalArgumentPort(result, mannerPort);
   // A lexical Method may accept a qualified nominal at its next declared
   // Manner. This is an offer, not a demand: independently valid readings of
@@ -3894,12 +3918,19 @@ function uncodedSiteTarget(lexeme: string, span: TextRange): string {
 function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const action = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
-  const method = sign.type === "method-sign" && head.method?.procedureHead && action &&
-    selectedActionOwnsMethod(action, head.method);
-  if (!action || !directive || action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+  if (!action || !directive || action.polarity ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
-      selectedActionOrigin(directive.frame) !== selectedActionOrigin(action) ||
-      !onlyProcedureFields(head, method ? ["method", "route"] : []) || !onlyProcedureFields(valence, ["site", "instructionActions", "instructionDirectives"]) ||
+      selectedActionOrigin(directive.frame) !== selectedActionOrigin(action)) return;
+  const method = sign.type === "method-sign" && head.method?.procedureHead && selectedActionOwnsMethod(action, head.method);
+  const finiteProcedure = action.force === AdviceForce.Sequence && !action.modality;
+  const rows = valence.instructions, row = rows?.length === 1 ? rows[0] : undefined;
+  // The lexical instruction and the Action are the same owner of this
+  // Time. This reading has no Method, so Time does not supply a schedule.
+  const authoredHead = sign.type === "instruction-sign" && action.force === AdviceForce.Instruction && directive.explicit &&
+    row?.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action;
+  if ((!finiteProcedure && !authoredHead) || !onlyProcedureFields(head, method ? ["method", "route"] : []) ||
+      !onlyProcedureFields(valence, authoredHead
+        ? ["instructionActions", "instructionDirectives", "instructions"] : ["site", "instructionActions", "instructionDirectives"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
       !action.args.length || !action.args[0].span ||
@@ -3912,7 +3943,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     // Do not turn a medication Method, a nonfinite Activity or an unfilled
     // non-temporal argument into an independent procedural recipient.
     if (sign.type !== "instruction-sign" && !method || valence.site || directive.activityForm === "nonfinite" ||
-        high !== directive.head.end || directive.head.start !== action.span.start ||
+        high !== directive.head.end || !authoredHead && directive.head.start !== action.span.start ||
         action.args[0].span.start < high || action.args[action.args.length - 1].span?.end !== action.span.end) return;
     const time = timeArgumentIdentity(action.args, 0);
     if (!time) return;
@@ -3920,6 +3951,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
       cont.clauseKind, 1, owned, true, sign.tokens.length, false);
     return procedureAdjunctExtent(withLocalTimeIdentity(head, time), action.span.end);
   }
+  if (!finiteProcedure) return;
   const range = action.args[0].span, targetCoding = action.args[0].coding, site = valence.site, origin = selectedActionOrigin(action);
   const spatial = selectedArgumentSpatialTarget(action.args[0]);
   const arg = action.args[0];
@@ -4999,11 +5031,18 @@ function composeScalarConstraintFields(
       return left.directiveCoordination ? withDirectiveCoordination(signed, left.directiveCoordination) : signed;
     }
     // A Method's original Event is a schedule, not an ancillary Activity.
-    if (scheduled) return result;
-    // A material or target closes its local Action even inside an Event.
-    // Only a separately licensed directive owns the Activity at this level.
+    if (scheduled) {
+      // This mother has received the Action's last Time. It is no longer
+      // a head marker, and keeps the position and ordinary scope ports.
+      const traits = (left.traits & ~SIGN_TRAIT_BITS.marked) | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS.procedure;
+      const timed = positionedCalendarSource(scalarConstraint(selected, traits, left.route, true, false, false,
+        left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false));
+      return left.scopeCoordination === "target" ? withScopeCoordination(timed, "target") : timed;
+    }
+    // The local procedure anchor is only constructed for a selected finite
+    // Action. Attaching a second Activity cannot erase the same owner.
     const ownsProcedureActivities = selectedTimeEvent && !left.siteBoundary?.nonfinite || timedProcedure || !!left.ownsProcedureActivities || independentlyLicensed ||
-      !!left.siteBoundary && !left.siteBoundary.nonfinite;
+      !!left.localProcedureAnchor || !!left.siteBoundary && !left.siteBoundary.nonfinite;
     const key = result.key + "|local-procedure-activity-bound" +
       (left.procedurePeriod === "bound" ? "|procedure-period-bound" : "") +
       (left.localProcedureAnchor ? "|bound-material" : "") + (ownsProcedureActivities ? "|owned-activities" : "");
@@ -5472,6 +5511,7 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly kind: "scope-predicate";
   readonly localPredicate: boolean;
   readonly conditionalIndication?: true;
+  readonly explicitNeed?: true;
   readonly clinical?: true;
   /** The existing lexical guard declares an executable clinical predicate. */
   readonly executable?: true;
@@ -5530,8 +5570,9 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   const localPredicate = sign.tokens[0].sourceStart <= predicate.sourceStart &&
     predicate.sourceStart < sign.tokens[sign.tokens.length - 1].sourceEnd;
   const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable),
-    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional)].join("|");
-  return { kind: "scope-predicate", localPredicate, conditionalIndication: predicate.prnReading?.conditional ? true : undefined, clinical: clinical ? true : undefined,
+    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional), Number(!!predicate.prnReading?.authoredNeed)].join("|");
+  return { kind: "scope-predicate", localPredicate, conditionalIndication: predicate.prnReading?.conditional ? true : undefined,
+    explicitNeed: predicate.prnReading?.authoredNeed ? true : undefined, clinical: clinical ? true : undefined,
     executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined,
     medicationOccurrence: medicationOccurrence ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
     owned, key, countFreeKey: key };
@@ -5917,12 +5958,21 @@ function markedSafetyOperand(value: ScalarUnificationConstraint | GuardedScalarC
     !value.schedule && !value.signedNegative && (value.kind === "guarded-scalar" || declaredSingleSafetyTarget(value));
 }
 
+function timedAdministrationForNeed(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return value.members === 1 && value.scopeOwner && value.schedule && !!value.positionedTime && !value.prn &&
+    !value.preparationBinding && !value.signedNegative && !value.directiveScope &&
+    value.pendingStart === undefined && value.pendingEnd === undefined &&
+    !!(value.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+    !(value.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.condition));
+}
+
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
-  scopePredicate: boolean; scopeTarget: boolean; preparedNeedTarget: boolean; scalarUnification: boolean;
+  scopePredicate: boolean; scopeTarget: boolean; timedNeedTarget: boolean; preparedNeedTarget: boolean; scalarUnification: boolean;
 } {
   const scopePredicate = value.kind === "scope-predicate";
   return {
     scopePredicate,
+    timedNeedTarget: value.kind !== "scope-predicate" && timedAdministrationForNeed(value),
     scopeTarget: value.kind !== "scope-predicate" && (value.unmeasuredLimit || signedConjunct(value) && value.directiveCoordination !== "marked-target" ||
       independentAdviceOperand(value) || declaredSingleSafetyTarget(value) ||
       localProcedureScopeTarget(value) || value.scopeOwner && !value.preparationBinding &&
@@ -5965,7 +6015,8 @@ export function composeScopePredicateConstraint(
   // The preparation does not acquire generalized guard scope. Only the
   // following nonclinical indication can qualify its closed recipient.
   if (target.unmeasuredLimit && !predicate.conditionalIndication) return;
-  if (!roles.scopeTarget && !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
+  if (!roles.scopeTarget && !(roles.timedNeedTarget && predicate.explicitNeed) &&
+      !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
       !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
   const directive = target.directiveScope === "target";
   // A consequent comma alone does not prove fronted scope. A suffix
@@ -7421,7 +7472,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
-        (receiving?.scopePredicate || receiving?.scopeTarget ? NativeScopeRole : 0);
+        (receiving?.scopePredicate || receiving?.scopeTarget || receiving?.timedNeedTarget ? NativeScopeRole : 0);
       if (state.kind === "scope-predicate") {
         if (state.indicationCoordination === "marked") return { left: 0, right: scalar };
         return { left: scalar | RepeatPredicateRole | (!state.marked ? PredicateBoundaryRole : 0),

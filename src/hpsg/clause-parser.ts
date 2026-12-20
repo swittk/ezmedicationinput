@@ -147,7 +147,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
+  completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, implicitSequenceDelimiter,
@@ -13049,7 +13049,21 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
       } else if (keepClosedDependents && postposedAuthoredText(sign, context) &&
           (dependentEnd === undefined || dependentEnd === sign.span.end)) {
         dependentEnd = sign.span.end;
-      } else return;
+      } else {
+        // The same closed instruction can also be posted with a leading
+        // delimiter. It supplies no dependency across this edge.
+        if (!sentence || sign.type !== "instruction-sign" ||
+            sign.consumedTokenIndices.length !== sign.span.end - i) return;
+        let repeated = false;
+        for (const { sign: body } of starts[i + 1] ?? []) {
+          if (body?.type !== sign.type || body.span.end !== sign.span.end ||
+              body.consumedTokenIndices.length !== body.span.end - i - 1 ||
+              !equalStructuredValues(body.synsem, sign.synsem)) continue;
+          repeated = true;
+          break;
+        }
+        if (!repeated) return;
+      }
     }
     if (!link) return;
     if (dependentEnd === undefined) marks.push(link);
@@ -13509,7 +13523,7 @@ function groundedSentenceRegion(
     const procedure = head.headClass === "procedure" && requireIndependentSupport && !!observeLocalProduct && head.procedureHead;
     if (!procedure && head.headClass !== "administration") continue;
     const frames = method.synsem.valence.instructionActions;
-    if (frames?.length !== 1 || frames[0].polarity || frames[0].modality) continue;
+    if (frames?.length !== 1 || frames[0].polarity) continue;
     const owner = selectedActionOrigin(frames[0]);
     for (const { sign: amount } of starts[method.span.end] ?? []) {
       if (!procedure && observeLocalProduct && amount?.synsem.valence.prn?.enabled && amount.span.end <= end) {
@@ -13560,15 +13574,29 @@ function groundedSentenceRegion(
     if (anchored) break;
   }
   if (!anchored && observeTime) {
-    let selected: LocalTimeWitness | undefined;
+    let selected: LocalTimeWitness | undefined, timeEnd = end;
     for (const { sign } of starts[start] ?? []) {
       const action = sign?.synsem.valence.instructionActions?.[0];
-      if (!sign || !action || !sign.synsem.head.method || action.span.start !== sourceStart || action.span.end !== sourceEnd) continue;
+      if (!sign || !action || !sign.synsem.head.method || action.span.start !== sourceStart || action.span.end > sourceEnd) continue;
       const selector = scalarScopeConstraint(sign, context.options, context);
-      if (selector?.kind !== "scalar-unification" || selector.pendingProcedureAdjunctEnd !== sourceEnd ||
+      if (selector?.kind !== "scalar-unification" || selector.pendingProcedureAdjunctEnd !== action.span.end ||
           !selector.localTimeIdentity) continue;
+      let endpoint = end;
+      if (action.span.end !== sourceEnd) {
+        // The subsequent typed Need licenses a local boundary, not the
+        // Time or its interpretation. Both still owe their original owner.
+        if (!observeCondition) continue;
+        endpoint = exactSourceTokenIndex(tokens, "ends", action.span.end) + 1;
+        if (endpoint < sign.span.end || endpoint >= end) continue;
+        let need = false;
+        for (const { sign: predicate } of starts[endpoint] ?? []) {
+          if (predicate?.span.end === end && scopePredicateConstraint(predicate)?.explicitNeed) { need = true; break; }
+        }
+        if (!need) continue;
+      }
       const owner = selectedActionOrigin(action);
-      if (selected && (selected.owner !== owner || selected.identity !== selector.localTimeIdentity)) return false;
+      if (selected && (selected.owner !== owner || selected.identity !== selector.localTimeIdentity || timeEnd !== endpoint)) return false;
+      timeEnd = endpoint;
       // This only nominates the original source interval. The materialized local
       // mother must discharge the same Time on this actual owner before folding.
       selected = { owner, identity: selector.localTimeIdentity };
@@ -13576,7 +13604,7 @@ function groundedSentenceRegion(
     if (selected) {
       observeTime(selected);
       anchored = true;
-      witnessed = end;
+      witnessed = timeEnd;
       observeLocalProduct?.("scalar");
     }
   }
@@ -13666,7 +13694,7 @@ function groundedSentenceRegion(
                 receipt?.length === 1 && selectedActionOrigin(receipt[0].frame) === selectedActionOrigin(target.frame) &&
                 equalStructuredValues(receipt[0].target, target.target)) continue;
           }
-          if (!target.requiresNegation || target.frame.polarity || target.frame.modality ||
+          if (!target.requiresNegation || target.frame.polarity ||
               target.frame.span.start < sourceStart || target.frame.span.end > sourceEnd) return false;
         }
       }
@@ -14846,8 +14874,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (required && "identity" in required.witness || dose?.unit && !dose.defaulted && !dose.unresolvedAmount) continue;
       if (!member.synsem.valence.instructionReferences?.length &&
           independentNominalDirective(member.synsem, context.options, true)?.args.length) continue;
-      const original = memberSigns.get(member);
-      if (original && localConditions.has(original.span.start) && independentInstructionOperand(original, context)) continue;
+      const original = memberSigns.get(member), claims = original && localConditions.get(original.span.start);
+      if (original && claims && (independentInstructionOperand(original, context) ||
+          closedScopedInstruction(original) &&
+          closesLocalConditions(original, claims, member.sourceRange.start, member.sourceRange.end))) continue;
       if (!original || dose || !(hasSelectedQualifiedProduct(member.synsem) ||
           indicatedAdministrationHead(member.synsem.head, member.synsem.valence)) ||
           !selectedDirectiveClosure(original).closed) return false;

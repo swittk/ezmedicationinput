@@ -1557,6 +1557,10 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // independent symptom definitions and exact caller selections.
     let needReasonEnd = -1;
     let closedNeed = false;
+    const leadEnd = tokens[tokens.length - 1];
+    const leadNeed = tokens.length > 1 ? resolveMedicationInstructionConcept(leadEnd.original, context.options) : undefined;
+    let authoredNeed = leadNeed?.code === "needed" && leadNeed.role === AdviceArgumentRole.Condition
+      ? { start: leadEnd.sourceStart, end: leadEnd.sourceEnd } : undefined;
     const predicate = context.tokens[cursor];
     if (hasConditionalReasonLead && cursor < context.limit && predicate && !context.state.consumed.has(predicate.index) &&
         resolveMedicationInstructionConcept(predicate.original, context.options)?.code === "needed" &&
@@ -1575,6 +1579,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         closedNeed = needReasonEnd <= next;
       }
       if (reason || closedNeed) {
+        authoredNeed = { start: predicate.sourceStart, end: predicate.sourceEnd };
         tokens.push(predicate);
         cursor++;
       }
@@ -1774,6 +1779,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
             prn: {
               enabled: true,
               sourceRange,
+              ...(authoredNeed ? { authoredNeed } : {}),
               ...(observedFrequency && observedFrequency.end <= sourceRange.end ? { observedFrequency } : {}),
               ...(conditional ? { conditional: true as const } : {
                 instructionArguments: [{ role: AdviceArgumentRole.Manner,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceModality, AdviceRelation, calculateTotalUnits, evaluateMedicationCondition, formatSig,
+  getMedicationInstructionAction,
   importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 
@@ -150,6 +151,54 @@ describe("conditional administration daughter order", () => {
     }
   });
 
+  it.each([
+    { source: "Should take after breakfast when needed for nausea.", locale: "en", event: "PCM", reason: "nausea" },
+    { source: "If needed for pain, should take before dinner.", locale: "en", event: "ACV", reason: "pain" },
+    { source: "ควรกิน หลังอาหารเช้า เมื่อจำเป็น.", locale: "th", event: "PCM" }
+  ])("keeps the actual explicit Need, Time, and missing Amount: $source", fixture => {
+    const result = parseSig(fixture.source, { locale: fixture.locale });
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const { fhir } = projectCanonicalCourse(importCanonicalCourse(structuredClone(raw)));
+      expect(fhir).toHaveLength(1);
+      expect(fhir[0].asNeeded).toBe(true);
+      expect(fhir[0].asNeededFor?.[0]?.text).toBe(fixture.reason);
+      expect(fhir[0].timing?.repeat?.when).toEqual([fixture.event]);
+      expect(fhir[0].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+    }
+  });
+
+  it("uses the caller's original Method when closing an undosed Need with its own Time", () => {
+    const clinictake = { ...getMedicationInstructionAction("take")!, code: "clinictake", aliases: ["clinictake"],
+      administrationMethod: { system: "urn:clinic", code: "clinic-method" } };
+    const result = parseSig("Should clinictake before dinner when needed for pain.", { instructionActionMap: { clinictake } });
+    for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const { fhir } = projectCanonicalCourse(importCanonicalCourse(structuredClone(raw)));
+      expect(fhir).toHaveLength(1);
+      expect(fhir[0]).toMatchObject({ asNeeded: true, asNeededFor: [{ text: "pain" }],
+        method: { coding: [{ system: "urn:clinic", code: "clinic-method" }] }, timing: { repeat: { when: ["ACV"] } } });
+      expect(fhir[0].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+    }
+  });
+
+  it.each([true, false])("keeps the undosed Need separate from an independent measured sentence (Need first: %s)", first => {
+    const need = "Should take before dinner if needed for pain.", measured = "Take 2 tablets at 23:00.";
+    const result = parseSig(first ? need + " " + measured : measured + " " + need);
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const { fhir } = projectCanonicalCourse(importCanonicalCourse(structuredClone(raw)));
+      expect(fhir).toHaveLength(2);
+      const conditional = fhir[first ? 0 : 1], measured = fhir[first ? 1 : 0];
+      expect(conditional.asNeeded).toBe(true);
+      expect(conditional.asNeededFor?.[0]?.text).toBe("pain");
+      expect(conditional.timing?.repeat?.when).toEqual(["ACV"]);
+      expect(conditional.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+      expect(measured.asNeeded).not.toBe(true);
+      expect(measured.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(measured.timing?.repeat?.timeOfDay).toEqual(["23:00:00"]);
+    }
+  });
+
   it("does not borrow the standing dose for a later undosed counseling directive", () => {
     const source = "Take 1 tablet daily; if nausea, should take with food daily";
     const parsed = parseSig(source);
@@ -168,6 +217,42 @@ describe("conditional administration daughter order", () => {
         frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }
       })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
       expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains a registered modal Method, its measured Amount and its own Time", () => {
+    const administer = {
+      ...getMedicationInstructionAction("take")!, code: "clinictake", aliases: ["clinictake"],
+      administrationMethod: { system: "urn:clinic", code: "clinic-method" }
+    };
+    const parsed = parseSig("You should clinictake 2 capsules daily before dinner.", {
+      instructionActionMap: { clinictake: administer }
+    });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), { fhir } = projectCanonicalCourse(course);
+      expect(fhir).toHaveLength(1);
+      expect(fhir[0]).toMatchObject({
+        method: { coding: [{ system: "urn:clinic", code: "clinic-method" }] },
+        doseAndRate: [{ doseQuantity: { value: 2, unit: "cap" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: "d", when: ["ACV"] } }
+      });
+      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0]).toMatchObject({
+        predicate: { lemma: "clinictake" }, modality: AdviceModality.Should
+      });
+    }
+  });
+
+  it("does not exchange Times across two separately headed modal doses", () => {
+    const parsed = parseSig("Should take 1 tablet at 06:00. Should give 2 capsules at 07:00.");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const { fhir } = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(fhir).toHaveLength(2);
+      expect(fhir[0]).toMatchObject({
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: { timeOfDay: ["06:00:00"] } }
+      });
+      expect(fhir[1]).toMatchObject({
+        doseAndRate: [{ doseQuantity: { value: 2, unit: "cap" } }], timing: { repeat: { timeOfDay: ["07:00:00"] } }
+      });
     }
   });
 });

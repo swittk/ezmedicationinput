@@ -459,6 +459,8 @@ export interface HpsgSitePredicateFeature extends BodySiteRestrictionPredicate {
 
 export interface HpsgPrnFeature {
   enabled: true;
+  /** A registered need operator was authored separately from its indication. */
+  authoredNeed?: TextRange;
   /** A count and its period measuring the indication itself. */
   observedFrequency?: TextRange;
   /** Explicit PRN manners retain their source and constituent coding for local scope. */
