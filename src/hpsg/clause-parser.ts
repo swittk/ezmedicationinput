@@ -14030,13 +14030,6 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
     context.clinicalCache.governedMarkerRelation = undefined;
     certifyAuthoredText(context, starts);
-    for (const group of starts) {
-      if (!group) continue;
-      for (const { sign } of group) {
-        if (!sign || sign.type !== "head-marker-phrase" || !selectedMeasuredAmountNominal(sign)) continue;
-        (context.clinicalCache.measuredAmountNominals ??= new WeakSet()).add(sign.synsem.head.dose!.actionBinding!.argument);
-      }
-    }
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
@@ -14852,6 +14845,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             sign.span.end < context.limit)
           (scopedSuccessors ??= new Set()).add(sign.span.end);
         const amount = sign?.synsem.head.dose;
+        if (sign?.type === "head-marker-phrase" && selectedMeasuredAmountNominal(sign))
+          (context.clinicalCache.measuredAmountNominals ??= new WeakSet()).add(amount!.actionBinding!.argument);
         if (sign && !sign.synsem.head.method && amount &&
             (amount.clinicalQuantity || amount.range || amount.unit && amount.value !== undefined)) {
           const sourceStart = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
