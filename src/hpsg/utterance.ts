@@ -55,7 +55,7 @@ import { scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameSc
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
-import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
+import { acceptsElidedRepeatDose, isRepeatedAdministrationAction, isMedicationWithholdingHeadCandidate } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
   isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
@@ -2325,8 +2325,13 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
   // executable calendar target. Its selected Action owns the whole daughter.
+  // A measured point can select the withholding sense of a general
+  // warning verb. The registered daughter must belong to that same Action.
+  const holds = advice.valence.instructionWithholding;
+  const point = holds?.length === 1 && !!holds[0].target.dose &&
+    !holds[0].target.hasUnconsumedSource && holds[0].target.timeOfDay?.length === 1;
   const withholding = !coordination && !advice.cont.clinicalAdjunct &&
-    localWithholdingDirective(right) && (!advice.head.schedule ||
+    localWithholdingDirective(right, point) && (!advice.head.schedule ||
       advice.valence.instructionWithholding?.some(d => d.adviceOnly && d.target.dose &&
         d.target.timeOfDay?.length === 1 && actions?.length === 1 &&
         selectedActionOrigin(d.frame) === selectedActionOrigin(actions[0]) &&
@@ -2614,8 +2619,11 @@ export function markedAdjunctRule(
       // even if the preparatory verb inventory contains no negative head.
       if (absent && !context.clinicalCache.signedCoordinationIncoming?.size) {
         let signedOrLocal = false;
-        for (const { frame } of prepareInstructionCandidates(context).actions)
-          if (frame.polarity === AdvicePolarity.Negate || frame.args.some(arg => arg.role === AdviceArgumentRole.Manner) || independentProcedureNominal(frame, context.options, true)) {
+        for (const { frame, definition } of prepareInstructionCandidates(context).actions)
+          if (frame.polarity === AdvicePolarity.Negate ||
+              isMedicationWithholdingHeadCandidate(definition, false) && frame.args.some(isClockTimeArgument) ||
+              frame.args.some(arg => arg.role === AdviceArgumentRole.Manner) ||
+              independentProcedureNominal(frame, context.options, true)) {
             signedOrLocal = true;
             break;
           }
@@ -2638,9 +2646,9 @@ export function markedAdjunctRule(
       // scalar projection is necessary when composition adds an owned
       // complement; publishing the bare head again changes native rank inputs.
       const composedProhibition = ((source.measuredProhibition ?? 0) & ~ProhibitionSlot.Head) !== 0;
-      const signedTarget = source.signedNegative && source.directiveScope === "target" &&
-        source.pendingEnd === undefined && (composedProhibition ||
-          source.signedAlternative === "closed-action" || source.governedActivity?.stage === "selected");
+      const signedTarget = source.directiveScope === "target" && source.pendingEnd === undefined &&
+        (positionedWithholdingTime(source) || source.signedNegative && (composedProhibition ||
+          source.signedAlternative === "closed-action" || source.governedActivity?.stage === "selected"));
       if (!guarded && !signedTarget && source.procedureCadence !== "bound") return undefined;
       return query.project(producer, active, body, start, end);
     } };
@@ -28657,6 +28665,11 @@ function retainSignedMember(observation: TerminalDirectiveObservation, featureBo
         outerPending.sourceRange.end : "") };
 }
 
+function positionedWithholdingTime(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return !!(source.positionedWithholdTarget && source.measuredWithholdTarget &&
+    ((source.measuredProhibition ?? 0) & ProhibitionSlot.Time));
+}
+
 /** Transport one original marked/terminal member. This records only
  * the bound of the actual selected source, not a reason, recipient, or
  * inferred schedule. The receiving rule still owns every clinical choice. */
@@ -28666,7 +28679,7 @@ function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstrain
     const source = value.source;
     if (!source.directiveScope || source.pendingEnd !== undefined) return;
     if (source.signedNegative && source.measuredProhibition ||
-        source.positionedWithholdTarget && source.measuredWithholdTarget && ((source.measuredProhibition ?? 0) & ProhibitionSlot.Time) ||
+        positionedWithholdingTime(source) ||
         source.kind === "guarded-scalar" &&
           (source.signedNegative || source.measuredWithholdTarget || source.positionedWithholdTarget))
       return source.features;

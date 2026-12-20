@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
+import { AdviceArgumentRole, calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, getMedicationInstructionAction, importCanonicalCourse, nextDueDoses,
   parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const from = "2027-01-04T00:00:00Z";
@@ -52,6 +52,7 @@ it.each([
   en + "Do not take 2 mL on Friday before 9 pm.",
   en + "Avoid 5 mL of honey before 9 pm on Friday.",
   en + "Withhold 2 mL at 9 pm.",
+  en + "Avoid 2 mL at 9 pm.",
   en + "Omit 5 mL at 10 pm.",
   th + "งดยา 5 มล เวลา 22:00 น.",
   th + "งดยา 5 มล เวลา 22:00 น. วันศุกร์",
@@ -691,5 +692,18 @@ it.each(["5", "2"])("keeps an adjacent Friday hold on the configured %s lune amo
   } })) {
     expect(nextDueDoses(dosage, query)).toContain("2027-01-08T21:00:00+00:00");
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(70);
+  }
+});
+
+it.each([["5 mL. Friday at 9 pm.", 65], ["2 mL at 9 pm.", 70]] as const)("uses the configured withholding sense for %s", (tail, total) => {
+  const bypassx = { ...getMedicationInstructionAction("avoid")!, code: "bypassx", i18n: { en: "bypassx" } };
+  const source = en + "Bypassx " + tail;
+  for (const dosage of forms(source, { instructionActionMap: { bypassx } })) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])).toHaveLength(1);
+    const due = nextDueDoses(dosage, query);
+    expect(due).toContain("2027-01-08T08:00:00+00:00");
+    expect(due.includes("2027-01-08T21:00:00+00:00")).toBe(total === 70);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
   }
 });

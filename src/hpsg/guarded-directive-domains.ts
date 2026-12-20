@@ -3558,7 +3558,7 @@ export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClause
       undefined, 0, owned, false, sign.tokens.length, false);
   }
   const interruption = sign.synsem.cont.clinicalAdjunct?.treatmentPause && localTreatmentInterruption(sign, context);
-  let result = interruption ?? completeMeasuredCalendarTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
+  let result = interruption ?? measuredCalendarTarget(sign, context) ?? readScalarConstraint(sign, false, context) ??
     activityDayOperand(sign) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? governedActivityOperand(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign, context) ?? courseResultConstraint(sign);
   const marker = sign.synsem.cont.coordinationMarker;
@@ -3793,9 +3793,23 @@ function authoredRelativeDirectiveTime(sign: HpsgSign): ScalarUnificationConstra
   return { ...scalar, key, countFreeKey: key, relativeTime: true };
 }
 
-/** An already composed measured Calendar can select a predicate without
- * reopening either Time argument or borrowing the standing administration. */
-function completeMeasuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+/** The unfilled argument must be the sole Time beyond this Action's
+ * local extent. A second argument still needs its own selected daughter. */
+function solePendingTimeArgument(action: AdviceFrame, end: number): AdviceArgument | undefined {
+  let time: AdviceArgument | undefined;
+  for (const argument of action.args) {
+    const span = argument.span;
+    if (!span || span.end <= end) continue;
+    if (time || argument.role !== AdviceArgumentRole.Time || span.start < end ||
+        span.end !== action.span.end) return;
+    time = argument;
+  }
+  return time;
+}
+
+/** A selected weekday may precede the Action's own Clock. A closed
+ * measured Calendar can instead select a predicate. */
+function measuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   if (sign.type !== "clause-sign") return;
   const { head, valence, cont } = sign.synsem;
   const target = cont.clinicalAdjunct?.conditionTarget, holds = valence.instructionWithholding;
@@ -3805,8 +3819,16 @@ function completeMeasuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseCont
       target.sourceActionRanges?.length !== 1 || valence.instructionActions?.length !== 1 ||
       holds?.length !== 1 || holds[0].adviceOnly || !frame || cont.scopeClosed ||
       head.method || head.route || head.schedule || head.dose && head.dose.attachmentClass !== "procedure" || !context) return;
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const point = target.timeOfDay?.length === 1 && frame.span.end > end
+    ? solePendingTimeArgument(frame, end) : undefined;
   const signedDay = !target.clockLimit;
-  if (signedDay) {
+  if (point) {
+    if (!isClockTimeArgument(point) || point.normalized !== target.timeOfDay![0] ||
+        point.relation !== AdviceRelation.On || frame.modality || holds[0].requiresNegation ||
+        valence.instructionDirectives?.length !== 1 || !valence.instructionDirectives[0].explicit ||
+        selectedActionOrigin(valence.instructionDirectives[0].frame) !== selectedActionOrigin(frame)) return;
+  } else if (signedDay) {
     // A lexical Calendar may already be closed by the original clause
     // instead of consuming a separate daughter. It exposes the same port.
     if (frame.polarity !== AdvicePolarity.Negate || frame.force !== AdviceForce.Warning ||
@@ -3824,7 +3846,7 @@ function completeMeasuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseCont
     if (!predicate) return;
   }
   const source = target.sourceActionRanges[0], owner = selectedActionOrigin(frame);
-  if (source.start !== sign.tokens[0].sourceStart || !selectedActionEnd(sign, frame) ||
+  if (source.start !== sign.tokens[0].sourceStart || !point && !selectedActionEnd(sign, frame) ||
       source.start !== frame.span.start || source.end !== frame.span.end || selectedActionOrigin(holds[0].frame) !== owner) return;
   let day = false;
   for (const time of valence.temporal?.constraints ?? [])
@@ -3834,8 +3856,9 @@ function completeMeasuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseCont
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
-    1, owned, true, sign.tokens.length, false, undefined, undefined, "target",
+    1, owned, true, sign.tokens.length, false, undefined, point?.span?.end, "target",
     frame.polarity === AdvicePolarity.Negate ? true : undefined);
+  if (point) return pendingMeasuredClock(value, point, target.timeOfDay!);
   return signedDay ? closedSignedCalendar(value) : calendarState(value, "dated");
 }
 
@@ -3972,19 +3995,14 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       action.span.start !== sign.tokens[0].sourceStart || action.span.end < high) return;
   let pendingEnd: number | undefined, pendingTime: AdviceArgument | undefined, pendingSignedDay = false;
   if (action.span.end > high) {
-    for (const argument of action.args) {
-      const span = argument.span;
-      if (!span || span.end <= high) continue;
-      if (pendingEnd !== undefined || argument.role !== AdviceArgumentRole.Time ||
-          span.start < high || span.end !== action.span.end) return;
-      pendingEnd = span.end;
-      pendingTime = argument;
-      pendingSignedDay = !!dose && action.polarity === AdvicePolarity.Negate &&
-        action.force === AdviceForce.Warning && argument.relation === AdviceRelation.On &&
-        isWeekdayTimeArgument(argument) && !hold.adviceOnly && !hold.target.hasUnconsumedSource &&
-        action.args.length === 2 && onlyProcedureFields(hold.target, ["dose"]);
-    }
-    if (pendingEnd === undefined || !pendingSignedDay && !withholding[0].target.when?.length &&
+    pendingTime = solePendingTimeArgument(action, high);
+    if (!pendingTime) return;
+    pendingEnd = action.span.end;
+    pendingSignedDay = !!dose && action.polarity === AdvicePolarity.Negate &&
+      action.force === AdviceForce.Warning && pendingTime.relation === AdviceRelation.On &&
+      isWeekdayTimeArgument(pendingTime) && !hold.adviceOnly && !hold.target.hasUnconsumedSource &&
+      action.args.length === 2 && onlyProcedureFields(hold.target, ["dose"]);
+    if (!pendingSignedDay && !withholding[0].target.when?.length &&
         !withholding[0].target.timeOfDay?.length) return;
   }
   const closure = selectedDirectiveClosure(sign);
