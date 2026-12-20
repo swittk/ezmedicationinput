@@ -19478,6 +19478,25 @@ function adjacentMeasuredAction(sign: HpsgSign): AdviceFrame | undefined {
 
 /** Bind the actual lexical Clock of a measured Action before the next
  * local Advice needs its owner. No clock is inferred from advice text. */
+/** A cadence between a measured administration head and its selected
+ * elapsed Duration must publish to the chart so PROCEDURE_DURATION_RULE can
+ * close the Duration argument. */
+function ownsAdjacentElapsedCadence(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
+  const schedule = right.synsem.head.schedule;
+  if (right.type !== "schedule-sign" || !schedule ||
+      schedule.frequency === undefined && schedule.period === undefined ||
+      right.synsem.cont.coordinationMarker || right.synsem.valence.instructionCondition ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start) return false;
+  const owner = adjacentMeasuredAction(left);
+  const nextStart = context.tokens[right.span.end]?.sourceStart;
+  if (!owner || nextStart === undefined || owner.span.end <= nextStart) return false;
+  for (const argument of owner.args) {
+    if (argument.role === AdviceArgumentRole.Duration && argument.quantity &&
+        argument.span?.start === nextStart && argument.span.end <= owner.span.end) return true;
+  }
+  return false;
+}
+
 function ownsAdjacentAuthoredClock(left: HpsgSign, right: HpsgSign): boolean {
   const schedule = right.synsem.head.schedule, values = schedule?.timeOfDay;
   if (right.type !== "schedule-sign" || values?.length !== 1 || schedule?.sourceRanges?.length !== 1 ||
@@ -19808,7 +19827,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         procedure.span.start === left.tokens[0].sourceStart &&
         procedure.span.end === left.tokens[left.tokens.length - 1].sourceEnd;
       if (!conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !closesMealState &&
-          !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
+          !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right) &&
+          !ownsAdjacentElapsedCadence(context, left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },
     project(_context, producer, active) {

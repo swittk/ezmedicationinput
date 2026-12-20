@@ -4572,7 +4572,7 @@ function composeScalarConstraintFields(
   // or scope equation; none can be a modifier of this material occurrence.
   const preparation = left.preparationBinding && left.members === 1 ? right :
     right.preparationBinding && right.members === 1 ? left : undefined;
-  if (preparation && (!(preparation.schedule || preparation.prn || preparation.lexicalSiteTarget) || preparation.route || preparation.members ||
+  if (preparation && (!(preparation.schedule || preparation.prn || preparation.lexicalSiteTarget || preparation.closedInstructionAdjunct === "event") || preparation.route || preparation.members ||
       preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const localClock = left.selectedProcedureSite === "closed" && left.pendingProcedureAdjunctEnd === sourceEnd &&
     !!left.localClockIdentity && left.localClockIdentity === right.localClockIdentity && right.positionedTime;
