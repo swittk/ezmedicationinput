@@ -291,6 +291,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     lexicalPredicateEnd?: Int32Array;
     /** Endpoints of actual Immediate signs and their adjacent sequence links. */
     immediateSuccessors?: Set<number>;
+    /** Explicit Repeat heads adjacent to a PRN sign or its sequence link. */
+    prnRepeats?: Set<number>;
     /** Smallest exact native Amount extent at each original source start. */
     lexicalAmountEnd?: Map<number, number>;
     /** Actual time-only lexical spans, indexed by original start token. */
