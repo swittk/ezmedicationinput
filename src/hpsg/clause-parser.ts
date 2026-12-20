@@ -1545,10 +1545,10 @@ function closedProcedureAt(context: HpsgClauseContext, starts: LexicalBoundaries
     for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const { head, valence, cont } = sign.synsem;
+      const ownedSite = valence.site && local && localProcedureObject(starts, full, sign, local);
       if (sign.span.end > end || head.dose || head.schedule || head.method ||
-          valence.site && !context.clinicalCache.localProcedureSites?.has(sign) &&
-            !(local && localProcedureObject(starts, full, sign, local)) ||
-          head.route && !context.clinicalCache.leftDependentFragments?.has(sign) ||
+          valence.site && !context.clinicalCache.localProcedureSites?.has(sign) && !ownedSite ||
+          head.route && !context.clinicalCache.leftDependentFragments?.has(sign) && !ownedSite ||
           valence.instructionActions?.length || valence.prn || valence.instructionCondition ||
           cont.utterance || cont.condition || cont.scopedAdministrations || cont.coordinationMarker) return;
     }
@@ -6127,14 +6127,19 @@ function localProcedureObject(starts: LexicalBoundaries, full: HpsgSign, nominal
   const owner = full.synsem.valence.instructionActions?.[0];
   const argument = owner?.args[0], site = nominal.synsem.valence.site;
   if (!owner || owner.args.length !== 1 || argument?.role !== AdviceArgumentRole.Site ||
-      !argument.span || argument.relation || !site?.treatmentLocus || !site.range || site.coding ||
+      !argument.span || argument.relation || !site?.range ||
       site.coordination || site.locativeGovernor || site.restrictions?.length || site.actionOwner ||
       site.administrationOwner || site.range.start !== nominal.tokens[0].sourceStart ||
       site.range.end !== argument.span.end || nominal.span.end !== full.span.end) return false;
+  const route = nominal.synsem.head.route;
+  if (site.coding ? !site.coding.code || site.coding.code !== argument.coding?.code ||
+      site.coding.system !== argument.coding.system : !site.treatmentLocus) return false;
+  if (route && (!site.coding || route.code !== site.routeHint ||
+      route.sourceRange?.start !== site.range.start || route.sourceRange.end !== site.range.end)) return false;
   const article = sole(starts[nominal.span.start - 1], s => s.span.end === nominal.span.start &&
     s.synsem.cont.eventSyntax?.kind === "modifier" && !!s.synsem.cont.eventSyntax.article);
   if (!article || argument.span.start !== article.tokens[0].sourceStart ||
-      !sole(starts[full.span.start], s => s.span.end === article.span.start &&
+      !sole(starts[full.span.start], s => (!site.coding || s.type === "instruction-sign") && s.span.end === article.span.start &&
         s.synsem.valence.instructionActions?.[0] === owner)) return false;
   local.add(selectedActionOrigin(owner));
   return true;
@@ -6175,6 +6180,12 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
     if (method && sign.tokens[sign.tokens.length - 1].sourceEnd === action.span.end &&
         !hasOpenInstructionDirective(sign.synsem)) end = sign.span.end;
   }
+  // A complete instruction can own a coded anatomical argument even
+  // when the lexical Method itself covers only its open head.
+  const located = local && procedure && !direct && !separate && end === head &&
+    procedure.args.length === 1 && procedure.args[0].role === AdviceArgumentRole.Site
+    ? closedProcedureAt(context, starts, head, local) : undefined;
+  if (located?.span.end === target && procedure && local?.has(procedure)) end = target;
   if (!procedure || end === head || end > target) return;
   owners.push(procedure);
   links.push(outgoing);
@@ -6202,7 +6213,7 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
         (v.instructionActions || h.method) && !context.clinicalCache.supportActivities?.get(sign)) return;
   }
   return {
-    head, last, end, procedure, links, connector, implicit,
+    head, last, end, procedure, links, connector, implicit, located,
     admits(low: number, high: number): boolean {
       // A fragment strictly inside the procedure cannot take the
       // next external argument away from its own head.
@@ -6627,8 +6638,15 @@ function procedureInstruction(context: HpsgClauseContext, starts: LexicalBoundar
 /** Each Time is a signed complement of the terminal Method. A further
  * warning joins as its own marked adjunct to that entire continuation. */
 function markedSupportTail(context: HpsgClauseContext, starts: LexicalBoundaries, link: HpsgSign,
-  support: HpsgSign, frame: AdviceFrame, stop: number, limit = context.limit): HpsgSign | undefined {
+  support: HpsgSign, frame: AdviceFrame, stop: number, limit = context.limit,
+  cadence?: HpsgSign, manner?: HpsgSign): HpsgSign | undefined {
   let timed: HpsgSign = support;
+  if (cadence) {
+    const frequency = registeredNativeDaughter(UNIFY_ADJACENT, context, support, cadence);
+    const reading = frequency && manner ? registeredNativeDaughter(UNIFY_ADJACENT, context, frequency, manner) : frequency;
+    if (!reading) return;
+    timed = reading;
+  }
   for (const arg of frame.args) {
     const event = sole(starts[timed.span.end], s => s.type === "event-complement-phrase" &&
       s.synsem.cont.eventSelections?.length === 1 &&
@@ -6656,6 +6674,20 @@ function closeSupportWarning(context: HpsgClauseContext, starts: LexicalBoundari
 /** A terminal support Method has its own complete Time arguments.
  * A measured preparation before the implicit sequence delimiter can
  * combine with that Method, but cannot govern a bare interior Time. */
+function cadenceSupport(cadence: HpsgSign, manner?: HpsgSign) {
+  const schedule = cadence.synsem.head.schedule!, range = cadence.synsem.valence.temporal!.recurrenceRanges![0];
+  return {
+    stop: (manner ?? cadence).span.end,
+    ownsSupport(s: HpsgSynsem) {
+      const own = s.head.schedule;
+      return !!own && own.frequency === schedule.frequency && own.period === schedule.period &&
+        own.periodUnit === schedule.periodUnit && !!s.valence.prn?.enabled === !!manner &&
+        (!manner || equalStructuredValues(s.valence.prn?.sourceRange, manner.synsem.valence.prn?.sourceRange)) &&
+        s.valence.temporal?.recurrenceRanges?.some(r => r.start === range.start && r.end === range.end) === true;
+    }
+  };
+}
+
 function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   transfers = context.clinicalCache.preparationDestinations, ends?: LexicalBoundaries) {
   const { limit, tokens } = context;
@@ -6671,15 +6703,16 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     warningBody(s, 0, s.tokens.length - 1, true) && s.synsem.valence.instructionActions![0].polarity === AdvicePolarity.Negate);
   const ending = negative && starts[negative.span.start]?.length === 1 &&
     !negative.synsem.valence.instructionActions![0].args.length ? negative : undefined;
-  const stopAt = ending ? ending.span.end : limit;
+  let stopAt = ending ? ending.span.end : limit;
+  let cadence: HpsgSign | undefined, manner: HpsgSign | undefined, following: ProcedureSuccessor | undefined;
   let inactive = false;
-  for (let i = 0; i < starts.length; i++) for (const { sign } of starts[i] ?? []) {
+  for (let i = 0; i < (following ? stopAt : starts.length); i++) for (const { sign } of starts[i] ?? []) {
     // A retired interior projection cannot replace the sole closed
     // warning. Require the actual signed root below before pruning.
     if (!sign && ending && i > ending.span.start && i < stopAt) { inactive = true; continue; }
     if (!sign || sign.warnings?.length) return;
     const { head, valence, nonlocal, cont } = sign.synsem;
-    if (valence.prn) {
+    if (valence.prn && sign !== manner) {
       if (indication || sign.type !== "prn-sign") return;
       indication = sign;
     }
@@ -6708,7 +6741,24 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
       seam = sign.span.start;
     if (!head.method?.supportVerb || sign.type !== "method-sign") continue;
     const frame = valence.instructionActions?.[0];
-    if (!frame?.args.length || frame.args[0].role !== AdviceArgumentRole.Time) continue;
+    if (!frame) continue;
+    if (!frame.args.length) {
+      if (i !== seam + 1 || i <= destination.span.end || ending) continue;
+      const timed = sole(starts[sign.span.end], s => s.type === "schedule-sign" && completeCadence(s, starts));
+      if (!timed) continue;
+      const need = sole(starts[timed.span.end], closedProcedureManner);
+      const end = (need ?? timed).span.end;
+      if (end < (final?.span.start ?? limit)) {
+        const next = procedureSuccessor(timed, starts, need);
+        if (!next?.marker.synsem.cont.instructionRelationMarkers?.[0].implicit ||
+            !next.method.synsem.head.method?.applicationVerb ||
+            !next.method.synsem.valence.instructionActions![0].args.some(arg => arg.role === AdviceArgumentRole.Site)) continue;
+        following = next;
+      }
+      stopAt = end;
+      manner = need;
+      cadence = timed;
+    } else if (frame.args[0].role !== AdviceArgumentRole.Time) continue;
     if (support || valence.instructionActions!.length !== 1 || frame.modality || frame.polarity ||
         frame.force !== AdviceForce.Sequence || frame.span.start !== sign.tokens[0].sourceStart ||
         !selectedActionOwnsMethod(frame, head.method)) return;
@@ -6720,7 +6770,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   const link = soleSequenceLink(starts[seam]);
   if (!link || link.span.end !== start || preparer.span.end > tokens[seam].sourceStart ||
       !link.synsem.cont.instructionRelationMarkers![0].implicit) return;
-  const time = terminalSupportTime(context, starts, support, stopAt);
+  const time = cadence ? cadenceSupport(cadence, manner) : terminalSupportTime(context, starts, support, stopAt);
   if (!time) return;
   const { stop, ownsSupport } = time;
   if (ending && soleSequenceLink(starts[stop])?.span.end !== ending.span.start) return;
@@ -6734,7 +6784,8 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     link.synsem.cont.coordinationMarker!.coordination === "disjunction");
   let recipient: AdviceFrame | undefined;
   for (const entries of starts) for (const { sign } of entries ?? []) {
-    if (!sign || sign === link) continue;
+    if (!sign || sign === link || following && sign.span.start >= stopAt) continue;
+    if (following && sign.span.end > stopAt) return;
     if (sign.span.start < seam && sign.span.end > seam) return;
     if (coordinated && sign.span.end === choice.start &&
         (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers)) {
@@ -6800,7 +6851,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   const initialTransfer = !!context.clinicalCache.preparationDestinations && !bound.start && !coordinated &&
     preparer.span.start === tokens[0].sourceStart;
   const direct = !!recipient && !coordinated;
-  const local = incoming && ending && !recipient && !choice ? new Set<AdviceFrame>() : undefined;
+  const local = incoming && (ending || cadence) && !recipient && !choice ? new Set<AdviceFrame>() : undefined;
   const sequence = (incoming || initialTransfer) && scheduledPreparationRun(context, starts, preparer, bound.end, target,
     direct, !!alternatives && !!recipient, local);
   const peer = sequence && !coordinated && sequence.end < seam &&
@@ -6942,22 +6993,58 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     if (!sequence) return;
     for (const marker of run.links) {
       const at = marker.span.end;
-      const selected = at === run.head ? procedureInstruction(context, starts, at, run.procedure, seam) : undefined;
+      const located = at === run.head ? run.located : undefined;
+      const selected = at === run.head ? located ?? procedureInstruction(context, starts, at, run.procedure, seam) : undefined;
       if (at === run.head && !selected) return;
-      const step = closedProcedureAt(context, starts, at, local, selected);
+      const step = located ?? closedProcedureAt(context, starts, at, local, selected);
       if (!step) return;
       const next = a(marker, step);
       sequence = next && a(sequence, next);
       if (!sequence) return;
     }
-    const tail = markedSupportTail(context, starts, link, support, frame, stop, stopAt);
+    const tail = markedSupportTail(context, starts, link, support, frame, stop, stopAt, cadence, manner);
     if (!tail) return;
     let reading = u(sequence, tail);
+    if (reading && following && reading.span.end === stopAt && reading.consumedTokenIndices.length === stopAt && owns(reading))
+      return [reading];
     if (reading && final && stopAt !== limit) reading = u(reading, final);
     if (reading && reading.span.end === limit && reading.consumedTokenIndices.length === limit &&
         owns(reading)) return [reading];
   }
   const closedReadings = supportedSequence();
+  if (cadence && !closedReadings) return;
+  if (following && closedReadings) {
+    const { marker, method } = following, left = closedReadings[0], entry = marker.span.end;
+    const end = final?.span.start ?? limit;
+    const prefixMember = single(left);
+    const admits = (start: number, end: number) => end <= stopAt || start >= entry;
+    function complete(root: HpsgSign) {
+      const group = root.synsem.cont.utterance, first = group?.members[0], second = group?.members[1];
+      const edge = group?.links[0];
+      return !!first && !!second && !!edge && edge.from === 0 && edge.to === 1 && edge.kind === "independent" &&
+        equalStructuredValues(edge.sourceRange, marker.synsem.cont.instructionRelationMarkers![0].sourceRange) &&
+        !group?.pending && !first.choice && !first.allowance && first.synsem === prefixMember &&
+        root.span.end === limit && !root.warnings?.length && root.consumedTokenIndices.length === limit &&
+        !second.synsem.head.dose && !!second.synsem.head.schedule && !!second.synsem.valence.site &&
+        second.synsem.valence.site.actionOwner === second.synsem.valence.instructionActions?.[0] &&
+        successorOccurrence(method, second.synsem);
+    }
+    return {
+      restrict: true, admits, unrestricted: admits, admitsStaged: admits, localOperandSpans: [{ start: entry, end }],
+      owns: complete, compareRoots: (a: HpsgSign, b: HpsgSign) => Number(complete(a)) - Number(complete(b)),
+      completeProduct(rows: LexicalBoundaries) {
+        const roots: HpsgSign[] = [];
+        for (const { sign } of rows[entry] ?? []) {
+          if (!sign || sign.span.end !== end || sign.warnings?.length || sign.consumedTokenIndices.length !== end - entry) continue;
+          const right = final ? registeredNativeDaughter(UTTERANCE_RULE, context, sign, final) : sign;
+          const tail = right && registeredNativeDaughter(UTTERANCE_RULE, context, marker, right);
+          const root = tail && registeredNativeDaughter(UTTERANCE_RULE, context, left, tail);
+          if (root && complete(root)) roots.push(root);
+        }
+        return roots.length ? roots : undefined;
+      }
+    };
+  }
   if ((inactive || stopAt !== limit || local?.size) && !closedReadings) return;
   const admitsSupportDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
       const leftSign = "synsem" in left ? left : left.nativeSign;

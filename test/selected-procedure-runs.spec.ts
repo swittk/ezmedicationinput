@@ -631,3 +631,30 @@ it.each([
     ]));
   }
 });
+
+it("keeps the ear local to the rinse when the measured preparation and wound have different schedules", () => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse the ear; use three times daily; " +
+    "apply to the wound once daily.";
+  const result = parseSig(source, { locale: "en" });
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    const course = importCanonicalCourse(input);
+    const rows = projectCanonicalCourse(course).fhir;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].doseAndRate?.[0].doseRange).toMatchObject({
+      low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" }
+    });
+    expect(rows[0].timing?.repeat?.frequency).toBe(3);
+    expect(rows[0].site).toBeUndefined();
+    expect(rows[0].route).toBeUndefined();
+    const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+    expect(actions[actions.length - 1]).toMatchObject({
+      predicate: { lemma: "rinse" }, args: [{ role: AdviceArgumentRole.Site, text: "the ear" }]
+    });
+    expect(rows[1].site?.text).toBe("wound");
+    expect(rows[1].timing?.repeat?.frequency).toBe(1);
+    expect(rows[1].doseAndRate).toBeUndefined();
+  }
+}, 30000);
