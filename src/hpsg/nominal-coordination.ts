@@ -16,9 +16,12 @@ export interface SelectedInstructionNominal {
 /** A homogeneous nominal coordination combines selected lexical daughters.
  * It does not split text or recognize their meanings again. */
 export function coordinateInstructionNominals(
-  text: string, daughters: readonly SelectedInstructionNominal[]
+  text: string, daughters: readonly SelectedInstructionNominal[], eventSelection = false
 ): AdviceArgument | undefined {
   const first = daughters[0]?.argument;
+  // Only selected Event daughters can coordinate Time. A raw Action
+  // must not also consume a pair of schedule alternatives as its object.
+  if (!eventSelection && first?.role === AdviceArgumentRole.Time) return;
   if (daughters.length < 2 || !first || [
     AdviceArgumentRole.Activity, AdviceArgumentRole.Substance, AdviceArgumentRole.Object,
     AdviceArgumentRole.Material, AdviceArgumentRole.Site, AdviceArgumentRole.Time

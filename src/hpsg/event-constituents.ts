@@ -898,7 +898,8 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
     // Its actual governor and registered nominal remain one local authored
     // Time; the unifier can retain it without inventing a schedule.
     if (nominal.kind === "event" && !nominal.event && argument.role === AdviceArgumentRole.Time &&
-        argument.conceptId && (relation || daughter.recurring) && !daughter.quantity) {
+        argument.conceptId && (relation || daughter.recurring) && !daughter.quantity &&
+        callerSelectedNominal(context, nominal.start, nominal.end)) {
       return [{ ...argument, relation, text: selection.sourceText, span: selection.source, authoredPhrase: true }];
     }
     const span = sourceRange(context, daughter.nominal.start, daughter.nominal.end);
@@ -965,7 +966,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
     argument: daughter.nominal.argument!, connector: daughter.connector
   }));
   const argument = coordinateInstructionNominals(
-    source(context, first.nominal.start, daughters[daughters.length - 1].end), selected);
+    source(context, first.nominal.start, daughters[daughters.length - 1].end), selected, true);
   if (!argument) return undefined;
   if (argument.role === AdviceArgumentRole.Time && argument.components && selection.coordination)
     return [{ ...argument, text: selection.sourceText, span: selection.source, authoredPhrase: true }];
