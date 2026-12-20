@@ -25,10 +25,10 @@ import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } f
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
 import { markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
-import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
+import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { selectedMaterialAdvice, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { selectedMaterialAdvice, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -597,6 +597,11 @@ function administration(sign: HpsgSign | NativeUnificationSource): boolean {
   if ("producing" in s || !administrationDaughter(s)) return false;
   if (s.cont.utterance) return !s.cont.utterance.pending;
   const { head, valence } = s;
+  // A Method can select its Amount before the intervening complement arrives.
+  // This daughter ends at the Amount; it is not yet a completed member.
+  // A gap in a later adjunct is not a gap in the selected dose.
+  if (head.method && head.dose?.actionBinding && sign.tokens.length < sign.span.end - sign.span.start &&
+      sourceLast(sign.tokens)?.sourceEnd === head.dose.actionBinding.argument.span?.end) return false;
   if (head.method && valence.instructionActions?.some(frame =>
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
@@ -26204,11 +26209,11 @@ interface DetachedAmountObservation extends HpsgActiveConstraint {
   readonly ownerRange?: TextRange;
   readonly measuredNominal?: TextRange;
   readonly methodHeadEnd?: number;
-  readonly directObjectEnd?: number;
+  readonly priorComplementEnd?: number;
   readonly precedingSite?: TextRange;
 }
 
-function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | undefined {
+function detachedAmountObservation(sign: HpsgSign, context?: HpsgClauseContext): DetachedAmountObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const dose = head.dose, binding = dose?.actionBinding, range = binding?.argument.span;
   if (!dose || !binding || !range || binding.argument.role !== AdviceArgumentRole.Amount) return;
@@ -26249,20 +26254,22 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
   if (value === undefined && !intervalKey && !comparisonKey && !preparationKey) return;
   const owner = binding.administration ?? binding.frame;
   const ownerRange = owner.span;
-  const directObjectEnd = measuredNominal ? undefined : selectedDoseObjectEnd(owner, binding.argument);
+  const objectEnd = measuredNominal ? undefined : selectedDoseObjectEnd(owner, binding.argument);
   let precedingSite: TextRange | undefined;
-  if (!measuredNominal && directObjectEnd === undefined) for (const arg of owner.args) {
+  if (!measuredNominal && objectEnd === undefined) for (const arg of owner.args) {
     if (!typedMeasuredSiteArgument(arg) || !arg.span || arg.span.end > range.start) continue;
     if (precedingSite) { precedingSite = undefined; break; }
     precedingSite = arg.span;
   }
-  return { stage: "detached-amount", doseRange: range, literalAmount: value, directObjectEnd, precedingSite,
+  const priorComplementEnd = objectEnd ?? (measuredNominal || precedingSite ? undefined :
+    coveredDoseComplementEnd(owner, binding.argument, context?.tokens[sign.span.start - 1]?.sourceEnd));
+  return { stage: "detached-amount", doseRange: range, literalAmount: value, priorComplementEnd, precedingSite,
     interval: intervalKey && interval?.low !== undefined && interval.high !== undefined
       ? { low: interval.low, high: interval.high } : undefined, ownerRange, measuredNominal, methodHeadEnd,
     key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + (intervalKey ?? comparisonKey ?? preparationKey ?? value) +
       ":" + ownerRange.start + ":" + ownerRange.end + (measuredNominal ?
         ":nominal:" + observed.start + ":" + observed.end + ":" + methodHeadEnd :
-        directObjectEnd !== undefined ? ":object:" + directObjectEnd : "") +
+        priorComplementEnd !== undefined ? ":complement:" + priorComplementEnd : "") +
       (precedingSite ? ":site:" + precedingSite.start + ":" + precedingSite.end : "") };
 }
 
@@ -26691,9 +26698,9 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
     // the Site's Action. It does not supply a second Site or a coordinator.
     if (left.pendingEnd !== owner.end || left.type !== "head-complement-phrase" &&
         (left.type !== "head-marker-phrase" || !measuredLink)) return;
-  } else if (amount.directObjectEnd !== undefined) {
+  } else if (amount.priorComplementEnd !== undefined) {
     if (left.type !== "head-complement-phrase" || left.pendingEnd !== owner.end ||
-        context.tokens[split - 1]?.sourceEnd !== amount.directObjectEnd) return;
+        context.tokens[split - 1]?.sourceEnd !== amount.priorComplementEnd) return;
   } else if (left.type !== "method-sign" || left.pendingEnd !== undefined ||
       context.tokens[split - 1]?.sourceEnd !== owner.end) return;
   const openDirectiveEnd = source.pendingEnd;
@@ -31144,7 +31151,7 @@ export function utteranceCurrentQuery(
       }
       const lexical = regimenAdjustmentObservation(sign) ?? postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
-        currentScalarSource(sign, context) ?? orderedMeasureObservation(sign) ?? authoredEvent ?? detachedAmountObservation(sign) ??
+        currentScalarSource(sign, context) ?? orderedMeasureObservation(sign) ?? authoredEvent ?? detachedAmountObservation(sign, context) ??
         observedTerminalDirective(sign, context) ?? currentBoundAmountOwner(context, sign);
       if (lexical) return lexical;
       const reference = head.method?.doseReference;

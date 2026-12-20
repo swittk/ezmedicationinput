@@ -27,7 +27,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -1552,7 +1552,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingSiteHead?: AdviceFrame;
   readonly amountOwner?: TextRange & {
     readonly siteHead?: AdviceFrame;
-    readonly site: boolean; readonly measuredNominal?: true; readonly directObject?: true;
+    readonly site: boolean; readonly measuredNominal?: true; readonly priorComplement?: true;
   };
   readonly expectsOwnAmount?: true;
   readonly localProcedureScope?: true;
@@ -3057,17 +3057,17 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     // complement against the actual Method extent, or the existing
     // pending Site-bearing owner. The original equation checks identity.
     const site = !!selectedSite, boundary = context?.tokens[sign.span.start - 1]?.sourceEnd;
-    const directObject = !site && !measuredNominal && boundary !== undefined &&
-      selectedDoseObjectEnd(frame, amount) === boundary;
+    const priorComplement = !site && !measuredNominal && boundary !== undefined &&
+      (selectedDoseObjectEnd(frame, amount) ?? coveredDoseComplementEnd(frame, amount, boundary)) === boundary;
     if (measuredNominal ? measuredNominal.headEnd !== boundary :
-        site || directObject ? frame.span.end < span.end : frame.span.end !== boundary) return;
+        site || priorComplement ? frame.span.end < span.end : frame.span.end !== boundary) return;
     const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false);
     const siteHead = site ? siteAmountHead(frame) : undefined;
     const key = scalar.key + "|amount-owner:" + frame.span.start + ":" + frame.span.end + ":" + Number(site) +
-      (measuredNominal ? ":measured-nominal" : directObject ? ":direct-object" : "") + (siteHead ? siteHeadKey(siteHead) : "");
+      (measuredNominal ? ":measured-nominal" : priorComplement ? ":prior-complement" : "") + (siteHead ? siteHeadKey(siteHead) : "");
     return { ...scalar, key, countFreeKey: key, amountOwner: { ...frame.span, site, siteHead,
-      measuredNominal: measuredNominal ? true : undefined, directObject: directObject ? true : undefined } };
+      measuredNominal: measuredNominal ? true : undefined, priorComplement: priorComplement ? true : undefined } };
   }
   if (binding && (!action || binding.preparation && !prepared && !localPreparation ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
@@ -4728,7 +4728,7 @@ function composeScalarConstraintFields(
   if (amountOwner && (left.members !== 1 || left.traits & SIGN_TRAIT_BITS.dose ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||
       (amountOwner.site ? !(left.traits & SIGN_TRAIT_BITS.site) || left.pendingEnd !== amountOwner.end :
-        amountOwner.directObject ? left.type !== "head-complement-phrase" || left.pendingEnd !== amountOwner.end :
+        amountOwner.priorComplement ? left.type !== "head-complement-phrase" || left.pendingEnd !== amountOwner.end :
         left.type !== "method-sign" || (amountOwner.measuredNominal
           ? left.pendingEnd !== undefined && left.pendingEnd !== amountOwner.end : left.pendingEnd !== undefined)))) return;
   if (right.indicatedConsequent) return;

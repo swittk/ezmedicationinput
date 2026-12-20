@@ -3284,6 +3284,16 @@ export function selectedDoseObjectEnd(frame: AdviceFrame, amount: AdviceArgument
   return selection?.amount === amount ? selection.object.span?.end : undefined;
 }
 
+/** A head already extended beyond its Method can receive the adjacent
+ * Amount. The native join must still match the covered left daughter and
+ * the pending Action that selected this Amount. */
+export function coveredDoseComplementEnd(frame: AdviceFrame, amount: AdviceArgument,
+  previousEnd: number | undefined): number | undefined {
+  if (previousEnd === undefined || !amount.span || frame.span.end < amount.span.end) return;
+  const head = intrinsicActionDirective(frame)?.head;
+  if (head && head.end < previousEnd) return previousEnd;
+}
+
 /** Keep the actual Amount and Method extents on their original measured nominal. */
 export function selectedMeasuredAmountNominal(sign: HpsgSign):
   { extent: TextRange; headEnd: number } | undefined {
