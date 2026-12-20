@@ -44,6 +44,21 @@ describe("registered route shorthands keep their cadence", () => {
     checkRoute("Instill 1 drop otic BID", "10547007", "otic", "in the ear");
   });
 
+  it.each([
+    ["nasogastric", "127492001"], ["gastrostomy", "127490009"], ["jejunostomy", "127491008"]
+  ])("retains the complete %s tube route and cadence", (route, code) => {
+    for (const phrase of ["5 mL via " + route + " tube", "via " + route + " tube 5 mL"]) {
+      const parsed = parseSig("Give " + phrase + " twice daily");
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      for (const view of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const [row] = importCanonicalCourse(view).stages[0].administrations;
+        expect(row.route?.coding?.[0].code).toBe(code);
+        expect(row.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(row.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      }
+    }
+  });
+
   it("preserves the authored spelling in source evidence", () => {
     const parsed = parseSig("Give 5 mL NGT BID");
     expect(JSON.stringify(parsed)).toContain("NGT");

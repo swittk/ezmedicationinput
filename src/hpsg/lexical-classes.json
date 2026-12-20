@@ -4181,6 +4181,7 @@
         "forms": [
           "gastrostomy route",
           "gastrostomy",
+          "gastrostomy tube",
           "gastrostomyly",
           "peg"
         ]
@@ -4190,6 +4191,7 @@
         "forms": [
           "jejunostomy route",
           "jejunostomy",
+          "jejunostomy tube",
           "jejunostomyly"
         ]
       },
@@ -4198,6 +4200,7 @@
         "forms": [
           "nasogastric route",
           "nasogastric",
+          "nasogastric tube",
           "nasogastrically",
           "ngt"
         ]
