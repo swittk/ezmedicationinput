@@ -4164,7 +4164,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     // A finite cleansing Method inside an ordered preparation can
     // select its own Site before a coordinated application. Keep the
     // original head for the Activity that follows the Site.
-    const orderedSite = boundary.cleansing && !boundary.nonfinite && action.args.length === 1 &&
+    const orderedSite = sign.span.start > 0 && boundary.cleansing && !boundary.nonfinite && action.args.length === 1 &&
       context?.clinicalCache.explicitConjunction && context.clinicalCache.explicitPhaseSequence &&
       !context.clinicalCache.beforeOvertSequence?.has(range.end);
     if (method && !orderedSite && !duration && !pendingTime &&
