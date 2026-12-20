@@ -290,7 +290,8 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
 }
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
-  if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit && indicatedLimit(sign)) return true;
+  if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit &&
+      (indicatedLimit(sign) || isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
   // A methodless procedure inside a temporal complement is the
   // governor's Activity, not an independent head of the next sequence.
   const prior = !sign.synsem.head.method && sign.span.start > 0
@@ -538,7 +539,7 @@ function closedMaterialProcedure(sign: HpsgSign): boolean {
 }
 function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
   if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context) ||
-      closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context)) return true;
+      closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context) || signedSentenceOperand(sign, context)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
   const action = valence.instructionActions?.[0], range = method?.sourceRange;
@@ -2477,12 +2478,13 @@ function displacedPosition(context: HpsgClauseContext, left: HpsgSign, right: Hp
 /** An already closed conditional warning can retain its own selected scope after a real
  * independent delimiter. Giving it the ordinary pending-link reading must not move its
  * condition onto the preceding regimen or authorize an open medication recipient. */
-function independentClosedWarningBody(left: HpsgSign, right: HpsgSign, context?: HpsgClauseContext): boolean {
+function independentClosedWarningBody(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext): boolean {
   const link = utteranceLink(left), body = right.synsem.cont.utterance;
-  if (link?.kind !== "independent" || !link.implicit || link.condition || !body ||
-      body.pending && connectiveSigns.get(body.pending) !== left) return false;
+  if (link?.kind !== "independent" || !link.implicit || link.condition ||
+      body?.pending && connectiveSigns.get(body.pending) !== left) return false;
   if (context && isSentenceBoundaryChar(context.state.input, link.sourceRange.start) &&
-      closedSignedSentenceRun(body, context)) return true;
+      (body ? closedSignedSentenceRun(body, context) : signedSentenceOperand(right, context))) return true;
+  if (!body) return false;
   if (body.links.length || body.members.length !== 1) return false;
   const member = body.members[0], { head, valence, cont } = member.synsem;
   const actions = valence.instructionActions, guards = valence.instructionConditionAntecedents;
@@ -2517,26 +2519,57 @@ function independentClosedWarningBody(left: HpsgSign, right: HpsgSign, context?:
 function closedSignedSentenceRun(body: HpsgUtterance, context: HpsgClauseContext): boolean {
   for (const link of body.links) if (link.kind !== "independent" || !link.implicit || link.condition ||
       !isSentenceBoundaryChar(context.state.input, link.sourceRange.start)) return false;
-  for (const member of body.members) {
-    const { head, valence, cont, nonlocal } = member.synsem;
-    const actions = valence.instructionActions, directives = valence.instructionDirectives;
-    if (!actions?.length || directives?.length !== actions.length || member.choice ||
-        head.dose || head.schedule || head.method || valence.prn || valence.instructionCondition ||
-        valence.instructionConditionAntecedents?.length || cont.guard || cont.condition ||
-        nonlocal?.scopeRequirements?.length || actions[0].span.start !== member.sourceRange.start ||
-        actions[actions.length - 1].span.end !== member.sourceRange.end) return false;
-    let previous = member.sourceRange.start;
-    for (let i = 0; i < actions.length; i++) {
-      const action = actions[i], directive = directives[i];
-      if (directive.frame !== action || !directive.explicit || directive.dependent || directive.complementRelation ||
-          action.polarity !== AdvicePolarity.Negate || action.modality || action.span.start < previous ||
-          !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", action.span.start))) return false;
-      for (const argument of action.args) if (!argument.span || argument.span.start < action.span.start ||
-          argument.span.end > action.span.end) return false;
-      previous = action.span.end;
-    }
-  }
+  for (const member of body.members)
+    if (member.choice || !closedSignedSentenceMember(member.synsem, member.sourceRange, context)) return false;
   return body.members.length > 0;
+}
+
+/** A hard sentence starts one independent directive. Its later signed
+ * peers only belong to it when the original overt links retain them. */
+function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange, context: HpsgClauseContext): boolean {
+  const { head, valence, cont, nonlocal } = synsem;
+  const actions = valence.instructionActions, directives = valence.instructionDirectives;
+  const links = valence.instructionCoordinations ?? [];
+  if (!actions?.length || directives?.length !== actions.length || links.length && links.length !== actions.length - 1 ||
+      head.dose || head.schedule || head.method || valence.prn || valence.instructionCondition ||
+      valence.instructionConditionAntecedents?.length || cont.guard || cont.condition ||
+      nonlocal?.scopeRequirements?.length || actions[0].span.start !== source.start || actions[actions.length - 1].span.end !== source.end ||
+      !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", source.start))) return false;
+  const shared = new Set<AdviceArgument>();
+  if (links.length) {
+    if (valence.instructionWithholding?.length) return false;
+    const last = actions[actions.length - 1];
+    let cadence = false;
+    for (const arg of last.args) {
+      if (!arg.span || arg.span.start < last.span.start || arg.span.end > source.end) continue;
+      if (isCadenceArgument(arg)) cadence = true;
+      if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) shared.add(arg);
+    }
+    if (!cadence) return false;
+  }
+  let previous = source.start;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i], directive = directives[i], link = links[i - 1];
+    if (directive.frame !== action || directive.dependent || directive.complementRelation ||
+        action.polarity !== AdvicePolarity.Negate || action.modality || action.span.start < previous) return false;
+    if (link) {
+      if (directive.explicit || directive.unresolvedCoordinationTail || action.polaritySource !== "shared" || link.implicit ||
+          link.coordination !== "disjunction" || link.left !== actions[i - 1] || link.right !== action ||
+          link.sourceRange.start < previous || action.span.start < link.sourceRange.end) return false;
+    } else if (!directive.explicit || i &&
+        !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", action.span.start))) return false;
+    previous = action.span.end;
+    for (const arg of action.args) if (!arg.span || (arg.span.start < action.span.start || arg.span.end > action.span.end) &&
+        !shared.has(arg)) return false;
+  }
+  return true;
+}
+
+function signedSentenceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  return !!sign.synsem.valence.instructionCoordinations?.length &&
+    !sign.synsem.cont.utterance && !sign.synsem.cont.clinicalAdjunct &&
+    closedSignedSentenceMember(sign.synsem, sourceRange(sign), context) &&
+    closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
 function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
@@ -16823,7 +16856,7 @@ function join(
   // selected adjunct to the actual preceding course instead of trying to
   // inherit its Dose as an elliptical Event or create a later dose phase.
   if (connector && medication && predecessor === a.members[a.members.length - 1] &&
-      !predecessor.choice && !successor.choice && independentClosedWarningBody(connector, right)) {
+      !predecessor.choice && !successor.choice && independentClosedWarningBody(connector, right, context)) {
     const previous = memberSigns.get(predecessor), warning = memberSigns.get(successor);
     if (previous && warning) {
       const marked = markedClauseAdjunct(connector, warning, undefined, context);
@@ -16844,10 +16877,14 @@ function join(
       }
     }
   }
-  const independentWarningRun = connective.implicit && connective.kind === "independent" && !condition &&
-    isSentenceBoundaryChar(context.state.input, connective.sourceRange.start) && closedSignedSentenceRun(b, context);
+  // Ellipsis asks only for the incoming member. A following measured
+  // member cannot reopen the signed directive at the hard boundary.
+  const independentWarning = connective.implicit && connective.kind === "independent" && !condition &&
+    isSentenceBoundaryChar(context.state.input, connective.sourceRange.start) && (closedSignedSentenceRun(b, context) ||
+      !b.members[0].choice && !!b.members[0].synsem.valence.instructionCoordinations?.length &&
+      closedSignedSentenceMember(b.members[0].synsem, b.members[0].sourceRange, context));
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
-    !timedLocalProcedure && !independentLimit && !independentWarningRun &&
+    !timedLocalProcedure && !independentLimit && !independentWarning &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative

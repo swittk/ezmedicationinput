@@ -4648,6 +4648,13 @@ function withSignedRoute(value: ScalarUnificationConstraint, code?: RouteCode): 
   return { ...value, signedRouteCode: code, key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
 }
 
+/** Cadence and Event both supply the same typed signed Time port. */
+export function signedLocalAdjunctOperand(source: ScalarConstraintFields): ProhibitionSlot | 0 {
+  if (source.members) return 0;
+  return source.localAdjunctSlots ?? (source.procedureCadence === "operand" ? ProhibitionSlot.Time :
+    source.courseQualifier ? ProhibitionSlot.Course : 0);
+}
+
 /** The same finite unpublished slots drive daughter incidence and local
  * materialization. A Route requires the original signed Method's route;
  * the ordinary unification still validates its exact authored source. */
@@ -4655,6 +4662,7 @@ function signedLocalAdjunctsOpen(value: ScalarConstraintFields): number {
   if (value.prn || value.signedAlternative !== "action" && value.signedAlternative !== "peer" &&
       (value.signedAlternative !== "closed-action" || value.directiveCoordination !== "coordinated")) return 0;
   const slots = ProhibitionSlot.Time | ProhibitionSlot.Need |
+    ((value.localAdjunctSlots ?? 0) & ProhibitionSlot.Time ? ProhibitionSlot.Course : 0) |
     (value.signedAlternative === "closed-action" && value.signedRouteCode ? ProhibitionSlot.Route : 0);
   return slots & ~(value.localAdjunctSlots ?? 0);
 }
@@ -4859,7 +4867,7 @@ function composeScalarConstraintFields(
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
-  const adjunct = !right.members && right.localAdjunctSlots;
+  const adjunct = signedLocalAdjunctOperand(right);
   if (adjunct && (signedLocalAdjunctsOpen(left) & adjunct) &&
       (adjunct !== ProhibitionSlot.Route || left.signedRouteCode === right.signedRouteCode)) {
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);

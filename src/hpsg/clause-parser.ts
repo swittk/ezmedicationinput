@@ -39,7 +39,7 @@ import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgum
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
-import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
@@ -72,7 +72,7 @@ import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
-import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
+import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { independentActionPayload, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
@@ -13634,6 +13634,37 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
   return combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
 }
 
+/** Nominate the original typed Time after the last signed Action. The
+ * local product still has to consume it on that actual Action occurrence. */
+type SignedSentenceTime = { time: TextRange; course?: TextRange };
+
+function signedSentenceTime(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number): SignedSentenceTime | undefined {
+  const range = (first: number, after: number) =>
+    ({ start: context.tokens[first].sourceStart, end: context.tokens[after - 1].sourceEnd });
+  let proof: SignedSentenceTime | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || sign.span.end > end) continue;
+    const time = scalarScopeConstraint(sign, context.options, context);
+    if (time?.kind !== "scalar-unification" || signedLocalAdjunctOperand(time) !== ProhibitionSlot.Time) continue;
+    const extent = range(start, sign.span.end);
+    let course: TextRange | undefined;
+    if (sign.span.end < end) {
+      for (const { sign: bound } of starts[sign.span.end] ?? []) {
+        if (bound?.span.end !== end) continue;
+        const selected = scalarScopeConstraint(bound, context.options, context);
+        if (selected?.kind === "scalar-unification" && signedLocalAdjunctOperand(selected) === ProhibitionSlot.Course) {
+          course = range(sign.span.end, end);
+          break;
+        }
+      }
+      if (!course) continue;
+    }
+    if (proof && (proof.time.end !== extent.end || proof.course?.start !== course?.start)) return;
+    proof ??= { time: extent, course };
+  }
+  return proof;
+}
+
 /** Observe the actual registered Action/coordinator incidence at this
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
@@ -13649,7 +13680,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     const closed = closedIndependentDirective(context, starts, start, end, plan);
     if (!closed) return;
     const owner = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
-    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed } as const;
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, tail: undefined } as const;
   };
   let at = start;
   for (;;) {
@@ -13682,11 +13713,17 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       link = marker;
       after = sign.span.end;
     }
-    if (!link || after === undefined || after >= end) return members.length === 1 ? single() : undefined;
+    if (!link || after === undefined || after >= end) {
+      if (members.length === 1) return single();
+      const tail = signedSentenceTime(context, starts, cursor, end);
+      return tail && { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail, closed: undefined } as const;
+    }
     separators.push(link);
     at = after;
   }
-  return members.length > 1 ? { members, separators, polarity: AdvicePolarity.Negate, owners, links, closed: undefined } as const : single();
+  if (members.length > 1) return { members, separators, polarity: AdvicePolarity.Negate, owners, links,
+    tail: undefined, closed: undefined } as const;
+  return single();
 }
 
 /** The same grounded source interface lets the chart rank each local
@@ -13782,8 +13819,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       !sign.warnings?.length && equalStructuredValues(sign.synsem, scope.closed.synsem);
     return actions?.length === scope.members.length && !!edges &&
       edges.length === scope.separators.length && !sign.warnings?.length && !nonlocal?.scopeRequirements?.length &&
-      selectedDirectiveClosure(sign).closed && ownsSignedMembers(actions, edges, scope);
+      selectedDirectiveClosure(sign).closed && ownsSignedMembers(actions, edges, scope, scope.tail);
   };
+  const signedCadenceRun = signedScopes.size === scopes.length && scopes.some(scope => !!scope.signed?.tail);
   let local = true;
   function closesLocalConditions(sign: HpsgSign, ranges: Map<number, number>, from: number, to: number): boolean {
     const received = new Set<number>();
@@ -13881,7 +13919,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       context.writeLiveProperty?.(domain, "local", before, local);
       const link = (left: HpsgSign, right: HpsgSign) => {
         const owners = signedScopes.get(right.span.start);
-        const relation = terminalDelimiter(left) && owners && localSigned(right, owners)
+        const relation = terminalDelimiter(left) && owners && localSigned(right, owners) && !signedCadenceRun
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
         return registeredNativeDaughter(relation, context, left, right);
       };
@@ -18864,7 +18902,7 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
 
 function ownsSignedMembers(actions: readonly AdviceFrame[],
   edges: NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>,
-  proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">): boolean {
+  proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">, tail?: SignedSentenceTime): boolean {
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i], left = actions[i], right = actions[i + 1];
     const anchor = proof.separators[i], frame = proof.members[i];
@@ -18874,12 +18912,26 @@ function ownsSignedMembers(actions: readonly AdviceFrame[],
         selectedActionOrigin(left) !== selectedActionOrigin(frame) ||
         selectedActionOrigin(right) !== selectedActionOrigin(next) ||
         left.span.start !== frame.span.start || left.span.end !== frame.span.end ||
-        right.span.start !== next.span.start || right.span.end !== next.span.end ||
+        right.span.start !== next.span.start || right.span.end !== (i + 1 === edges.length && tail ? (tail.course ?? tail.time).end : next.span.end) ||
         selectedActionOrigin(edge.left) !== selectedActionOrigin(left) ||
         selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||
         left.polarity !== proof.polarity || right.polarity !== proof.polarity ||
         left.span.end > edge.sourceRange.start || edge.sourceRange.end > right.span.start ||
         (!proof.polarity && (!left.args.length || !right.args.length))) return false;
+  }
+  if (tail) {
+    const owner = actions[actions.length - 1];
+    let time = false, course = !tail.course;
+    for (const argument of owner.args) {
+      const span = argument.span;
+      if (!span || span.end <= tail.time.start) continue;
+      if (!time && argument.role === AdviceArgumentRole.Time &&
+          span.start === tail.time.start && span.end === tail.time.end) time = true;
+      else if (time && !course && argument.role === AdviceArgumentRole.Duration &&
+          span.start === tail.course!.start && span.end === tail.course!.end) course = true;
+      else return false;
+    }
+    if (!time || !course) return false;
   }
   return true;
 }
