@@ -14985,16 +14985,21 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     attachedAnnexes.set(preceding, annex);
     return true;
   });
-  // An overt sequence between independently measured Actions can use the
-  // existing complete-product proof without a period or an intervening
-  // Clock. A crossing lexical reading, open reference or competing
-  // unresolved recipient still prevents the original region from closing.
+  // A measured head alone does not establish the extent of a phase.
+  // For a series of independently guarded doses, require the actual
+  // predicate daughter at each Amount before proposing this product.
   if (!cuts && context.clinicalCache.explicitPhaseSequence) {
-    let prior = selectedMeasuredAction(starts, 0);
+    const guardedHead = (marker: HpsgSign | number) => {
+      const action = independentSuccessor(starts, marker);
+      const amount = action && selectedMeasure(starts, marker, action);
+      if (amount && starts[amount.span.end]?.some(({ sign }) => sign?.synsem.valence.instructionCondition?.predicate))
+        return selectedActionOrigin(action);
+    };
+    let prior = guardedHead(0);
     if (prior) {
       const ordered = explicitPhaseLinks(context, starts, context.limit);
       for (const link of ordered) {
-        const next = selectedMeasuredAction(starts, link);
+        const next = guardedHead(link);
         if (!next || next === prior) { prior = undefined; break; }
         prior = next;
       }
