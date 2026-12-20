@@ -10,6 +10,28 @@ function views(result: ReturnType<typeof parseSig>) {
   return [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)];
 }
 
+it.each([
+  ["Mix 2 sachets with 90 mL of water then drink immediately", "en", 2, 90],
+  ["ผสมยา 1 ซองกับน้ำ 120 มิลลิลิตร แล้วดื่มทันที", "th", 1, 120]
+] as const)("keeps the sachet dose distinct from the measured vehicle in %s", (source, locale, packets, volume) => {
+  const parsed = parseSig(source, { locale });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of views(parsed)) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row.amounts).toMatchObject([{ quantity: { value: packets, unit: "sachet" } }]);
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    const actions = row.syntax!.instructionGraph!.actions;
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["mix", "drink"]);
+    expect(actions[0].args).toMatchObject([
+      { role: AdviceArgumentRole.Theme, quantity: { value: packets, unit: "sachet" } },
+      { role: AdviceArgumentRole.Substance, quantity: { value: volume, unit: "mL" } }
+    ]);
+    expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2027-01-04T00:00:00+00:00"]);
+  }
+});
+
 it("binds a separately measured WITH vehicle to Mix and the prepared sachet to Drink", () => {
   for (const [source, vehicle, th] of [
     ["Mix 1 sachet twice daily with 30 mL water and drink", "water", "น้ำ"],

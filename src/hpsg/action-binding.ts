@@ -4843,6 +4843,17 @@ export function completePreparedMaterialClock(
   return synsem;
 }
 
+/** A measured material or the preparation's selected Theme owns its
+ * numeric daughter. The caller checks that daughter's source extent. */
+export function selectedMeasuredComplement(action: AdviceFrame, argument: AdviceArgument, dose: HpsgDoseFeature): boolean {
+  const quantity = argument.quantity;
+  return !!quantity && (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance ||
+    argument.role === AdviceArgumentRole.Theme &&
+      actionLexicalValences.get(selectedActionOrigin(action))?.dose?.actionBinding?.argument === argument) &&
+    quantity.value === dose.value && quantity.unit === dose.unit && quantity.comparator === dose.comparator &&
+    quantity.range?.low === dose.range?.low && quantity.range?.high === dose.range?.high;
+}
+
 /** Selected measured complements keep their own source. An unbound numeric
  * reading cannot borrow a Duration or join an Amount to its Destination. */
 export function selectedDurationAcceptsDose(
@@ -4858,14 +4869,7 @@ export function selectedDurationAcceptsDose(
     if (!argument.quantity && !dose.unit && !dose.range && isClockTimeArgument(argument))
       return sources.some(source => source.start === argument.span!.start && source.end < argument.span!.end);
     if (!argument.quantity) return false;
-    // A measured material or the preparation's own licensed Theme owns
-    // its numeric daughter. It cannot also fill an unbound Amount.
-    if ((argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance ||
-         argument.role === AdviceArgumentRole.Theme &&
-           actionLexicalValences.get(selectedActionOrigin(action))?.dose?.actionBinding?.argument === argument) &&
-        argument.quantity.value === dose.value && argument.quantity.unit === dose.unit &&
-        argument.quantity.comparator === dose.comparator &&
-        argument.quantity.range?.low === dose.range?.low && argument.quantity.range?.high === dose.range?.high)
+    if (selectedMeasuredComplement(action, argument, dose))
       return sources.some(source => argument.span!.start <= source.start && source.end <= argument.span!.end);
     // An occurrence count selects its own numeral. The same source
     // cannot satisfy a second Dose, even with the same numeric value.

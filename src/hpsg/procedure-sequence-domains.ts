@@ -21,7 +21,7 @@ import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperand
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod } from "./action-binding";
+import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
@@ -2374,12 +2374,23 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       const localInstrument = !localAmount && !!local.dose?.unit && sign.span.end <= preparation.span.end &&
         preparer.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.relation === AdviceRelation.With &&
           arg.span?.start === sign.tokens[0].sourceStart && arg.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd);
-      const vehicle = (measured || implicitAmount) && !localAmount && !!local.dose?.unit && sign.span.end <= preparation.span.end &&
-        preparer.args.some(arg => arg.role === AdviceArgumentRole.Substance && arg.relation === AdviceRelation.In &&
-          arg.span?.start === sign.tokens[0].sourceStart && arg.span.end >= sign.tokens[sign.tokens.length - 1].sourceEnd &&
-          arg.quantity?.unit === local.dose!.unit && arg.quantity?.value === local.dose!.value);
+      // The lexical quantity can precede or follow its noun. Only the
+      // selected preparer's own argument can discharge this reading.
+      const localQuantity = !localAmount && !!local.dose?.unit && sign.span.end <= preparation.span.end &&
+        preparer.args.some(arg => {
+          const span = arg.span;
+          if (!span || !selectedMeasuredComplement(preparer, arg, local.dose!)) return false;
+          const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
+          if (first < span.start || last > span.end) return false;
+          if ((measured || implicitAmount) && arg.role === AdviceArgumentRole.Substance &&
+              arg.relation === AdviceRelation.In && first === span.start) return true;
+          return binding.preparation === "theme" && sign.type === "dose-sign" &&
+            (first === span.start || last === span.end) &&
+            (arg === binding.argument || arg.role === AdviceArgumentRole.Substance &&
+              arg.relation === AdviceRelation.With && !!binding.argument.span && span.start >= binding.argument.span.end);
+        });
       if (local.schedule && (pos < suffixStart || !preparedTimeOperand(sign)) ||
-          local.dose?.unit && !localInstrument && !vehicle && sign !== measured && (!localAmount || localAmount.argument !== binding.argument ||
+          local.dose?.unit && !localInstrument && !localQuantity && sign !== measured && (!localAmount || localAmount.argument !== binding.argument ||
           selectedActionOrigin(localAmount.frame) !== preparer) ||
           valence.prn || valence.instructionCondition || valence.instructionReferences?.length ||
           valence.instructionWithholding?.some(w => !w.requiresNegation || w.frame.polarity || w.frame.modality) ||
