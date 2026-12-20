@@ -4335,7 +4335,11 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // Its registered medication effect stays unavailable absent its actual
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const independent = !!(sequence && !followUp &&
-    (frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect || selectedMaterialAdvice(sign.synsem, frame, options)));
+    (frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
+      // A measured Duration keeps a material procedure in its sequence
+      // so that it can still receive the next authored Action.
+      selectedMaterialAdvice(sign.synsem, frame, options) &&
+        !frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity)));
   // The registered warning directive may select an authored predicate
   // without offering any executable medication target.
   const warning = !!(directive?.safetyScopeTarget && directive.explicit &&

@@ -13226,6 +13226,9 @@ function groundedSentenceRegion(
       localInstructionStart = i;
       witnessed = end;
     }
+    // A same-start Route reading cannot consume the boundary before
+    // the original Event head has had a chance to select its nominal.
+    const atFrontier = i === witnessed;
     for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const { head, valence, cont, nonlocal } = sign.synsem;
@@ -13297,7 +13300,7 @@ function groundedSentenceRegion(
         for (const daughter of syntax.selection.daughters)
           if (daughter.nominal.kind === "opaque") { ownedEvent = false; break; }
       }
-      if (i === witnessed && syntax?.kind === "head") {
+      if (atFrontier && syntax?.kind === "head") {
         // Witness the source interval with the original registered production,
         // not with a separate list of admissible relations or noun classes.
         for (const { sign: noun } of starts[sign.span.end] ?? []) {
