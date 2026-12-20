@@ -15631,15 +15631,54 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   // A grouped signed Action closes as a full independent body.
   // A run of single instruction adjuncts keeps its established
   // signed adjacency recipient; it does not need this group interface.
-  const independentSignedRun = signedScopes.size === scopes.length &&
-    scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0);
-  const independentlyScoped = closedGuardGroups.size === scopes.length;
+  const independentSignedRun =
+    signedScopes.size === scopes.length && scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0);
+  const independentlyScoped = closedGuardGroups.size > 0;
   const signedRun = independentSignedRun || independentlyScoped
     ? new Map<number, { end: number; guard?: { from: number; to: number }; independentScope?: (sign: HpsgSign) => boolean }>() : undefined;
   if (signedRun) for (const scope of scopes) {
     const group = closedGuardGroups.get(scope.start);
+    if (!group && (!scope.signed || !independentSignedRun)) continue;
     signedRun.set(scope.start, { end: context.tokens[scope.end - 1].sourceEnd, guard: scope.guarded,
       independentScope: group && (sign => ownsScopedGroup(sign, group.proof)) });
+  }
+  // Grouped advice can be attached to an actual dose or retained as an
+  // independent member. Either registered operation must keep every
+  // original predicate, source target and Action polarity.
+  type Guard = NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
+  const groupGuards = new Map<number, Guard>();
+  const groupActions = new Map<AdviceFrame, AdviceFrame>();
+  for (const group of closedGuardGroups.values()) {
+    for (const guard of group.proof.synsem.valence.instructionConditionAntecedents!)
+      groupGuards.set(guard.sourceStart, guard);
+    for (const action of group.proof.synsem.valence.instructionActions!)
+      groupActions.set(selectedActionOrigin(action), action);
+  }
+  function retainsGuardedGroups(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): boolean {
+    if (!groupGuards.size) return true;
+    const guards = new Set<number>(), actions = new Set<AdviceFrame>();
+    function retain(s: HpsgSynsem) {
+      for (const action of s.valence.instructionActions ?? []) {
+        const origin = selectedActionOrigin(action), expected = groupActions.get(origin);
+        if (!expected) continue;
+        if (expected.polarity !== action.polarity || expected.modality !== action.modality) return false;
+        actions.add(origin);
+      }
+      for (const guard of s.valence.instructionConditionAntecedents ?? []) {
+        const expected = groupGuards.get(guard.sourceStart);
+        if (!expected) continue;
+        if (guard.relation !== expected.relation || guard.sourceEnd !== expected.sourceEnd ||
+            guard.targetStart !== expected.targetStart || guard.targetEnd !== expected.targetEnd ||
+            guard.frames.length !== expected.frames.length) return false;
+        for (let i = 0; i < guard.frames.length; i++)
+          if (selectedActionOrigin(guard.frames[i]) !== selectedActionOrigin(expected.frames[i])) return false;
+        guards.add(guard.sourceStart);
+      }
+      return true;
+    }
+    for (const member of value.members) if (!retain(member.synsem)) return false;
+    for (const adjunct of value.adjuncts ?? []) if (!retain(adjunct.synsem)) return false;
+    return guards.size === groupGuards.size && actions.size === groupActions.size;
   }
   function closesLocalConditions(sign: HpsgSign, claims: ConditionClaims, from: number, to: number): boolean {
     const received = new Set<number>();
@@ -15986,6 +16025,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     owns(sign: HpsgSign) {
       const value = sign.synsem.cont.utterance;
       if (adjustedPhases.size && (!value || !realizesAdjustmentGround(value, adjustedPhases, localWarnings))) return false;
+      if (closedGuardGroups.size && (!value || !retainsGuardedGroups(value))) return false;
       if (!hasSigned) return closed(sign);
       if (!value || value.pending || sign.synsem.nonlocal?.scopeRequirements?.length || sign.warnings?.length)
         return false;
@@ -16077,8 +16117,27 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           annexCandidates.set(sign, candidate);
         }
       }
+      function recipient(sign: HpsgSign | undefined) {
+        if (!sign) return;
+        const members = sign.synsem.cont.utterance?.members;
+        return (members?.[members.length - 1]?.synsem ?? sign.synsem).head.dose?.actionBinding;
+      }
+      const markedGuards = new WeakMap<HpsgSign, { marker: HpsgSign; selected?: HpsgSign }>();
+      function measuredGuardedOperand(marker: HpsgSign, right: HpsgSign, previous?: HpsgSign) {
+        const peer = closedGuardGroups.get(right.span.start);
+        if (!peer || !recipient(previous) || !terminalDelimiter(marker) || !ownsScopedGroup(right, peer.proof)) return;
+        const cached = markedGuards.get(right);
+        if (cached?.marker === marker) return cached.selected;
+        const selected = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, right);
+        markedGuards.set(right, { marker, selected });
+        return selected;
+      }
       const link = (left: HpsgSign, right: HpsgSign, previous?: HpsgSign) => {
         const owners = signedScopes.get(right.span.start);
+        // Reuse the original marked receiver when an actual measured
+        // predecessor selects this closed advice instead of a next dose.
+        const groupedAdvice = measuredGuardedOperand(left, right, previous);
+        if (groupedAdvice) return groupedAdvice;
         // A terminal conditional follow-up can attach to the actual
         // measured member without inheriting its dose or timing. A new
         // measured right operand owns its own adjunct and is not one itself.
@@ -16150,7 +16209,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       // Independent alternatives keep their original packed reduction.
       // A follow-up needs a local link only if its actual complete source
       // is present, not simply because some clause carried a condition.
-      let scopedLinks = hasSigned || dependentStarts.size > 0;
+      let scopedLinks = hasSigned || dependentStarts.size > 0 || closedGuardGroups.size > 0;
       for (let i = 1; !scopedLinks && i < scopes.length; i++) {
         const scope = scopes[i];
         if (!localConditions.has(scope.start)) continue;
@@ -16164,6 +16223,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       let contextual: HpsgSign[] | undefined;
       const dependency = (index: number, left: HpsgSign, right: HpsgSign) => {
         if (scopes[index + 1].annex) return "dependent";
+        const marker = scopes[index].link;
+        if (marker && measuredGuardedOperand(marker, right, left)) return "recipient";
         if (left.synsem.head.dose?.actionBinding && scopedAdviceAttachment(right, context) === "recipient") return "recipient";
         const signed = scopes[index].signed;
         if (!signed || !("frontedTime" in signed) || scopes[index + 1].signed) return;

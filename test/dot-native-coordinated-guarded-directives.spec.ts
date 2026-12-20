@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { getMedicationInstructionAction, importCanonicalCourse, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, getMedicationInstructionAction, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const dizzy = "404640003", rash = "271807003", drowsy = "79519003";
 
@@ -129,5 +129,41 @@ it("does not partition the words of an actual registered predicate into another 
     expect(g?.relations).toMatchObject([{ toActionIndex: 0, condition: {
       operator: "any", operands: [{ coding: { code: dizzy } }, { coding: { system: "urn:ward", code: "trigger" } }]
     } }]);
+  }
+});
+
+const timed = "Take 1 tablet daily at 20:00.";
+const conjunct = "Do not drive if dizzy and do not call your doctor if rash occurs.";
+
+it.each([
+  { source: conjunct + " " + timed, flags: ["negate", "negate"], amounts: [1] },
+  { source: timed + " " + conjunct, flags: ["negate", "negate"], amounts: [1] },
+  { source: short + " " + timed, flags: ["negate", undefined], amounts: [1] },
+  { source: timed + " " + short, flags: ["negate", undefined], amounts: [1] },
+  { source: conjunct + " " + timed + " " + short, flags: ["negate", "negate", "negate", undefined], amounts: [1] },
+  { source: timed + " " + conjunct + " Take 2 tablets daily at 22:00.", flags: ["negate", "negate"], amounts: [1, 2] }
+])("keeps guarded advice from making the adjacent measured dose conditional or nonexecutable: $source", row => {
+  const result = parseSig(row.source);
+  expect(result.meta.leftoverText).toBeFalsy();
+  const day = "2027-01-04T00:00:00Z";
+  const query = { orderedAt: day, from: day, timeZone: "UTC", limit: row.amounts.length };
+  for (const form of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhirNext)]) {
+    const input = structuredClone(form);
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(dose => dose.amounts?.[0]?.quantity?.value)).toEqual(row.amounts);
+    for (const dose of rows) {
+      expect(dose.predicate).toBeUndefined();
+      expect(dose.asNeeded).toBeFalsy();
+    }
+    const actions = rows.flatMap(dose => dose.syntax?.instructionGraph?.actions ?? []);
+    expect(actions.map(a => [a.predicate.lemma, a.polarity]))
+      .toEqual(row.flags.map((p, i) => [i % 2 ? "call" : "drive", p]));
+    const guarded = rows.flatMap(dose => dose.syntax?.instructionGraph?.relations ?? []);
+    expect(guarded.map(r => r.condition?.coding?.code))
+      .toEqual(row.flags.map((_, i) => i % 2 ? rash : dizzy));
+    expect(nextDueDoses(input, query)).toEqual(row.amounts.length === 1
+      ? ["2027-01-04T20:00:00+00:00"] : ["2027-01-04T20:00:00+00:00", "2027-01-04T22:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: row.amounts.length === 1 ? 1 : 3, unit: "tab" });
   }
 });

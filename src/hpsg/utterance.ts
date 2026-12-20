@@ -34094,7 +34094,11 @@ export function utterancePhraseRule(
       return makeMother(left, right, Object.assign({}, body, { pending: connective }), context, this.id, acceptMother);
     }
     const pending = right.synsem.cont.utterance?.pending;
-    if (pending?.kind === "independent" && pending.implicit && frontedMeasuredWarning(left, context)) {
+    const firstMember = right.synsem.cont.utterance?.members[0];
+    const closedAdvice = pending?.kind === "independent" && !pending.condition && firstMember &&
+      measuredAdministrationOwner(firstMember.synsem) &&
+      groundedSignedSentences.get(context)?.get(left.span.start)?.independentScope?.(left);
+    if (pending?.kind === "independent" && pending.implicit && (frontedMeasuredWarning(left, context) || closedAdvice)) {
       const marker = connectiveSigns.get(pending);
       const delimiters = marker?.synsem.cont.instructionRelationMarkers;
       if (delimiters?.length === 1 && marker && marker.span.start === left.span.end) {
