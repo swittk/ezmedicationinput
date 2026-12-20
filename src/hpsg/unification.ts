@@ -18,7 +18,7 @@ export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./in
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
   routeHistoryMembership, TimingEvidenceIndex, type NativeEvidenceSource } from "./evidence-history";
 import { materialize, phaseArray, foldPhaseRow, canonicalSource, completeCoverage, nativeSourceMeaning, joinedTokens, joinedCoverage, SourceCursor,
-  JoinedVector, JoinedCoverage, ascendingCoverage, recordAscendingCoverage, motherSources, sourceFirst, sourceLast, type PhaseList, type SourceVector } from "./source-history";
+  JoinedVector, JoinedCoverage, ascendingCoverage, recordAscendingCoverage, originalTokens, originalOrderedCoverage, motherSources, sourceFirst, sourceLast, type PhaseList, type SourceVector } from "./source-history";
 import { conditionInputToken, conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
@@ -13746,9 +13746,9 @@ function materializeCombinedSign(
   const ordered = !authoredOrder && !source && !prepared.actionAdjunctTokens && consumed === leftCoverage.length + rightCoverage.length &&
     ascendingCoverage(leftCoverage) && ascendingCoverage(rightCoverage) &&
     (!leftCoverage.length || !rightCoverage.length || leftCoverage[leftCoverage.length - 1] < rightCoverage[0]);
-  const tokenIndices = ordered ? materialize(joinedCoverage(leftCoverage, rightCoverage)) :
+  const tokenIndices = ordered ? originalOrderedCoverage(leftCoverage, rightCoverage) :
     source?.consumedTokenIndices ?? materializeConsumedTokens(leftCoverage, rightCoverage, prepared.actionAdjunctTokens, consumed);
-  const tokens = ordered ? materialize(joinedTokens(left.tokens, right.tokens)) : left.tokens.concat(right.tokens);
+  const tokens = ordered ? originalTokens(left.tokens, right.tokens) : left.tokens.concat(right.tokens);
   if (authoredOrder) {
     // This construction accepts interleaved original sources. Order its
     // own result before publishing any proof or exposing the arrays.

@@ -237,6 +237,14 @@ function sourcePairs<T extends object, U>(join: (left: T, right: T) => U) {
     return result;
   };
 }
+// An eager original mother must not force a deferred native proof with
+// the same daughters. Share its arrays across semantic selections only.
+export const originalTokens = sourcePairs<SourceToken[], SourceToken[]>((left, right) => left.concat(right));
+export const originalOrderedCoverage = sourcePairs<number[], number[]>((left, right) => {
+  const indices = left.concat(right);
+  recordAscendingCoverage(indices);
+  return indices;
+});
 export const joinedTokens = sourcePairs<SourceVector<SourceToken>, JoinedVector<SourceToken>>(
   (left, right) => new JoinedVector(left, right));
 export const joinedCoverage = sourcePairs<Coverage, JoinedCoverage>((left, right) => new JoinedCoverage(left, right));
