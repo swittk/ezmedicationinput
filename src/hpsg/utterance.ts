@@ -25000,17 +25000,17 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
       clockTime = clocks[0].sourceRange;
     if (eventChoice && anchors?.length && event && event.timing?.anchors === anchors &&
         !event.owner && !event.administration) {
-      // Eligibility of the original ownerless Time conjunction: both
-      // sides contribute disjoint source ranges and only the registered
-      // selection can attest to these original Event anchors.
-      let first = Infinity, end = -1, previous = -1;
+      // The registered choice already checked the scope of its alternatives.
+      // Several anchors can share a governor, or recur in a different branch;
+      // their source ranges are not a sequence of independent constituents.
+      let first = Infinity, end = -1;
       for (const anchor of anchors) {
         const range = anchor.sourceRange;
-        if (anchor.owner || anchor.administration || anchor.selectedScope || range.start <= previous ||
-            !(range.start < range.end)) { first = Infinity; break; }
+        if (anchor.owner || anchor.administration || anchor.selectedScope ||
+            range.start < event.source.start || range.end > event.source.end ||
+            range.start >= range.end) { first = Infinity; break; }
         first = Math.min(first, range.start);
         end = Math.max(end, range.end);
-        previous = range.start;
       }
       if (first < end) eventTime = { start: first, end };
     }
@@ -27953,6 +27953,16 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   const joinsTime = eventChoice && owner.read.clockRange && !owner.read.eventChoiceRange &&
     !clock && marker?.sourceRange && !marker.implicit &&
     owner.read.clockRange.end <= marker.sourceRange.start && marker.sourceRange.end <= eventChoice.start;
+  // The original positioned-Time mother may combine an independently fixed
+  // Clock and an already closed choice without an overt coordinating marker.
+  // Retain the two exact sources; neither is a new administration or a branch
+  // of the other.
+  const priorChoice = owner.read.eventChoiceRange;
+  const priorClock = owner.read.clockRange;
+  const conjoinsTime = !marker && source.kind === "scalar-unification" && source.positionedTime &&
+    owner.read.bound && owner.read.doseRange && !owner.read.ownedEventRange && !time.coordinationMarker &&
+    (priorChoice && !priorClock && clock && !eventChoice && time.independentClock && priorChoice.end <= clock.start ||
+      priorClock && !priorChoice && eventChoice && !clock && priorClock.end <= eventChoice.start);
   const activity = time.timeFrontier?.activity;
   const priorEvent = owner.read.ownedEventRange;
   const immediateModifier = owner.read.immediateEventOwner && priorEvent && event && priorEvent.end <= event.start &&
@@ -28017,7 +28027,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   if (!observed || observed !== time.dimensions ||
       nonLimitOverlap && !joinsCadence && !completesCourse && !continuesAdvice &&
         !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) &&
-        !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents || joinsClocks || immediateModifier))) return;
+        !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || conjoinsTime || joinsEvents || joinsClocks || immediateModifier))) return;
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||

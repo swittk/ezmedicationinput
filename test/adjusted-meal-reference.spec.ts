@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
-  nextDueDosesDetailed, parseSig, toFhirR5Dosages
+  AdviceArgumentRole, calculateTotalUnits, EventTiming, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
+  nextDueDosesDetailed, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src";
 
 const start = "2027-01-01T00:00:00Z";
@@ -351,6 +351,44 @@ describe("A named exception across a meal choice and a fixed clock", () => {
           (index ? ["09:00", "19:00", "20:00"] : ["07:30", "17:30", "20:00"])
             .map(time => "2027-01-04T" + time + ":00+00:00"));
         expect(calculateTotalUnits({ ...earlier, dosage }).totalUnits).toBe(21);
+      }
+    }
+  });
+
+  it.each([
+    { source: "Take 1 tablet at 20:00 30 minutes before or 1 hour after breakfast and dinner" },
+    { source: "Take 1 tablet 30 minutes before or 1 hour after wardbell and restbell at 20:00",
+      instructionConceptMap: {
+        wardbell: { code: "wardbell", display: "Ward bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Breakfast },
+        restbell: { code: "restbell", display: "Rest bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Dinner }
+      } }
+  ])("keeps both linked alternatives and the independent fixed clock for $source", ({ source, instructionConceptMap }) => {
+    const parsed = parseSig(source + " for 7 days, then take 2 tablets at the same times every Monday except the morning dose",
+      { instructionConceptMap });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const native = parsed.meta.canonical.course!, fresh = <T>(input: T): T => JSON.parse(JSON.stringify(input));
+    for (const dosage of [native, fresh(projectCanonicalCourse(native).fhir), fresh(parsed.fhirNext),
+        fresh(toFhirR5Dosages(parsed.fhir, parsed.course))]) {
+      const [initial, later] = importCanonicalCourse(dosage).stages;
+      expect(initial.administrations.filter(row => !row.choice).map(row => row.schedule?.recurrence?.clocks))
+        .toEqual([["20:00:00"]]);
+      expect(later.administrations.filter(row => !row.choice).map(row => row.schedule?.recurrence?.clocks))
+        .toEqual([["20:00:00"]]);
+      const alternatives = initial.administrations.filter(row => row.choice);
+      expect(alternatives.map(row => row.schedule?.recurrence?.anchors)).toEqual([["ACM", "ACV"], ["PCM", "PCV"]]);
+      expect(later.administrations.filter(row => row.choice).map(row => row.schedule?.recurrence?.anchors))
+        .toEqual([["ACV"], ["PCV"]]);
+      expect(() => calculateTotalUnits({ ...base, dosage })).toThrow(/choose one branch/i);
+      for (const row of alternatives) {
+        const choice = row.choice!, after = row.schedule?.recurrence?.offset === 60;
+        const query = { ...base, eventClock: { CM: "08:00", CV: "18:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(dosage, query).map(dose =>
+          [dose.time, dose.administration.amounts?.[0]?.quantity?.value])).toEqual([
+          ["2027-01-18T" + (after ? "19:00" : "17:30") + ":00+00:00", 2],
+          ["2027-01-18T20:00:00+00:00", 2]
+        ]);
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(4);
       }
     }
   });
