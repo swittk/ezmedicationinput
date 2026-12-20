@@ -2995,9 +2995,11 @@ export interface ProcedureSequenceMarkerConstraint extends HpsgActiveConstraint 
 
 export type ProcedureSequenceInputConstraint = ProcedureSequenceConstraint | ProcedureSequenceMarkerConstraint;
 
+export const CLOSED_PROCEDURE_TRAITS = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["instruction-action"] |
+  SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["scope-target"];
+
 function sparseProcedureTraits(method: ProcedureMethodInterface, rows: number, marked = false, site = false): number {
-  let traits = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["instruction-action"] |
-    SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["scope-target"];
+  let traits = CLOSED_PROCEDURE_TRAITS;
   if (rows) traits |= SIGN_TRAIT_BITS.adjunct;
   if (site) traits |= SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement;
   if (method.kind === "method-fields") {

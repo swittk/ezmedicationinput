@@ -21,7 +21,7 @@ import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
 import { conditionalDirectiveBoundaryAt, bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
-import { preparedRecipientDomains, sealOrderedPrefix, refineLocalSequenceMember, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
+import { CLOSED_PROCEDURE_TRAITS, preparedRecipientDomains, sealOrderedPrefix, refineLocalSequenceMember, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, completedProcedureScope, inertThenSiteArity, spansSitePair,
   procedureSequenceConstraintForSite, type ProcedureSequenceBoundary, type ProcedureSequenceConstraint,
   type ProcedureSequenceInputConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
@@ -4564,8 +4564,23 @@ function signedConjunct(value: Pick<ScalarUnificationConstraint, "directiveScope
 /** The native coordinator already owns the selected Action identities.
  * Independently scoped procedural conjuncts keep each guarded frame on
  * its original support, not on a measured or shared predicate. */
-function scopedProcedureConjunction(a: IndependentActionInput, b: IndependentActionInput,
+function scopedProcedureJoin(a: IndependentActionInput, b: IndependentActionInput,
   sourceStart: number, rightStart: number, sourceEnd: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
+  // Adjacent, independently saturated predicates retain their own targets in
+  // scopedAdministrations. The inner Site is not a free Site of the exterior
+  // procedure. The registered schema selects the join, not the lexical family.
+  if (a.kind === "guarded-scalar" && b.kind === "guarded-scalar" && a.localProcedureScope && b.localProcedureScope &&
+      !a.scopedProcedureLink && !a.outgoingScopedProcedureLink && !b.scopedProcedureLink && !b.outgoingScopedProcedureLink &&
+      !a.schedule && !b.schedule && !a.route && !b.route && !a.prn && !b.prn && !a.cycle && !b.cycle &&
+      !a.preparationBinding && !b.preparationBinding && !((a.traits | b.traits) & SIGN_TRAIT_BITS.dose) &&
+      (a.type === "conditional-instruction-phrase" || a.type === "procedure-sequence-phrase") &&
+      (b.type === "conditional-instruction-phrase" || b.type === "procedure-sequence-phrase")) {
+    const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+    if (schema?.construction.kind === "procedure-sequence" && schema.construction.operation === "unify")
+      return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(scalarConstraint(schema,
+        CLOSED_PROCEDURE_TRAITS, false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned,
+        false, a.sourceWidth + b.sourceWidth, false), true)));
+  }
   // The explicit marker and the already selected scope belong to the
   // procedural member. Only the other Action supplies a medication dose.
   const markedFirst = a.kind === "guarded-scalar" && a.localProcedureScope && a.outgoingScopedProcedureLink && !a.scopedProcedureLink;
@@ -7866,7 +7881,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "conjunction-marker" && b.kind === "guarded-scalar" &&
           b.localProcedureScope && b.directiveCoordination === "coordinated" &&
           !b.scopedProcedureLink && !b.outgoingScopedProcedureLink) return;
-      const scoped = scopedProcedureConjunction(a, b,
+      const scoped = scopedProcedureJoin(a, b,
         context.tokens[start].sourceStart, context.tokens[_split].sourceStart, context.tokens[end - 1].sourceEnd);
       if (scoped) return scoped;
       if (a.kind === "scalar-unification" && a.repeatAlternative && !a.members &&
@@ -8085,6 +8100,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
   let material: boolean | undefined;
   let operator: "conjunction" | "disjunction" | "sequence" | undefined;
   let prefix: NonNullable<Term> | undefined, separator: Candidate | undefined;
+  let scopePrefix: NonNullable<Term> | undefined, adjacentScopes = false;
   let start = origin;
   while (start < limit) {
     const predicates: Candidate[] = [];
@@ -8143,7 +8159,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
           !scalar(joined).independentAdvice || scalar(joined).scopeOwner) return;
       prefix = joined;
     } else prefix = closed;
-    let frontedScope = false;
+    let frontedScope = false, localScope: NonNullable<Term> | undefined, differs = false;
     if (boundary) for (const predicate of predicates) {
       const marked = production.compose(context, predicate.active, boundary.active, start, guardEnd, boundary.end, true);
       if (!marked) continue;
@@ -8152,9 +8168,22 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
       if (scope && !(scope as ScalarScopeConstraint & { localProcedureScope?: true }).localProcedureScope)
         return;
       local ||= !!scope;
-      if (scope && (marked as ScopePredicateConstraint).clinical && (marked as ScopePredicateConstraint).localPredicate) frontedScope = true;
+      if (scope && (marked as ScopePredicateConstraint).clinical && (marked as ScopePredicateConstraint).localPredicate) {
+        frontedScope = true;
+        if (localScope && localScope.key !== scope.key) differs = true;
+        localScope = scope;
+      }
     }
     if (!local) return;
+    // For an unmarked join, both the current scope and the accumulating
+    // exterior interface must be proved by this same native production.
+    // Local competing readings remain in the chart.
+    if (adjacentScopes) {
+      if (differs || !localScope || !scopePrefix) return;
+      const joined = production.compose(context, scopePrefix, localScope, origin, start, end, true);
+      if (!joined || !(joined as GuardedScalarConstraint).localProcedureScope) return;
+      scopePrefix = joined;
+    } else scopePrefix = differs ? undefined : localScope;
     if (!start && frontedScope && boundary && end < limit && scalar(closed).independentAdvice &&
         unique(end, t => !!actionOperator(t as IndependentActionInput))) {
       // Keep both original derivations: scope a completed group, or attach
@@ -8179,7 +8208,15 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
       }
     }
     let linkEnd = end;
-    if (end < limit) {
+    const next = end < limit && frontedScope && scopePrefix ? candidates(end) : undefined;
+    let adjacent = !!next?.length;
+    if (next) for (const entry of next) if ((entry.active as ScalarScopeConstraint).kind !== "scope-predicate") {
+      adjacent = false;
+      break;
+    }
+    if (adjacentScopes && end < limit && !adjacent || adjacent && operator !== undefined) return;
+    adjacentScopes = adjacent;
+    if (end < limit && !adjacent) {
       const link = unique(end, t => {
         const link = t as PreparedConjunctionConstraint | ImplicitThenConstraint | ProcedureSequenceMarkerConstraint;
         if (!localMaterial) return link.kind === "conjunction-marker";
@@ -8216,7 +8253,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
   for (let i = 0; i < cells.length; i++) {
     const { start, end, linkEnd } = cells[i];
     const prior = cells[i - 1];
-    if (i) splits[end] = [prior.end, start];
+    if (i) splits[end] = prior.end === start ? [start] : [prior.end, start];
     if (linkEnd !== end) splits[linkEnd] = [end];
     for (let p = start; p < end; p++) ends[p] = p === start ? linkEnd : end;
     // A terminal delimiter has no following local body. Its closure
