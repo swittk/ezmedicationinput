@@ -26495,7 +26495,7 @@ function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   const source = scalarProcedureSource(active);
   if (!source?.sequencedDirective || right.stage !== "scalar-source") return;
   if (source.sequencedDirective !== "explicit")
-    return (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
+    return (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter" || left.stage === "sequence-marker") &&
       guardedSequenceAdvice(right.source) ? source : undefined;
   return left.stage === "sequence-marker" && !left.pending.implicit &&
     (right.source.declaredSafetyScope || source.followUp && guardedSequenceAdvice(right.source)) ? source : undefined;

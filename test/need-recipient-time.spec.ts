@@ -84,6 +84,21 @@ describe("a preposed need predicate on a communication directive", () => {
     }
   });
 
+  it("keeps a provider-defined follow-up, named condition and meal separate from a clocked dose", () => {
+    for (const input of views("Take 2 tablets at 08:00, if fever persists page clinic after breakfast", page)) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "page-practitioner" },
+        args: [{ role: "object", conceptId: "clinic" }, { role: "time", relation: "after", text: "breakfast" }] }]);
+      expect(member.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2026-10-21T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(2);
+    }
+  });
+
   it("retains a separately selected interval for the administration itself", () => {
     for (const input of views("Take 1 tablet after 6 hours then call clinic after 2 hours")) {
       expect(nextDueDoses(input, query)).toEqual(["2026-10-21T07:00:00+00:00"]);
