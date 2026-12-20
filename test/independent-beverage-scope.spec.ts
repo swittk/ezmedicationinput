@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { getTimingClocks } from "../src/fhir";
 import {
-  AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse,
-  nextDueDoses, parseSig, projectCanonicalCourse
+  AdviceArgumentRole, AdviceRelation, FhirPeriodUnit, calculateTotalUnits, formatSig, getMedicationInstructionAction, importCanonicalCourse,
+  nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 
 const timing = {
@@ -374,6 +374,150 @@ describe("independent unmeasured ingestion timing ownership", () => {
       expect(th).toContain("ช้าๆ");
       expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(morningDue);
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(10);
+    }
+  });
+});
+
+describe("local recurrence on a selected unmeasured substance", () => {
+  it.each([
+    ["Take 1 tablet. Drink water daily", "water", "QD"],
+    ["Take 1 tablet. Drink milk twice daily", "milk", "BID"],
+    ["Take 1 tablet. Drink water every six hours", "water", "Q6H"],
+    ["Take 1 tablet; drink the clinic nectar BID", "clinic-nectar", "BID"],
+    ["กินยา 1 เม็ด; ดื่มนมวันละครั้ง", "milk", "QD"]
+  ])("keeps the second action's cadence off the tablet: %s", (source, object, frequency) => {
+    const parsed = parseSig(source, { instructionConceptMap: {
+      "clinic nectar": { code: "clinic-nectar", display: "clinic nectar", role: AdviceArgumentRole.Substance }
+    } });
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(view), rows = course.stages.flatMap(stage => stage.administrations);
+      expect(course.instruction).toBe(source);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence?.frequency).toBeUndefined();
+      const [drink] = rows[0].syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "drink") ?? [];
+      expect(drink?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: object }));
+      expect(drink?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: frequency }));
+      expect(nextDueDoses(view, { ...timing, limit: 2 })).toEqual([]);
+    }
+  });
+
+  it("keeps different frequencies on an already-timed tablet and its following instruction", () => {
+    const parsed = parseSig("Take 1 tablet daily. Drink milk BID");
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [tablet] = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      expect(tablet.schedule?.recurrence?.frequency).toBe(1);
+      expect(tablet.syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "drink")?.args)
+        .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "BID" }));
+      expect(nextDueDoses(view, { ...timing, limit: 2 })).toEqual(morningDue);
+    }
+  });
+
+  it("keeps an independently measured fluid and its recurrence executable", () => {
+    const parsed = parseSig("Take 1 tablet. Drink 5 mL solution BID");
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [tablet, fluid] = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      expect(tablet.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(tablet.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(fluid.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(fluid.schedule?.recurrence?.frequency).toBe(2);
+      expect(nextDueDoses(view, { ...timing, limit: 2 }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
+    }
+  });
+
+  it.each(["Drink water daily", "Drink the water daily"])("keeps the provider's complete substance: %s", clause => {
+    const parsed = parseSig("Take 1 tablet. " + clause, { instructionConceptMap: {
+      "water daily": { code: "water-daily-product", display: "water daily", role: AdviceArgumentRole.Substance }
+    } });
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [tablet] = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      const drink = tablet.syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "drink");
+      expect(drink?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: "water-daily-product" }));
+      expect(drink?.args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
+      expect(nextDueDoses(view, { ...timing, limit: 2 })).toEqual([]);
+    }
+  });
+});
+
+describe("a qualified recurrence stays on its direct material action", () => {
+  const provider = {
+    instructionActionMap: { glossip: { ...getMedicationInstructionAction("drink")!, code: "glossip",
+      display: "glossip", aliases: ["glossip"], i18n: { en: "glossip" } } },
+    instructionConceptMap: { "clinic nectar": { code: "clinic-nectar", display: "clinic nectar",
+      role: AdviceArgumentRole.Substance } }
+  };
+  const duration = (value: number, unit: string) => ({ role: AdviceArgumentRole.Duration,
+    relation: AdviceRelation.For, quantity: { value, unit } });
+  const time = (normalized: string, relation?: AdviceRelation) => ({
+    role: AdviceArgumentRole.Time, normalized, ...(relation ? { relation } : {})
+  });
+  it.each([
+    { source: "Take 1 tablet. Drink water daily for 3 days", adjuncts: [time("QD"), duration(3, "d")] },
+    { source: "Take 1 tablet. Drink water every six hours for a week", adjuncts: [time("Q6H"), duration(1, "wk")] },
+    { source: "กินยา 1 เม็ด; ดื่มนมวันละครั้งนาน 3 วัน", substance: "milk", adjuncts: [time("QD"), duration(3, "d")] },
+    { source: "Take 1 tablet. Glossip the clinic nectar BID for 3 days", verb: "glossip", substance: "clinic-nectar",
+      adjuncts: [time("BID"), duration(3, "d")] },
+    { source: "Take 1 tablet. Drink water daily after meals", adjuncts: [time("QD"), time("C", AdviceRelation.After)] },
+    { source: "Take 1 tablet. Drink water daily before exercise", adjuncts: [time("QD"),
+      { role: AdviceArgumentRole.Activity, conceptId: "exercise", relation: AdviceRelation.Before }] },
+    { source: "Take 1 tablet. Drink water daily at 08:00 for 3 days",
+      adjuncts: [time("QD"), time("08:00:00", AdviceRelation.On), duration(3, "d")] },
+    { source: "Take 1 tablet. Drink water daily for 3 days at 08:00",
+      adjuncts: [time("QD"), time("08:00:00", AdviceRelation.On), duration(3, "d")] },
+    { source: "Take 1 tablet. Drink water daily at 08:00 and 20:00",
+      adjuncts: [time("QD"), time("08:00:00", AdviceRelation.On), time("20:00:00", AdviceRelation.On)] },
+    { source: "Take 1 tablet. Drink water daily at 08:00 or 20:00",
+      adjuncts: [time("QD"), { role: AdviceArgumentRole.Time, text: "08:00 or 20:00", relation: AdviceRelation.On }] }
+  ])("retains the actual modifiers and does not schedule the medication: $source", fixture => {
+    const parsed = parseSig(fixture.source, provider);
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      const [tablet] = rows;
+      expect(tablet.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(tablet.schedule?.recurrence).toBeUndefined();
+      expect(tablet.provisionalSchedule?.recurrence).toBeUndefined();
+      const actions = tablet.syntax?.instructionGraph?.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions?.[0].predicate.lemma).toBe(fixture.verb ?? "drink");
+      expect(actions?.[0].args).toMatchObject([{ role: AdviceArgumentRole.Substance, conceptId: fixture.substance ?? "water" },
+        ...fixture.adjuncts]);
+      expect(nextDueDoses(view, { ...timing, limit: 2 })).toEqual([]);
+    }
+  });
+  it.each(["water daily", "the water daily"])("does not split the registered product %s before its actual course", name => {
+    const parsed = parseSig("Take 1 tablet. Drink " + name + " for 3 days", { instructionConceptMap: {
+      "water daily": { code: "compound-water-product", display: "water daily", role: AdviceArgumentRole.Substance }
+    } });
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [tablet] = importCanonicalCourse(view).stages[0].administrations;
+      expect(tablet.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(tablet.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+        { role: AdviceArgumentRole.Substance, conceptId: "compound-water-product" }, duration(3, "d")
+      ]);
+      expect(nextDueDoses(view, { ...timing, limit: 2 })).toEqual([]);
+    }
+  });
+  it("leaves the explicitly prescribed fluid course on its own measured dose", () => {
+    const parsed = parseSig("Take 1 tablet. Drink 5 mL solution BID for 3 days");
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence).toBeUndefined();
+      expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      const cadence = rows[1].schedule?.recurrence;
+      expect(cadence).toMatchObject({ frequency: 2, courseLength: { value: 3 } });
+      expect(cadence?.courseLength?.code ?? cadence?.courseLength?.unit).toBe("d");
+      expect(nextDueDoses(view, { ...timing, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
     }
   });
 });
