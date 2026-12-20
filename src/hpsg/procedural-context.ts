@@ -1,10 +1,11 @@
+import { isClockTimeArgument } from "../action-complements";
 import { boundedRepeatActivity, dependentRepeatLimit } from "./cadence-argument";
 import { intrinsicActionDirective, registerActionLexicalValence } from "./action-binding";
 import { ActionPositions, mostSpecificAction, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
 import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-terminology";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
-import { instructionActionLexicalCandidates, actionFrameHasExplicitDirective, actionMatchAt, actionFrameHasEmbeddedModal } from "../instruction-action-parser";
+import { selectedConsequentPrefixAt, instructionActionLexicalCandidates, actionFrameHasExplicitDirective, actionMatchAt, actionFrameHasEmbeddedModal } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, frameActionDefinition
 } from "../instruction-graph-ownership";
@@ -17,7 +18,7 @@ import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
 import { clinicalDurationAt, isPunctuation, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { precedingMedicationAmountEnd } from "./quantity-lexicon";
-import { conditionalDirectiveBoundaryAt, guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
+import { precedingConditionHead, conditionalDirectiveBoundaryAt, guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { INSTRUCTION_LEADING_SEPARATORS, LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
@@ -357,6 +358,27 @@ export function coveringActionValences(context: HpsgClauseContext,
 export function widerResultValence(context: HpsgClauseContext, frame: AdviceFrame) {
   const index = getInstructionActionCandidates(context).widerResults?.get(frame);
   if (index !== undefined) return actionValenceCandidates(context).selection.actions[index];
+}
+
+/** An affirmative prefix between a registered predicate and its own
+ * measured Action introduces the consequent. It does not open a phase. */
+export function measuredConsequentPrefix(context: HpsgClauseContext, start: number): boolean {
+  if (!start || start + 1 >= context.limit) return false;
+  const token = context.tokens[start], next = context.tokens[start + 1];
+  const action = selectedActionValenceAt(context, token.sourceStart, next.sourceEnd);
+  if (!action?.dose || action.attachmentClass !== "administration" ||
+      action.frame.span.start !== token.sourceStart) return false;
+  const directive = intrinsicActionDirective(action.frame);
+  if (!directive?.explicit || directive.head.start !== next.sourceStart) return false;
+  const prefix = selectedConsequentPrefixAt(context.tokens, start + 1, token.sourceStart, context.options);
+  if (!prefix.explicitConsequent || prefix.start !== start || !action.frame.args.some(isClockTimeArgument) ||
+      !conditionalDirectiveBoundaryAt(context, start)) return false;
+  // Only adjacent, independently clocked doses compete for this guard.
+  // An initial condition or elapsed successor has its own scope reader.
+  const guard = precedingConditionHead(context, start);
+  return guard > 0 && actionValencesEndingAtSource(context, context.tokens[guard - 1].sourceEnd).some(prior =>
+    prior.attachmentClass === "administration" && prior.dose &&
+    prior.frame.args.some(arg => arg.span?.end === prior.frame.span.end && isClockTimeArgument(arg)));
 }
 
 /** A procedure's overt preposed modifier belongs to that same lexical

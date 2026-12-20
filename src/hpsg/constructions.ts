@@ -3075,7 +3075,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
 const precedingConditionHeads = new WeakMap<HpsgClauseContext,
   { heads: number[]; head: number; markerEnd: number }>();
 
-function precedingConditionHead(context: HpsgClauseContext, start: number): number {
+export function precedingConditionHead(context: HpsgClauseContext, start: number): number {
   let row = precedingConditionHeads.get(context);
   if (!row) {
     row = { heads: [], head: -1, markerEnd: -1 };

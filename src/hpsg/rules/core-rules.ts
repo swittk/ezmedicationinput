@@ -14,7 +14,7 @@ import { nativeSourceMeaning } from "../source-history";
 import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
-import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
+import { measuredConsequentPrefix, licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { intrinsicActionDirective, selectActionArguments, selectedActionDoseArgument, selectedDoseObjectEnd } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
@@ -2792,7 +2792,9 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const sequence = followingSequence || ACTION_SEQUENCE_MARKERS.has(lower) ||
       declared && relationHasSemanticClass(declared, "sequence");
     const punctuation = tokens.length === 1 && boundaryPunctuation;
-    const relation = eventRelation ?? (sequence || punctuation
+    const consequent = !eventRelation && !sequence && !punctuation && tokens.length === 1 &&
+      coordination === "unknown" && CONNECTORS.has(lower) && measuredConsequentPrefix(context, start);
+    const relation = eventRelation ?? (sequence || punctuation || consequent
       ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
     const synsem = emptySynsem();
     if (coordination !== "unknown") synsem.cont.coordinationMarker = { coordination,
