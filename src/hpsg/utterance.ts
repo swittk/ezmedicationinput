@@ -21113,6 +21113,7 @@ interface NativeUtteranceConstraints {
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
   readonly scheduledLocalSite?: true;
+  readonly leadingRepeatChoice?: true;
   readonly independentInstructionHost?: true;
   readonly closedLiteralInstruction?: true;
   measuredProhibition?: boolean;
@@ -22607,18 +22608,28 @@ function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScal
   return !!source.elapsedClosed || slots === RepeatFields.Scheduled || !!(slots && slots & RepeatFields.ClosedInterval);
 }
 
+function leadingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  const slots = source.repeatSlots;
+  return !!slots && !!(slots & RepeatFields.LeadingChoice) && !!(slots & RepeatFields.Cadence) &&
+    !(slots & (RepeatFields.Marked | RepeatFields.Attached));
+}
+
 function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
-    const marker = selectedSuccessorTime(scalar) ? 8 : 0;
+    const slots = scalar.repeatSlots;
+    const indicatedChoice = slots && slots & RepeatFields.FollowingChoice && slots & RepeatFields.Cadence &&
+      slots & RepeatFields.Need && !(slots & RepeatFields.Marked);
+    const marker = selectedSuccessorTime(scalar) ? 8 : indicatedChoice ? 2 : 0;
     const closedMeasuredMember = attachedMeasuredMember(scalar);
+    const choice = leadingRepeatChoice(scalar);
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
       ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
-      nativeConstraints: { administration, juxtaposition: !!marker, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
+      nativeConstraints: { administration, leadingRepeatChoice: choice || undefined, juxtaposition: marker === 8, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: marker, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal |
-        (closedMeasuredMember ? UtteranceRole.Pending : 0),
-        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker ? UtteranceRole.Juxtaposition : 0) } };
+        (closedMeasuredMember ? UtteranceRole.Pending : 0) | (choice ? UtteranceRole.LeadingChoice : 0),
+        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker === 8 ? UtteranceRole.Juxtaposition : 0) } };
   }
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.signedAlternative === "closed-action")
     return projectScalarReceiving(context, scalar, undefined, start);
@@ -31938,7 +31949,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       (right.pending.kind === "independent" && right.pending.implicit || right.pending.kind === "sequence" ||
        ac.scheduledLocalSite && (right.pending.kind === "coordination" || right.pending.kind === "alternative" && !right.pending.implicit));
     if (rightComposed && right.pending &&
-        (leftAdministration || localProcedure || ac?.closedLiteralInstruction && !right.pending.condition ||
+        (leftAdministration || localProcedure || ac?.leadingRepeatChoice && pendingSlots(right.pending) === UtteranceRole.LeadingChoice ||
+          ac?.closedLiteralInstruction && !right.pending.condition ||
           a && (leadingProcedureOperand(a, right.pending, context) ||
             right.pending.kind === "sequence" && !right.pending.condition && bareProcedurePredecessor(a)))) {
       // The headless coordination must satisfy pairedWeekdayPositions.
@@ -32277,6 +32289,7 @@ export function utterancePhraseRule(
         left: closedDirectivePorts.possible | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination |
           UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following |
           UtteranceRole.TreatmentIndex | UtteranceRole.Warning | UtteranceRole.BeforeSequence | UtteranceRole.BeforeCalendar |
+          (state && leadingRepeatChoice(state as ScalarUnificationConstraint) ? UtteranceRole.LeadingChoice : 0) |
           ((state as ScalarUnificationConstraint | undefined)?.scheduledLocalSite ? UtteranceRole.BeforeConjunction | UtteranceRole.LeadingChoice : 0),
         right: administrationTimePorts.possible | UtteranceRole.AfterPhrase | UtteranceRole.Following | UtteranceRole.ImplicitIndependent | 4 | 8 | 1 | 2 | UtteranceRole.Juxtaposition |
           UtteranceRole.Warning
