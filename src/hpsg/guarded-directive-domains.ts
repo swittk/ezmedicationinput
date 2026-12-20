@@ -1558,6 +1558,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly nextMeasuredQualifier?: "weekday" | "interval";
   readonly displacedClock?: "point" | "argument" | "link" | "open-point" | "open-argument" | "prefixed-argument" | "delimited" | "delimited-point" | "signed-recipient" | "signed-argument" | "selected";
   readonly localProcedureAnchor?: true;
+  readonly preparedContinuation?: "marked" | "joined";
   readonly pendingProcedureAdjunctEnd?: number;
   /** Original Time valence: source, relation and selected value must match the receiving constituent. */
   readonly localTimeIdentity?: string;
@@ -6726,7 +6727,7 @@ function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNull
   return { ...value, calendarHold, calendarSequence, calendarSiteReference, calendarNominalStart, key, countFreeKey: key };
 }
 const HoldBoundary = 1 << 18, ScheduledDirectiveRecipient = 1 << 19;
-const PredicateBoundaryRole = 4096;
+const PreparedTransferRole = 4, PredicateBoundaryRole = 4096;
 const SignedAlternativeMarkerRole = 1 << 25, SignedAlternativePeerRole = 1 << 26;
 const LocalProcedureActivityRole = 1 << 23, LocalSiteCoordinationRole = 1 << 24;
 export const SignedTimeScopeRole = 8192;
@@ -7963,6 +7964,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           left: LocalProcedureActivityRole | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
           right: (receiving?.scopeTarget ? 64 : 0) | (state.independentAdvice ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0) };
         if (state.procedurePeriod === "open") return { left: 32, right: 0 };
+        if (state.preparedContinuation === "marked") return { left: 0, right: PreparedTransferRole };
         if (state.elapsedPoint) return { left: 0, right: RepeatModifier };
         if (state.elapsedDemand) return { left: RepeatModifier, right: 0 };
         if (state.repeatSlots) return repeatRoles(state, state.repeatSlots);
@@ -8043,12 +8045,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       if (state.kind === "conjunction-marker")
         return { left: RepeatMarker | scalar | DirectiveMarkerFromRight,
-          right: 4 | scalar | DirectiveMarkerFromLeft | LocalSiteCoordinationRole };
+          right: PreparedTransferRole | scalar | DirectiveMarkerFromLeft | LocalSiteCoordinationRole };
       if (state.kind === "prepared-transfer") {
         const repeat = state.scalar?.kind === "scalar-unification" && state.scalar.repeatSlots
           ? repeatRoles(state.scalar, state.scalar.repeatSlots) : undefined;
         return {
-          left: (repeat?.left ?? 0) | (state.stage === "preparation" ? 4 : state.stage === "marked" ? MeasuredSuccessor : 0) | scalar,
+          left: (repeat?.left ?? 0) | (state.stage === "preparation" ? PreparedTransferRole : state.stage === "marked" ? MeasuredSuccessor : 0) | scalar,
           right: (repeat?.right ?? 0) | (state.stage === "recipient" ? MeasuredSuccessor : 0) | scalar |
             (state.scalar?.kind === "scalar-unification" && signedAlternativePeer(state.scalar) ? SignedAlternativePeerRole : 0)
         };
@@ -8060,7 +8062,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         state.commandRole === BoundaryRole.Open && state.eventsInherited;
       return { left: (!state.incoming && !state.terminal ? 1 : 0) |
           (state.activityAnchor ? LocalProcedureActivityRole : 0),
-        right: (state.incoming ? 1 : 0) | (marked ? 2 : 0) };
+        right: (state.incoming ? 1 : 0) | (marked ? 2 : 0) |
+          (state.preparation && state.activityAnchor ? PredicateBoundaryRole | PreparedTransferRole : 0) };
     },
     ranking: {
       memberFeatures(context, signs, retain) {
@@ -8415,6 +8418,41 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           (a.stage === "preparation" && b.kind === "conjunction-marker" ||
            a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient"))
         return composePreparedTransferConstraint(a, b);
+      // The independent material Action is already closed by its lexical
+      // owner. A delimiter can mark it for the preceding preparation alone.
+      // The material step can precede an overt sequence of coordinated
+      // recipients. A standalone delay still belongs to its own procedure.
+      const material = b.kind === "independent-actions" && b.preparation && b.activityAnchor &&
+        context.clinicalCache.explicitConjunction &&
+        context.clinicalCache.beforeOvertSequence?.has(context.tokens[end - 1].sourceEnd)
+        ? b.activityAnchor : undefined;
+      if (material && a.kind === "predicate-boundary" && a.localDelimiter && a.scalar?.kind === "scalar-unification") {
+        const selected = selectSchema(a.scalar.traits, material.traits, undefined, undefined, false);
+        if (selected?.construction.kind !== "head-marker" || selected.construction.headSide !== "right") return;
+        const base = scalarConstraint(selected, material.traits | SIGN_TRAIT_BITS.marked,
+          false, false, false, false, material.clause, 1, a.owned + material.owned, true,
+          a.sourceWidth + material.sourceWidth, false);
+        const key = base.key + "|prepared-cont:marked";
+        return { ...base, preparedContinuation: "marked" as const, key, countFreeKey: key };
+      }
+      if (a.kind === "prepared-transfer" && a.stage === "preparation" && a.continuable &&
+          a.scalar?.kind === "scalar-unification") {
+        const marked = b.kind === "scalar-unification" && b.preparedContinuation === "marked";
+        const step = marked ? b : material;
+        if (step) {
+          // Scalar traits omit marked-action. Only the original head-marker
+          // above supplies that coordinate-actions license.
+          const traits = marked ? step.traits | SIGN_TRAIT_BITS["marked-action"] : step.traits;
+          const selected = selectSchema(a.scalar.traits, traits, undefined, undefined, false);
+          if (!selected || (marked ? selected.construction.operation !== "coordinate-actions" :
+              selected.construction.kind !== "procedure-sequence" || selected.construction.operation !== "unify")) return;
+          const base = scalarConstraint(selected, (a.scalar.traits | step.traits) & ~SIGN_TRAIT_BITS.marked,
+            a.scalar.route, false, false, false, a.scalar.clause, a.scalar.members + step.members,
+            a.owned + step.owned, true, a.sourceWidth + step.sourceWidth, true);
+          const key = base.key + "|prepared-cont:joined";
+          return { ...base, preparedContinuation: "joined" as const, key, countFreeKey: key };
+        }
+      }
       if (a.kind === "predicate-boundary" && b.kind === "scope-predicate" && !b.marked &&
           !b.clinical && a.localDelimiter && !hasSelectedConsequent(context, end)) {
         const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
