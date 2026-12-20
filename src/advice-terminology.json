@@ -5,6 +5,8 @@
     { "surface": "drink", "lemma": "drink", "partOfSpeech": "verb", "semanticClass": "ingest" },
     { "surface": "swallow", "lemma": "swallow", "partOfSpeech": "verb", "semanticClass": "ingest" },
     { "surface": "crush", "lemma": "crush", "partOfSpeech": "verb", "semanticClass": "manipulate" },
+    { "surface": "split", "lemma": "split", "partOfSpeech": "verb", "semanticClass": "manipulate" },
+    { "surface": "halve", "lemma": "halve", "partOfSpeech": "verb", "semanticClass": "manipulate" },
     { "surface": "chew", "lemma": "chew", "partOfSpeech": "verb", "semanticClass": "manipulate" },
     { "surface": "mix", "lemma": "mix", "partOfSpeech": "verb", "semanticClass": "prepare" },
     { "surface": "dissolve", "lemma": "dissolve", "partOfSpeech": "verb", "semanticClass": "prepare" },

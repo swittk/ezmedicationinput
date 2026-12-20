@@ -13774,19 +13774,19 @@ describe("typographic compact negative directive ownership", () => {
 
   it("retains the exact complete prohibition with an unregistered coordinated tail", () => {
     for (const prefix of ["mustn't", "mustn’t"]) {
-      const source = "Take 1 tablet daily; " + prefix + " crush or split";
+      const source = "Take 1 tablet daily; " + prefix + " crush or quarter";
       const parsed = parsePublicSig(source);
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
         const course = importCanonicalCourse(input);
         const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
           member.syntax?.instructionGraph?.actions ?? []));
-        expect(actions.some(action => action.predicate.lemma === "split")).toBe(false);
+        expect(actions.some(action => action.predicate.lemma === "quarter")).toBe(false);
         for (const crush of actions.filter(action => action.predicate.lemma === "crush"))
           expect(crush).toMatchObject({ polarity: AdvicePolarity.Negate, modality: AdviceModality.Must });
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         expect(en).toMatch(/must(?: not|n['’]t)/iu);
-        expect(en).toContain("split");
+        expect(en).toContain("quarter");
         expect(course.instruction).toBe(source);
       }
     }

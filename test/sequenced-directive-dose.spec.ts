@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSig } from "../src/index";
+import { formatSig, importCanonicalCourse, parseSig } from "../src/index";
 
 describe("a written sequence word before a prohibition keeps the dose", () => {
   it.each([
@@ -184,5 +184,40 @@ describe("handling advice after a verbless regimen keeps the dose", () => {
     expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
     expect(result.fhir[0].timing?.repeat?.frequency).toBe(2);
     expect(result.meta.canonical.course?.instruction).toBe("1 tab bid, you may stop when better");
+  });
+});
+
+describe("splitting a tablet is a registered handling verb", () => {
+  it.each(["split", "halve"])("keeps %s as advice on the twice-daily tablet", verb => {
+    const result = parseSig(`1 tab bid, you may ${verb} the tablet`);
+    expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(result.fhir[0].timing?.repeat?.frequency).toBe(2);
+    expect(result.meta.leftoverText ?? "").toBe("");
+    expect(formatSig(result.fhir, "long", { locale: "en", realizationMode: "normalized" })).toContain(verb);
+  });
+
+  it.each(["mustn't", "mustn’t"])("preserves %s across both registered actions", prefix => {
+    const source = "Take 1 tablet daily; " + prefix + " crush or split";
+    const result = parseSig(source);
+    for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      expect(actions).toMatchObject([
+        { predicate: { lemma: "crush" }, polarity: "negate", modality: "must" },
+        { predicate: { lemma: "split" }, polarity: "negate", modality: "must" }
+      ]);
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/must(?: not|n['’]t)/iu);
+      expect(en).toContain("split");
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it.each(["Split", "Halve"])("keeps the material of %s out of medication quantities", verb => {
+    const result = parseSig(verb + " 1 tablet");
+    const row = result.meta.canonical.course!.stages[0].administrations[0];
+    expect(row.amounts?.length ?? 0).toBe(0);
+    expect(row.syntax?.instructionGraph?.actions?.[0].predicate.lemma).toBe(verb.toLowerCase());
   });
 });

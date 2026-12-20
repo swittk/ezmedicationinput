@@ -932,6 +932,28 @@
       ]
     },
     {
+      "code": "split",
+      "semanticClass": "manipulate",
+      "display": "Split",
+      "i18n": {
+        "th": "แบ่ง"
+      },
+      "aliases": ["split"],
+      "procedural": true,
+      "acceptsAmount": true
+    },
+    {
+      "code": "halve",
+      "semanticClass": "manipulate",
+      "display": "Halve",
+      "i18n": {
+        "th": "แบ่งครึ่ง"
+      },
+      "aliases": ["halve", "แบ่งครึ่ง", "หักครึ่ง"],
+      "procedural": true,
+      "acceptsAmount": true
+    },
+    {
       "code": "chew",
       "semanticClass": "manipulate",
       "argumentParserConfig": { "directObjectRole": "object" },
