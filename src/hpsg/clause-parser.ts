@@ -152,7 +152,7 @@ import { displacedEventConflict,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, closedSignedSentenceMember, groundedSignedSentences, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
+  beginsIndependentDirective, closedSignedSentenceMember, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
 
@@ -14675,7 +14675,7 @@ function signedSentenceTail(context: HpsgClauseContext, starts: LexicalBoundarie
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
 function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
-  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign) {
+  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign, guard?: HpsgSign) {
   // Reuse the actual independently closed delimiter selected for the
   // product. An unselected sequence marker is not such a boundary.
   if (boundary?.span.end !== start && !beginsIndependentDirective(context, start)) return;
@@ -14798,6 +14798,15 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     at = after;
   }
   if (members.length > 1) {
+    // A guard is an actual enclosing selector. Without it a delimiter alone
+    // cannot promote an attached warning list to an independent sentence.
+    if (!guard && !pointHead && !beginsIndependentDirective(context, start)) {
+      let qualified = false;
+      for (const arg of members[members.length - 1].args) {
+        if (signedSentenceQualifier(arg)) { qualified = true; break; }
+      }
+      if (!qualified) return;
+    }
     return { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail: undefined, closed: undefined,
       ...(pointHead ? { frontedTime: true as const, frontedSource: pointHead.source } : undefined) } as const;
   }
@@ -14831,7 +14840,7 @@ function guardedSignedSentence(context: HpsgClauseContext, starts: LexicalBounda
     let signed = bodies?.get(endpoint);
     if (signed === undefined) {
       signed = localSignedSentence(context, starts, from, to, plan,
-        at === start ? delimiter ?? sign : boundary) ?? null;
+        at === start ? delimiter ?? sign : boundary, sign) ?? null;
       (bodies ??= new Map()).set(endpoint, signed);
     }
     if (!signed) continue;

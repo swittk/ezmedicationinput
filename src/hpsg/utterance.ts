@@ -2633,7 +2633,7 @@ function closedSignedSentenceRun(body: HpsgUtterance, context: HpsgClauseContext
 export const groundedSignedSentences = new WeakMap<HpsgClauseContext,
   ReadonlyMap<number, { end: number; guard?: { from: number; to: number } }>>();
 
-function signedSentenceQualifier(argument: AdviceArgument): boolean {
+export function signedSentenceQualifier(argument: AdviceArgument): boolean {
   return isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result;
 }
 
