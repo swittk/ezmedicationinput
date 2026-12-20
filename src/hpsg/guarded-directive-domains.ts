@@ -4358,8 +4358,16 @@ function transportedProcedureActivity(value: ScalarUnificationConstraint, source
     ...(bound ? { localProcedureActivity: "bound" as const } : {}), key, countFreeKey: key };
 }
 
+/** A marker's coordination survives even when the same lexical occurrence
+ * is also a predicate boundary. The original marker and Action productions
+ * determine the reading; this receiver does not interpret punctuation. */
+function directiveConjunction(input: IndependentActionInput) {
+  if (input.kind === "conjunction-marker" || input.kind === "predicate-boundary" && input.sequence?.coordinates) return input;
+}
+
 function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
-  const markerFirst = a.kind === "conjunction-marker", markerLast = b.kind === "conjunction-marker";
+  const leftMarker = directiveConjunction(a), rightMarker = directiveConjunction(b);
+  const markerFirst = !!leftMarker, markerLast = !!rightMarker;
   const first = a.kind === "scalar-unification" ? a : undefined;
   const second = b.kind === "scalar-unification" ? b : undefined;
   if (markerFirst || markerLast) {
@@ -4369,8 +4377,7 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
         !signedConjunct(source) && source.directiveCoordination !== "ancillary" &&
         !source.ownsProcedureActivities && (markerFirst || source.localProcedureActivity !== "bound") &&
         !(source.directiveCoordination === "coordinated" && source.independentAdvice && !source.directiveScope)) return;
-    const marker = markerFirst ? a : b;
-    if (marker.kind !== "conjunction-marker") return;
+    const marker = leftMarker ?? rightMarker!;
     const connector = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker;
     const schema = selectSchema(markerFirst ? connector : source.traits, markerFirst ? source.traits : connector);
     if (schema?.construction.kind !== "head-marker" ||
@@ -6786,7 +6793,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "predicate-boundary") {
         const scalarRole = state.scalar && scalarScopeReceivingRoles(state.scalar).scalarUnification ? 32 : 0;
         return { left: RepeatMarker | HoldBoundary | sparse.left | (state.localDelimiter ? PredicateBoundaryRole : 0) |
-          (state.sequence?.implicit ? LocalMeasureDelimiter : 0) | scalarRole, right: PredicateBoundaryRole | sparse.right };
+          (state.sequence?.implicit ? LocalMeasureDelimiter : 0) | scalarRole | (directiveConjunction(state) ? DirectiveMarkerFromRight : 0),
+          right: PredicateBoundaryRole | sparse.right | (directiveConjunction(state) ? DirectiveMarkerFromLeft : 0) };
       }
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
