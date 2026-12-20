@@ -48,7 +48,7 @@ import type { HpsgFeatureNode } from "./type-system";
 
 /** Occupied valences of the same signed measured head. A Count or Clock
  * does not occupy its independent Course slot. */
-export const enum ProhibitionSlot { Head = 1, Time = 2, Need = 4, Course = 8, Cadence = 16, Day = 32 }
+export const enum ProhibitionSlot { Head = 1, Time = 2, Need = 4, Course = 8, Cadence = 16, Day = 32, Route = 64 }
 
 export type HpsgType =
   | "sign"

@@ -186,3 +186,56 @@ it("keeps a provider-defined guard with the timed warning, not the later schedul
     expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
   }
 });
+
+it.each(["", " PRN pain", " every morning PRN pain"])(
+  "retains the actual route on a signed disjunct with its local qualifier%s", tail => {
+    const text = "Do not measure 5 mL with syringe or take by mouth" + tail;
+    for (const { row, actions } of warnings(text)) {
+      expect(actions[0].args).toMatchObject([
+        { role: "amount", quantity: { value: 5, unit: "mL" } },
+        { role: "object", text: "syringe", coding: { code: "61968008" } }
+      ]);
+      expect(actions[1].args[0]).toMatchObject({ text: "by mouth", coding: { code: "26643006" } });
+      if (tail) expect(actions[1].args[actions[1].args.length - 1]).toMatchObject({ role: "manner", text: "PRN pain" });
+      if (tail.includes("every morning"))
+        expect(actions[1].args[1]).toMatchObject({ role: "time", text: "every morning" });
+      expect(row.route).toBeUndefined();
+      for (const arg of actions[1].args)
+        expect(text.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+    }
+  });
+
+it.each([
+  "Take 2 mL every morning. Do not crush or take via clinic route PRN flare",
+  "Do not measure 5 mL with syringe or take via clinic route PRN flare. Take 2 mL every morning"
+])("keeps a registered route and indication on the signed peer, not the standing dose: %s", text => {
+  const coding = { system: "urn:clinic", code: "flare" };
+  for (const { row, input, actions } of views(text, {
+    routeMap: { "clinic route": RouteCode["Oral route"] }, prnReasonMap: { flare: { text: "flare", coding } }
+  })) {
+    expect(actions.map(a => a.polarity)).toEqual(["negate", "negate"]);
+    expect(actions[1].args).toMatchObject([
+      { text: "via clinic route", coding: { code: "26643006" } },
+      { role: "manner", components: [{ coding }] }
+    ]);
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(nextDueDoses(input, query)).toHaveLength(4);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});
+
+it("does not invent a signed route or a PRN dose for an incompatible route daughter", () => {
+  const text = "Do not measure 5 mL with syringe or take subcutaneously PRN pain";
+  const p = parseSig(text);
+  expect(p.meta.leftoverText).toContain("subcutaneously PRN pain");
+  for (const input of [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)]) {
+    const row = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(row.route).toBeUndefined();
+    expect(row.asNeeded).toBeFalsy();
+    const actions = row.syntax!.instructionGraph!.actions;
+    expect(actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["measure", "negate"], ["take", "negate"]]);
+    expect(actions[1].args).toEqual([]);
+    expect(nextDueDoses(input, query)).toEqual([]);
+  }
+});
