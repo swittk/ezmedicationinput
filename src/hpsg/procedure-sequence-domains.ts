@@ -3030,7 +3030,9 @@ function joinedSiteArity(left: SiteArity, right: SiteArity): SiteArity {
 export function completedProcedureScope(value: ProcedureSequenceConstraint): boolean {
   // The scalar Scope interface reads the original action and relation
   // columns. An open marker, Method or embedded Event needs its own ports.
-  return value.type === "procedure-sequence-phrase" && !value.markerSide && !value.rows && !value.events &&
+  const closedHead = value.members === 1 && value.directives === 1 && !!value.neutral && !value.first.nonfinite &&
+    value.sourceStart === value.first.actionStart && value.sourceEnd === value.first.actionEnd;
+  return (value.type === "procedure-sequence-phrase" || closedHead) && !value.markerSide && !value.rows && !value.events &&
     value.method.kind === "absent-method" && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]);
 }
 

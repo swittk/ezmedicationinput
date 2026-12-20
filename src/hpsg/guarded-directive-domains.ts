@@ -7327,7 +7327,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return state.markerSide === "leading" ? { left: sparse.left, right: sparse.right | MeasuredSuccessor } :
           { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | MeasuredSuccessor, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
-        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | 32, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
+        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | 32, right: sparse.right | (state.localNeed || completedProcedureScope(state) ? NativeScopeRole : 0) | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" && completedProcedureScope(state))
         return { left: sparse.left, right: sparse.right | NativeScopeRole };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
@@ -7514,7 +7514,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && completedProcedureScope(b)) {
         const target = withSequenceMember(scalarConstraint(b.type, b.traits, false, false, false, false, "administration",
           b.members, b.owned, true, b.spanEnd - b.spanStart, false), b);
-        return composeScopePredicateConstraint(a, target, start === 0 || afterSentenceBoundary(context, start));
+        return composeScopePredicateConstraint(a, target, start === 0 || afterSentenceBoundary(context, start),
+          context.clinicalCache.frontedDirectiveTarget?.(start, _split, end));
       }
       if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && b.localNeed)
         return composeScopePredicateConstraint(a, b.localNeed, start === 0 || afterSentenceBoundary(context, start));
