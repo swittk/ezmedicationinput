@@ -14771,8 +14771,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         // An opaque tail wholly inside a lexical schedule, event or
         // connective cannot also close an independent administration note.
         if (sign?.administrationNote) hasNote = true;
-        else if (sign && (sign.type === "schedule-sign" || sign.type === "event-complement-phrase" ||
-            sign.type === "connector-sign")) typedThrough = Math.max(typedThrough, sign.span.end);
+        // An open-ended start extends a date with an optional continuation.
+        // Only the underlying date owns text in both readings.
+        else if (sign && (sign.type === "schedule-sign" && !sign.synsem.head.schedule?.openEndedStart ||
+            sign.type === "event-complement-phrase" || sign.type === "connector-sign"))
+          typedThrough = Math.max(typedThrough, sign.span.end);
         // An opening application Method can take an adjacent complement
         // until another Method, connective or sentence opens a new step.
         if (sign?.type === "method-sign" && sign.synsem.head.method?.applicationVerb)
