@@ -4729,8 +4729,12 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const lexicalWarning = frame?.force === AdviceForce.Warning && !frame.args.length &&
     frame.predicate.semanticClass === "procedure" && frameActionDefinition(frame, options)?.procedural;
+  // An unmeasured preparation can close on its own lexical head.
+  // Use the same registered owner for its independent role and cadence.
+  const barePreparation = sequence && !frame.args.length && frame.predicate.semanticClass === "prepare"
+    ? independentNominalDirective(sign.synsem, options) : undefined;
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
-    (frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
+    (barePreparation || frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
       // A measured Duration keeps a material procedure in its sequence
       // so that it can still receive the next authored Action.
       selectedMaterialAdvice(sign.synsem, frame, options) &&
@@ -4763,7 +4767,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
     safety);
   // Both the original scalar source and its current reader need the
   // same nominal and the same already occupied calendar positions.
-  const owner = independentNominalDirective(sign.synsem, options);
+  const owner = barePreparation ?? independentNominalDirective(sign.synsem, options);
   if (!owner) return advice;
   let slots = 0;
   if (followUp) for (const arg of owner.args) slots |= localCalendarArgument(arg);
