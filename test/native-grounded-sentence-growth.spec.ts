@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { AdviceArgumentRole, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { AdviceArgumentRole, EventTiming, importCanonicalCourse, projectCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 import type { constraintForest } from "../src/hpsg/constraint-forest";
 
 type Stats = ReturnType<typeof constraintForest>["stats"];
@@ -559,4 +559,47 @@ it("does not revisit scalar interior spans across a proved measured alternative"
   }
   for (let i = 0; i < baseline[0].length; i++)
     expect(baseline[3][i] - baseline[2][i]).toBeLessThanOrEqual(2 * (baseline[2][i] - baseline[1][i]) + 3);
+}, 30_000);
+
+it("keeps independently measured doses, interior notes and provider Events linear", () => {
+  const registered: NonNullable<ParseOptions["instructionConceptMap"]> = {
+    "clinic chime": { code: "custom-evening", display: "Clinic chime",
+      role: AdviceArgumentRole.Time, eventTiming: EventTiming.Evening },
+  };
+  const expanded = { ...registered };
+  for (let k = 0; k < 128; k++) {
+    const word = "unused-ward-item-" + k;
+    expanded[word] = { code: word, display: word, role: AdviceArgumentRole.Material };
+  }
+  const metrics = ["nodes", "edges", "constructivePairs", "requestActivationReads"] as const;
+  const byWidth = new Map<number, number[]>();
+  for (const instructionConceptMap of [registered, expanded]) {
+    let previous: number[] | undefined;
+    for (const width of [2, 4, 8]) {
+      const source: string[] = [];
+      for (let k = 1; k <= width; k++)
+        source.push("Take " + k + " tablets stamp label " + k + "-9 K at clinic chime for 3 days");
+      observations.length = 0;
+      const parsed = parseSig(source.join(". "), { instructionConceptMap });
+      const counts = metrics.map(key => observations.reduce((n, stats) => n + stats[key], 0));
+      for (let i = 0; i < counts.length; i++) {
+        expect(counts[i], metrics[i]).toBeGreaterThan(0);
+        if (previous) expect(counts[i], metrics[i]).toBeLessThanOrEqual(2 * previous[i] + 2);
+      }
+      if (instructionConceptMap === registered) byWidth.set(width, counts);
+      else expect(counts).toEqual(byWidth.get(width));
+      previous = counts;
+      for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        const rows = projectCanonicalCourse(importCanonicalCourse(JSON.parse(JSON.stringify(view)))).fhir;
+        expect(rows).toHaveLength(width);
+        for (let k = 1; k <= width; k++) {
+          const row = rows[k - 1];
+          expect(row.doseAndRate?.[0]?.doseQuantity?.value).toBe(k);
+          expect(row.additionalInstruction?.map(note => note.text)).toEqual(["stamp label " + k + "-9 K"]);
+          expect(row.timing?.repeat?.when).toEqual([EventTiming.Evening]);
+          expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 3, code: "d" });
+        }
+      }
+    }
+  }
 }, 30_000);

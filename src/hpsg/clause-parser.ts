@@ -13897,9 +13897,19 @@ function groundedSentenceRegion(
       if (localDay && localConjunction) localDayConjunction = true;
       const introduction = measuredNominal && i === measuredNominal.end && i === witnessed &&
         sign.span.end === measuredNominal.amount && isPerDoseMarker(normalizeTokenLower(tokens[i]));
-      // The grammar has already selected this exact terminal as unsigned,
-      // administration-local wording. It supplies no cross-sentence argument.
-      if (i === witnessed && ownsAdministrationNote(sign, context) && sign.span.end === end) witnessed = end;
+      // A registered, complete administration note certifies its own extent,
+      // not the entire sentence. For an interior note the product still has
+      // to prove the following daughters and return the closed original head.
+      if (i === witnessed && ownsAdministrationNote(sign, context)) {
+        if (sign.span.end === end) witnessed = end;
+        else if (observeLocalProduct) {
+          const note = scalarScopeConstraint(sign, context.options, context);
+          if (note?.kind === "scalar-unification" && note.closedInstructionAdjunct === "note") {
+            witnessed = sign.span.end;
+            observeLocalProduct("scalar");
+          }
+        }
+      }
       const route = sign.type === "route-sign" && head.route?.code && !head.route.productFormKey && head.route.sourceRange;
       const explicitRoute = route && route.start === tokens[i].sourceStart && route.end === tokens[sign.span.end - 1].sourceEnd;
       const signedEvent = signed?.tail?.event && signed.tail.event === cont.eventSelections?.[0]?.arguments;
