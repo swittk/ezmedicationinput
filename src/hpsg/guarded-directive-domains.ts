@@ -7780,8 +7780,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // The same original Action can take a following recurrence or a
       // preceding Point. Neither becomes a scheduling point for a dose.
       if (a.kind === "scalar-unification" && a.displacedClock === "signed-recipient" &&
-          b.kind === "scalar-unification" && b.procedureCadence === "operand")
-        return prohibitedModifier(a, b, a, ProhibitionSlot.Time);
+          b.kind === "scalar-unification" && b.procedureCadence === "operand") {
+        // The generic signed argument also represents a fronted Clock.
+        // Preserve the actual recurrence proof at the receiving boundary.
+        const closed = prohibitedModifier(a, b, a, ProhibitionSlot.Time);
+        return closed && procedureCadenceState(closed, "bound");
+      }
       if (a.kind === "scalar-unification" && a.displacedClock === "point" &&
           b.kind === "scalar-unification" && (receivesProhibitionModifier(b) || b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
         return prohibitedModifier(a, b, b, ProhibitionSlot.Time);

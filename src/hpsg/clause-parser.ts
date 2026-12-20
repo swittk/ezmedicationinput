@@ -14125,6 +14125,37 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     const owner = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, localCadence: true, tail: undefined } as const;
   };
+  // A registered preposed Time can have its own local delimiter.
+  // The same native modifier and Action must close before using the
+  // entire signed interval as a daughter of an independent sentence.
+  let fronted: HpsgSign | undefined;
+  for (const { sign: clock } of starts[start] ?? []) {
+    if (!clock || clock.span.end >= end) continue;
+    const point = scalarScopeConstraint(clock, context.options, context);
+    if (point?.kind !== "scalar-unification" || point.displacedClock !== "point") continue;
+    for (const { sign: marker } of starts[clock.span.end] ?? []) {
+      if (!marker || marker.span.end >= end || !implicitCoordinationDelimiter(marker)) continue;
+      const marked = plan().combine(clock, marker);
+      if (!marked) continue;
+      for (const { sign: warning } of starts[marker.span.end] ?? []) {
+        const original = warning?.synsem.valence.instructionDirectives?.[0];
+        if (!warning || warning.span.end !== end || !original?.explicit || original.dependent ||
+            original.frame.polarity !== AdvicePolarity.Negate) continue;
+        const body = plan().combine(marked, warning);
+        const action = body?.synsem.valence.instructionActions?.[0];
+        if (!body || !action || body.synsem.valence.instructionActions?.length !== 1 ||
+            selectedActionOrigin(action) !== selectedActionOrigin(original.frame) || body.synsem.head.dose ||
+            body.warnings?.length || !selectedDirectiveClosure(body).closed) continue;
+        if (fronted && !equalStructuredValues(fronted.synsem, body.synsem)) return;
+        if (!fronted || fronted.score < body.score) fronted = body;
+      }
+    }
+  }
+  if (fronted) {
+    const owner = selectedActionOrigin(fronted.synsem.valence.instructionActions![0]);
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]),
+      links, closed: fronted, localCadence: false, tail: undefined, frontedTime: true as const } as const;
+  }
   let lexical: HpsgSign | undefined;
   const span = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
   for (const { sign } of starts[start] ?? []) {
@@ -14694,7 +14725,17 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const { proof, reading } = best;
         return closed.every(other => other === reading || refinesLocalSchedule(proof, reading, other))
           ? sources.get(reading) : undefined;
-      }, link);
+      }, link, (winners, attach) => joinLinkedOperands(winners, index => {
+        const signed = scopes[index].signed;
+        if (!signed || !("frontedTime" in signed) || scopes[index + 1].signed) return;
+        const next = winners[index + 1].synsem;
+        const dose = (next.cont.utterance?.members[0].synsem ?? next).head.dose;
+        const binding = dose?.actionBinding, owner = binding?.administration ?? binding?.frame;
+        // Close the original warning/recipient relation before
+        // composing its surrounding independent sentence links.
+        if (owner && !owner.polarity && !owner.modality && !binding?.preparation &&
+            dose?.unit && !dose.defaulted && !dose.unresolvedAmount) return "fronted";
+      }, attach));
       if (coordinate) {
         const phrase = root?.synsem.cont.utterance;
         if (!phrase || phrase.pending || phrase.adjuncts?.length ||

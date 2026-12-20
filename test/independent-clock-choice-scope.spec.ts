@@ -78,6 +78,43 @@ it("keeps the clocks of two independently scoped warnings on their own recipient
   }
 });
 
+it.each([
+  ["At 08:00, do not chew", "08:00:00"],
+  ["Do not chew twice daily", "BID"]
+] as const)("keeps %s with its own recipient and the next Clock with the next recipient", (first, time) => {
+  const parsed = parseSig(first + ". Take 1 tablet at 22:00. At 09:00, do not rub. Take 2 tablets at 23:00.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(projection));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0]?.quantity.value, row.schedule?.recurrence?.clocks,
+      row.syntax?.instructionGraph?.actions.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])])).toEqual([
+      [1, ["22:00:00"], [["chew", "negate", [time]]]],
+      [2, ["23:00:00"], [["rub", "negate", ["09:00:00"]]]]
+    ]);
+    expect(nextDueDoses(wire, { ...query, limit: 2 })).toEqual(["2027-01-04T22:00:00+00:00", "2027-01-04T23:00:00+00:00"]);
+  }
+});
+
+it.each([2, 4, 8])("retains all %i independently timed warnings and their original doses", count => {
+  const clauses: string[] = [], expected: unknown[] = [];
+  for (let index = 0; index < count; index++) {
+    const hour = String(8 + index).padStart(2, "0"), minute = String(index).padStart(2, "0");
+    const lemma = index % 2 ? "rub" : "chew";
+    clauses.push("At " + hour + ":00, do not " + lemma + ". Take " + (index + 1) + " tablets at 22:" + minute + ".");
+    expected.push([index + 1, ["22:" + minute + ":00"], [[lemma, "negate", [hour + ":00:00"]]]]);
+  }
+  const parsed = parseSig(clauses.join(" "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(projection))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0]?.quantity.value, row.schedule?.recurrence?.clocks,
+      row.syntax?.instructionGraph?.actions.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])])).toEqual(expected);
+  }
+});
+
 it("retains the original timed warning and an independent untimed warning across a dose choice", () => {
   const parsed = parseSig(warning + "Do not chew. " + abbreviated);
   expect(parsed.meta.leftoverText).toBeUndefined();
