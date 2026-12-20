@@ -3,7 +3,7 @@ import { selectedActionOrigin } from "../action-origin";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { joinIndependentOperands } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
-import { eventDaughterRelation, lexicalEventComplement, localPositionBoundary } from "./event-constituents";
+import { eventDaughterRelation, fixedMealOperand, lexicalEventComplement, localPositionBoundary } from "./event-constituents";
 import { unboundConjunctiveClockPositions } from "./action-scope";
 import type { scalarEventAt as scalarEventLookup } from "./utterance";
 import type { ForestSpanAdmission } from "./constraint-forest";
@@ -382,16 +382,34 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
         !relation || relation.implicit || (event.daughters[0].relation ?? event.daughters[0].argumentRelation ??
           event.daughters[0].nominalRelation) !== relation.kind) return;
   }
+  const operand = event.daughters[0].nominal, compound = localPosition && fixedMealOperand(context, operand);
   for (let i = at + 1; i < term.span.end; i++) for (const {sign} of rows[i] ?? []) {
-    if (!sign || i !== head.span.end || sign.span.end !== term.span.end) return;
+    if (!sign) return;
     const syntax = sign.synsem.cont.eventSyntax;
-    if (syntax?.kind === "nominal" && !noun) noun = sign;
-    // A stock nominal can also supply an ungoverned schedule. The existing
-    // scalar operand proof checks that exact bare anchor against this noun.
-    else if (sign.type === "schedule-sign" && scalarEventAt(rows, at, true, true) === term) continue;
-    else if (syntax?.kind !== "modifier" || syntax.article || !only(sign.synsem.head) ||
-        !only(sign.synsem.valence) || !only(sign.synsem.cont, "eventSyntax") ||
-        sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
+    if (i === head.span.end && sign.span.end === term.span.end) {
+      if (syntax?.kind === "nominal" && !noun) { noun = sign; continue; }
+      // A stock nominal can also supply an ungoverned schedule. The existing
+      // scalar operand proof checks that exact bare anchor against this noun.
+      if (sign.type === "schedule-sign" && scalarEventAt(rows, at, true, true) === term) continue;
+      if (syntax?.kind === "modifier" && !syntax.article && only(sign.synsem.head) &&
+          only(sign.synsem.valence) && only(sign.synsem.cont, "eventSyntax") &&
+          (!sign.synsem.nonlocal || only(sign.synsem.nonlocal))) continue;
+    }
+    if (!compound || sign.warnings?.length || sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
+    const part = i === operand.start && sign.span.end === compound.cut ? compound.head :
+      i === compound.cut && sign.span.end === operand.end ? compound.tail :
+      i === operand.start && sign.span.end === operand.end ? operand.event!.timing : undefined;
+    if (!part || i !== operand.start && i !== compound.cut) return;
+    const { head: partialHead, valence, cont } = sign.synsem;
+    if (syntax?.kind === "nominal" && only(partialHead) && only(valence) && only(cont, "eventSyntax") &&
+        (syntax.nominal.event?.timing === part || i === operand.start && sign.span.end === compound.cut &&
+          syntax.nominal.kind === "substance" && !syntax.nominal.action && !syntax.nominal.adjuncts?.length &&
+          !syntax.nominal.locations?.length && !syntax.nominal.argument?.quantity)) continue;
+    const schedule = partialHead.schedule, anchors = valence.temporal?.eventAnchors;
+    if (sign.type !== "schedule-sign" || sign.construction || schedule?.when?.length !== 1 || schedule.when[0] !== part ||
+        !only(partialHead, "schedule") || !only(schedule, "when", "sourceRanges") || !only(valence, "temporal") ||
+        !valence.temporal || !only(valence.temporal, "eventAnchors") || anchors?.length !== 1 || anchors[0].event !== part ||
+        !only(cont, "clauseKind")) return;
   }
   if (!noun || lexicalEventComplement(context, head, noun) !== term ||
       context.clinicalCache.eventDaughters?.observations?.has(term)) return;

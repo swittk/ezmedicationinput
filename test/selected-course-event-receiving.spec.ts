@@ -474,3 +474,36 @@ function verifyPostposedFrontier(separator: string) {
 
 it("keeps postposed cadence outside the same sealed native Event frontier", () => verifyPostposedFrontier(" and "), 30000);
 it.each([" ", "; "])("bounds the same native positioned Event with lexical boundary %j", verifyPostposedFrontier, 30000);
+
+it("shares native positions across compact Thai meal compounds instead of their lexical subparts", () => {
+  const registered: ParseOptions = { instructionActionMap: {} };
+  for (let i = 0; i < 128; i++) registered.instructionActionMap!["independent-compact-time-" + i] = {
+    code: "independent-" + i, display: "Unused", semanticClass: "prepare", procedural: true
+  };
+  const parts = ["อาหารเช้า", "อาหารกลางวัน", "อาหารเย็น"];
+  const anchors = ["ACM", "PCD", "ACV", "PCM", "ACD", "PCV"];
+  let prior: number[] | undefined;
+  for (const width of [2, 4, 8]) for (const options of [undefined, registered]) {
+    const terms: string[] = [];
+    for (let i = 0; i < width; i++) {
+      terms.push((10 + i * 5) + (i % 2 ? " นาทีหลัง" : " นาทีก่อน") + parts[i % parts.length]);
+    }
+    observations.length = 0;
+    const parsed = parseSig("รับประทาน 1 เม็ด " + terms.join(" ") + " วันละ " + width + " ครั้ง", options);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const current = [0, 0];
+    for (const observed of observations) {
+      current[0] += observed.constructivePairs;
+      current[1] += observed.requestActivationReads;
+    }
+    expect(current[0]).toBeGreaterThan(0);
+    if (prior) expect(current).toEqual(prior);
+    else prior = current;
+    const expected = terms.map((_, i) => [1, 1, 10 + i * 5, [anchors[i % anchors.length]]]);
+    for (const wire of wires(parsed)) {
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+        row.schedule?.recurrence?.offset, row.schedule?.recurrence?.anchors])).toEqual(expected);
+    }
+  }
+}, 30000);

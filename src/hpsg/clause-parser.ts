@@ -15836,7 +15836,15 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
           onlyPresentFields(head.schedule!, ["frequency", "period", "periodUnit", "sourceRanges"])) continue;
       if (syntax?.kind === "modifier" && !syntax.article && onlyPresentFields(head, []) &&
           onlyPresentFields(valence, []) && onlyPresentFields(cont, ["eventSyntax"])) continue;
-      if (i === posterior.span.start && sign.type === "dose-sign" && sign.span.end === i + 1 &&
+      const count = valence.temporal?.constraints?.[0];
+      if (i > posterior.span.start && sign.span.end === hi && sign.type === "schedule-sign" &&
+          head.schedule?.count === frequency && onlyPresentFields(head, ["schedule"]) &&
+          onlyPresentFields(head.schedule!, ["count", "sourceRanges"]) &&
+          onlyPresentFields(valence, ["temporal"]) && valence.temporal?.constraints?.length === 1 &&
+          onlyPresentFields(valence.temporal, ["constraints"]) &&
+          !!count && onlyPresentFields(count, ["sourceRange", "value"]) && count.value === head.schedule &&
+          onlyPresentFields(cont, ["clauseKind"])) continue;
+      if (sign.type === "dose-sign" && sign.span.end === i + 1 &&
           head.dose?.value === frequency && onlyPresentFields(head.dose!, ["value"]) &&
           onlyPresentFields(head, ["dose"]) && onlyPresentFields(valence, ["temporal"]) &&
           valence.temporal?.doseRanges?.length === 1 && onlyPresentFields(valence.temporal, ["doseRanges"]) &&

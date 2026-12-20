@@ -343,3 +343,38 @@ it.each([" ", "; "])("publishes each authored provider offset with an independen
     expect(calculateTotalUnits({ ...at, dosage: wire }).totalUnits).toBe(2);
   }
 });
+
+const compactMealPositions = "30 นาทีก่อนอาหารเช้า 1 ชั่วโมงหลังอาหารเย็น";
+
+it("reuses the complete registered meal compounds for a contradictory Thai count", () => {
+  const parsed = parseSig("รับประทาน 1 เม็ด " + compactMealPositions + " วันละ 1 ครั้ง");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.filter(warning => warning.includes(code))).toHaveLength(1);
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["ACM", "PCV"] });
+    expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
+    expect(rows[0].schedule?.code?.text).toBe(compactMealPositions);
+    expect(() => nextDueDosesDetailed(wire, query)).toThrowError(conflict);
+    expect(() => calculateTotalUnits({ ...query, dosage: wire })).toThrowError(conflict);
+  }
+});
+
+it("uses each native Thai meal offset once when the written count agrees", () => {
+  const parsed = parseSig("รับประทาน 1 เม็ด " + compactMealPositions + " วันละ 2 ครั้ง");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.some(warning => warning.includes(code))).toBe(false);
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+      row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset]))
+      .toEqual([[1, 1, ["ACM"], 30], [1, 1, ["PCV"], 60]]);
+    const at = { ...query, eventClock: { ACM: "08:00", PCV: "20:00" }, limit: 4 };
+    expect(nextDueDosesDetailed(wire, at).map(dose => dose.time)).toEqual([
+      "2027-01-02T07:30:00+00:00", "2027-01-02T21:00:00+00:00",
+      "2027-01-03T07:30:00+00:00", "2027-01-03T21:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...at, dosage: wire }).totalUnits).toBe(2);
+  }
+});

@@ -1424,20 +1424,37 @@ export function selectedRegimenEventNominal(
     [{ start, end, nominal, connector: "", ...eventTimingNominalFacts(timing).bare ? { bare: true as const } : {} }],
     "complement"));
 }
+function adjacentFixedMeal(context: HpsgClauseContext, start: number, cut: number) {
+  if (cut <= start || cut >= context.limit ||
+      context.tokens[cut - 1].sourceEnd !== context.tokens[cut].sourceStart) return;
+  const event = eventTimingExpressionAt(context.tokens, start, context.state.consumed, context.limit);
+  if (!event?.nominalEllipsis || start + event.length !== cut + 1) return;
+  const tail = resolveEventTimingExpression([normalizeTokenLower(context.tokens[cut])]);
+  if (tail && event.nominalEllipsis[tail.timing] === event.timing) return { event, tail };
+}
+
 /** A compact fixed meal nominal has one temporal argument. Its noun
  * cannot separately discharge WITH as a Substance while its adjacent
  * daypart supplies a second Time. Keep independent materials, selected
  * procedural arguments and caller-defined nominals available. */
 function splitsFixedMeal(context: HpsgClauseContext, nominal: HpsgEventNominal): boolean {
-  if (nominal.kind !== "substance" || !nominal.argument?.conceptId || nominal.argument.quantity ||
-      nominal.argument.relation || nominal.adjuncts || nominal.locations || nominal.action ||
-      nominal.end >= context.limit ||
-      context.tokens[nominal.end - 1].sourceEnd !== context.tokens[nominal.end].sourceStart) return false;
-  const event = eventTimingExpressionAt(context.tokens, nominal.start, context.state.consumed, context.limit);
-  if (!event?.nominalEllipsis || nominal.start + event.length !== nominal.end + 1) return false;
-  const tail = resolveEventTimingExpression([normalizeTokenLower(context.tokens[nominal.end])]);
-  return !!tail && event.nominalEllipsis[tail.timing] === event.timing &&
+  return nominal.kind === "substance" && !!nominal.argument?.conceptId && !nominal.argument.quantity &&
+    !nominal.argument.relation && !nominal.adjuncts && !nominal.locations && !nominal.action &&
+    !!adjacentFixedMeal(context, nominal.start, nominal.end) &&
     !callerSelectedNominal(context, nominal.start, nominal.end);
+}
+
+/** A genuinely contiguous registered compound can have ordinary lexical
+ * subparts. Its separate external provider meanings are not subparts. */
+export function fixedMealOperand(context: HpsgClauseContext, nominal: HpsgEventNominal) {
+  const { start, end } = nominal, cut = end - 1;
+  if (nominal.kind !== "event" || !nominal.event || start >= cut) return;
+  const compound = adjacentFixedMeal(context, start, cut);
+  if (!compound || compound.event.timing !== nominal.event.timing || !compound.event.nominalEllipsis ||
+      callerSelectedNominal(context, start, end) || callerSelectedNominal(context, start, cut) ||
+      callerSelectedNominal(context, cut, end)) return;
+  const base = eventTimingExpressionAt(context.tokens, start, context.state.consumed, cut);
+  if (base && start + base.length === cut) return { cut, head: base.timing, tail: compound.tail.timing };
 }
 
 function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean {
