@@ -40,7 +40,7 @@ import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type Medicat
 import { CLOCK_WINDOW_HEADS, hasCadenceOrLimit, closedCadenceNominalEnd, coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
-import { isClockTimeArgument } from "../../action-complements";
+import { isClockTimeArgument, isWeekdayTimeArgument } from "../../action-complements";
 import { dottedDoseUnitAt, tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
@@ -527,6 +527,18 @@ function selectedMedicationMeasure(
   if (head ? isMedicationDosageFormConcept(head.code) :
       quantity.unit === "tab" || quantity.unit === "cap" || kind === "metric" ||
       kind === "biologic_unit" || kind === "device_actuation" || kind === "product_specific_amount") return quantity;
+}
+
+/** The relation introducing a postposed weekday belongs to the directive.
+ * Only the weekday nominal fills its selected schedule slot. */
+export function postposedLimitWeekday(
+  member: HpsgInstructionWithholdingDaughter, day: AdviceFrame["args"][number]
+): boolean {
+  const limit = member.target.clockLimit, span = day.span;
+  return day.relation === AdviceRelation.In && !!span && !!limit && !limit.quantity &&
+    isWeekdayTimeArgument(day) && member.frame.args.some(clock =>
+      clock.relation === limit.relation && isClockTimeArgument(clock) &&
+      clock.normalized === limit.time && !!clock.span && clock.span.end <= span.start);
 }
 
 /** A weekday scopes an actual clock limit. An incomplete hour remains

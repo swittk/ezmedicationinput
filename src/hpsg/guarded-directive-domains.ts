@@ -4295,14 +4295,16 @@ function measuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseContext): Sc
       holds?.length !== 1 || holds[0].adviceOnly || !frame || cont.scopeClosed ||
       head.method || head.route || head.schedule || head.dose && head.dose.attachmentClass !== "procedure" || !context) return;
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  const point = target.timeOfDay?.length === 1 && frame.span.end > end
+  const limit = !target.timeOfDay?.length && !target.clockLimit?.quantity ? target.clockLimit : undefined;
+  const point = (target.timeOfDay?.length === 1 || limit) && frame.span.end > end
     ? solePendingTimeArgument(frame, end) : undefined;
   const signedDay = !target.clockLimit && !target.incompleteClockWindow;
   if (point) {
-    if (!isClockTimeArgument(point) || point.normalized !== target.timeOfDay![0] ||
-        point.relation !== AdviceRelation.On || frame.modality || holds[0].requiresNegation ||
-        valence.instructionDirectives?.length !== 1 || !valence.instructionDirectives[0].explicit ||
-        selectedActionOrigin(valence.instructionDirectives[0].frame) !== selectedActionOrigin(frame)) return;
+    const directive = valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0];
+    if (!isClockTimeArgument(point) || point.normalized !== (limit?.time ?? target.timeOfDay?.[0]) ||
+        point.relation !== (limit?.relation ?? AdviceRelation.On) || frame.modality || holds[0].requiresNegation ||
+        !directive || selectedActionOrigin(directive.frame) !== selectedActionOrigin(frame) ||
+        !directive.explicit && !(limit && frame.force === AdviceForce.Sequence && !frame.polarity)) return;
   } else if (signedDay) {
     // A lexical Calendar may already be closed by the original clause
     // instead of consuming a separate daughter. It exposes the same port.
@@ -4333,7 +4335,7 @@ function measuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseContext): Sc
   const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
     1, owned, true, sign.tokens.length, false, undefined, point?.span?.end, "target",
     frame.polarity === AdvicePolarity.Negate ? true : undefined);
-  if (point) return pendingMeasuredClock(value, point, target.timeOfDay!);
+  if (point) return pendingMeasuredClock(value, point, limit ? [limit.time] : target.timeOfDay!);
   return signedDay ? closedSignedCalendar(value) : calendarState(value, "dated");
 }
 

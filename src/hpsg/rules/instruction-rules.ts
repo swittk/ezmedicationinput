@@ -12,7 +12,7 @@ import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseCo
 import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
 import { completeNominalCadence, eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
-import { selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
+import { postposedLimitWeekday, selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
@@ -1831,7 +1831,8 @@ function matchProceduralActionAt(
           withholdingDaughters.some(daughter => !daughter.target.hasUnconsumedSource)) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
         if (retainWithholdingTime ||
-            withholdingDaughters.length && (argument === terminalClock || argument === pendingHour)) continue;
+            withholdingDaughters.length && (argument === terminalClock || argument === pendingHour ||
+              withholdingDaughters.some(member => postposedLimitWeekday(member, argument)))) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
         if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation) {

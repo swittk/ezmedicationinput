@@ -5011,7 +5011,9 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   if (localTime?.role === AdviceArgumentRole.Time &&
       (weekdayNominalAt({ tokens: parts, options, limit: targetEnd }, relIndex + 1)?.end === targetEnd ||
-        c.definition.semanticClass === "activity" && c.definition.procedural &&
+        (c.definition.semanticClass === "activity" && c.definition.procedural ||
+          c.definition.argumentParserConfig?.medicationConditionEffect &&
+            (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After)) &&
           clockArgumentFromParts(parts, relIndex + 1, targetEnd, input)?.normalized === localTime.normalized &&
           localTime.normalized !== undefined)) {
     localTime.span = rangeFor(parts, relIndex + 1, targetEnd, offset);

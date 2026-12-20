@@ -118,7 +118,7 @@ import {
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
   conditionLexicalRule, crossesGuardedAction,
-  selectedWithholdingDaughter, completeWithholdingCalendar
+  selectedWithholdingDaughter, completeWithholdingCalendar, postposedLimitWeekday
 } from "./rules/condition-rules";
 import { actionValencesEndingAtHead, framesStartingAt, prepareInstructionCandidates } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
@@ -332,10 +332,11 @@ function pairedDoseNominals(
  * first matching position also identifies its original governor. */
 function withholdingTimes(tokens: HpsgSign["tokens"],
   members: NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>) {
-  const times: { range: TextRange; relation?: AdviceRelation; tokens: HpsgSign["tokens"]; first: number }[] = [];
+  const times: { range: TextRange; relation?: AdviceRelation; nominalOnly: boolean; tokens: HpsgSign["tokens"]; first: number }[] = [];
   for (const member of members) for (const arg of member.frame.args)
     if (arg.role === AdviceArgumentRole.Time && arg.span)
-      times.push({ range: arg.span, relation: arg.relation, tokens: [], first: -1 });
+      times.push({ range: arg.span, relation: arg.relation, nominalOnly: postposedLimitWeekday(member, arg),
+        tokens: [], first: -1 });
   if (!times.length) return times;
   const owners = containingRanges(times.map(t => t.range));
   for (let i = 0; i < tokens.length; i++) {
@@ -445,10 +446,10 @@ function withLexicalArguments(
         if (valence.instructionWithholding?.length && !sign.fs.features.LEFT_DTR) {
           const omitted = new Set<number>();
           const slots = [...sign.selectedScheduleDaughters ?? []];
-          for (const { tokens: temporal, first, relation } of withholdingTimes(sign.tokens, valence.instructionWithholding)) {
+          for (const { tokens: temporal, first, relation, nominalOnly } of withholdingTimes(sign.tokens, valence.instructionWithholding)) {
             if (!completeWithholdingCalendar(context, temporal, relation)) continue;
             const marker = sign.tokens[first - 1];
-            if (marker && relation && relation !== AdviceRelation.Until &&
+            if (marker && relation && !nominalOnly && relation !== AdviceRelation.Until &&
                 resolveActionRelationSurface(normalizeTokenLower(marker)) === relation)
               temporal.unshift(marker);
             for (const token of temporal) omitted.add(token.index);
