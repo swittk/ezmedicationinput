@@ -5495,6 +5495,10 @@ function composeScalarConstraintFields(
   // It is the head, not its spatial target, that supplies the result's Route.
   if (operation === "locate-site" && !members) {
     if (left.sourceOperation === "locate-site") return;
+    // A governed Site cannot locate itself. The same nominal may instead
+    // supply a registered calendar complement to this administration.
+    const target = left.localSiteGovernor, location = right.localSiteGovernor;
+    if (target && location && target.code === location.code && target.system === location.system) return;
     return scalarConstraint(selected, left.traits & ~SIGN_TRAIT_BITS["site-location"],
       left.route, left.schedule, left.prn, left.cycle, left.clause, 0, left.owned + right.owned,
       left.scopeOwner, left.sourceWidth + right.sourceWidth, false);

@@ -15152,7 +15152,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           return selectedDirectiveClosure(sign).closed;
         // A procedure with its own closed Time needs no external predicate.
         // Untimed nominal-only participants keep their original predicate requirement.
-        if (!ranges && sourceClosedProcedure(sign, context, localConditions.size > 0)) return true;
+        // A local indication still belongs to the complete procedure.
+        // Its Time alone cannot close the independent sentence product.
+        if (!ranges && sourceClosedProcedure(sign, context, localConditions.size > 0) &&
+            !frames[0].args.some(arg => arg.role === AdviceArgumentRole.Manner && ownsProcedureIndication(frames[0], arg))) return true;
       }
       if (!frames?.length || head.method?.headClass !== "administration") return false;
       const owner = binding?.administration ?? binding?.frame;
