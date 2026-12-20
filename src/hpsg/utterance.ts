@@ -21554,6 +21554,11 @@ function scalarRecipient(item: HpsgUtteranceMember): boolean {
 function unboundUtteranceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
   if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound ||
       awaitsCourseCondition(context, sign)) return true;
+  const directive = sign.synsem.cont;
+  // This original prefix selects its own finite Action and has no
+  // independent boundary role. Keep any actual coordination/sequence.
+  if (directive.affirmativeDirective && !directive.coordinationMarker &&
+      !directive.instructionRelationMarkers?.length) return true;
   // An Action licensed by the signed list's lexical boundary, with an
   // outstanding native argument, still belongs to its local producer.
   const { head, valence } = sign.synsem;
