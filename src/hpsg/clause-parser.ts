@@ -14336,6 +14336,16 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     start = cut?.span.end ?? end;
   }
   if (!hasSigned && !hasProduct) return;
+  let groundedObjects: Set<AdviceFrame> | undefined;
+  for (const scope of scopes) {
+    const signed = scope.signed;
+    if (!signed?.closed || signed.localCadence || !independentWarnings(signed.closed.synsem, true)) continue;
+    // Without a measured Event witness, an unpositioned warning cannot
+    // establish a separate sentence product. Its ordinary registered
+    // scope on the adjacent dose remains available unchanged.
+    if (!localEvents.size) return;
+    (groundedObjects ??= new Set()).add(signed.members[0]);
+  }
   const adjustedPhases = new Map<number, HpsgSign>(), localWarnings = new Set<AdviceFrame>();
   for (const proof of adjustments.values()) {
     for (const [end, amount] of proof.phases) adjustedPhases.set(end, amount);
@@ -14613,7 +14623,16 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const followUp = advice && advice.frames.length === 1 && isFollowUpAction(advice.frames[0]);
         const relation = terminalDelimiter(left) && (followUp || owners && localSigned(right, owners) && !signedCadenceRun)
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
-        return registeredNativeDaughter(relation, context, left, right);
+        if (!groundedObjects) return registeredNativeDaughter(relation, context, left, right);
+        // Preserve this chart's already certified daughters and plan
+        // identity. The proof is local to this registered invocation.
+        const prior = context.clinicalCache.groundedSignedObjects;
+        context.clinicalCache.groundedSignedObjects = groundedObjects;
+        try {
+          return registeredNativeDaughter(relation, context, left, right);
+        } finally {
+          context.clinicalCache.groundedSignedObjects = prior;
+        }
       };
       const original: HpsgSign[] = [];
       const root = completeClosedNativeProduct(scopes, inventory, (sign, scope) => scope.signed

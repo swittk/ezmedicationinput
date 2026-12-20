@@ -2606,8 +2606,15 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
   return true;
 }
 
+function groundedSignedObject(synsem: HpsgSynsem, context: HpsgClauseContext): boolean {
+  const owners = context.clinicalCache.groundedSignedObjects;
+  const actions = synsem.valence.instructionActions;
+  return !!owners && actions?.length === 1 && owners.has(selectedActionOrigin(actions[0])) &&
+    independentWarnings(synsem, true);
+}
+
 function signedSentenceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  return (!!sign.synsem.valence.instructionCoordinations?.length || independentWarnings(sign.synsem, true)) &&
+  return (!!sign.synsem.valence.instructionCoordinations?.length || groundedSignedObject(sign.synsem, context)) &&
     !sign.synsem.cont.utterance && !sign.synsem.cont.clinicalAdjunct &&
     closedSignedSentenceMember(sign.synsem, sourceRange(sign), context) &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
@@ -16915,8 +16922,10 @@ function join(
   // member cannot reopen the signed directive at the hard boundary.
   const independentWarning = connective.implicit && connective.kind === "independent" && !condition &&
     isSentenceBoundaryChar(context.state.input, connective.sourceRange.start) &&
-    (!next.choice && (next.synsem.valence.instructionCoordinations?.length || independentWarnings(next.synsem, true)) &&
-      closedSignedSentenceMember(next.synsem, next.sourceRange, context) || closedSignedSentenceRun(b, context));
+    (closedSignedSentenceRun(b, context) ||
+      !b.members[0].choice && (b.members[0].synsem.valence.instructionCoordinations?.length ||
+        groundedSignedObject(b.members[0].synsem, context)) &&
+      closedSignedSentenceMember(b.members[0].synsem, b.members[0].sourceRange, context));
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
     !timedLocalProcedure && !independentLimit && !independentWarning &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;

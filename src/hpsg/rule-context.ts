@@ -207,6 +207,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     procedureInterior?: ChartGuard;
     scheduleConstituents?: import("./schedule-constituents").ScheduleConstituents;
     closedProcedureCover?: boolean;
+    /** Original warning owners supplied only to their measured-Event fold. */
+    groundedSignedObjects?: ReadonlySet<AdviceFrame>;
     /** Bare Site daughters already discharged by their unique full Action. */
     localProcedureSites?: Set<HpsgSign>;
     /** A measured preparation still needs its own Destination as a Site. */
