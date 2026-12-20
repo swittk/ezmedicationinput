@@ -5810,7 +5810,11 @@ function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedS
   if (value.kind === "scalar-unification" && value.procedureSequence && completedProcedureScope(value.procedureSequence)) return true;
   return value.kind === "scalar-unification" && value.members === 1 &&
     value.pendingProcedureAdjunctEnd === undefined && !value.directiveScope &&
-    (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget === true ||
+    // An already saturated procedural complement may publish the original
+    // scope target directly, rather than via a separate Site/Activity join.
+    (value.localProcedureAnchor && value.scopeCoordination === "target" &&
+        value.pendingStart === undefined && value.pendingEnd === undefined ||
+      value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget === true ||
       value.preparationBinding && value.scopeOwner && !value.signedNegative &&
       value.pendingStart === undefined && value.pendingEnd === undefined && !!(value.traits & SIGN_TRAIT_BITS.dose));
 }
