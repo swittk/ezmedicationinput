@@ -222,3 +222,74 @@ it.each([1, 2, 4, 8])("preserves the earlier dose when %i scoped warning delimit
     );
   }
 });
+
+it.each([
+  ["Take 1 tablet at 22:00 or take 2 tablets at 23:00.", [1, 2], ["22:00:00", "23:00:00"], []],
+  ["Take 1 tablet at 18:00 or take 2 tablets at 19:00 or take 3 tablets at 20:00.", [1, 2, 3],
+    ["18:00:00", "19:00:00", "20:00:00"], []],
+  ["Take 1 tablet before dinner or take 2 tablets after breakfast.", [1, 2], [], ["ACV", "PCM"]],
+  ["รับประทาน 1 เม็ดเวลา 22:00 หรือรับประทาน 2 เม็ดเวลา 23:00.", [1, 2], ["22:00:00", "23:00:00"], []]
+] as const)("keeps independent doses and warning scope around %s", (choiceText, amounts, clocks, anchors) => {
+  const parsed = parseSig("Take 6 tablets at 05:00. " + warning + choiceText + " Take 7 tablets at 23:45.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const wire = JSON.parse(JSON.stringify(projection));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([6, ...amounts, 7]);
+    const first = rows[0], last = rows[rows.length - 1];
+    for (const [row, clock] of [[first, "05:00:00"], [last, "23:45:00"]] as const) {
+      expect(row.choice).toBeUndefined();
+      expect(row.syntax?.instructionGraph?.actions).toBeFalsy();
+      expect(row.schedule?.recurrence?.clocks).toEqual([clock]);
+    }
+    const group = rows[1].choice!.groupId, branches = new Set<string>();
+    expect(() => nextDueDoses(wire, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (let i = 0; i < amounts.length; i++) {
+      const row = rows[i + 1], branch = row.choice!;
+      expect(branch.groupId).toBe(group);
+      branches.add(branch.branchId);
+      expect(row.schedule?.recurrence?.clocks ?? []).toEqual(clocks.length ? [clocks[i]] : []);
+      expect(row.schedule?.recurrence?.anchors ?? []).toEqual(anchors.length ? [anchors[i]] : []);
+      expect(row.syntax?.instructionGraph?.actions.map(action => [action.predicate.lemma, action.polarity,
+        action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])).toEqual([
+        ["crush", "negate", ["08:00:00"]], ["chew", "negate", ["08:00:00"]]
+      ]);
+      const local = clocks.length ? clocks[i] : i ? "07:00:00" : "17:00:00";
+      expect(nextDueDoses(wire, { ...query, limit: 3, eventClock: { ACV: "17:00", PCM: "07:00" },
+        alternativeChoices: { [group]: branch.branchId } })).toEqual(
+        ["05:00:00", local, "23:45:00"].map(time => "2027-01-04T" + time + "+00:00")
+      );
+    }
+    expect(branches.size).toBe(amounts.length);
+  }
+});
+
+it.each([2, 4, 8])("preserves %i independent native disjunctions without crossing their warning scope", count => {
+  const clauses = ["Take 6 tablets at 05:00."];
+  for (let i = 0; i < count; i++) clauses.push(
+    i % 2 ? "At 09:00, do not rub or rinse." : warning.trim(),
+    "Take " + (2 * i + 1) + " tablets at 20:00 or take " + (2 * i + 2) + " tablets at 21:00."
+  );
+  const parsed = parseSig(clauses.join(" "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(projection))).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(count * 2 + 1);
+    const choices = new Set<string>();
+    for (let i = 0; i < count; i++) {
+      const start = 2 * i + 1, left = rows[start], right = rows[start + 1];
+      expect(left.choice!.groupId).toBe(right.choice!.groupId);
+      expect(left.choice!.branchId).not.toBe(right.choice!.branchId);
+      expect(left.amounts?.[0].quantity.value).toBe(start);
+      expect(right.amounts?.[0].quantity.value).toBe(start + 1);
+      choices.add(left.choice!.groupId);
+      for (const row of [left, right]) {
+        expect(row.syntax?.instructionGraph?.actions.map(action => [action.predicate.lemma,
+          action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])).toEqual(
+          (i % 2 ? ["rub", "rinse"] : ["crush", "chew"]).map(lemma => [lemma, [i % 2 ? "09:00:00" : "08:00:00"]])
+        );
+      }
+    }
+    expect(choices.size).toBe(count);
+  }
+});
