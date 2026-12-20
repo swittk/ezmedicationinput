@@ -4391,7 +4391,12 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
   // The same ownership applies to a procedural Object with a
   // licensed local Duration. It cannot donate part of its cadence.
   const timed = frame.args[0]?.role === AdviceArgumentRole.Object && selectedActionLocalDuration(frame);
-  const direct = procedureObjectHead(frame) &&
+  // A Wait selects its duration directly. A separate recurrence still
+  // belongs to that action, even without an intervening object.
+  const wait = frame.predicate.semanticClass === "wait" && frame.args[0]?.role === AdviceArgumentRole.Duration &&
+    !!frame.args[0].quantity && !!frame.args[0].span &&
+    frame.args.every((arg, index) => index === 0 || withTime && isCadenceArgument(arg));
+  const direct = wait || procedureObjectHead(frame) &&
     frame.args.every(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Manner ||
       arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Duration &&
         arg.relation === AdviceRelation.For && arg.quantity ||
@@ -4407,7 +4412,8 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
   }
   if (frame.predicate.semanticClass !== "prepare" ||
       !frame.args.every(arg => arg.span && (withTime && isCadenceArgument(arg) ||
-        !arg.quantity && (arg.role === AdviceArgumentRole.Container || arg.role === AdviceArgumentRole.Manner))))
+        !arg.quantity && (arg.role === AdviceArgumentRole.Container || arg.role === AdviceArgumentRole.Manner ||
+          arg.role === AdviceArgumentRole.Substance && !!arg.relation && !!(arg.conceptId || arg.coding?.code)))))
     return false;
   if (frame.args.some(arg => arg.role === AdviceArgumentRole.Container)) return true;
   const definition = frameActionDefinition(frame, options);
