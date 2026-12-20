@@ -1403,8 +1403,7 @@ function sameMeasuredInstructionBody(instruction: HpsgSign, method: HpsgSign,
 }
 
 function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number,
-  unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[], allowSingle = false) {
-  const { limit } = context;
+  unify?: HpsgPhraseRule<HpsgClauseContext>, inputs?: Administration[], allowSingle = false, limit = context.limit) {
   const members: Administration[] = [];
   let selectedMedium = false, markedAmount = false;
   let dated = false, indicated = false, independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
@@ -2065,6 +2064,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     }
     members.push(member);
     inputs?.push(member);
+    if (allowSingle && at === limit) break;
     if (member.prn || member.daughters.some(d => d.synsem.valence.temporal?.recurrenceRanges?.length ||
         d.synsem.head.schedule?.frequency)) independentCadence = true;
     const measuredSite = dose && site && member.owner;
@@ -2854,10 +2854,9 @@ function selectedActivityTiming(member: Administration) {
   return daughter.nominal.temporalActivity && !daughter.unresolved ? schedule : undefined;
 }
 
-function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
-  unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
-  member: Administration, end: number): HpsgSign | undefined {
-  if (!atClauseEnd(starts, end, context.limit)) return;
+function measuredActivityRoot(context: HpsgClauseContext, unify: HpsgPhraseRule<HpsgClauseContext>,
+  member: Administration): HpsgSign | undefined {
+  const { start, end } = member;
   const schedule = selectedActivityTiming(member), owner = member.owner;
   if (!schedule || !owner || owner.polarity || owner.modality || member.prn || member.instruction || member.postposed) return;
   let sign: HpsgSign | undefined;
@@ -2865,12 +2864,38 @@ function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
     sign = sign ? registeredNativeDaughter(unify, context, sign, daughter) : daughter;
     if (!sign) return;
   }
-  if (!sign || sign.warnings?.length || sign.span.start || sign.span.end !== end ||
-      sign.consumedTokenIndices.length !== end) return;
+  if (!sign || sign.warnings?.length || sign.span.start !== start || sign.span.end !== end ||
+      sign.consumedTokenIndices.length !== end - start) return;
   const amount = sign.synsem.head.dose?.actionBinding;
   const realized = sign.synsem.head.schedule?.activityTiming;
   if (!amount || amount.preparation || selectedActionOrigin(amount.frame) !== owner ||
       !realized || !equalStructuredValues(realized, schedule)) return;
+  return sign;
+}
+
+/** Ask the standalone measurement proof for the same constituent at an
+ * authored sentence boundary. A lexical requirement nominates the interval;
+ * only the original Amount, Time and receiving Action can close it. */
+export function localMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
+  start: number, end: number, unify: HpsgPhraseRule<HpsgClauseContext>) {
+  for (const { sign } of starts[start] ?? []) {
+    const owner = sign?.synsem.valence.instructionActions?.[0];
+    if (!sign?.synsem.head.method || !owner) continue;
+    for (const argument of owner.args) if (argument.role === AdviceArgumentRole.Activity) {
+      const selected = lexicalArguments(context, starts, start, unify, undefined, true, end);
+      if (!selected?.relation && selected?.members.length === 1 && selected.end === end)
+        return measuredActivityRoot(context, unify, selected.members[0]);
+      return;
+    }
+  }
+}
+
+function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
+  unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
+  member: Administration, end: number): HpsgSign | undefined {
+  if (member.start || !atClauseEnd(starts, end, context.limit)) return;
+  let sign = measuredActivityRoot(context, unify, member);
+  if (!sign) return;
   if (end < context.limit) {
     const stop = sole(starts[end], terminalDelimiter);
     if (!stop) return;

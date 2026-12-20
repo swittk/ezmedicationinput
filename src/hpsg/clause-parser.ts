@@ -37,7 +37,7 @@ import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDa
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { closedMeasuredCondition, measuredPhaseDomains } from "./measured-phase-sequence";
-import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
+import { clinicalMemberInputs, localMeasuredActivity, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, selectedActivityDuration, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
@@ -14881,6 +14881,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const positionChoice = !coordinate && !signed && start < end ? localPositionChoiceWitness(context, starts, start, end) : undefined;
     const measuredChoice = !coordinate && !signed && !positionChoice && !adjustment && start < end
       ? localMeasuredChoiceWitness(context, starts, start, end) : undefined;
+    const localMeasure = !coordinate && !signed && !adjustment && !positionChoice && !measuredChoice
+      ? localMeasuredActivity(context, starts, start, end, UNIFY_ADJACENT) : undefined;
     const timeChoice: LocalChoiceWitness | undefined = positionChoice ?? measuredChoice;
     if (measuredChoice) {
       // The native OR has already composed its complete authored terms
@@ -14926,7 +14928,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (reading.marker === marker && equalStructuredValues(reading.predicate, predicate)) return;
       readings.push({ marker, predicate });
       if (to < (claims.firstEnd.get(marker) ?? Infinity)) claims.firstEnd.set(marker, to);
-    }, adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; })) return;
+    }, adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; },
+      localMeasure && { sign: localMeasure, receives: selectedLocalConnectives(localMeasure) })) return;
     if (differentEvent || nestedEvent && selectedTime) return;
     if (timeChoice?.markers.size) {
       timeChoices.set(context.tokens[start].sourceStart, timeChoice);
@@ -14939,10 +14942,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const witness = nestedEvent ?? selectedTime;
     if (witness) localEvents.set(context.tokens[start].sourceStart, { end: context.tokens[end - 1].sourceEnd, witness });
     if (coordinate && (signed || coordinated)) return;
-    hasProduct ||= coordinated || scalar || localConditions.has(start) || !!nestedEvent || !!timeChoice?.markers.size;
+    hasProduct ||= !!localMeasure || coordinated || scalar || localConditions.has(start) || !!nestedEvent || !!timeChoice?.markers.size;
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
-    scopes.push({ start, end, link: cut, signed, proof: signed?.closed ?? measuredChoice?.proof });
+    scopes.push({ start, end, link: cut, signed, proof: signed?.closed ?? measuredChoice?.proof ?? localMeasure });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;

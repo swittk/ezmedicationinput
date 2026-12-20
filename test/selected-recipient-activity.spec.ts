@@ -101,3 +101,49 @@ it("keeps two independently measured recipients and their distinct registered te
     ]);
   }
 });
+
+const topical = "Apply 1 g to skin 30 minutes before station round", guarded = "Take 2 tablets if dizzy";
+const ocular = "Instill 3 drops in the left eye 15 minutes after bathing";
+it.each([
+  [topical + ". " + guarded + ".", [1, 2]],
+  [guarded + ". " + topical + ".", [2, 1]],
+  [topical + ". " + guarded + ". " + ocular + ".", [1, 2, 3]],
+  [guarded + ". " + topical + ". " + ocular + ".", [2, 1, 3]]
+] as const)("keeps the original indication, dose and Activity on their own sentence: %s", (source, order) => {
+  for (const wire of publications(source, provider)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts[0].quantity?.value)).toEqual(order);
+    for (const row of rows) {
+      const value = row.amounts[0].quantity!.value;
+      const activity = row.schedule?.recurrence?.activityTiming;
+      if (value === 2) {
+        expect(row.asNeeded).toBe(true);
+        expect(row.syntax?.prn?.reason?.coding?.code).toBe("404640003");
+        expect(activity).toBeUndefined();
+      } else {
+        expect(row.asNeeded).toBeUndefined();
+        expect(row.target?.text).toBe(value === 1 ? "skin" : "left eye");
+        expect(activity).toMatchObject([value === 1
+          ? {relation: "before", activity:{coding:{code:"visit-round"}}, offset:30}
+          : {relation: "after", activity:{coding:{code:"129002005"}}, offset:15}]);
+      }
+    }
+    expect(nextDueDoses(wire, at)).toEqual([]);
+  }
+});
+
+it("keeps the separate Thai oral indication off the timed eye drops", () => {
+  const text = "หยอด 2 หยด ในตาขวา 30 นาที หลังอาบน้ำ. รับประทาน 1 เม็ด ถ้าปวด.";
+  for (const wire of publications(text, {locale:"th"})) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].amounts[0].quantity).toMatchObject({value:2, unit:"drop"});
+    expect(rows[0].target?.coding?.[0].code).toBe("1290032005");
+    expect(rows[0].schedule?.recurrence?.activityTiming).toMatchObject([{relation:"after",offset:30}]);
+    expect(rows[0].asNeeded).toBeUndefined();
+    expect(rows[1].amounts[0].quantity).toMatchObject({value:1, unit:"tab"});
+    expect(rows[1].syntax?.prn?.reason?.coding?.code).toBe("22253000");
+    expect(rows[1].asNeeded).toBe(true);
+    expect(rows[1].schedule?.recurrence?.activityTiming).toBeUndefined();
+  }
+});
