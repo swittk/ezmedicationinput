@@ -4161,7 +4161,14 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     // An untimed procedure before overt Then still needs its ordered
     // successor. Closing it as a standalone Method would let the preceding
     // administration consume the procedure as an ordinary adjunct.
-    if (method && !duration && !pendingTime && (!material || context?.clinicalCache.beforeOvertSequence?.has(material.end))) return;
+    // A finite cleansing Method inside an ordered preparation can
+    // select its own Site before a coordinated application. Keep the
+    // original head for the Activity that follows the Site.
+    const orderedSite = boundary.cleansing && !boundary.nonfinite && action.args.length === 1 &&
+      context?.clinicalCache.explicitConjunction && context.clinicalCache.explicitPhaseSequence &&
+      !context.clinicalCache.beforeOvertSequence?.has(range.end);
+    if (method && !orderedSite && !duration && !pendingTime &&
+        (!material || context?.clinicalCache.beforeOvertSequence?.has(material.end))) return;
     if (sign.type !== "instruction-sign" && !method || high !== directive.head.end || range.start < high ||
         range.end <= high || directive.head.start !== action.span.start) return;
     let value = procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), !!sign.synsem.head.route, false, false, false,
@@ -5461,7 +5468,8 @@ function composeScalarConstraintFields(
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" ||
         !(schema.motherType === "clause-sign" || (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
-          (left.localTimeIdentity || left.materialValence || left.pendingProcedureDuration) && schema.construction.kind === "head-complement" &&
+          (left.localTimeIdentity || left.materialValence || left.pendingProcedureDuration || left.siteBoundary.cleansing) &&
+          schema.construction.kind === "head-complement" &&
           schema.construction.headSide === "left")) return;
     const traits = ((left.traits | right.traits | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["closed-action-site"]) &
       ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["site-head"] |

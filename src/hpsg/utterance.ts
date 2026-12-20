@@ -25212,11 +25212,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // body, not its schedule. The original measured receiver can still take Then.
     return scalarAdministrationReceiving(context, right, start, end);
   // A successfully bound native relative-Activity equation closes its own Event
-  // on the existing measured head; it does not introduce a second administration.
-  if (source.measuredRelativeActivity && left?.kind === "scalar-administration" && left.bound &&
-      left.doseRange && !left.guarded && !left.requiredSite && !left.activityRange && !right) {
+  // on the selected dose or coordinated Site; it does not introduce a second administration.
+  if (source.measuredRelativeActivity && left?.kind === "scalar-administration" &&
+      (left.bound && left.doseRange || left.unmeasured && !left.doseRange && left.selectedSiteRange) &&
+      !left.guarded && !left.requiredSite && !left.activityRange && !right) {
     const activityRange = { start: context.tokens[split].sourceStart, end: context.tokens[end - 1].sourceEnd };
-    if (left.doseRange.end <= activityRange.start)
+    const anchor = left.doseRange ?? left.selectedSiteRange!;
+    if (anchor.end <= activityRange.start)
       return scalarAdministrationReceiving(context, { ...left, activityRange, hasEventSelection: true,
         dimensions: left.dimensions | ScalarModifierDimension.ActivityTime,
         openDirectiveEnd: source.pendingEnd, directiveClosed: source.pendingEnd === undefined }, start, end);
@@ -31620,7 +31622,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const ownsClosedUndosedMethod = (read: ScalarAdministrationReceivingRead | undefined) =>
     !!read?.unmeasured && !read.guarded && !read.doseRange && !read.requiredSite && !read.requiredTime &&
     !!read.directiveClosed && !!(read.unmeasuredObject || read.ownedEventRange ||
-      read.selectedSiteRange && !read.dimensions && !read.incoming && !read.outgoing);
+      read.selectedSiteRange && !read.incoming && !read.outgoing && (!read.dimensions ||
+        read.dimensions === ScalarModifierDimension.ActivityTime && !!read.activityRange &&
+        read.selectedSiteRange.end <= read.activityRange.start));
   const named = (input: P) => input.stage === "scalar-source" && input.source.pendingEnd === undefined &&
     input.receiving?.kind === "scalar-administration" && ownsClosedUndosedMethod(input.receiving)
     ? input.receiving : undefined;
@@ -32935,6 +32939,10 @@ export function utteranceCurrentQuery(
       if (scalar?.kind === "scalar-unification" && scalar.indicatedConsequent &&
           left.stage === "scalar-source" && right.stage === "sequence-marker")
         return scalarSourceQuery(scalar, left.memberFields, left.receiving);
+      if (scalar?.selectedProcedureSite === "closed" && left.stage === "recipient" &&
+          right.stage === "scalar-source")
+        return scalarSourceQuery(scalar, scalarProcedureFields(scalar, right.memberFields),
+          transferScalarReceiving(context, scalar, undefined, right.receiving, start, split, end, false));
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
         // its resulting Dose presence does not execute that producer again.
@@ -33193,6 +33201,10 @@ export function utteranceCurrentQuery(
       if (scalar?.kind === "scalar-unification" && scalar.indicatedConsequent &&
           left.stage === "scalar-source" && right.stage === "sequence-marker")
         return { ...left, source: scalar };
+      if (scalar?.selectedProcedureSite === "closed" && left.stage === "recipient" &&
+          right.stage === "scalar-source")
+        return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar, right.memberRead.fields) },
+          receiving: transferScalarReceiving(context, scalar, undefined, right.receiving, start, split, end, false) };
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar,
           (left.stage === "scalar-source" ? left.memberRead.fields : 0) |
