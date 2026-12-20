@@ -5922,8 +5922,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     return { ...course, elapsedClosed: true, key, countFreeKey: key };
   }
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Peer) return;
-  if (a.repeatSlots && dependentRepeat(a.repeatSlots) && b.kind === "scalar-unification" &&
-      b.directiveCoordination === "marked-ancillary" && b.members === 1) {
+  if (a.repeatSlots && b.kind === "scalar-unification" &&
+      b.directiveCoordination === "marked-ancillary" && b.members === 1 &&
+      (dependentRepeat(a.repeatSlots) || b.repeatAlternative && a.repeatSlots & RepeatFields.FollowingChoice &&
+        a.repeatSlots & RepeatFields.Cadence && a.repeatSlots & RepeatFields.Need && !(a.repeatSlots & RepeatFields.Marked))) {
     const schema = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false);
     if (schema?.construction.operation !== "coordinate-actions") return;
     return repeatState(scalarConstraint(schema, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,

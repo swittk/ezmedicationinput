@@ -4398,123 +4398,6 @@ function heldAlternatives(context: HpsgClauseContext, starts: LexicalBoundaries,
   };
 }
 
-/** A signed interval and a need predicate (or a Manner) select the
- * same Action. Neither can be lent to the other disjunct, even when a
- * lexical predicate also spans the whole coordination. */
-function coordinatedRepeatCadence(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const method = sole(starts[0], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
-  const amount = sole(starts[method?.span.end ?? 0], s => s.type === "dose-sign" && !!s.synsem.head.dose?.unit);
-  const dose = amount?.synsem.head.dose;
-  if (!amount || !dose || dose.unresolvedAmount || dose.defaulted || amount.warnings?.length) return;
-  const immediate = sole(starts[amount.span.end], s => s.type === "schedule-sign" &&
-    s.synsem.head.schedule?.when?.[0] === EventTiming.Immediate);
-  if (!immediate) return;
-  const cut = immediate.span.end;
-  const head = alignedSequenceLink(starts, cut)?.span.end ?? coordinationEnd(starts, cut);
-  if (!head) return;
-  const repeat = independentSuccessor(starts, head, true, true, starts[head]?.filter(d => d.sign));
-  if (!repeat || repeat.predicate.semanticClass !== "repeat" || repeat.force !== AdviceForce.Sequence ||
-      repeat.modality || repeat.polarity || repeat.args.length > 1) return;
-  const extent = tokenSpanForSource(context, repeat.span);
-  if (!extent || extent.start !== head) return;
-  const object = repeat.args[0];
-  if (object) {
-    const span = object.span && tokenSpanForSource(context, object.span);
-    if (!span || span.end !== extent.end ||
-        !(object.role === AdviceArgumentRole.Object || object.role === AdviceArgumentRole.Amount && object.quantity?.unit) ||
-        !sole(starts[span.start], s => s.span.end === span.end && s.type === "dose-sign" &&
-          !!s.synsem.head.dose?.unit && !s.synsem.head.dose.unresolvedAmount)) return;
-  }
-  let interval: HpsgSign | undefined, marker: HpsgSign | undefined;
-  for (let i = extent.end; i < context.limit; i++) for (const { sign } of starts[i] ?? []) {
-    if (!sign) continue;
-    if (sign.type === "schedule-sign" && sign.synsem.valence.temporal?.independentCadence) {
-      if (interval) return;
-      interval = sign;
-    }
-    if (sign.synsem.cont.coordinationMarker?.coordination === "disjunction") {
-      if (marker || sign.synsem.cont.coordinationMarker.implicit) return;
-      marker = sign;
-    }
-  }
-  const link = marker?.synsem.cont.coordinationMarker?.sourceRange;
-  if (!interval || !marker || !link || !completeCadence(interval, starts, true)) return;
-  const split = marker.span.start, right = marker.span.end;
-  if (coordinationEnd(starts, split, "disjunction") !== right) return;
-  const other = independentSuccessor(starts, right, true, true);
-  if (!other || other.polarity || other.modality || other.force !== AdviceForce.Sequence ||
-      other.span.end !== context.tokens[context.limit - 1].sourceEnd ||
-      other.args.some(a => a.role === AdviceArgumentRole.Amount || a.role === AdviceArgumentRole.Time)) return;
-  const first = interval.span.start === extent.end;
-  if (!first && interval.span.end !== split) return;
-  const start = first ? interval.span.end : extent.end;
-  const end = first ? split : interval.span.start;
-  if (start >= end) return;
-  const from = context.tokens[start].sourceStart, to = context.tokens[end - 1].sourceEnd;
-  let manner = false, condition = false;
-  for (const { sign } of starts[start] ?? []) {
-    if (!sign || sign.span.end !== end || sign.warnings?.length) continue;
-    const { instructionCondition: guard, prn } = sign.synsem.valence;
-    if (guard?.predicate && !guard.alternative && guard.sourceStart === from && guard.sourceEnd === to)
-      condition = true;
-    if (prn?.instructionArguments?.some(a => a.role === AdviceArgumentRole.Manner &&
-        a.span?.start === from && a.span.end === to)) manner = true;
-  }
-  if (!condition && !manner) return;
-  const period = interval.synsem.valence.temporal!.recurrenceRanges![0];
-  const site = other.args.some(arg => arg.role === AdviceArgumentRole.Site) &&
-    starts[right]?.some(({ sign }) => sign?.type === "method-sign" && !!sign.synsem.head.method &&
-      selectedActionOwnsMethod(other, sign.synsem.head.method));
-  const admits = (a: number, b: number) => {
-    if (a >= split || b <= head) return true;
-    // Neither an interior Amount nor a bare prefix can donate the
-    // interval. Close the measured Action first, on either connector.
-    if (a && a < cut || a > head && a < extent.end && b > extent.end) return false;
-    if (a <= head && b < extent.end) return false;
-    if (!a && b < split) return false;
-    // A predicate selects the Action with its own source. A Manner
-    // can also modify the marked Action or join its interval first.
-    if (!manner && (a === cut || a === extent.end && b > end)) return false;
-    // A Method governing its own Site is a separate recipient. Close
-    // the measured antecedent before that Method competes for a dose.
-    // The coordinator itself may be carried at either edge.
-    if (b > split && b <= right) return a === head || !a;
-    if (b > right) return b === context.limit && (!a || a <= head && !site);
-    return true;
-  };
-  const origin = selectedActionOrigin(repeat), next = selectedActionOrigin(other);
-  const carries = (s: HpsgSynsem, action: AdviceFrame) => {
-    if (object && !action.args.some(a => (a.role === AdviceArgumentRole.Amount ||
-        a.role === AdviceArgumentRole.Object) && a.span?.start === object.span!.start &&
-        a.span.end === object.span!.end)) return false;
-    if (!action.args.some(a => a.role === AdviceArgumentRole.Time &&
-        a.span?.start === period.start && a.span.end === period.end)) return false;
-    return manner && action.args.some(a => a.role === AdviceArgumentRole.Manner &&
-      a.span?.start === from && a.span.end === to) ||
-      condition && !!s.cont.scopedAdministrations?.some(({ condition: g }) =>
-        g.sourceStart === from && g.sourceEnd === to && g.targetStart === action.span.start &&
-        g.targetEnd === action.span.end && g.frames.some(f => selectedActionOrigin(f) === origin));
-  };
-  return {
-    admits, admitsStaged: admits, unrestricted: admits,
-    // A complete left operand cannot later take either local argument
-    // from the right. Reject missing incidence before the OR join.
-    admitsMother(_type: HpsgSign["type"], a: number, b: number, s: HpsgSynsem) {
-      if (a > head || b !== split && b !== right) return true;
-      const frame = s.valence.instructionActions?.find(f => selectedActionOrigin(f) === origin);
-      return !!frame && carries(s, frame);
-    },
-    owns(root: HpsgSign) {
-      const { head, valence } = root.synsem;
-      if (head.dose !== dose || head.schedule?.when?.[0] !== EventTiming.Immediate) return false;
-      const choice = valence.instructionCoordinations?.find(c => c.coordination === "disjunction" &&
-        c.sourceRange.start === link.start && c.sourceRange.end === link.end &&
-        selectedActionOrigin(c.left) === origin && selectedActionOrigin(c.right) === next);
-      return !!choice && carries(root.synsem, choice.left);
-    }
-  };
-}
-
 /** A Repeat following an Immediate may select an occurrence bound
  * with a local cadence. A Site Repeat either consumes the original
  * Amount or is a registered procedure with its own Site and Time.
@@ -14509,7 +14392,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       terminalClosedDirectiveDomain(context, starts) ?? instructionOccurrences(context, starts) ??
       clinicalDaughterDomains(context, starts) ?? measuredHeadDomains(context, starts) ??
       selectedDirectiveDomains(context, starts, context.limit, false, false, UTTERANCE_RULE) ??
-      activityBeforeProhibition(context, starts) ?? heldAlternatives(context, starts) ?? coordinatedRepeatCadence(context, starts) ?? boundScheduleDomain(context, starts);
+      activityBeforeProhibition(context, starts) ?? heldAlternatives(context, starts) ?? boundScheduleDomain(context, starts);
   },
   stagedDirectiveDomains(context, starts) {
     // closedCoverage already proved the selected native source membership.
@@ -14524,7 +14407,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             selectedDirectiveDomains(context, starts, context.limit, false, false, UTTERANCE_RULE) ?? clinicalDaughterDomains(context, starts) ?? postposedConditionDomains(context, starts, selectedMeasuredAction) ??
             measuredHeadDomains(context, starts) ??
             (context.clinicalCache.explicitPhaseSequence ? measuredRepeatDomains(context, starts, true) : undefined) ??
-            instructionOccurrences(context, starts) ?? activityBeforeProhibition(context, starts) ?? heldAlternatives(context, starts) ?? coordinatedRepeatCadence(context, starts) ??
+            instructionOccurrences(context, starts) ?? activityBeforeProhibition(context, starts) ?? heldAlternatives(context, starts) ??
             boundScheduleDomain(context, starts);
       return;
     }

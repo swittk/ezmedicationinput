@@ -234,8 +234,9 @@ function timedRepeatProcedure(value: HpsgSynsem): boolean {
  * or calendar. */
 function repeatChoiceOperand(sign: HpsgSign, allowGuard = true): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
-  if (actions?.length !== 1 || cont.utterance) return false;
-  const frame = actions[0];
+  if (!actions?.length || cont.utterance) return false;
+  const frame = actions.length === 1 ? actions[0] : timedRepeatWithProcedure(sign.synsem);
+  if (!frame) return false;
   // A procedural Amount can travel on its own bound feature. It
   // contributes no independent administration to this alternative.
   if (head.dose && !(head.dose.attachmentClass === "procedure" &&
@@ -249,6 +250,13 @@ function repeatChoiceOperand(sign: HpsgSign, allowGuard = true): boolean {
     const guard = (allowGuard || frame.args.some(isCadenceArgument)) && postposedRepeatGuard(sign.synsem, frame);
     if (!guard) return false;
     end = Math.max(end, guard.sourceEnd);
+  }
+  // The explicit local disjunction belongs to this branch. Its
+  // procedure closes the branch without extending the indication.
+  if (actions.length === 2) {
+    const peer = actions[1], marker = selectedActionLink(sign.synsem, frame, peer)?.sourceRange;
+    return !head.schedule && !!marker && end <= marker.start && marker.end <= peer.span.start &&
+      selectedActionEnd(sign, peer) && closed(sign);
   }
   const boundary = sourceRange(sign).end;
   if (!head.schedule) return end === boundary && closed(sign);
@@ -16698,11 +16706,11 @@ function join(
   // The branch supplies an Action, not a second administration head.
   // Its direct nominal can still fill the Amount slot of that Repeat.
   if (repeatChoice) {
-    const sign = memberSigns.get(successor)!, frame = successor.synsem.valence.instructionActions![0];
+    const sign = memberSigns.get(successor)!, actions = successor.synsem.valence.instructionActions!, frame = actions[0];
     const time = selectedPrnRepeatTime(frame);
     const measured = time && selectedRepeatAmount(frame, sign, context.deps, time);
     if (measured) successor = changedMember(successor, publishSelectedActionOccurrences(
-      successor.synsem, successor.synsem.head.method, [measured]));
+      successor.synsem, successor.synsem.head.method, actions.length === 2 ? [measured, actions[1]] : [measured]));
   }
   // A complete procedure is an independent instruction in either
   // position. Only an elliptical Event can obtain its head from its peer.
@@ -22646,6 +22654,12 @@ function selectedSuccessorTime(source: ScalarUnificationConstraint | GuardedScal
   return !!source.elapsedClosed || slots === RepeatFields.Scheduled || !!(slots && slots & RepeatFields.ClosedInterval);
 }
 
+function followingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  const slots = source.repeatSlots;
+  return !!slots && !!(slots & RepeatFields.FollowingChoice) &&
+    !!(slots & RepeatFields.Need) && !(slots & RepeatFields.Marked);
+}
+
 function leadingRepeatChoice(source: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
   const slots = source.repeatSlots;
   return !!slots && !!(slots & RepeatFields.LeadingChoice) && !!(slots & RepeatFields.Cadence) &&
@@ -22656,10 +22670,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
-    const slots = scalar.repeatSlots;
-    const indicatedChoice = slots && slots & RepeatFields.FollowingChoice &&
-      slots & RepeatFields.Need && !(slots & RepeatFields.Marked);
-    const marker = selectedSuccessorTime(scalar) ? 8 : indicatedChoice ? 2 : 0;
+    const marker = selectedSuccessorTime(scalar) ? 8 : followingRepeatChoice(scalar) ? 2 : 0;
     const closedMeasuredMember = attachedMeasuredMember(scalar);
     const choice = leadingRepeatChoice(scalar);
     return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
@@ -25772,11 +25783,17 @@ function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveCo
       closedPhaseEnd, lastMeasuredPhase: right,
       key: "closed-directive-pair:phase:2:" + closedPhaseEnd + ":" + openMeasuredPhaseQuery(right).key };
   }
-  if (state?.kind !== "utterance" || right.stage !== "measured-repeat" ||
-      !selectedSuccessorTime(right.source)) return;
-  if (state.members === 1 && state.pending &&
-      (left.stage === "implicit-delimiter" || left.stage === "sequence-marker" || left.stage === "conjunction-marker"))
-    return right;
+  if (state?.kind !== "utterance" || right.stage !== "measured-repeat") return;
+  const successor = selectedSuccessorTime(right.source), choice = followingRepeatChoice(right.source);
+  if (!successor && !choice) return;
+  if (state.members === 1 && state.pending) {
+    if (choice && state.pending.kind === "alternative" && !state.pending.implicit &&
+        left.stage === "alternative-marker" && left.receiving?.marker.coordination === "disjunction" &&
+        !left.receiving.marker.implicit && left.receiving.marker.sourceRange?.end === context.tokens[split - 1].sourceEnd)
+      return right;
+    if (successor && (left.stage === "implicit-delimiter" || left.stage === "sequence-marker" ||
+        left.stage === "conjunction-marker")) return right;
+  }
   if (state.members === 2 && !state.pending && left.stage === "scalar-source" &&
       left.source.immediate && left.source.traits & SIGN_TRAIT_BITS.dose)
     return { stage: "closed-directive-pair" as const, hasAmountSource: true as const, key: "closed-directive-pair:amount" };
