@@ -4422,9 +4422,10 @@ function scopedProcedureConjunction(a: IndependentActionInput, b: IndependentAct
       a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false);
     return markedFirst ? retainProceduralAdministration(result) : result;
   }
+  const rightMarker = directiveConjunction(b)?.scalar;
   if (a.kind === "guarded-scalar" && a.localProcedureScope && !a.outgoingScopedProcedureLink &&
-      b.kind === "conjunction-marker" && b.scalar?.kind === "scalar-unification") {
-    const marked = composeGuardedScalarConstraint(a, b.scalar, sourceStart, sourceEnd);
+      rightMarker?.kind === "scalar-unification") {
+    const marked = composeGuardedScalarConstraint(a, rightMarker, sourceStart, sourceEnd);
     if (marked?.type !== "head-marker-phrase" || !marked.localProcedureScope) return;
     const link = { start: rightStart, end: sourceEnd };
     const key = marked.key + "|next-scope:" + link.start + ":" + link.end;
@@ -4432,8 +4433,9 @@ function scopedProcedureConjunction(a: IndependentActionInput, b: IndependentAct
       outgoingScopedProcedureLink: link };
   }
   if (b.kind !== "guarded-scalar" || !b.localProcedureScope) return;
-  if (a.kind === "conjunction-marker" && a.scalar?.kind === "scalar-unification" && !b.scopedProcedureLink) {
-    const marked = composeGuardedScalarConstraint(a.scalar, b, sourceStart, sourceEnd);
+  const leftMarker = directiveConjunction(a)?.scalar;
+  if (leftMarker?.kind === "scalar-unification" && !b.scopedProcedureLink) {
+    const marked = composeGuardedScalarConstraint(leftMarker, b, sourceStart, sourceEnd);
     if (marked?.type !== "head-marker-phrase" || !marked.localProcedureScope) return;
     const link = b.outgoingScopedProcedureLink;
     const key = marked.key + "|separate-scope-link" + (link ? "|next-scope:" + link.start + ":" + link.end : "");
@@ -5609,9 +5611,9 @@ export function composeScopePredicateConstraint(
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
-  // A registered PRN predicate selects this existing unmeasured member. It
+  // A registered local predicate selects this existing unmeasured member. It
   // does not turn its local cadence into an administration-level guard.
-  const nominalNeed = !leftPredicate && !predicate.clinical && !predicate.marked && !predicate.leadingDelimiter &&
+  const nominalNeed = !leftPredicate && (!predicate.clinical || predicate.localPredicate) && !predicate.marked && !predicate.leadingDelimiter &&
     target.kind === "scalar-unification" && target.members === 1 && target.independentAdvice &&
     (target.procedureCadence === "owner" || target.procedureCadence === "bound");
   if (advice && !nominalNeed && !safety && !predicate.executable && !(fronted && target.followUp) &&
@@ -5838,7 +5840,7 @@ export const SignedTimeScopeRole = 8192;
 const GovernedActivityRole = 1 << 30, SignedRouteRole = 1 << 31;
 const MeasuredSuccessor = 8;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
-const PreparedNeedRole = 1 << 27, LocalMeasureDelimiter = 1 << 28, RepeatPredicateRole = 1 << 29;
+const NativeScopeRole = 64, PreparedNeedRole = 1 << 27, LocalMeasureDelimiter = 1 << 28, RepeatPredicateRole = 1 << 29;
 const DirectiveConjunctLeft = 65536, DirectiveConjunctRight = 131072;
 
 type IndependentActionInput = PredicateBoundaryConstraint | IndependentActionConstraint | MarkedIndependentActionConstraint | ImplicitThenConstraint |
@@ -6978,9 +6980,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           right: sparse.right | (!state.implicit ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" && independentProcedureBoundary(state))
         return state.markerSide === "leading" ? { left: sparse.left, right: sparse.right | MeasuredSuccessor } :
-          { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | PreparedNeedRole : 0) | MeasuredSuccessor, right: sparse.right };
+          { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole : 0) | MeasuredSuccessor, right: sparse.right };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
-        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | PreparedNeedRole : 0) | 32, right: sparse.right | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
+        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole : 0) | 32, right: sparse.right | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
@@ -6997,7 +6999,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
-        (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
+        (receiving?.scopePredicate || receiving?.scopeTarget ? NativeScopeRole : 0);
       if (state.kind === "scope-predicate") {
         if (state.indicationCoordination === "marked") return { left: 0, right: scalar };
         return { left: scalar | RepeatPredicateRole | (!state.marked ? PredicateBoundaryRole : 0),
@@ -7160,7 +7162,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const position = b.kind === "scalar-unification" && localCalendarOperand(b);
       // This member has both its sequence interface and its local adjunct
       // interface. Use the latter only for an actual selected Need or Time.
-      if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scope-predicate" && !b.clinical)
+      if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scope-predicate")
         return composeScopePredicateConstraint(a.localNeed, b);
       const receiver = a.kind === "procedure-sequence" ? b.kind === "scalar-unification" &&
         (b.procedureCadence || position) && a.localNeed || undefined : a;

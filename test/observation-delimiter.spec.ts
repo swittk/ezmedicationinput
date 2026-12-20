@@ -95,3 +95,27 @@ it("preserves both the observation and a separately guarded contact instruction"
     expect(nextDueDoses(dosage, query)).toEqual([]);
   }
 });
+
+it.each([
+  ["Check blood pressure if dizzy", "dizzy", ""],
+  ["Check blood pressure daily if dizzy", "dizzy", "daily"],
+  ["Inspect for fever daily if dizzy", "dizzy", "daily"],
+])("keeps a substantive condition on its selected procedural Action: %s", (instruction, condition, cadence) => {
+  const options = instruction.startsWith("Inspect") ? { instructionActionMap: { inspect: registered } } : undefined;
+  for (const dosage of views(instruction + ", take 1 tablet twice daily", options)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const row = rows[0], graph = row.syntax?.instructionGraph;
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.predicate).toBeUndefined();
+    expect(row.amounts?.[0].quantity?.value).toBe(1);
+    expect(row.schedule?.recurrence?.frequency).toBe(2);
+    expect(graph?.actions[0].predicate.semanticClass).toBe("observe");
+    expect(graph?.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: 0, condition: expect.objectContaining({ text: condition })
+    }));
+    const times = graph?.actions[0].args.filter(a => a.role === "time").map(a => a.text);
+    expect(times).toEqual(cadence ? [cadence] : []);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+  }
+});

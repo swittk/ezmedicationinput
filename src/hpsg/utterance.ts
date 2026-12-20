@@ -30850,8 +30850,7 @@ function closedProcedureScopeReceipt(
        source.procedureCadence === "bound" && (right.source.procedureCadence === "count" || right.source.procedureCadence === "operand"))) return source;
   if (source?.kind === "guarded-scalar" && source.localProcedureScope &&
       (left.stage === "scope-predicate" && left.source.marked && right.stage === "terminal-directive-observation" ||
-       source.procedureCadence && left.stage === "terminal-directive-observation" && right.stage === "scope-predicate" &&
-         !right.source.clinical && !right.source.marked)) return source;
+       source.procedureCadence && left.stage === "terminal-directive-observation" && right.stage === "scope-predicate")) return source;
 }
 
 /** A selected procedure followed by a measured Action, or selecting a
