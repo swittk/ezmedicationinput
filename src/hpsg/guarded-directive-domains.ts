@@ -4523,6 +4523,10 @@ function explicitIndependentDirective(frame: AdviceFrame): boolean {
     (!frame.polarity && !frame.modality || frame.polarity === AdvicePolarity.Negate && frame.force === AdviceForce.Warning);
 }
 
+function explicitNegativeGovernor(frame: AdviceFrame): boolean {
+  return frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit === true;
+}
+
 /** A peer is selected by the original negative governor and coordinator. */
 function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgClauseContext) {
   const prior = context?.tokens[sign.span.start - 1];
@@ -4533,7 +4537,7 @@ function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgC
       !(operator === "conjunction" && intrinsicActionDirective(frame)?.dependent)) return;
   const previous = context.tokens[sign.span.start - 2];
   const directlyGoverned = previous && actionValencesEndingAtSource(context, previous.sourceEnd).some(({ frame }) =>
-    frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit === true);
+    explicitNegativeGovernor(frame));
   if (!certified && !directlyGoverned && !context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start)) return;
   return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnd };
 }
@@ -4607,8 +4611,13 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
   // Only a signed governor selects the explicit peer through conjunction.
   if (operator === "conjunction") {
     const prior = context?.tokens[sign.span.start - 2];
-    if (!context || !prior || !actionValencesEndingAtSource(context, prior.sourceEnd).some(({ frame }) =>
-        frame.polarity === AdvicePolarity.Negate && intrinsicActionDirective(frame)?.explicit)) return;
+    if (!context || !prior || !actionValencesEndingAtSource(context, prior.sourceEnd).some(({ frame }) => {
+      if (explicitNegativeGovernor(frame)) return true;
+      // A dependent conjunct can carry the signed list up to this
+      // boundary. The explicit peer still owns its own polarity.
+      return intrinsicActionDirective(frame)?.dependent && acceptsInheritedNegation(frame, true) &&
+        context.clinicalCache.signedCoordinationIncoming?.has(exactSourceTokenIndex(context.tokens, "starts", frame.span.start));
+    })) return;
   }
   if (frame.polarity === AdvicePolarity.Negate) {
     const owned = completeExplicitProhibition(sign);
