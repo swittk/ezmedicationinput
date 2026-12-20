@@ -30752,7 +30752,8 @@ function closedProcedureScopeReceipt(
   // A local Need or Time received by the original member is not a
   // dosage-level frequency or PRN.
   if (source?.kind === "scalar-unification" && source.independentAdvice &&
-      left.stage === "terminal-directive-observation" && right.stage === "scalar-source" &&
+      (left.stage === "terminal-directive-observation" || left.stage === "closed-procedural-conjunct" && !left.pending &&
+        source.procedureSequence?.first.actionStart === left.action.start) && right.stage === "scalar-source" &&
       right.source.kind === "scalar-unification" &&
       (source.procedureCadence === "indicated" && right.source.procedureCadence === "manner" ||
        source.procedureCadence === "bound" && (right.source.procedureCadence === "count" || right.source.procedureCadence === "operand"))) return source;

@@ -5227,7 +5227,8 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
       onlyProcedureFields(sign.synsem.valence, ["instructionActions", "instructionDirectives", "temporal"]) &&
       selectedDirectiveClosure(sign).closed) {
     const frame = independentNominalDirective(sign.synsem, options, true);
-    if (frame?.args[0]?.role === AdviceArgumentRole.Object && sign.synsem.valence.instructionDirectives?.length === 1 &&
+    // The selected original head determines which authored complements close it.
+    if (frame?.args.length && sign.synsem.valence.instructionDirectives?.length === 1 &&
         frame.span.start === sign.tokens[0].sourceStart && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
       // A sequence with its own nominal already has an original receiving equation.
       // Do not replace it with a different scalar identity.
