@@ -10,7 +10,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { closedAdviceAmount, ownsAdviceDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, directRepeatNominal } from "./action-scope";
+import { closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, directRepeatNominal } from "./action-scope";
 import { modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -3204,7 +3204,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   }
   // A measured sister may already own a still-unconsumed clock. Keep the
   // exact lexical extent; no other outstanding argument can be discharged here.
-  if (!guarded && action && pendingStart === undefined && pendingEnd !== undefined && ownsAdviceDose(sign.synsem, action)) {
+  if (!guarded && action && pendingStart === undefined && pendingEnd !== undefined &&
+      ownsLocalActionDose(sign.synsem, action) && signedPeerAdmission(sign, action, context)) {
     let amount = false, time = false, compatible = true;
     for (const arg of action.args) {
       const span = arg.span;
@@ -3214,7 +3215,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       } else if (arg.role === AdviceArgumentRole.Time && span.start >= previousEnd && span.end === pendingEnd) time = true;
       else { compatible = false; break; }
     }
-    if (compatible && amount && time && signedPeerAdmission(sign, action, context)) {
+    if (compatible && amount && time) {
       const key = result.key + "|measured-peer-time";
       result = { ...result, key, countFreeKey: key, measuredPeerTime: true };
     }
@@ -5221,13 +5222,15 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     // A selected measured manipulation may initially expose the same
     // numeric port as an administration. The signed list can receive its
     // original Action without reclassifying it as an executable dose.
+    if (scalar.signedAlternative || scalar.expectsOwnAmount || scalar.pendingEnd !== undefined || scalar.members !== 1) return scalar;
     const binding = sign.synsem.head.dose?.actionBinding;
-    const measuredPeer = !scalar.localMeasuredAdviceTarget && raw && list?.peers.has(selectedActionOrigin(raw)) &&
+    const measuredPeer = !scalar.localMeasuredAdviceTarget && raw &&
       acceptsInheritedNegation(raw) && binding && (!binding.preparation || !binding.administration) &&
       selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(raw) &&
       binding.argument.role === AdviceArgumentRole.Amount && !!binding.argument.quantity &&
-      raw.args.indexOf(binding.argument) >= 0 && selectedDirectiveClosure(sign).closed;
-    if (scalar.signedAlternative || scalar.expectsOwnAmount || scalar.pendingEnd !== undefined || scalar.members !== 1) return scalar;
+      raw.args.indexOf(binding.argument) >= 0 &&
+      (list?.peers.has(selectedActionOrigin(raw)) || signedPeerAdmission(sign, raw, context)?.role === "action") &&
+      selectedDirectiveClosure(sign).closed;
     if (measuredPeer) return signedAlternativeScope(scalar, "peer");
     const peer = selectedProhibitionPeer(sign, context);
     return peer?.signedAlternative

@@ -1915,14 +1915,32 @@ function initialIndication(sign: HpsgSign): boolean {
   return sign.span.start === 0 && !sign.synsem.valence.prn?.conditional && completeIndication(sign);
 }
 
-/** An authored material Object may name the same occurrence as its
- * selected numeric Amount. That alias does not open a second recipient. */
-function localWarningMeasures(frames: readonly AdviceFrame[]): boolean {
+/** A warning keeps its already selected Amount, Time and indication as
+ * arguments, not recipients of a neighboring prescription. An authored
+ * Object can also name the very same measured occurrence. */
+function localWarningArguments(frames: readonly AdviceFrame[]): boolean {
+  const owner = frames[frames.length - 1];
+  let sharedTimes: Set<AdviceArgument> | undefined;
   for (const frame of frames) {
     let quantities: Map<number, Set<number>> | undefined;
     for (const argument of frame.args) {
       if (argument.role === AdviceArgumentRole.Amount && argument.quantity) continue;
-      if (argument.role !== AdviceArgumentRole.Object || !argument.span) return false;
+      const span = argument.span;
+      if (span && (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Manner && ownsProcedureIndication(frame, argument))) {
+        // The registered scope can share the last Action's exact Time
+        // with the earlier warning. An indication is local only.
+        if (frame.span.start <= span.start && span.end <= frame.span.end) continue;
+        if (argument.role !== AdviceArgumentRole.Time) return false;
+        if (!sharedTimes) {
+          sharedTimes = new Set();
+          for (const time of owner.args)
+            if (time.role === AdviceArgumentRole.Time && time.span && owner.span.start <= time.span.start &&
+                time.span.end <= owner.span.end) sharedTimes.add(time);
+        }
+        if (sharedTimes.has(argument)) continue;
+        return false;
+      }
+      if (argument.role !== AdviceArgumentRole.Object || !span) return false;
       if (!quantities) {
         quantities = new Map();
         for (const amount of frame.args) {
@@ -1932,7 +1950,7 @@ function localWarningMeasures(frames: readonly AdviceFrame[]): boolean {
           ends.add(amount.span.end);
         }
       }
-      if (!quantities.get(argument.span.start)?.has(argument.span.end) &&
+      if (!quantities.get(span.start)?.has(span.end) &&
           (quantities.size || selectedActionOrigin(frame).args.indexOf(argument) < 0)) return false;
     }
   }
@@ -1950,7 +1968,7 @@ function measuredProhibition(sign: HpsgSign): boolean {
   // Each conjunct may have its own original Amount. None belongs to
   // the adjacent prescription, even when its method and unit agree.
   if (last.polaritySource === "shared" && localSignedMeasure(sign.synsem) === last &&
-      localWarningMeasures(frames) &&
+      localWarningArguments(frames) &&
       sharedProhibition(sign)) return true;
   return last === dose.actionBinding.frame && last.args.length === 1 && last.args[0] === dose.actionBinding.argument &&
     last.args[0].role === AdviceArgumentRole.Amount && !!last.args[0].quantity &&

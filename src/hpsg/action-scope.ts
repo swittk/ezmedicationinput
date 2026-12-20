@@ -2657,13 +2657,13 @@ export function selectedUnresolvedEventTiming(
   return;
 }
 
-/** The Dose and Method were selected on this exact affirmative Action.
- * Its arguments can later remain on the Action under a signed governor. */
-export function ownsAdviceDose(target: HpsgSynsem, frame: AdviceFrame): boolean {
+/** The original Action keeps its selected Method and Amount. This
+ * applies to dosing, manipulation and preparation before any signed scope. */
+export function ownsLocalActionDose(target: HpsgSynsem, frame: AdviceFrame): boolean {
   const { head, cont, valence } = target, dose = head.dose, binding = dose?.actionBinding;
   const method = head.method;
   return !!binding && !binding.preparation && !dose?.defaulted &&
-    frame.predicate.semanticClass === "administration" && !frame.polarity && !frame.modality &&
+    !frame.polarity && !frame.modality &&
     selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
     (method?.headClass !== "administration" || selectedActionOwnsMethod(frame, method)) &&
     !head.schedule && !valence.prn && !cont.utterance && !cont.eventSelections?.length &&
@@ -2675,7 +2675,7 @@ export function ownsAdviceDose(target: HpsgSynsem, frame: AdviceFrame): boolean 
 export function closedAdviceAmount(target: HpsgSynsem, frame: AdviceFrame): boolean {
   const arg = frame.args[0];
   return frame.args.length === 1 && arg.role === AdviceArgumentRole.Amount && !!arg.quantity &&
-    ownsAdviceDose(target, frame);
+    frame.predicate.semanticClass === "administration" && ownsLocalActionDose(target, frame);
 }
 
 export function amountIsPredicateScopedAdvice(target: HpsgSynsem, frames: readonly AdviceFrame[],
