@@ -1665,7 +1665,10 @@ function matchProceduralActionAt(
               fs: { ...candidate.fs, features: { ...candidate.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } }));
         }
       }
-      if (!procedural && !referenceComplement && !preposedProcedure) {
+      // A dependent Action contributes its own declared arguments
+      // through the selected coordinator. Keep its Method reading
+      // independent of whether this separate directive has a governor.
+      if (!procedural && !referenceComplement && !preposedProcedure && !directiveHead?.dependent) {
         if ((frame.modality || preposedModifier || ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(startToken))) &&
             frame.polarity !== AdvicePolarity.Negate) {
           // The actual prefixed head retains its own lexical complements. A
@@ -2021,7 +2024,9 @@ function matchProceduralActionAt(
         tokens,
         selectedScheduleDaughters,
         synsem: {
-          head: { dose: selectedActionDose(context, frame) },
+          // A dependent Action retains its original Amount as an
+          // argument while the coordinator discharges its role.
+          head: { dose: directiveHead?.dependent ? undefined : selectedActionDose(context, frame) },
           valence: {
             instructionActions: directiveFrames,
             ...(withholdingDaughters.length ? { instructionWithholding: withholdingDaughters } : {}),
@@ -2169,7 +2174,7 @@ function proceduralActionDaughtersAt(context: HpsgClauseContext, start: number):
     let hasEligibleAtStart = false;
     for (const i of actionCandidatePositions(candidates, startToken.sourceStart)) {
       const f = selectedFrames[i];
-      if (f.modality !== undefined || subjectLead ||
+      if (f.modality !== undefined || subjectLead || intrinsicActionDirective(f)?.dependent ||
           isProceduralInstructionFrame(context, f) ||
           Boolean(frameActionDefinition(f, context.options)?.procedural)) {
         hasEligibleAtStart = true;
