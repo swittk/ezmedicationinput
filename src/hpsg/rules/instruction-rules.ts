@@ -4,7 +4,7 @@ import { isSelectedProductPurpose, preserveSelectedActionOrigin, selectedActionO
 import { mapIntervalUnit } from "../../timing-period";
 import { recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification } from "../native-unification-context";
-import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
+import { selectedDirectionalStop, selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { ingredientUnitPeriod } from "./product-strength";
 import { hasOpenInstructionDirective } from "../action-directives";
@@ -13,7 +13,6 @@ import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumb
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
-import { isClockTimeArgument } from "../../action-complements";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
@@ -1722,11 +1721,8 @@ function matchProceduralActionAt(
       // Retain a registered suffix on a directional clock before a
       // predicate. The condition still needs its own complete finding.
       const unit = tokens[tokens.length - 1];
-      if (unit.clockSuffixLength === 2 && unit.index + 2 < context.limit &&
-          context.tokens[unit.index + 1].original === "." && !context.state.consumed.has(unit.index + 1) &&
-          directiveFrames.length === 1 && frame.args.some(arg => isClockTimeArgument(arg) &&
-            arg.span?.end === unit.sourceEnd && arg.span.start < unit.sourceStart &&
-            (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) &&
+      if (unit.index + 2 < context.limit && directiveFrames.length === 1 &&
+          selectedDirectionalStop(frame, unit, context.tokens[unit.index + 1]) && !context.state.consumed.has(unit.index + 1) &&
           intrinsicConditionMarkerAt(context, unit.index + 2))
         tokens = tokens.concat(context.tokens[unit.index + 1]);
       // A coordinated unresolved material cannot be an independent

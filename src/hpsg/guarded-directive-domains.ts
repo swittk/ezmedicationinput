@@ -94,7 +94,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
   return context.tokens[lo]?.sourceEnd === end && !!intrinsicConditionMarkerAt(context, lo + 1);
 }
 
-import { markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
+import { selectedActionEnd, markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
@@ -3690,7 +3690,7 @@ function completeMeasuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseCont
     if (!predicate) return;
   }
   const source = target.sourceActionRanges[0], owner = selectedActionOrigin(frame);
-  if (source.start !== sign.tokens[0].sourceStart || source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+  if (source.start !== sign.tokens[0].sourceStart || !selectedActionEnd(sign, frame) ||
       source.start !== frame.span.start || source.end !== frame.span.end || selectedActionOrigin(holds[0].frame) !== owner) return;
   let day = false;
   for (const time of valence.temporal?.constraints ?? [])

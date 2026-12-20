@@ -3027,6 +3027,21 @@ export function selectedGuardedSequence(
   return true;
 }
 
+/** A directional Time is an argument of this Action. Its registered
+ * unit can own the following stop without extending the Action span. */
+export function selectedDirectionalStop(action: AdviceFrame, unit: HpsgSign["tokens"][number] | undefined,
+  stop: HpsgSign["tokens"][number]): boolean {
+  return unit?.clockSuffixLength === 2 && stop.original === "." && action.span.end === unit.sourceEnd &&
+    action.args.some(arg => isClockTimeArgument(arg) && arg.span?.end === unit.sourceEnd &&
+      arg.span.start < unit.sourceStart && (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
+}
+
+export function selectedActionEnd(sign: HpsgSign, action: AdviceFrame): boolean {
+  const tokens = sign.tokens, last = tokens[tokens.length - 1];
+  return action.span.end === last.sourceEnd || !!sign.synsem.valence.instructionWithholding?.length &&
+    selectedDirectionalStop(action, tokens[tokens.length - 2], last);
+}
+
 export function selectedInstructionCondition(
   conditionSign: HpsgConditionInput, targetSign: HpsgConditionInput,
   sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
@@ -3091,10 +3106,8 @@ export function selectedInstructionCondition(
   // A selected directional Time can be internal to the Action.
   // Its suffix belongs to that action even without a Schedule daughter.
   const unit = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 2);
-  const directedClock = closedFinding && unit?.clockSuffixLength === 2 &&
-    targetSign.synsem.valence.instructionActions?.some(action => action.span.end === unit.sourceEnd &&
-      action.args.some(arg => isClockTimeArgument(arg) && arg.span?.end === unit.sourceEnd &&
-        (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)));
+  const directedClock = closedFinding && targetSign.synsem.valence.instructionActions?.some(action =>
+    selectedDirectionalStop(action, unit, endToken));
   const boundaryClocks = targetSign.choiceClockStops ?? targetSign.synsem.valence.temporal?.clocks;
   const clockPeriod = closedFinding &&
     boundaryClocks?.some(clock => clock.owner &&
