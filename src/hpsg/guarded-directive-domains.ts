@@ -5024,8 +5024,10 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
     return measuredProcedureStep(scalarConstraint(schema, traits, a.route, a.schedule, false, false,
       a.clause, a.members + 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), site ? "site" : "activity");
   }
+  // A closed follow-up already owns its arguments. An elapsed interval does
+  // not need to occupy a calendar slot to remain on that Action.
   if (a.kind === "scalar-unification" && independentMeasuredRecipient(a) && b.kind === "scalar-unification" &&
-      (b.independentAdvice || timedFollowUp(b)) && (b.members === 1 && b.directiveCoordination === "ancillary" ||
+      (b.independentAdvice || b.followUp) && (b.members === 1 && b.directiveCoordination === "ancillary" ||
         b.directiveCoordination === "marked-ancillary" && b.pendingActionOperator !== "disjunction" &&
           (b.members === 1 || !b.scopeOwner && !b.directiveScope && !b.signedNegative &&
             !(b.traits & SIGN_TRAIT_BITS.dose)) ||
@@ -7816,7 +7818,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           (state.traits & SIGN_TRAIT_BITS.marked ? 0 : SequenceMarker) : 0;
         // A marked independent Action admits a scalar host on its left;
         // a measured host already advertises ordinary scalar unification.
-        const markedAdvice = state.directiveCoordination === "marked-ancillary" && state.independentAdvice;
+        const markedAdvice = state.directiveCoordination === "marked-ancillary" && (state.independentAdvice || state.followUp);
         return { left: signedClock | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
             (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
@@ -8039,14 +8041,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const interval = a.members === 1 && slots && (counted || slots & RepeatFields.ClosedInterval) &&
           !(slots & (RepeatFields.Marked | RepeatFields.Attached)) ? slots : undefined;
         const coordinated = b.sequencedDirective === "guarded-coordination";
-        const standing = (coordinated || b.sequencedDirective === "guarded" || b.kind === "guarded-scalar") && a.schedule && !a.directiveScope;
+        const guarded = coordinated || b.sequencedDirective === "guarded" || b.kind === "guarded-scalar";
+        const standing = guarded && a.schedule && !a.directiveScope;
         // The signed calendar remains on its own Action. Only the
         // registered Follow-up carries the separate local predicate.
         const calendar = b.followUp && (measuredCalendarRecipient(a) ||
           a.calendarHold === "dated" && signedConjunct(a));
         if (calendar && b.kind === "scalar-unification" && coordinated)
           return composeDirectiveCoordination(a, withDirectiveCoordination(b, "marked-ancillary"));
-        if (calendar || (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
+        if (calendar || interval || guarded && independentMeasuredRecipient(a) ||
+            (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
           const schema = selectSchema(a.traits, coordinated ? b.traits | SIGN_TRAIT_BITS["marked-action"] : b.traits);
           if (schema?.construction.kind !== (coordinated ? "coordination" : "procedure-sequence") ||
               schema.construction.operation !== (coordinated ? "coordinate-actions" : "unify")) return;
