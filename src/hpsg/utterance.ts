@@ -297,6 +297,9 @@ export function sourceClosedProcedure(sign: HpsgSign, context: HpsgClauseContext
 }
 
 function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  // A saturated phrase can still be part of a larger open sentence. Its
+  // first token must be at an actual registered independent boundary.
+  if (!beginsIndependentDirective(context, sign.span.start)) return false;
   return sign.synsem.valence.instructionConditionAntecedents?.length
     ? guardedInstruction(sign) : sourceClosedProcedure(sign, context);
 }
