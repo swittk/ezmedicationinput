@@ -184,6 +184,20 @@ export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
   if (!directives?.length || !actions?.length) return false;
   for (let i = 0; i < directives.length; i++) {
     const directive = directives[i];
+    const pendingEvent = directive.pendingEvent;
+    if (pendingEvent) {
+      const origin = selectedActionOrigin(directive.frame);
+      let assigned = false;
+      for (const event of synsem.cont.eventSelections ?? []) {
+        if (event.owner && selectedActionOrigin(event.owner) === origin &&
+            event.source.start === pendingEvent.start && event.source.end === pendingEvent.end &&
+            event.representation === "schedule" && event.timing) {
+          assigned = true;
+          break;
+        }
+      }
+      if (!assigned) return true;
+    }
     // The selected head has declared a separate coordinator/opaque daughter.
     // An unrelated prose row cannot discharge that actual local obligation.
     if (directive.unresolvedCoordinationTail && !directive.unresolvedCoordinationTail.closed &&

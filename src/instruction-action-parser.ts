@@ -6891,7 +6891,7 @@ function buildActionFrame(
   interleavedCadence = selectedElapsed?.cadence,
   measuredCompanions?: AdviceArgument
 ): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"];
-  rateMaterial?: MaterialAtQuantityBoundary; possibleRepeatAmount?: AdviceArgument; directDoseNominal?: HpsgInstructionDirective["directDoseNominal"] } | undefined {
+  rateMaterial?: MaterialAtQuantityBoundary; possibleRepeatAmount?: AdviceArgument; directDoseNominal?: HpsgInstructionDirective["directDoseNominal"]; pendingEvent?: TextRange } | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
   const modality = prefixed?.modality;
@@ -7229,6 +7229,7 @@ function buildActionFrame(
   // A medication-course head owns its complete Duration and any selected
   // temporal companion. An unresolved activity cannot donate its duration
   // to that medication merely because it follows the same lexical head.
+  let pendingEvent: TextRange | undefined;
   if (definition.semanticClass === "course" && duration?.span) {
     const bounds = semanticArgumentBounds(parts, argumentStart, semanticEnd);
     const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
@@ -7250,7 +7251,34 @@ function buildActionFrame(
       const completeCompanion = courseCompanion?.conceptId && companionStart && args.some(arg =>
         arg.conceptId === courseCompanion.conceptId && arg.relation === temporalRelation &&
         arg.span?.start === offset + companionStart.sourceStart && arg.span?.end === offset + last.sourceEnd);
-      if (tail.start !== temporalIndex || !(completeTimes || completeCompanion)) return undefined;
+      if (tail.start !== temporalIndex || !(completeTimes || completeCompanion)) {
+        // A displaced Event begins before its relation. Keep the already
+        // selected Duration and reserve the suffix for the native Event
+        // rule instead of treating the offset as another Course duration.
+        // A conditioned or otherwise bounded suffix already has its
+        // own scope operation. This source receipt cannot cross it.
+        if (bound || semanticEnd < argumentLimit || tail.start !== afterDuration || tail.start >= semanticEnd)
+          return undefined;
+        const measure = eventOffsetQuantityAt({ tokens: parts, options, limit: tail.endExclusive }, tail.start);
+        const governor = measure?.next ?? tail.start;
+        const relative = actionArgumentRelation(key(parts[governor]));
+        if (governor + 1 >= tail.endExclusive || !relationHasGrammarFeature(relative, "timeComplement") ||
+            measure && relative !== AdviceRelation.Before && relative !== AdviceRelation.After) return undefined;
+        pendingEvent = rangeFor(parts, tail.start, tail.endExclusive, offset);
+        let write = 0;
+        for (const argument of args) {
+          const span = argument.span;
+          if (span && span.end > pendingEvent.start) {
+            // An unknown Activity is a provisional spelling over this
+            // unsolved tail, not a second independently selected argument.
+            const unresolved = argument.role === AdviceArgumentRole.Activity &&
+              !hasAdviceArgumentFacts({ ...argument, relation: undefined });
+            if (span.start < pendingEvent.start || argument.role !== AdviceArgumentRole.Time && !unresolved) return undefined;
+          } else args[write++] = argument;
+        }
+        args.length = write;
+        semanticEnd = tail.start;
+      }
     }
   }
   // A procedural Repeat can accept an Amount without defining a
@@ -7473,7 +7501,7 @@ function buildActionFrame(
       return selected ? { frame: selected, accompanimentAmounts } : undefined;
     }
   }
-  return { frame, accompanimentAmounts, possibleRepeatAmount, directDoseNominal, rateMaterial: parsed.rateMaterial };
+  return { frame, pendingEvent, accompanimentAmounts, possibleRepeatAmount, directDoseNominal, rateMaterial: parsed.rateMaterial };
 }
 
 interface PrefixedActionMatch {
@@ -11771,7 +11799,7 @@ export function instructionActionLexicalCandidates(
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
-    for (const { frame, accompanimentAmounts, indicatedSite, directDoseNominal, rateMaterial, possibleRepeatAmount: nested,
+    for (const { frame, pendingEvent, accompanimentAmounts, indicatedSite, directDoseNominal, rateMaterial, possibleRepeatAmount: nested,
       unresolvedCoordinationTail: nominalTail, directObjectCoordinations: nominalOperands } of candidates) {
       const modifier = prefix?.preposedModifier;
       const prefixMethodManner = modifier?.argument.role === AdviceArgumentRole.Manner &&
@@ -11784,6 +11812,7 @@ export function instructionActionLexicalCandidates(
         ? nested ?? possibleMeasuredRepeatObject(frame, parts, argumentStart, sourceText, options) : undefined;
       if (rateMaterial) materialsAtQuantityBoundary.set(frame, rateMaterial);
       registerIntrinsicActionDirective(frame, {
+        ...(pendingEvent ? { pendingEvent } : {}),
         ...(pendingCalendar && frame === built.frame && governedNominal &&
           governedNominal.frame.span.end > frame.span.end ? { pendingCalendar } : {}),
         ...(possibleRepeatAmount ? { possibleRepeatAmount } : {}),

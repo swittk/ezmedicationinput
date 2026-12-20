@@ -102,7 +102,7 @@ type CompleteDirectiveFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionDirective,
     "frame" | "head" | "explicit" | "dependent" | "safetyScopeTarget" | "activityForm" | "implicitComplement" |
     "directObjectRole" | "directObjectCategory" | "directDoseNominal" | "directObjectCoordinations" | "indicatedSite" | "independentRightBoundary" |
-    "pendingCalendar" | "unresolvedCoordinationTail" | "possibleRepeatAmount" | "terminalMethodManner" | "preparedMedium" | "prefixMethodManner" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
+    "pendingCalendar" | "pendingEvent" | "unresolvedCoordinationTail" | "possibleRepeatAmount" | "terminalMethodManner" | "preparedMedium" | "prefixMethodManner" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
 >;
 type CompleteCoordinationFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionCoordination, "left" | "right" | "coordination" | "sourceRange" | "implicit">
@@ -324,6 +324,7 @@ const K_PENDING_PHASE_QUALIFIER = hashKey("pendingPhaseQualifier");
 const K_FRAME = hashKey("frame"), K_HEAD = hashKey("head"), K_EXPLICIT = hashKey("explicit");
 const K_DEPENDENT = hashKey("dependent"), K_ACTIVITY_FORM = hashKey("activityForm"), K_IMPLICIT_COMP = hashKey("implicitComplement");
 const K_PENDING_CALENDAR = hashKey("pendingCalendar");
+const K_PENDING_EVENT = hashKey("pendingEvent");
 const K_DIR_SAFETY = hashKey("safetyScopeTarget");
 const K_INDEPENDENT_RIGHT_BOUNDARY = hashKey("independentRightBoundary");
 const K_DIR_OBJ_ROLE = hashKey("directObjectRole"), K_DIR_OBJ_CAT = hashKey("directObjectCategory");
@@ -1073,7 +1074,8 @@ function equalDirective(
       a.activityForm !== b.activityForm || a.implicitComplement !== b.implicitComplement ||
       a.directObjectRole !== b.directObjectRole || a.directObjectCategory !== b.directObjectCategory ||
       a.complementRelation !== b.complementRelation || a.requiredPolarity !== b.requiredPolarity) return false;
-  if (!equalRange(a.complementSource, b.complementSource) || !equalRange(a.pendingCalendar, b.pendingCalendar)) return false;
+  if (!equalRange(a.complementSource, b.complementSource) || !equalRange(a.pendingCalendar, b.pendingCalendar) ||
+      !equalRange(a.pendingEvent, b.pendingEvent)) return false;
   if (!equalActionReference(a.frame, b.frame, left, right, at)) return false;
   if (a.independentRightBoundary !== b.independentRightBoundary &&
       !equalStructuredValues(a.independentRightBoundary, b.independentRightBoundary)) return false;
@@ -2554,6 +2556,7 @@ export class NativeRelationAdmissionHash {
     if (d.explicit !== undefined) { hash = (hash + Math.imul(K_EXPLICIT ^ hashBool(d.explicit), 0x01000193)) >>> 0; count++; }
     if (d.dependent !== undefined) { hash = (hash + Math.imul(K_DEPENDENT ^ hashBool(d.dependent), 0x01000193)) >>> 0; count++; }
     if (d.pendingCalendar) { hash = (hash + Math.imul(K_PENDING_CALENDAR ^ hashRange(d.pendingCalendar), 0x01000193)) >>> 0; count++; }
+    if (d.pendingEvent) { hash = (hash + Math.imul(K_PENDING_EVENT ^ hashRange(d.pendingEvent), 0x01000193)) >>> 0; count++; }
     if (d.safetyScopeTarget !== undefined) { hash = (hash + Math.imul(K_DIR_SAFETY ^ hashBool(d.safetyScopeTarget), 0x01000193)) >>> 0; count++; }
     if (d.activityForm !== undefined) { hash = (hash + Math.imul(K_ACTIVITY_FORM ^ hashStr(d.activityForm), 0x01000193)) >>> 0; count++; }
     if (d.implicitComplement !== undefined) { hash = (hash + Math.imul(K_IMPLICIT_COMP ^ hashBool(d.implicitComplement), 0x01000193)) >>> 0; count++; }

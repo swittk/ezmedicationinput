@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { AdviceArgumentRole, EventTiming, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 import * as chart from "../src/hpsg/chart";
 import type { constraintForest } from "../src/hpsg/constraint-forest";
 
@@ -112,3 +112,129 @@ it("does not multiply native chart work for a genuinely wide Course choice", () 
     }
   }
 }, 30000);
+
+const displaced = "Take 1 tablet daily. Continue for 5 days 30 minutes before breakfast or 1 hour after dinner.";
+
+it.each([
+  [displaced, undefined],
+  ["รับประทาน 1 เม็ดทุกวัน. กินต่อเนื่อง 5 วัน 30 นาทีก่อนอาหารเช้าหรือ 1 ชั่วโมงหลังอาหารเย็น", undefined],
+  ["Take 1 tablet daily. Persist this medication for 5 days 30 minutes before wardbell or 1 hour after restbell.", {
+    instructionActionMap: { persist: { code: "continue-treatment", display: "Continue treatment",
+      semanticClass: "course", procedural: true, argumentParser: "result", realizer: "result" } },
+    instructionConceptMap: {
+      wardbell: { code: "PROVIDER_BREAKFAST", display: "Clinic bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Breakfast },
+      restbell: { code: "PROVIDER_DINNER", display: "Rest bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Dinner }
+    }
+  } satisfies ParseOptions]
+])("keeps the authored Course independent of each Event's measured offset: %s", (text, options) => {
+  const parsed = parseSig(text, options);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.map(a => [a.amounts?.[0].quantity.value, a.schedule?.recurrence?.courseLength?.value,
+      a.schedule?.recurrence?.anchors, a.schedule?.recurrence?.offset])).toEqual([[1, 5, ["ACM"], 30], [1, 5, ["PCV"], 60]]);
+    expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+    expect(rows[0].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+    for (const [i, expected] of ["2027-01-01T07:30:00+00:00", "2027-01-01T21:00:00+00:00"].entries()) {
+      const choice = rows[i].choice!;
+      expect(nextDueDosesDetailed(wire, { ...query, limit: 1,
+        eventClock: { ACM: "08:00", PCV: "20:00" },
+        alternativeChoices: { [choice.groupId]: choice.branchId } }).map(d => d.time)).toEqual([expected]);
+    }
+  }
+});
+
+it("covers each source-bound offset group without borrowing the following recipient", () => {
+  const parsed = parseSig(displaced + " Take 2 capsules daily. Continue for 8 days 10 minutes before lunch or 15 minutes after breakfast.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.map(a => [a.amounts?.[0].quantity.value, a.schedule?.recurrence?.courseLength?.value,
+      a.schedule?.recurrence?.anchors, a.schedule?.recurrence?.offset])).toEqual([
+        [1, 5, ["ACM"], 30], [1, 5, ["PCV"], 60], [2, 8, ["ACD"], 10], [2, 8, ["PCM"], 15]
+      ]);
+    expect(new Set(rows.map(row => row.choice?.groupId)).size).toBe(2);
+  }
+});
+
+it.each([
+  ["Take 1 tablet daily. Continue for 5 days before breakfast or 1 hour after dinner.", [
+    [1, 5, ["ACM"], undefined], [1, 5, ["PCV"], 60]
+  ]],
+  ["Take 1 tablet twice daily. Continue for 5 days 30 minutes before breakfast and 30 minutes before dinner.", [
+    [1, 5, ["ACM", "ACV"], 30]
+  ]]
+])("uses the original Event rule for mixed and conjunctive complements: %s", (text, expected) => {
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.map(a => [a.amounts?.[0].quantity.value, a.schedule?.recurrence?.courseLength?.value,
+      a.schedule?.recurrence?.anchors, a.schedule?.recurrence?.offset])).toEqual(expected);
+  }
+});
+
+it("leaves an unresolved relative Event in the authored Course instead of publishing an orphan schedule", () => {
+  const text = "Take 1 tablet daily. Continue for 5 days 30 minutes before a bright golden moon.";
+  const parsed = parseSig(text);
+  expect(parsed.meta.leftoverText).toContain("Continue for 5 days 30 minutes before a bright golden moon");
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity.value).toBe(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(rows[0].schedule?.recurrence?.courseLength).toBeUndefined();
+  }
+});
+
+it("binds wide original displaced Events without repeating independent combination work", () => {
+  const options: ParseOptions = { instructionActionMap: {} };
+  for (let i = 0; i < 128; i++)
+    options.instructionActionMap!["unrelated-rx-" + i] = {
+      code: "unrelated-rx-" + i, display: "Unused", semanticClass: "prepare", procedural: true
+    };
+  const phrases = ["15 minutes after breakfast", "20 minutes before dinner", "10 minutes after lunch",
+    "45 minutes before bedtime", "30 minutes before breakfast", "1 hour after dinner",
+    "15 minutes before lunch", "90 minutes after breakfast"];
+  const offsets = [15, 20, 10, 45, 30, 60, 15, 90];
+  let first: number[] | undefined;
+  for (const n of [2, 4, 8]) for (const registered of [undefined, options]) {
+    observations.length = 0;
+    const result = parseSig("Take 1 tablet daily. Continue for 5 days " + phrases.slice(0, n).join(" or ") + ".", registered);
+    const rows = importCanonicalCourse(result.meta.canonical.course!).stages.flatMap(s => s.administrations);
+    expect(result.meta.leftoverText).toBeFalsy();
+    expect(rows.map(row => row.schedule?.recurrence?.offset)).toEqual(offsets.slice(0, n));
+    expect(rows.map(row => row.schedule?.recurrence?.courseLength?.value)).toEqual(Array(n).fill(5));
+    expect(new Set(rows.map(row => row.choice?.branchId)).size).toBe(n);
+    const counts = [0, 0];
+    for (const observed of observations) {
+      counts[0] += observed.constructivePairs;
+      counts[1] += observed.requestActivationReads;
+    }
+    expect(counts[0]).toBeGreaterThan(0);
+    if (first) expect(counts).toEqual(first);
+    else first = counts;
+  }
+}, 30000);
+
+it("does not seal measured Event leaves when a reachable provider reads the original measure", () => {
+  const original = chart.parseHpsgChart, seen = new Set<number>();
+  const spy = vi.spyOn(chart, "parseHpsgChart").mockImplementation((ctx, grammar, options, closure, ranks) =>
+    original(ctx, { ...grammar, phraseRules: [...grammar.phraseRules, {
+      id: "test.native-provider-adjacent-measured-event", admission: "exhaustive",
+      left: "event-measure-sign", right: "event-head-sign",
+      combine(_ctx, measure) {
+        const syntax = measure.synsem.cont.eventSyntax;
+        if (syntax?.kind === "measure") seen.add(syntax.quantity.minutes!);
+        return undefined;
+      }
+    }] }, options, closure, ranks));
+  try {
+    const result = parseSig(displaced);
+    const rows = importCanonicalCourse(result.meta.canonical.course!).stages.flatMap(s => s.administrations);
+    expect(result.meta.leftoverText).toBeFalsy();
+    expect(seen.has(30)).toBe(true);
+    expect(seen.has(60)).toBe(true);
+    expect(rows.map(row => row.schedule?.recurrence?.offset)).toEqual([30, 60]);
+  } finally { spy.mockRestore(); }
+});

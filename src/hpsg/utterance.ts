@@ -17726,6 +17726,8 @@ function selectedLeadingImplicitThen(sign: HpsgSign): HpsgInstructionRelationMar
 function coursePositions(frame: AdviceFrame, event: HpsgEventSelection, sign: HpsgSign): boolean {
   if (event.representation !== "schedule" || !event.daughters.length || event.condition) return false;
   for (const daughter of event.daughters) if (!daughter.nominal.event || daughter.unresolved) return false;
+  const pending = intrinsicActionDirective(selectedActionOrigin(frame))?.pendingEvent;
+  if (pending) return event.source.start === pending.start && event.source.end === pending.end;
   let next = 0;
   for (const argument of frame.args) {
     if (argument.role !== AdviceArgumentRole.Time) continue;
@@ -17755,7 +17757,8 @@ function positionedCourse(frame: AdviceFrame, event: HpsgEventSelection, sign: H
 function courseContinuationOperand(sign: HpsgSign) {
   const { head: { method, dose, schedule }, valence: { site, instructionActions: actions }, cont } = sign.synsem;
   if (method || dose || site || actions?.length !== 1) return;
-  if (!schedule) return courseContinuationDuration(actions[0]);
+  if (!schedule) return intrinsicActionDirective(selectedActionOrigin(actions[0]))?.pendingEvent
+    ? undefined : courseContinuationDuration(actions[0]);
   const events = cont.eventSelections, event = events?.[0], owner = event?.owner;
   if (schedule.duration !== undefined || schedule.frequency !== undefined || schedule.period !== undefined ||
       events?.length !== 1 || !owner || selectedActionOrigin(owner) !== selectedActionOrigin(actions[0])) return;
@@ -17804,6 +17807,8 @@ export function coursePositionOwner(sign: HpsgSign): AdviceFrame | undefined {
   const { head, valence } = sign.synsem, actions = valence.instructionActions;
   if (head.method || head.dose || head.schedule || valence.site || actions?.length !== 1) return;
   const frame = actions[0];
+  if (intrinsicActionDirective(selectedActionOrigin(frame))?.pendingEvent)
+    return courseContinuationDuration(frame) ? frame : undefined;
   for (const argument of frame.args) if (argument.role === AdviceArgumentRole.Time)
     return courseContinuationDuration(frame, true) ? frame : undefined;
 }

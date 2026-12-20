@@ -14241,6 +14241,29 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
 }
 
 const closedCourseEventArguments = new WeakMap<HpsgClauseContext, readonly HpsgSign[]>();
+const witnessedCourseEvents = new WeakMap<HpsgClauseContext, WeakMap<HpsgSign, HpsgSign | null>>();
+
+function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundaries,
+  sign: HpsgSign, owner: AdviceFrame): HpsgSign | undefined {
+  let memo = witnessedCourseEvents.get(context);
+  if (!memo) witnessedCourseEvents.set(context, memo = new WeakMap());
+  const known = memo.get(sign);
+  if (known !== undefined) return known ?? undefined;
+  const after = sign.span.end, waiting = intrinsicActionDirective(selectedActionOrigin(owner))?.pendingEvent;
+  let lastTime = waiting?.end ?? -1;
+  for (const argument of owner.args)
+    if (argument.role === AdviceArgumentRole.Time && argument.span && argument.span.end > lastTime)
+      lastTime = argument.span.end;
+  const timeEnd = lastTime < 0 ? -1 : exactSourceTokenIndex(context.tokens, "ends", lastTime) + 1;
+  let event: HpsgSign | undefined;
+  if (after < timeEnd) {
+    const group = closedEventCoordination(context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "disjunction", !!waiting) ??
+      closedEventCoordination(context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction", !!waiting);
+    if (group && selectedCourseEventDaughters(context, sign, group)) event = group;
+  }
+  memo.set(sign, event ?? null);
+  return event;
+}
 
 /** The same grounded source interface lets the chart rank each local
  * operand once before the original utterance relation folds them. */
@@ -14362,18 +14385,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       // The Action nominates the extent, not the result. The Event rule
       // proves its actual grouped daughters, and the original receiver
       // must still bind that entire group to this Course.
-      let lastTime = -1;
-      for (const argument of owner.args)
-        if (argument.role === AdviceArgumentRole.Time && argument.span && argument.span.end > lastTime)
-          lastTime = argument.span.end;
-      const timeEnd = lastTime < 0 ? -1 : exactSourceTokenIndex(context.tokens, "ends", lastTime) + 1;
-      if (after < timeEnd && timeEnd <= end) {
-        const group = closedEventCoordination(context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "disjunction") ??
-          closedEventCoordination(context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction");
-        if (group && selectedCourseEventDaughters(context, sign, group)) {
-          const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, group);
-          if (closed && !complete(closed, group)) return;
-        }
+      const group = witnessedCourseEvent(context, starts, sign, owner);
+      if (group && group.span.end <= end) {
+        const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, group);
+        if (closed && !complete(closed, group)) return;
       }
       for (const { sign: position } of starts[after] ?? []) {
         if (!position || position.span.end > end) continue;
@@ -15259,7 +15274,25 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const guardEnd = frontedGuardEnd(starts);
     const { inside, initialEnd, signedTime } = prohibitionInteriors(context, starts);
     const limit = Math.max(measuredConsequentBoundary(context, starts, guardEnd), initialEnd);
+    // The Event is a required source of its owner, not an independent dose.
+    // If it cannot close, even a coded fragment must not borrow its
+    // amount/recurrence and outrank the preceding complete administration.
+    let receivers: Int32Array | undefined;
+    for (let at = 0, through = 0; at < context.limit; at++) {
+      if (through > at) receivers![at] = through;
+      for (const { sign } of starts[at] ?? []) {
+        const owner = sign?.synsem.valence.instructionDirectives?.[0]?.pendingEvent && coursePositionOwner(sign);
+        const event = owner && intrinsicActionDirective(selectedActionOrigin(owner))?.pendingEvent;
+        if (!event) continue;
+        const end = exactSourceTokenIndex(context.tokens, "ends", event.end) + 1;
+        if (end > through) {
+          receivers ??= new Int32Array(context.limit);
+          through = end;
+        }
+      }
+    }
     return sign => {
+      if (receivers?.[sign.span.start]) return false;
       // A governed head or its arguments cannot start inside their directive.
       if (sign.span.start > 0 && (sign.span.start < limit || inside.has(sign.span.start))) return false;
       // A noun inside the compulsory predicate is not an independent
@@ -15873,6 +15906,16 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const proof = coordination?.membership ?? region;
     if (proof?.polarity && (proof.sharedPair || proof.opaqueEnd || proof.separators.some(marker => marker.implicit)))
       publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
+    // A measured Event's unit can be invisible as an independent lexical
+    // sign. Only its actual original Action/Event mother covers that source.
+    for (const row of starts) for (const { sign } of row ?? []) {
+      const action = sign?.synsem.valence.instructionDirectives?.[0]?.pendingEvent && coursePositionOwner(sign);
+      if (!action || !intrinsicActionDirective(selectedActionOrigin(action))?.pendingEvent) continue;
+      const event = witnessedCourseEvent(context, starts, sign!, action);
+      const selection = event && registeredNativeDaughter(UNIFY_ADJACENT, context, sign!, event);
+      if (selection && selection.consumedTokenIndices.length === selection.span.end - selection.span.start)
+        for (const token of selection.consumedTokenIndices) coverage[token] = 1;
+    }
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
       // The lexical rule emits one article for this token, whether or

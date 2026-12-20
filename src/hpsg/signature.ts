@@ -362,6 +362,8 @@ export interface HpsgInstructionRelation {
 }
 
 export interface HpsgInstructionDirective {
+  /** Independently authored Event needed to close this Action at its exact source. */
+  pendingEvent?: TextRange;
   /** A competing short reading leaves this Time to a separate governor. */
   pendingCalendar?: TextRange;
   frame: AdviceFrame;
