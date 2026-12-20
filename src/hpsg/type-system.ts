@@ -757,6 +757,7 @@ const NATIVE_HPSG_TYPES: HpsgTypeDefinition[] = [
     QUANTITY: { valueType: "event-quantity-feature" }, COORDINATION: { valueType: "string" },
     MODIFIER: { valueType: "string" }, ARTICLE: { valueType: "boolean" },
     CONNECTOR: { valueType: "string" }, DAUGHTER: { valueType: "event-syntax-feature" },
+    POSITION_BOUNDARY: { valueType: "boolean" },
     SELECTION: { valueType: "event-selection-feature" }
   } },
   { name: "event-nominal-feature", parents: ["top"], features: {
@@ -783,7 +784,8 @@ const NATIVE_HPSG_TYPES: HpsgTypeDefinition[] = [
     BARE: { valueType: "boolean" }, RECURRING: { valueType: "boolean" }, UNRESOLVED: { valueType: "boolean" },
     CALENDAR_COMPLEMENT: { valueType: "boolean" },
     QUANTITY: { valueType: "event-quantity-feature" },
-    NOMINAL: { valueType: "event-nominal-feature" }, EVENT: { valueType: "string" }, CONNECTOR: { valueType: "string" }
+    NOMINAL: { valueType: "event-nominal-feature" }, EVENT: { valueType: "string" }, CONNECTOR: { valueType: "string" },
+    POSITION_BOUNDARY: { valueType: "boolean" }
   } },
   { name: "event-head-list", parents: ["top"] },
   { name: "event-head-list-end", parents: ["event-head-list"] },

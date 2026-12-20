@@ -1,3 +1,4 @@
+import { distinctPositionOffsets } from "./event-lexicon";
 import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
 import { getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
 import { selectedSpatialRelation } from "../body-site-spatial-wording";
@@ -1237,8 +1238,7 @@ export function projectHpsgSignToState(
         // FHIR has just one repeat.offset and cannot distribute it differently.
         if (excessEvents && schedule.offset === undefined) {
           const event = sign.synsem.cont.eventSelections?.find(e => e.coordination === "conjunction" &&
-            e.daughters.every(d => d.quantity?.minutes !== undefined) &&
-            e.daughters.some(d => d.quantity?.minutes !== e.daughters[0].quantity?.minutes));
+            !e.alternativeDaughters && e.representation === "schedule" && distinctPositionOffsets(e.daughters));
           if (event) state.primaryClause.schedule!.timingText = event.sourceText;
           else {
             // Separate governed Events can share one contradictory cadence.

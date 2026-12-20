@@ -442,7 +442,7 @@ it("gives same-span registered cadence readings their own whole Event interpreta
   } finally { spy.mockRestore(); }
 });
 
-it("keeps postposed cadence outside the same sealed native Event frontier", () => {
+function verifyPostposedFrontier(separator: string) {
   const registration: ParseOptions = { instructionActionMap: {} };
   for (let i = 0; i < 128; i++) registration.instructionActionMap!["other-postposed-action-" + i] = {
     code: "other-" + i, display: "Unused", semanticClass: "prepare", procedural: true
@@ -453,7 +453,7 @@ it("keeps postposed cadence outside the same sealed native Event frontier", () =
   let priorCounts: number[] | undefined;
   for (const width of [2, 4, 8]) for (const options of [undefined, registration]) {
     observations.length = 0;
-    const parsed = parseSig("Take 1 tablet " + terms.slice(0, width).join(" and ") + " " + width + " times daily for 5 days.", options);
+    const parsed = parseSig("Take 1 tablet " + terms.slice(0, width).join(separator) + " " + width + " times daily for 5 days.", options);
     expect(parsed.meta.leftoverText).toBeFalsy();
     const counts = [0, 0];
     for (const observed of observations) {
@@ -470,4 +470,7 @@ it("keeps postposed cadence outside the same sealed native Event frontier", () =
         .toEqual(offsets.slice(0, width).map(offset => [1, 1, offset, 5, undefined]));
     }
   }
-}, 30000);
+}
+
+it("keeps postposed cadence outside the same sealed native Event frontier", () => verifyPostposedFrontier(" and "), 30000);
+it.each([" ", "; "])("bounds the same native positioned Event with lexical boundary %j", verifyPostposedFrontier, 30000);

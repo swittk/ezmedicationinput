@@ -241,7 +241,7 @@ type CompleteEventNominalFields = AssertNoMissingFields<
 type CompleteEventComplementFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventComplement,
     "start" | "end" | "relation" | "quantity" | "recurring" | "cadence" | "unresolved" |
-    "nominalRelation" | "argumentRelation" | "bare" | "nominal" | "immediateSource" | "timing" | "connector">
+    "nominalRelation" | "argumentRelation" | "bare" | "nominal" | "immediateSource" | "timing" | "connector" | "positionBoundary">
 >;
 type CompleteEventSelectionTimingFields = AssertNoMissingFields<
   Exclude<keyof NonNullable<HpsgEventSelection["timing"]>, "schedule" | "arguments" | "instruction" | "anchors">
@@ -313,7 +313,7 @@ const K_MEAL_PATTERN = hashKey("mealPattern"), K_MEMBERS = hashKey("members"), K
 const K_ADJUNCTS = hashKey("adjuncts"), K_PENDING = hashKey("pending");
 const K_SYNSEM = hashKey("synsem"), K_PHASE = hashKey("phase"), K_AUTHORED = hashKey("authored");
 const K_ADMIN_GROUP = hashKey("administrationGroup"), K_ALLOWANCE = hashKey("allowance");
-const K_POSITION_CADENCE = hashKey("positionCadence");
+const K_POSITION_CADENCE = hashKey("positionCadence"), K_POSITION_BOUNDARY = hashKey("positionBoundary");
 const K_DAUGHTERS = hashKey("daughters"), K_DAUGHTER_LINKS = hashKey("daughterLinks"), K_CHOICE = hashKey("choice");
 const K_PHASE_BOUNDARY = hashKey("phaseBoundary"), K_CADENCE_DONOR = hashKey("cadenceDonor");
 const K_REPLACED_POSITION = hashKey("replacedPosition");
@@ -927,7 +927,8 @@ export function equalEventComplement(a: HpsgEventComplement, b: HpsgEventComplem
   if (a.start !== b.start || a.end !== b.end || a.relation !== b.relation ||
       a.recurring !== b.recurring || a.unresolved !== b.unresolved ||
       a.nominalRelation !== b.nominalRelation || a.argumentRelation !== b.argumentRelation ||
-      a.bare !== b.bare || a.timing !== b.timing || a.connector !== b.connector) return false;
+      a.bare !== b.bare || a.timing !== b.timing || a.connector !== b.connector ||
+      a.positionBoundary !== b.positionBoundary) return false;
   if (!equalRange(a.immediateSource, b.immediateSource)) return false;
   if (!equalEventNominal(a.nominal, b.nominal)) return false;
   return (a.quantity === b.quantity || equalStructuredValues(a.quantity, b.quantity)) &&
@@ -2394,6 +2395,7 @@ export class NativeRelationAdmissionHash {
         if (c.bare !== undefined) { h = (h + Math.imul(K_BARE ^ hashBool(c.bare), 0x01000193)) >>> 0; cnt++; }
         if (c.immediateSource !== undefined) { h = (h + Math.imul(K_IMMEDIATE_SRC ^ hashRange(c.immediateSource), 0x01000193)) >>> 0; cnt++; }
         if (c.timing !== undefined) { h = (h + Math.imul(K_TIMING ^ hashStr(c.timing), 0x01000193)) >>> 0; cnt++; }
+        if (c.positionBoundary) { h = (h + Math.imul(K_POSITION_BOUNDARY ^ hashBool(true), 0x01000193)) >>> 0; cnt++; }
         ch = Math.imul(h ^ cnt, 0x01000193) >>> 0;
         this.values.set(c, ch);
       }

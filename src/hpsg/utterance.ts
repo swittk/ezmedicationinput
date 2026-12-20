@@ -12295,6 +12295,10 @@ function fuseTimedMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink, context: HpsgClauseContext,
   completeSource: boolean
 ): HpsgUtteranceMember | undefined {
+  // The original positioned Event already assigns one part of its count
+  // to each selected Time. Generic fusion copies a frequency rather than
+  // adding those parts and would also repeatedly rebuild the position list.
+  if (left.positionCadence && left.positionCadence === right.positionCadence) return;
   const a = left.synsem, b = right.synsem;
   const origin = completeSource && b.head.schedule?.eventWindow && selectedWindowOrigin(left, right, link);
   if (!origin && (link.kind !== "coordination" || left.phase !== right.phase) ||
@@ -33269,8 +33273,8 @@ function preparedDayAlternatives(
     sourceRange: link }] };
 }
 
-function displacedEventConflict(sign: HpsgSign, adjunct: HpsgSynsem): boolean {
-  const cadence = sign.synsem.head.schedule, temporal = sign.synsem.valence.temporal;
+export function displacedEventConflict(sign: HpsgSynsem, adjunct: HpsgSynsem): boolean {
+  const cadence = sign.head.schedule, temporal = sign.valence.temporal;
   return !!cadence && !!temporal?.independentFrequency && !temporal.dailyFrequencyDefault &&
     dailyEventCountConflict(cadence, cadence.timingCode, adjunct.head.schedule?.when);
 }
@@ -33345,7 +33349,7 @@ function sharedEventPositions(
   if (disposition === "review") {
     const selected = combineSigns(left, memberWithSynsem(right, selectPosition(syntax.shared)), context.deps,
       "hpsg.cx.utterance.displaced-event-conflict");
-    return selected && closed(selected) && displacedEventConflict(selected, selected.synsem)
+    return selected && closed(selected) && displacedEventConflict(selected.synsem, selected.synsem)
       ? utterance(selected) : undefined;
   }
   const group = `administration-${range.start}-${range.end}`;
@@ -33364,7 +33368,8 @@ function sharedEventPositions(
   }
   const links: HpsgUtteranceLink[] = [];
   for (let i = 0; i < syntax.links.length; i++)
-    links.push({ kind: "coordination", from: i, to: i + 1, sourceRange: syntax.links[i] });
+    links.push({ kind: "coordination", from: i, to: i + 1, sourceRange: syntax.links[i],
+      ...(syntax.links[i].start === syntax.links[i].end ? { implicit: true as const } : {}) });
   return composeUtteranceDaughters({ kind: "coordination", members, links },
     context, left.span.start === 0 && right.span.end === context.limit);
 }

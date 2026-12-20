@@ -1,9 +1,9 @@
-import { AdviceArgumentRole, type AdviceFrame, type TextRange } from "../types";
+import { AdviceArgumentRole, EventTiming, type AdviceFrame, type TextRange } from "../types";
 import { selectedActionOrigin } from "../action-origin";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { joinIndependentOperands } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
-import { eventDaughterRelation, lexicalEventComplement } from "./event-constituents";
+import { eventDaughterRelation, lexicalEventComplement, localPositionBoundary } from "./event-constituents";
 import { unboundConjunctiveClockPositions } from "./action-scope";
 import type { scalarEventAt as scalarEventLookup } from "./utterance";
 import type { ForestSpanAdmission } from "./constraint-forest";
@@ -337,28 +337,29 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
 /** Mark and join groups through the actual registered production; a scope
  * that observes mutable state cannot certify a permanent chart interior. */
 function closedCoordination(context: HpsgClauseContext, rule: HpsgPhraseRule<HpsgClauseContext>,
-  terms: HpsgSign[], links: HpsgSign[]): HpsgSign | undefined {
+  terms: HpsgSign[], links: (HpsgSign | undefined)[]): HpsgSign | undefined {
   let live = false;
   const accept: HpsgMotherAcceptance = Object.assign(() => true, { observeLive() { live = true; } });
   const group = joinIndependentOperands(terms, (left, firstRight, right) => {
-    const marked = registeredNativeDaughter(rule, context, links[firstRight - 1], right, accept);
-    return marked && registeredNativeDaughter(rule, context, left, marked, accept);
+    const marker = links[firstRight - 1];
+    const operand = marker ? registeredNativeDaughter(rule, context, marker, right, accept) : right;
+    return operand && registeredNativeDaughter(rule, context, left, operand, accept);
   });
   return live ? undefined : group;
 }
 
 /** A bare registered Event and its actual exclusive head/nominal leaves. */
-function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, at: number, hi: number) {
+function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, at: number, hi: number, localPosition = false) {
   const row = rows[at];
-  if (row?.length !== 2) return;
+  if (!row || row.length < 2 || !localPosition && row.length !== 2) return;
   let head: HpsgSign | undefined, term: HpsgSign | undefined, noun: HpsgSign | undefined;
   for (const {sign} of row) {
     if (!sign) return;
     const syntax = sign.synsem.cont.eventSyntax;
-    if (syntax?.kind === "head" && syntax.heads.length === 1) head = sign;
+    if (syntax?.kind === "head" && syntax.heads.length === 1 && !head) head = sign;
     else if (syntax?.kind === "phrase" && syntax.selection.kind === "complement" && syntax.selection.representation === "schedule" &&
-        syntax.selection.daughters.length === 1 && syntax.selection.timing?.arguments.length === 1) term = sign;
-    else return;
+        syntax.selection.daughters.length === 1 && syntax.selection.timing?.arguments.length === 1 && !term) term = sign;
+    else if (!localPosition || sign.type !== "instruction-sign" && sign.type !== "connector-sign") return;
   }
   if (!head || !term || head.span.end >= term.span.end) return;
   const event = term.synsem.cont.eventSelections?.[0];
@@ -367,6 +368,20 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
       !argument?.span ||
       !event?.daughters[0].nominal.event || event.daughters[0].bare || event.daughters[0].quantity ||
       event.daughters[0].nominal.adjuncts?.length || event.daughters[0].nominal.locations?.length) return;
+  if (localPosition) for (const { sign } of row) {
+    if (sign === head || sign === term) continue;
+    if (!sign || sign.warnings?.length || sign.construction || !only(sign.synsem.head) ||
+        sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
+    const { valence, cont } = sign.synsem;
+    if (sign.type === "instruction-sign" && sign.span.end === term.span.end &&
+        valence.patientInstruction?.text === event.sourceText && only(valence.patientInstruction, "text") &&
+        only(valence, "patientInstruction") && only(cont, "clauseKind")) continue;
+    const relation = cont.instructionRelationMarkers?.[0];
+    if (sign.type !== "connector-sign" || sign.span.end !== head.span.end || !only(valence) ||
+        !only(cont, "instructionRelationMarkers") || cont.instructionRelationMarkers?.length !== 1 ||
+        !relation || relation.implicit || (event.daughters[0].relation ?? event.daughters[0].argumentRelation ??
+          event.daughters[0].nominalRelation) !== relation.kind) return;
+  }
   for (let i = at + 1; i < term.span.end; i++) for (const {sign} of rows[i] ?? []) {
     if (!sign || i !== head.span.end || sign.span.end !== term.span.end) return;
     const syntax = sign.synsem.cont.eventSyntax;
@@ -386,7 +401,7 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
 /** A measured Event still uses the same two registered receiving operations.
  * Its quantity must uniquely own the exact preceding intrinsic leaves. */
 function closedMeasuredEvent(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, at: number, hi: number,
-  rule: HpsgPhraseRule<HpsgClauseContext>, measure: HpsgSign): HpsgSign | undefined {
+  rule: HpsgPhraseRule<HpsgClauseContext>, measure: HpsgSign, localPosition = false): HpsgSign | undefined {
   const measured = measure.synsem.cont.eventSyntax;
   const end = measure.span.end;
   if (measure.span.start !== at || end >= hi || measure.warnings?.length ||
@@ -399,7 +414,7 @@ function closedMeasuredEvent(scalarEventAt: typeof scalarEventLookup, context: H
         !only(sign.synsem.head) || !only(sign.synsem.valence) || !only(sign.synsem.cont, "eventSyntax") ||
         sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
   }
-  const plain = closedPlainEvent(scalarEventAt, context, rows, end, hi);
+  const plain = closedPlainEvent(scalarEventAt, context, rows, end, hi, localPosition);
   const head = plain?.head.synsem.cont.eventSyntax;
   if (!plain || head?.kind !== "head" || head.heads[0].relation !== "before" && head.heads[0].relation !== "after") return;
   let live = false;
@@ -414,14 +429,40 @@ function closedMeasuredEvent(scalarEventAt: typeof scalarEventLookup, context: H
   return result;
 }
 
+/** The actual lexical Immediate is a scope modifier only when the
+ * original Event construction selects it on this exact Time daughter. */
+function closedImmediateEvent(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, at: number, hi: number,
+  rule: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const row = rows[at];
+  if (row?.length !== 2) return;
+  let immediate: HpsgSign | undefined, schedule: HpsgSign | undefined;
+  for (const { sign } of row) {
+    if (!sign || sign.warnings?.length) return;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "nominal" && syntax.nominal.event?.timing === EventTiming.Immediate) immediate = sign;
+    else if (sign.type === "schedule-sign" && sign.synsem.head.schedule?.when?.length === 1 &&
+        sign.synsem.head.schedule.when[0] === EventTiming.Immediate) schedule = sign;
+    else return;
+  }
+  if (!immediate || schedule?.span.end !== immediate.span.end) return;
+  const term = closedPlainEvent(scalarEventAt, context, rows, immediate.span.end, hi, true)?.term;
+  if (!term) return;
+  let live = false;
+  const accept: HpsgMotherAcceptance = Object.assign(() => true, { observeLive() { live = true; } });
+  const selected = registeredNativeDaughter(rule, context, immediate, term, accept);
+  const event = selected?.synsem.cont.eventSelections?.[0], daughter = event?.daughters[0];
+  return !live && event?.daughters.length === 1 && daughter?.quantity?.minutes === 0 && daughter.immediateSource
+    ? selected : undefined;
+}
+
 /** Return the actual closed homogeneous Event built by the original registered
  * rule, not permission to hide its interior from the rest of the grammar.
  * A consumer must separately establish that it owns this entire frontier. */
 export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, lo: number, hi: number,
   rule: HpsgPhraseRule<HpsgClauseContext>, mode: "conjunction" | "disjunction", allowSingle = false,
   acceptsPostposed?: (end: number) => boolean,
-  inactiveMeasureReading?: (sign: HpsgSign, measure: HpsgSign) => boolean): HpsgSign | undefined {
-  const terms: HpsgSign[] = [], links: HpsgSign[] = [];
+  inactiveMeasureReading?: (sign: HpsgSign, measure: HpsgSign) => boolean, unmarked = false): HpsgSign | undefined {
+  const terms: HpsgSign[] = [], links: (HpsgSign | undefined)[] = [];
   let at = lo, finish = hi;
   while (at < hi) {
     const row = rows[at];
@@ -435,8 +476,9 @@ export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup,
       if (measure) for (const {sign} of row)
         if (sign !== measure && (!sign || !inactiveMeasureReading(sign, measure))) return;
     }
-    const term = measure ? closedMeasuredEvent(scalarEventAt, context, rows, at, hi, rule, measure)
-      : closedPlainEvent(scalarEventAt, context, rows, at, hi)?.term;
+    const term = measure ? closedMeasuredEvent(scalarEventAt, context, rows, at, hi, rule, measure, unmarked)
+      : closedPlainEvent(scalarEventAt, context, rows, at, hi, unmarked)?.term ??
+        (unmarked ? closedImmediateEvent(scalarEventAt, context, rows, at, hi, rule) : undefined);
     if (!term) return;
     terms.push(term);
     at = term.span.end;
@@ -445,14 +487,27 @@ export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup,
     // frontier. The caller still invokes the actual registered receiver.
     if (acceptsPostposed?.(at)) { finish = at; break; }
     let link: HpsgSign | undefined, twinEnd: number | undefined;
+    if (unmarked && rows[at]?.some(({ sign }) => sign?.synsem.cont.eventSyntax?.kind === "measure" ||
+        sign?.synsem.cont.eventSyntax?.kind === "head")) {
+      links.push(undefined);
+      continue;
+    }
     for (const {sign} of rows[at] ?? []) {
       if (!sign) return;
+      if (unmarked && !link && rows[at]!.length === 1 && localPositionBoundary(sign)) {
+        link = sign;
+        continue;
+      }
       const syntax = sign.synsem.cont.eventSyntax, marker = sign.synsem.cont.coordinationMarker;
       if (syntax?.kind === "connector" && syntax.coordination === mode && !link) link = sign;
-      else if (marker?.coordination !== mode || marker.implicit || !marker.sourceRange ||
+      else if (marker?.coordination !== mode || !marker.sourceRange ||
           marker.sourceRange.start !== context.tokens[at].sourceStart || marker.sourceRange.end !== context.tokens[sign.span.end - 1].sourceEnd ||
           twinEnd !== undefined || !only(sign.synsem.head) ||
-          !only(sign.synsem.valence) || !only(sign.synsem.cont, "coordinationMarker") ||
+          !only(sign.synsem.valence) || !only(sign.synsem.cont, "coordinationMarker", "instructionRelationMarkers") ||
+          marker.implicit && (!unmarked || sign.synsem.cont.instructionRelationMarkers?.length !== 1 ||
+            !sign.synsem.cont.instructionRelationMarkers[0].implicit ||
+            !equalStructuredValues(sign.synsem.cont.instructionRelationMarkers[0].sourceRange, marker.sourceRange)) ||
+          !marker.implicit && sign.synsem.cont.instructionRelationMarkers?.length ||
           sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
       else twinEnd = sign.span.end;
     }

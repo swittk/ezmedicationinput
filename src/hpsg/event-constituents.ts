@@ -19,6 +19,7 @@ import {
   EventTiming, type TextRange
 } from "../types";
 import { LexKind } from "../lexer/token-types";
+import { hardConditionDelimiter } from "./condition-source";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { hasTimingAbbreviationMeaning, hasDayOfWeekMeaning, hasRouteMeaning, hasPrnMeaning } from "../lexer/meaning";
 import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "../maps";
@@ -47,7 +48,7 @@ import {
   ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
-  eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation, MEAL_ANCHOR_BY_DAYPART,
+  distinctPositionOffsets, eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation, MEAL_ANCHOR_BY_DAYPART,
   qualifiesDaypartEvent, type EventOffsetQuantity
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
@@ -139,6 +140,8 @@ export interface HpsgEventComplement extends HpsgEventHead {
   /** Relation selection can specialize a bare daypart into its corresponding meal. */
   timing?: EventTiming;
   connector: string;
+  /** Actual neutral source boundary retained by a completed local Time list. */
+  positionBoundary?: true;
 }
 export interface HpsgEventSelection {
   kind: "complement" | "coordination" | "relation-coordination" | "daypart-relation";
@@ -186,7 +189,8 @@ export type HpsgEventSyntax =
   | { kind: "measure"; quantity: EventOffsetQuantity; start: number }
   | { kind: "measure-choice"; quantity: EventOffsetQuantity; tail: Extract<HpsgEventSyntax, { kind: "tail" }>; start: number }
   | { kind: "connector"; connector: string; coordination: "conjunction" | "disjunction" }
-  | { kind: "tail"; connector: string; coordination: "conjunction" | "disjunction"; daughter: HpsgEventSyntax }
+  | { kind: "tail"; connector: string; coordination: "conjunction" | "disjunction"; daughter: HpsgEventSyntax;
+      positionOnly?: true }
   | { kind: "clock-reference"; head: HpsgEventHead; nominal: HpsgEventNominal;
       argument: AdviceArgument; components: NonNullable<AdviceArgument["components"]>;
       link?: { connector: string; range: TextRange } }
@@ -1191,6 +1195,48 @@ interface EventConclusion {
 }
 type EventFact = EventConclusion | "article" | "calendar";
 
+/** Only independently headed, executable Time can own one position.
+ * A bare noun, unresolved range, shared recurrence or Activity is not a peer. */
+function localPositionDaughter(daughter: HpsgEventComplement): boolean {
+  return !!daughter.nominal.event && !daughter.unresolved &&
+    !daughter.quantity?.ranged && !daughter.quantity?.bound && !daughter.quantity?.comparator &&
+    !daughter.cadence && !daughter.recurring && (daughter.relation === "before" || daughter.relation === "after" ||
+      !daughter.relation && !daughter.quantity && (daughter.argumentRelation === AdviceRelation.On ||
+        daughter.nominalRelation === AdviceRelation.On));
+}
+
+function localPositionSelection(value: HpsgEventSyntax | undefined): HpsgEventSelection | undefined {
+  if (!value) return;
+  if (value.kind === "positions") {
+    if (value.cadence || !value.shared.cont.eventSyntax) return;
+    value = value.shared.cont.eventSyntax;
+  }
+  if (value.kind !== "phrase" || value.selection.representation !== "schedule" ||
+      value.selection.coordination === "disjunction" || value.selection.alternativeDaughters) return;
+  for (const daughter of value.selection.daughters) if (daughter.bare || !localPositionDaughter(daughter)) return;
+  return value.selection;
+}
+
+/** An existing neutral clause connector can mark local independently headed
+ * Time; it is not licensed to join material, Activities or across a sentence. */
+export function localPositionBoundary(sign: HpsgSign): boolean {
+  const token = sign.tokens[0], { cont } = sign.synsem, markers = cont.instructionRelationMarkers;
+  return sign.type === "connector-sign" && !sign.construction && sign.tokens.length === 1 && !sign.warnings?.length &&
+    token.kind === LexKind.Separator && hardConditionDelimiter(token) && !isSentenceBoundaryChar(token.original, 0) &&
+    !cont.coordinationMarker && markers?.length === 1 && markers[0].implicit === true &&
+    relationHasSemanticClass(markers[0].kind, "sequence");
+}
+
+function localPositionPair(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  before: HpsgEventSelection, after: HpsgEventSelection, marker?: string): EventFact | undefined {
+  if (before.start !== left.span.start || before.end !== left.span.end || after.end !== right.span.end ||
+      (marker ? after.start <= before.end : after.start !== before.end)) return;
+  const following = marker ? [{ ...after.daughters[0], connector: marker, positionBoundary: true as const },
+    ...after.daughters.slice(1)] : after.daughters;
+  return eventMother(context, left, "event-coordination-phrase", { kind: "phrase",
+    selection: selection(context, before.start, after.end, [...before.daughters, ...following], "coordination", "conjunction") });
+}
+
 function eventMother(context: HpsgClauseContext, left: HpsgSign, type: HpsgType, syntax: EventResult,
   headSide: "left" | "right" = "left"): EventConclusion | undefined {
   // A material accompaniment has no temporal offset slot. Its nominal
@@ -1218,26 +1264,22 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, type: HpsgType,
         daughter.nominal.kind === "activity" && daughter.relation === daughters[0].relation &&
         (!index || daughter.bare && !LIST_SEPARATORS.has(daughter.connector)))) return undefined;
   if (syntax.kind === "phrase" && syntax.selection.coordination === "conjunction") {
-    const daughters = syntax.selection.daughters, first = daughters[0].quantity;
+    const daughters = syntax.selection.daughters;
     // Different overt timing measures require the existing regimen conjunction
     // construction. One recurrence cannot assign its first offset to both.
-    if (daughters.every(daughter => selectedTiming(daughter) &&
-        (!daughter.quantity || daughter.quantity.minutes !== undefined)) &&
-        daughters.some(daughter => daughter.quantity?.minutes !== first?.minutes ||
-          daughter.quantity?.bound !== first?.bound)) {
+    if (distinctPositionOffsets(daughters) && daughters.every(daughter => selectedTiming(daughter))) {
       // A single nominal can discharge both overt directional heads.
       // Retain each measured adjunct until the Amount selects the pair.
       const heads = left.synsem.cont.eventSyntax;
-      if (!daughters.every(daughter => daughter.nominal.event && !daughter.quantity?.ranged &&
-          !daughter.quantity?.bound && !daughter.quantity?.comparator && !daughter.cadence && !daughter.recurring &&
-          (daughter.relation === "before" || daughter.relation === "after"))) return;
+      if (!daughters.every(daughter => localPositionDaughter(daughter))) return;
       // Independently headed Events contribute an ordered position each.
       // Coordinated directional heads can still share one original nominal;
       // in that reading the head itself supplies the link's left endpoint.
       const positions = syntax.selection.kind === "relation-coordination" && heads?.kind === "head" &&
           heads.coordination === "conjunction" ? heads.heads
         : syntax.selection.kind === "coordination" && daughters.every((d, i) =>
-            !d.bare && (!i || coordinationConnectorKind(d.connector) === "conjunction")) ? daughters : undefined;
+            !d.bare && (!i || !d.connector || d.positionBoundary || LIST_SEPARATORS.has(d.connector) ||
+              coordinationConnectorKind(d.connector) === "conjunction")) ? daughters : undefined;
       if (!positions || positions.length < 2) return;
       const groups: HpsgEventSelection[] = [], links: TextRange[] = [];
       let found = 0;
@@ -1245,8 +1287,10 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, type: HpsgType,
         const head = positions[i], begin = found;
         const previous = i ? positions[i - 1] : undefined;
         if (previous) {
-          if (previous.end >= head.start) return;
-          links.push(sourceRange(context, previous.end, head.start));
+          if (previous.end > head.start) return;
+          const boundary = context.tokens[head.start].sourceStart;
+          links.push(previous.end === head.start ? { start: boundary, end: boundary }
+            : sourceRange(context, previous.end, head.start));
         }
         while (found < daughters.length && daughters[found].start === head.start) found++;
         if (found === begin) return;
@@ -2469,7 +2513,7 @@ function combineEventNonHeadNominal(
           immediate === r && index < immediatePhrase.selection.daughters.length - 1 ? daughter : {
             ...daughter, quantity,
             immediateSource: sourceRange(context, immediate.nominal.start, immediate.nominal.end),
-            ...(immediate === r ? { end: right.span.end } : {})
+            ...(immediate === r ? { end: right.span.end } : !index ? { start: left.span.start } : {})
           }));
       // Scope may later be selected by the actual prepared consumer. Retain
       // the real child, rather than reconstructing an unqualified alternative.
@@ -2756,7 +2800,7 @@ const enum EventSlot {
   ComplementList = 32, Displacement = 64, Clock = 128,
   Site = 256, Amount = 512, Constraint = 1024, Action = 2048, Actions = 4096,
   Activity = 8192, Conjunct = 16384, Product = 32768, Daypart = 65536,
-  Modifiable = 131072, Time = 262144, Bounded = 524288, MeasureList = 1048576, Positions = 2097152, PositionCadence = 4194304
+  Modifiable = 131072, Time = 262144, Bounded = 524288, MeasureList = 1048576, Positions = 2097152, PositionCadence = 4194304, PositionPeer = 8388608
 }
 
 /** These are the same clinical obligations for an indexed and a
@@ -2927,7 +2971,7 @@ export function positionedCadence(sign: HpsgSign): boolean {
 
 function eventDemand(sign: HpsgSign): number {
   const value = sign.synsem.cont.eventSyntax;
-  if (!value) return 0;
+  if (!value) return localPositionBoundary(sign) ? EventSlot.PositionPeer : 0;
   if (value.kind === "clock-reference") return value.link ? EventSlot.Clock : EventSlot.Connector;
   const clinical = clinicalEventSlots(value);
   switch (value.kind) {
@@ -2942,9 +2986,10 @@ function eventDemand(sign: HpsgSign): number {
       (value.coordination === "disjunction" ? EventSlot.Displacement : EventSlot.Positions) |
       (LIST_SEPARATORS.has(value.connector) ? EventSlot.Connector : 0);
     case "phrase": return clinical | EventSlot.Time | EventSlot.Phrase | EventSlot.ComplementList |
+      (localPositionSelection(value) ? EventSlot.PositionPeer : 0) |
       (openEventDisplacement(value.selection) ? EventSlot.Displacement : 0);
     case "nominal": return clinical | nominalContinuation(value.nominal);
-    case "positions": return value.cadence ? 0 : EventSlot.ComplementList | EventSlot.PositionCadence;
+    case "positions": return value.cadence ? 0 : EventSlot.ComplementList | EventSlot.PositionCadence | EventSlot.PositionPeer;
     case "tail": return clinical;
   }
 }
@@ -2965,10 +3010,10 @@ function syntacticEventSupply(value: HpsgEventSyntax): number {
   switch (value.kind) {
     case "head": return EventSlot.Head;
     case "nominal": return nominalSupply(value.nominal);
-    case "phrase": return EventSlot.Phrase;
-    case "positions": return value.cadence ? 0 : EventSlot.Positions;
+    case "phrase": return EventSlot.Phrase | (localPositionSelection(value) ? EventSlot.PositionPeer : 0);
+    case "positions": return value.cadence ? 0 : EventSlot.Positions | EventSlot.PositionPeer;
     case "connector": return EventSlot.Connector;
-    case "tail": return value.daughter.kind === "head" ? EventSlot.HeadList :
+    case "tail": return value.positionOnly ? EventSlot.PositionPeer : value.daughter.kind === "head" ? EventSlot.HeadList :
       value.daughter.kind === "measure" || value.daughter.kind === "measure-choice" ? EventSlot.MeasureList : EventSlot.ComplementList;
     case "measure-choice": return EventSlot.Displacement;
     case "measure": return licensesTrailingEventOffset(value.quantity) ? EventSlot.Displacement : 0;
@@ -3093,6 +3138,8 @@ function eventEquations(context: HpsgClauseContext) {
             new Set(sign.consumedTokenIndices).size === end - start, sites?.id, selected?.id, conjunctions?.id] });
         } else if (syntax) {
           ports.push({ kind: "nominal", origin: syntaxMeaning(syntax, true) });
+        } else if (left && localPositionBoundary(sign)) {
+          ports.push({ kind: "value", value: s.cont.instructionRelationMarkers });
         }
         // The left constituent reads its leading token only. Right tokens
         // may have independent lexical support, including a clock linker.
@@ -3183,7 +3230,7 @@ function eventEquations(context: HpsgClauseContext) {
     if (fact === undefined) {
       const value = deduceEvent(context, left, right);
       fact = value && typeof value !== "string"
-        ? { ...value, left: left.synsem.cont.eventSyntax!, right: right.synsem } : value ?? false;
+        ? { ...value, left: left.synsem.cont.eventSyntax, right: right.synsem } : value ?? false;
       row.set(r, fact);
     }
     return typeof fact === "object" ? supportedEvent(fact, left, right) : fact;
@@ -3284,12 +3331,12 @@ function eventSlots(value: HpsgEventSyntax, add: (origin: object) => void,
 }
 
 type SupportedEvent = EventConclusion & {
-  left: HpsgEventSyntax;
+  left?: HpsgEventSyntax;
   right: HpsgSynsem;
 };
 
 function supportedEvent(fact: SupportedEvent, left: HpsgSign, right: HpsgSign): EventConclusion {
-  const l = left.synsem.cont.eventSyntax!, r = right.synsem.cont.eventSyntax;
+  const l = left.synsem.cont.eventSyntax, r = right.synsem.cont.eventSyntax;
   if (l === fact.left && (r ? r === fact.right.cont.eventSyntax : right.synsem === fact.right)) return fact;
   const bindings = new Map<object, object>();
   function bind(old: HpsgEventSyntax, actual: HpsgEventSyntax) {
@@ -3299,7 +3346,7 @@ function supportedEvent(fact: SupportedEvent, left: HpsgSign, right: HpsgSign): 
     let i = 0;
     eventSlots(actual, input => bindings.set(inputs[i++], input));
   }
-  bind(fact.left, l);
+  if (fact.left && l) bind(fact.left, l);
   if (r) bind(fact.right.cont.eventSyntax!, r);
   else {
     bindings.set(fact.right, right.synsem);
@@ -3350,7 +3397,7 @@ function supportedEvent(fact: SupportedEvent, left: HpsgSign, right: HpsgSign): 
       case "tail": return { ...value, daughter: result(value.daughter) as HpsgEventSyntax };
       case "phrase": return { kind: "phrase", selection: selection(value.selection) };
       case "offset-groups": return { ...value, groups: value.groups.map(selection), shared: selection(value.shared) };
-      case "positions": return { ...(l.kind === "positions" ? l : value), cadence: value.cadence && current(value.cadence) };
+      case "positions": return { ...(l?.kind === "positions" ? l : value), cadence: value.cadence && current(value.cadence) };
       default: return value;
     }
   }
@@ -3449,6 +3496,22 @@ function deduceEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   // list. Its exact daughters remain in the shared native selection.
   if (l?.kind === "positions" && !l.cadence && !r && positionedCadence(right))
     return eventMother(context, left, "event-coordination-phrase", { ...l, cadence: right.synsem });
+  if (!l && localPositionBoundary(left) && r && localPositionSelection(r))
+    return eventMother(context, left, "event-coordination-tail", {
+      kind: "tail", connector: left.tokens[0].original, coordination: "conjunction", daughter: r, positionOnly: true
+    }, "right");
+  if (l && r) {
+    const before = localPositionSelection(l);
+    if (r.kind === "tail" && r.positionOnly) {
+      const after = localPositionSelection(r.daughter);
+      return before && after && localPositionPair(context, left, right, before, after, r.connector);
+    }
+    const after = before && localPositionSelection(r);
+    if (before && after) {
+      const joined = localPositionPair(context, left, right, before, after);
+      if (joined) return joined;
+    }
+  }
   if (l?.kind === "positions" && r?.kind === "tail" && r.coordination === "conjunction")
     l = l.shared.cont.eventSyntax;
   if (l?.kind === "connector" && l.coordination === "conjunction" && r?.kind === "positions" && !r.cadence)
@@ -3553,6 +3616,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
   daughterRelation: eventDaughterRelation,
   daughterKeys: [
     { left: ordinaryEventDaughter, right: ordinaryEventDaughter },
+    { left: localPositionBoundary, right: sign => !!localPositionSelection(sign.synsem.cont.eventSyntax) },
     { left: ordinaryEventDaughter, right: implicitEventDaughter },
     { left: sign => !!(eventDemand(sign) & EventSlot.PositionCadence), right: positionedCadence },
     { left: sign => sign.synsem.cont.eventSyntax?.kind === "measure",
@@ -3575,10 +3639,10 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
   ],
   combine(context, left, right, acceptMother, deduction) {
     const l = left.synsem.cont.eventSyntax;
-    if (!l) return;
+    if (!l && !localPositionBoundary(left)) return;
     const r = right.synsem.cont.eventSyntax;
     // This veto reads the current winner, never a permanent failure.
-    if (l.kind === "head" && r?.kind === "nominal" && r.nominal.kind === "opaque" &&
+    if (l?.kind === "head" && r?.kind === "nominal" && r.nominal.kind === "opaque" &&
         r.nominal.adjuncts?.length && activityOwnsOpaqueNominal(context, left, right, r.nominal, acceptMother?.observeLive)) return;
     const plan = eventPlan(context), fact = plan.deduce(left, right);
     if (!fact) return;

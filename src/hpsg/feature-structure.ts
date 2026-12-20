@@ -403,7 +403,8 @@ function eventHeadsFeature(heads: readonly HpsgEventHead[]): HpsgFeatureNode {
         IMMEDIATE_END: featureAtom(head.immediateSource.end, "number")
       } : {}),
       ...(head.timing ? { EVENT: featureAtom(head.timing) } : {}),
-      ...(head.connector ? { CONNECTOR: featureAtom(head.connector) } : {})
+      ...(head.connector ? { CONNECTOR: featureAtom(head.connector) } : {}),
+      ...(head.positionBoundary ? { POSITION_BOUNDARY: featureAtom(true, "boolean") } : {})
     });
     members = featureNode("event-head-list-cell", { FIRST: node, REST: members });
   }
@@ -460,8 +461,12 @@ function eventSyntaxFeature(syntax: HpsgEventSyntax): HpsgFeatureNode {
   }
   if (syntax.kind === "connector" || syntax.kind === "tail") {
     values.CONNECTOR = featureAtom(syntax.connector); values.COORDINATION = featureAtom(syntax.coordination);
-    values.REQUIRES = featureAtom(syntax.kind === "connector" ? "right-conjunct" : "left-conjunct");
-    if (syntax.kind === "tail") values.DAUGHTER = eventSyntaxFeature(syntax.daughter);
+    values.REQUIRES = featureAtom(syntax.kind === "connector" ? "right-conjunct" :
+      syntax.positionOnly ? "left-position" : "left-conjunct");
+    if (syntax.kind === "tail") {
+      values.DAUGHTER = eventSyntaxFeature(syntax.daughter);
+      if (syntax.positionOnly) values.POSITION_BOUNDARY = featureAtom(true, "boolean");
+    }
   }
   if (syntax.kind === "clock-reference") {
     values.HEADS = eventHeadsFeature([syntax.head]);

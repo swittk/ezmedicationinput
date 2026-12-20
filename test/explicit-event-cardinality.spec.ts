@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, EventTiming, FhirPeriodUnit, formatSig, importCanonicalCourse, lintSig,
+  AdviceArgumentRole, calculateTotalUnits, EventTiming, FhirPeriodUnit, formatSig, importCanonicalCourse, lintSig,
   nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type FhirDosage
 } from "../src";
 
@@ -227,5 +227,77 @@ it("retains a trailing count conflict without scheduling an invented dose", () =
     expect(new Set(rows[0].schedule?.recurrence?.anchors)).toEqual(new Set(["ACM", "ACD", "PCV", "PCM"]));
     expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
     expect(() => nextDueDoses(wire, day)).toThrowError(conflict);
+  }
+});
+
+it.each([" ", ", ", "; "])("retains the same whole written count with typed Time delimiter %j", separator => {
+  const phrase = ["immediately before breakfast", "at noon", "at bedtime"].join(separator);
+  const parsed = parseSig("Take 1 tablet " + phrase + " twice daily");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.filter(warning => warning.includes(code))).toHaveLength(1);
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 2, anchors: ["ACM", "NOON", "HS"] });
+    expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
+    expect(rows[0].schedule?.code?.text).toBe(phrase);
+    expect(() => nextDueDosesDetailed(wire, query)).toThrowError(conflict);
+    expect(() => calculateTotalUnits({ ...query, dosage: wire })).toThrowError(conflict);
+  }
+});
+
+it("leaves a later measured recipient independent across a local position boundary", () => {
+  const parsed = parseSig("Take 1 tablet 30 minutes before breakfast 15 minutes before dinner take 2 capsules daily");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.amounts?.[0].quantity.unit,
+      row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset]))
+      .toEqual([[1, "tab", ["ACM"], 30], [2, "cap", ["ACV"], 15]]);
+  }
+});
+
+it("keeps a hard sentence boundary from creating a false shared cadence", () => {
+  const parsed = parseSig("Take 1 tablet 30 minutes before breakfast. Take 2 capsules 15 minutes before dinner once daily");
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: 30 });
+    expect(rows[0].schedule?.recurrence?.frequency).toBeUndefined();
+    expect(rows[0].schedule?.recurrence?.anchors).not.toContain("ACV");
+  }
+});
+
+
+it("retains the original matching count on three unequal coordinates, without creating a fourth Immediate", () => {
+  const parsed = parseSig("Take 1 tablet immediately before breakfast; at noon; at bedtime 3 times daily");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.some(warning => warning.includes(code))).toBe(false);
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+      row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset]))
+      .toEqual([[1, 1, ["ACM"], 0], [1, 1, ["NOON"], undefined], [1, 1, ["HS"], undefined]]);
+    const later = { ...query, eventClock: { ACM: "08:00", NOON: "12:00", HS: "21:00" }, limit: 6 };
+    expect(nextDueDosesDetailed(wire, later).map(dose => dose.time))
+      .toEqual(["2027-01-02T08:00:00+00:00", "2027-01-02T12:00:00+00:00", "2027-01-02T21:00:00+00:00",
+        "2027-01-03T08:00:00+00:00", "2027-01-03T12:00:00+00:00", "2027-01-03T21:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...later, dosage: wire }).totalUnits).toBe(3);
+  }
+});
+
+it("retains a registered Time noun and the complete numeric cadence suffix", () => {
+  const phrase = "30 minutes before wardbell 15 minutes before dinner";
+  const parsed = parseSig("Take 1 tablet " + phrase + " 1 time daily", {
+    instructionConceptMap: { wardbell: { code: "wardbell", display: "Ward bell",
+      role: AdviceArgumentRole.Time, eventTiming: EventTiming.Breakfast } }
+  });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.filter(warning => warning.includes(code))).toHaveLength(1);
+  for (const wire of views(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["ACM", "ACV"] });
+    expect(rows[0].schedule?.code?.text).toBe(phrase);
+    expect(() => nextDueDosesDetailed(wire, query)).toThrowError(conflict);
   }
 });
