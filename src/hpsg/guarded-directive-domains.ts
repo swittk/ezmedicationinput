@@ -6699,7 +6699,8 @@ export function procedureSequenceHead(value: IndependentActionInput): value is S
   return (value.kind === "scalar-unification" || value.kind === "guarded-scalar" && value.localProcedureScope === true) &&
     // An independently timed or PRN procedure keeps its own recipient.
     // Its marker cannot move those qualifiers onto the following dose.
-    value.procedureCadence !== "bound" && !value.schedule && !value.prn &&
+    !value.schedule && !value.prn &&
+    !(value.procedureCadence === "bound" && value.procedureSequence?.singleDuration) &&
     value.members === 1 && !value.preparationBinding &&
     value.pendingStart === undefined && value.pendingEnd === undefined && value.pendingProcedureAdjunctEnd === undefined &&
     !value.directiveScope && !(value.traits & (SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose)) &&
