@@ -5673,7 +5673,9 @@ export function composeScopePredicateConstraint(
   // away from the preceding medication's already typed predicate.
   // A registered local predicate selects this existing unmeasured member. It
   // does not turn its local cadence into an administration-level guard.
-  const nominalNeed = !leftPredicate && (!predicate.clinical || predicate.localPredicate) && !predicate.marked && !predicate.leadingDelimiter &&
+  const nominalNeed = !predicate.leadingDelimiter &&
+    (leftPredicate ? predicate.clinical && predicate.marked && predicate.localPredicate :
+      !predicate.marked && (!predicate.clinical || predicate.localPredicate)) &&
     target.kind === "scalar-unification" && target.members === 1 && target.independentAdvice &&
     (target.procedureCadence === "owner" || target.procedureCadence === "bound");
   if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !(fronted && target.followUp) &&
@@ -7052,9 +7054,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           right: sparse.right | (!state.implicit ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" && independentProcedureBoundary(state))
         return state.markerSide === "leading" ? { left: sparse.left, right: sparse.right | MeasuredSuccessor } :
-          { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole : 0) | MeasuredSuccessor, right: sparse.right };
+          { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole : 0) | MeasuredSuccessor, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
-        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole : 0) | 32, right: sparse.right | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
+        return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole : 0) | 32, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
@@ -7236,6 +7238,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // interface. Use the latter only for an actual selected Need or Time.
       if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scope-predicate")
         return composeScopePredicateConstraint(a.localNeed, b);
+      if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && b.localNeed)
+        return composeScopePredicateConstraint(a, b.localNeed);
       const receiver = a.kind === "procedure-sequence" ? b.kind === "scalar-unification" &&
         (b.procedureCadence || position) && a.localNeed || undefined : a;
       if ((receiver?.kind === "scalar-unification" || receiver?.kind === "guarded-scalar" && receiver.localProcedureScope) &&
