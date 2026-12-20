@@ -1833,10 +1833,11 @@ function matchProceduralActionAt(
               }
             }
           }
-          // Under an endpoint or unresolved limit the warning selects
-          // the governor. Only its weekday nominal remains open.
+          // A terminal Clock has already selected the complete governed
+          // weekday on this warning. As with an endpoint or incomplete
+          // limit, only the weekday nominal remains open.
           if (withholdingDaughters.length && (argument.relation === AdviceRelation.Until ||
-              pendingHour && (argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In)))
+              (pendingHour || terminalClock) && (argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In)))
             temporalStart = nominalStart;
           const followingComplement = frame.args.some(candidate => candidate !== argument &&
             (candidate.role !== AdviceArgumentRole.Time || candidate === terminalClock || candidate === pendingHour) &&
