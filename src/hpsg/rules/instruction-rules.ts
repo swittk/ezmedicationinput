@@ -3723,6 +3723,8 @@ function matchLicensedInstructionBody(
     let opaqueCoordinated = false;
     let literalHasTemporalDependency = false;
     let unresolvedNumericNominal = false;
+    let articleNominal = false;
+    let opaqueNominalEnd: number | undefined;
     let opaqueDurationEnd = -1;
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
     for (; cursor < context.limit; cursor += 1) {
@@ -3829,6 +3831,19 @@ function matchLicensedInstructionBody(
         // A registered nonfinite Activity closes its adjacent temporal governor
         // inside an opaque directive; it is not a new independent command.
         const directive = intrinsicActionDirective(selectedHead);
+        // A determiner can also select an uncoded noun whose surface is a
+        // registered bare verb. Keep the separate verb reading; neither a
+        // selected argument nor an explicit directive is nominal evidence.
+        if (unresolvedSeparatedBody && articleNominal && !opaqueNegative && !selectedHead.args.length &&
+            !selectedHead.modality && !selectedHead.polarity && directive &&
+            !directive.explicit && !directive.dependent && !directive.implicitComplement &&
+            directive.head.start === token.sourceStart && directive.head.end === selectedHead.span.end) {
+          const terminal = actionMatchAt(context.tokens, cursor, context.options);
+          if (terminal && context.tokens[cursor + terminal.length - 1]?.sourceEnd === selectedHead.span.end) {
+            const end = cursor + terminal.length;
+            if (end === context.limit || isInstructionSeparator(context, end)) opaqueNominalEnd = end;
+          }
+        }
         const governor = bodyTokens[bodyTokens.length - 1];
         const nominal = opaqueBody && directive?.activityForm === "nonfinite" && !directive.explicit &&
           governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal")
@@ -3924,6 +3939,9 @@ function matchLicensedInstructionBody(
       }
       if (bodyTokens.length && styleInstructionEndsBeforeSite(context, bodyTokens, token)) break;
       bodyTokens.push(token);
+      if (unresolvedSeparatedBody)
+        articleNominal = INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(token)) ||
+          articleNominal && opaqueNominalWord(context, cursor);
       if (unresolvedSeparatedBody && (token.kind === LexKind.Number || token.kind === LexKind.NumberRange))
         unresolvedNumericNominal = true;
     }
@@ -4121,5 +4139,12 @@ function matchLicensedInstructionBody(
     // the procedural head. Preserve both lexical alternatives and close the
     // opaque daughter through the existing coordinator construction.
     const coordinated = opaqueCoordinationTail(context, head);
-    return coordinated ? [head, coordinated] : [head];
+    const readings = coordinated ? [head, coordinated] : [head];
+    if (opaqueNominalEnd !== undefined && !hasStructuredInstruction) {
+      const tokens = bodyTokens.concat(context.tokens.slice(cursor, opaqueNominalEnd));
+      const nominal = opaqueSourceInstruction(context, tokens, consumed);
+      if (head.administrationNote) nominal.administrationNote = rangeFromTokens(tokens)!;
+      readings.push(nominal);
+    }
+    return readings;
 }

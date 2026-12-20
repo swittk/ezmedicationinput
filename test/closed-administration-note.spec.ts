@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, type ParseOptions } from "../src";
+import { getMedicationInstructionAction, importCanonicalCourse, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const options: ParseOptions = { instructionActionMap: { redrop: {
   code: "redrop", display: "Redrop", semanticClass: "administration", procedural: false,
@@ -64,6 +64,49 @@ describe("closed authored advice in an administration", () => {
       expect(m.schedule?.recurrence?.anchors).toBeUndefined();
       expect(m.additionalInstructions?.map(note => note.text)).toEqual(["curious green label"]);
       expect(m.asNeeded).toBe(true);
+    }
+  });
+});
+
+describe("uncoded nominal and independently licensed verb at the same spelling", () => {
+  const extension: ParseOptions = { instructionActionMap: { wern: {
+    ...getMedicationInstructionAction("cause")!, code: "wern", aliases: ["wern"], display: "Wern",
+    i18n: { en: "wern" }
+  } } };
+  it.each([
+    ["Due to an unforeseen cause", {}], ["Due to an early wash", {}],
+    ["Due to the long drive", {}], ["Due to a possible wern", extension]
+  ] as const)("keeps the complete uncoded adjunct without inventing an independent command: %s", (note, options) => {
+    const p = parseSig("Instill 1 drop in the left eye. Take 2 tablets daily. " + note + ".", options);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const source of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(source))).stages.flatMap(s => s.administrations);
+      expect(rows.map(row => [row.amounts?.[0].quantity.value, row.amounts?.[0].quantity.unit,
+        row.target?.coding?.[0].code, row.schedule?.recurrence?.frequency])).toEqual([
+        [1, "drop", "1290031003", undefined], [2, "tab", undefined, 1]
+      ]);
+      expect(rows[0].additionalInstructions ?? []).toHaveLength(0);
+      expect(rows[1].additionalInstructions?.map(row => [row.text, row.coding?.code])).toEqual([[note, undefined]]);
+      expect(rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? [])).toHaveLength(0);
+    }
+  });
+
+  it("does not absorb a separate signed directive or the complement of a warning", () => {
+    for (const [text, actions] of [
+      ["Due to the long drive. Do not drive.", ["drive"]],
+      ["May cause drowsiness.", ["cause"]],
+      ["Due to an unforeseen cause. Call the doctor.", ["call"]]
+    ] as const) {
+      const p = parseSig("Take 1 tablet at 09:00. " + text);
+      expect(p.meta.leftoverText).toBeFalsy();
+      for (const form of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+        const c = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+        const rows = c.stages.flatMap(s => s.administrations);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].amounts?.[0].quantity.value).toBe(1);
+        expect(rows[0].schedule?.recurrence?.clocks).toEqual(["09:00:00"]);
+        expect(rows[0].syntax?.instructionGraph?.actions?.map(action => action.predicate.lemma)).toEqual(actions);
+      }
     }
   });
 });
