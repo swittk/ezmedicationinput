@@ -305,7 +305,8 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
   // A saturated phrase can still be part of a larger open sentence. Its
   // first token must be at an actual registered independent boundary.
   if (!beginsIndependentDirective(context, sign.span.start)) return false;
-  if (sign.synsem.valence.instructionConditionAntecedents?.length) return guardedInstruction(sign);
+  if (sign.synsem.valence.instructionConditionAntecedents?.length)
+    return !pendingConditionalTarget(sign.synsem) && guardedInstruction(sign);
   // The next predicate selects its own consequent, not this nominal. Without
   // that owner the ordinary procedure-sequence construction can still relate
   // both Actions; a complete local frame alone cannot cut that relation.
