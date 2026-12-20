@@ -2472,11 +2472,13 @@ function displacedPosition(context: HpsgClauseContext, left: HpsgSign, right: Hp
 /** An already closed conditional warning can retain its own selected scope after a real
  * independent delimiter. Giving it the ordinary pending-link reading must not move its
  * condition onto the preceding regimen or authorize an open medication recipient. */
-function independentClosedWarningBody(left: HpsgSign, right: HpsgSign): boolean {
+function independentClosedWarningBody(left: HpsgSign, right: HpsgSign, context?: HpsgClauseContext): boolean {
   const link = utteranceLink(left), body = right.synsem.cont.utterance;
   if (link?.kind !== "independent" || !link.implicit || link.condition || !body ||
-      body.pending && connectiveSigns.get(body.pending) !== left || body.links.length || body.members.length !== 1)
-    return false;
+      body.pending && connectiveSigns.get(body.pending) !== left) return false;
+  if (context && isSentenceBoundaryChar(context.state.input, link.sourceRange.start) &&
+      closedSignedSentenceRun(body, context)) return true;
+  if (body.links.length || body.members.length !== 1) return false;
   const member = body.members[0], { head, valence, cont } = member.synsem;
   const actions = valence.instructionActions, guards = valence.instructionConditionAntecedents;
   // A closed signed command is an independent instruction as well as an
@@ -2505,8 +2507,35 @@ function independentClosedWarningBody(left: HpsgSign, right: HpsgSign): boolean 
   return true;
 }
 
+/** A folded run still contains every explicit warning and its actual
+ * hard start. It can receive the next outer delimiter as a closed body. */
+function closedSignedSentenceRun(body: HpsgUtterance, context: HpsgClauseContext): boolean {
+  for (const link of body.links) if (link.kind !== "independent" || !link.implicit || link.condition ||
+      !isSentenceBoundaryChar(context.state.input, link.sourceRange.start)) return false;
+  for (const member of body.members) {
+    const { head, valence, cont, nonlocal } = member.synsem;
+    const actions = valence.instructionActions, directives = valence.instructionDirectives;
+    if (!actions?.length || directives?.length !== actions.length || member.choice ||
+        head.dose || head.schedule || head.method || valence.prn || valence.instructionCondition ||
+        valence.instructionConditionAntecedents?.length || cont.guard || cont.condition ||
+        nonlocal?.scopeRequirements?.length || actions[0].span.start !== member.sourceRange.start ||
+        actions[actions.length - 1].span.end !== member.sourceRange.end) return false;
+    let previous = member.sourceRange.start;
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i], directive = directives[i];
+      if (directive.frame !== action || !directive.explicit || directive.dependent || directive.complementRelation ||
+          action.polarity !== AdvicePolarity.Negate || action.modality || action.span.start < previous ||
+          !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", action.span.start))) return false;
+      for (const argument of action.args) if (!argument.span || argument.span.start < action.span.start ||
+          argument.span.end > action.span.end) return false;
+      previous = action.span.end;
+    }
+  }
+  return body.members.length > 0;
+}
+
 function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
-  if (!selectedClauseAdjunct(left, right, context) || independentClosedWarningBody(left, right)) return false;
+  if (!selectedClauseAdjunct(left, right, context) || independentClosedWarningBody(left, right, context)) return false;
   // The delimiter can attach this procedure to a measured recipient. Its
   // independently closed Action is still a valid next procedure or phase.
   if (closedIndependentProcedure(right, context.options, context)) return false;
@@ -16805,8 +16834,10 @@ function join(
       }
     }
   }
+  const independentWarningRun = connective.implicit && connective.kind === "independent" && !condition &&
+    isSentenceBoundaryChar(context.state.input, connective.sourceRange.start) && closedSignedSentenceRun(b, context);
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
-    !timedLocalProcedure && !independentLimit &&
+    !timedLocalProcedure && !independentLimit && !independentWarningRun &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative
@@ -18077,7 +18108,10 @@ function independentInstructionBody(sign: HpsgSign, context?: HpsgClauseContext,
   // A closed prohibition can also head an independent warning sequence.
   // A delimiter that coordinates both signed heads belongs to their
   // existing list construction. A free separator supplies only scope.
-  if (!frontedMeasuredWarning(sign, context) && (sign.span.start || !independentInstructionHead(sign, true))) return false;
+  // The source index only observes the closed body. The constructed
+  // pair checks whether it begins at a registered independent boundary.
+  const independentStart = !context || beginsIndependentDirective(context, sign.span.start);
+  if (!frontedMeasuredWarning(sign, context) && (!independentStart || !independentInstructionHead(sign, true))) return false;
   if (!adjunct) return true;
   const boundary = adjunct.synsem.cont.clinicalAdjunct?.programBoundary;
   return !!boundary?.implicit && !implicitCoordinationDelimiter(connectiveSigns.get(boundary));

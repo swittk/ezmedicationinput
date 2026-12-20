@@ -39,7 +39,7 @@ import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgum
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
-import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
@@ -13146,7 +13146,7 @@ function groundedSentenceRegion(
   const { tokens } = context;
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
-  let anchored = !!signed, covered = start, witnessed = start, localInstructionStart = end;
+  let anchored = !!signed, covered = start, witnessed = signed?.closed ? end : start, localInstructionStart = end;
   let localDay = false, localDayConjunction = false, hasLocalReference = false;
   if (requireIndependentSupport && allowSelectedLocalInstruction && retainPhaseDependencies) {
     scan: for (let i = start; i < end; i++) {
@@ -13428,15 +13428,18 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
  * same native recipient as a measured Method, without opening a medication
  * schedule. Keep the complete source and actual selected Action. */
 function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalBoundaries,
-  start: number, end: number): HpsgSign | undefined {
+  start: number, end: number, signedPlan?: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>): HpsgSign | undefined {
   let result: HpsgSign | undefined;
-  const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  const signed = !!signedPlan;
+  let plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   function candidate(sign: HpsgSign, owner: AdviceFrame): boolean {
     const { head, valence, cont, nonlocal } = sign.synsem;
     const action = valence.instructionActions?.[0];
     if (!action || valence.instructionActions?.length !== 1 || selectedActionOrigin(action) !== owner ||
         sign.span.start !== start || sign.span.end !== end || sign.consumedTokenIndices.length !== end - start ||
-        action.span.end !== context.tokens[end - 1].sourceEnd || sign.warnings?.length || head.dose ||
+        action.span.end !== context.tokens[end - 1].sourceEnd ||
+        (signed && (action.polarity !== AdvicePolarity.Negate || action.modality)) ||
+        sign.warnings?.length || head.dose ||
         head.method || head.schedule || valence.prn || valence.instructionCondition || cont.utterance ||
         nonlocal?.scopeRequirements?.length || !selectedDirectiveClosure(sign).closed) return true;
     if (result && !equalStructuredValues(result.synsem, sign.synsem)) return false;
@@ -13445,18 +13448,26 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
   }
   for (const { sign } of starts[start] ?? []) {
     const action = sign?.synsem.valence.instructionActions?.[0];
-    if (!sign || !action || sign.span.end > end || !selectsFinalArgument(sign) ||
-        action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+    if (!sign || !action || sign.span.end > end || action.modality ||
         sign.synsem.valence.instructionReferences?.length || sign.synsem.valence.instructionCondition ||
         sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.guard) continue;
-    const definition = frameActionDefinition(action, context.options);
-    if (definition?.semanticClass !== "observe" || !definition.procedural || definition.definesDose ||
-        definition.primaryAdministrationHead || definition.administrationMethod) continue;
+    if (signed) {
+      if (sign.span.end === end || action.polarity !== AdvicePolarity.Negate ||
+          !sign.synsem.valence.instructionDirectives?.[0]?.explicit) continue;
+      const source = scalarScopeConstraint(sign, context.options, context);
+      if (source?.kind !== "scalar-unification" || source.displacedClock !== "signed-recipient") continue;
+    } else {
+      if (!selectsFinalArgument(sign) || action.force !== AdviceForce.Sequence || action.polarity) continue;
+      const definition = frameActionDefinition(action, context.options);
+      if (definition?.semanticClass !== "observe" || !definition.procedural || definition.definesDose ||
+          definition.primaryAdministrationHead || definition.administrationMethod) continue;
+    }
     const owner = selectedActionOrigin(action);
     if (sign.span.end === end) {
       if (!candidate(sign, owner)) return;
       continue;
     }
+    plan ??= signedPlan?.() ?? orderedRightOperands(UNIFY_ADJACENT, context, "port");
     for (const { sign: cadence } of plan(sign, starts[sign.span.end])) {
       if (cadence.span.end > end || !cadence.synsem.valence.temporal?.independentCadence ||
           !cadence.synsem.head.schedule?.period || cadence.warnings?.length) continue;
@@ -13617,13 +13628,20 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
 /** Observe the actual registered Action/coordinator incidence at this
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
-function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
+  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>) {
   // A sequence delimiter alone does not establish an independent signed
   // host. Use the same boundary as the original directive receiver.
   if (!beginsIndependentDirective(context, start)) return;
   type Link = NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
   const members: AdviceFrame[] = [], separators: Link[] = [];
   const owners = new Set<AdviceFrame>(), links = new Set<Link>();
+  const single = () => {
+    const closed = closedIndependentDirective(context, starts, start, end, plan);
+    if (!closed) return;
+    const owner = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed } as const;
+  };
   let at = start;
   for (;;) {
     let owner: AdviceFrame | undefined;
@@ -13655,11 +13673,11 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       link = marker;
       after = sign.span.end;
     }
-    if (!link || after === undefined || after >= end) return;
+    if (!link || after === undefined || after >= end) return members.length === 1 ? single() : undefined;
     separators.push(link);
     at = after;
   }
-  if (members.length > 1) return { members, separators, polarity: AdvicePolarity.Negate, owners, links } as const;
+  return members.length > 1 ? { members, separators, polarity: AdvicePolarity.Negate, owners, links, closed: undefined } as const : single();
 }
 
 /** The same grounded source interface lets the chart rank each local
@@ -13673,9 +13691,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   let start = 0, hasProduct = false, hasSigned = false;
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
+  let signedPlan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
+  const localSignedPlan = () => signedPlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
   for (let i = 0; i <= cuts.length; i++) {
     const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
-    const signed = localSignedSentence(context, starts, start, end);
+    const signed = localSignedSentence(context, starts, start, end, localSignedPlan);
     let scalar = false, coordinated = false;
     if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, kind => {
       if (kind === "scalar") scalar = true;
@@ -13700,6 +13720,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const localSigned = (sign: HpsgSign, scope: NonNullable<ReturnType<typeof localSignedSentence>>) => {
     const { valence, nonlocal } = sign.synsem;
     const actions = valence.instructionActions, edges = valence.instructionCoordinations;
+    if (scope.closed) return actions?.length === 1 && selectedActionOrigin(actions[0]) === scope.members[0] &&
+      !sign.warnings?.length && equalStructuredValues(sign.synsem, scope.closed.synsem);
     return actions?.length === scope.members.length && !!edges &&
       edges.length === scope.separators.length && !sign.warnings?.length && !nonlocal?.scopeRequirements?.length &&
       selectedDirectiveClosure(sign).closed && ownsSignedMembers(actions, edges, scope);
