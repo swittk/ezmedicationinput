@@ -19296,7 +19296,23 @@ function extendCore(
           : adjunct.synsem.valence.temporal?.independentCadence && !adjacent.valence.prn && !adjunct.synsem.valence.prn))) return;
   // A closed advice scope has an authored Action and predicate of its
   // own. It does not distribute that Action across preceding dose phases.
-  const localAdvice = headSide === "left" && (localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
+  // If the adjacent Action consumes the complete calendar as its own Time
+  // and leaves no administration schedule, the earlier members cannot
+  // inherit that same daughter as an unowned medication calendar.
+  let selectedCalendar: HpsgSign | undefined;
+  if (headSide === "left" && edge > 0 && !value.pending && !adjacent.head.dose && !adjacent.head.schedule &&
+      atEdge?.length === 1 && atEdge[0].span.end === edgeMember.sourceRange.end && scheduleAdjunct(adjunct) &&
+      !conditional && !targets && !mealRelation && !completedCourseEdge) {
+    const original = memberSigns.get(edgeMember)!;
+    if (original.span.end === adjunct.span.start) {
+      const local = scope(original, adjunct, context, "left", undefined, false, false, false, false, undefined, true);
+      const frame = local?.synsem.valence.instructionActions?.[0];
+      if (local && frame && !local.synsem.head.schedule && frame !== atEdge[0] &&
+          frame.span.start === atEdge[0].span.start && frame.span.end === sourceRange(adjunct).end)
+        selectedCalendar = local;
+    }
+  }
+  const localAdvice = headSide === "left" && (selectedCalendar || localMannerAdvice(adjunct) || locallyOwnedScopedAdvice(adjunct) ||
     closedRecipientAdvice(adjunct, adjunct.construction?.kind === "head-marker" ? 1 : 0, AdjunctSlot.Independent, context));
   const distribute = !localAdvice && (earlier !== undefined || preparation || markedCalendar && anatomical || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase)));
@@ -19875,7 +19891,7 @@ function extendCore(
       !adjunct.synsem.head.schedule && adjunct.synsem.valence.instructionActions?.length &&
       canPlanNativeUnification(context.deps) &&
       negativeAdjunct(adjunct) && administration(original) ? "administration" : undefined;
-    const boundEdge = index === edge && (recipientSelection ?? completedCourseEdge);
+    const boundEdge = index === edge && (recipientSelection ?? completedCourseEdge ?? selectedCalendar);
     const selected = boundEdge || ((anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
