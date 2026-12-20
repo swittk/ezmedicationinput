@@ -4283,7 +4283,7 @@ function measuredCalendarTarget(sign: HpsgSign, context?: HpsgClauseContext): Sc
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const point = target.timeOfDay?.length === 1 && frame.span.end > end
     ? solePendingTimeArgument(frame, end) : undefined;
-  const signedDay = !target.clockLimit;
+  const signedDay = !target.clockLimit && !target.incompleteClockWindow;
   if (point) {
     if (!isClockTimeArgument(point) || point.normalized !== target.timeOfDay![0] ||
         point.relation !== AdviceRelation.On || frame.modality || holds[0].requiresNegation ||
@@ -5632,8 +5632,15 @@ function composeScalarConstraintFields(
   // production owns allocation (including no matching position).
   // A local weekday or date on a positioned Time needs that same
   // measured owner unless a bounded recurrence already selects it.
+  // A selected dose can take a day or date exception before its cadence.
+  // A position exception still needs an existing schedule.
+  const pendingCadence = (exclusion || left.calendarExclusion) && !left.schedule && !left.positionedTime &&
+    !!(left.traits & SIGN_TRAIT_BITS.dose) && left.scopeOwner && !left.preparationBinding &&
+    (left.members === 1 && selected.construction.kind === "head-adjunct" && selected.construction.headSide === "left" ||
+     !left.members && (left.type === "dose-sign" || left.type === "clause-sign") && selected.construction.kind === "generic");
   if (exclusion) {
-    if (!left.schedule || left.calendarExclusion || operation !== "unify" ||
+    if (!left.schedule && (!pendingCadence || right.calendarExclusion === "position") ||
+        left.calendarExclusion || operation !== "unify" ||
         selected.construction.headSide === "right") return;
     if (right.calendarExclusion === "position" || left.positionedTime && !left.boundedRecurrence) {
       if (left.members !== 1 && !measuredPreparationRecipient(left) ||
@@ -5644,7 +5651,8 @@ function composeScalarConstraintFields(
   // A later Time adjunct refines an already restricted head. An
   // unsaturated Calendar adjunct has no head for that Time to select.
   const carryExclusion = left.calendarExclusion && left.type !== "clinical-adjunct-sign" &&
-    left.schedule && !right.calendarExclusion && right.courseQualifier &&
+    !right.calendarExclusion && (left.schedule ? right.courseQualifier :
+      pendingCadence && right.schedule && right.type === "schedule-sign") &&
     !right.members && !(right.traits & SIGN_TRAIT_BITS.dose) &&
     operation === "unify" && selected.construction.headSide !== "right";
   if (left.calendarExclusion && !carryExclusion || right.calendarExclusion && !exclusion) return;
