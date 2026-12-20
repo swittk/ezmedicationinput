@@ -5,8 +5,11 @@ const settings = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00
 
 describe("elapsed start and local recurrence have independent native roles", () => {
   it.each([
+    ["Take 1 tablet after 6 hours", 1, ["06:00"], undefined],
+    ["Take 2 tablets after 30 minutes every 8 hours", 2, ["00:30", "08:30", "16:30"], undefined],
     ["Take 1 tablet in 6 hours", 1, ["06:00"], undefined],
     ["Take 1 tablet in 3 hours every 5 hours", 1, ["03:00", "08:00", "13:00"], undefined],
+    ["Instill 2 drops in the right eye after 2 hours every 4 hours", 2, ["02:00", "06:00", "10:00"], "1290032005"],
     ["Instill 2 drops in the right eye in 2 hours every 4 hours", 2, ["02:00", "06:00", "10:00"], "1290032005"],
   ] as const)("keeps the amount and occurrence timing in %s", (text, amount, times, siteCode) => {
     const result = parseSig(text);

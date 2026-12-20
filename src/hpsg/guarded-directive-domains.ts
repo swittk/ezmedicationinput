@@ -2307,7 +2307,7 @@ function registeredElapsedStartEndAt(context: HpsgClauseContext, at: number): nu
 }
 
 function isFixedElapsedStartArgument(argument: AdviceFrame["args"][number]): boolean {
-  return isElapsedRepeatReference(argument) && argument.relation === AdviceRelation.In &&
+  return isElapsedRepeatReference(argument) &&
     !argument.quantity?.range && !argument.quantity?.comparator && fixedElapsedStartUnit(argument.quantity?.unit);
 }
 

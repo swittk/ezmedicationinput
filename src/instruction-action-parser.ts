@@ -6761,6 +6761,14 @@ function appendFrameTemporalTail(
         result.span = rangeFor(parts, temporalIndex + 1, semanticEnd, offset);
       pushArgument(args, result);
     }
+  } else if (nextTemporal && duration?.quantity && duration.span &&
+      relationHasGrammarFeature(nextTemporal, "durationComplement") &&
+      duration.span.start === offset + parts[temporalIndex + 1]?.sourceStart &&
+      duration.span.end === offset + parts[semanticEnd - 1]?.sourceEnd &&
+      (!options?.instructionConceptMap || !resolveMedicationInstructionConcept(duration.text, options))) {
+    // An exact registered measure is the governor's Duration daughter, not
+    // the otherwise opaque Activity used for an unrecognized event nominal.
+    pushArgument(args, { ...duration, relation: nextTemporal });
   } else if (nextTemporal && temporalIndex >= 0) {
     const eventStart = temporalIndex + 1;
     const sourceEvent = trimSemanticText(sourceFor(parts, eventStart, semanticEnd, input));
