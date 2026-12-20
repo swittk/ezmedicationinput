@@ -109,6 +109,24 @@ describe("a preposed need predicate on a communication directive", () => {
     }
   });
 
+  it.each([",", " then"])("keeps each clock, condition and follow-up with its own dose (%s)", marker => {
+    const source = "Take 1 tablet at 08:00" + marker + " PRN call clinic after 1 hour. " +
+      "Take 2 tablets at 18:00" + marker + " if fever persists page the doctor after breakfast";
+    for (const input of views(source, page)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(members.map(member => !!member.asNeeded)).toEqual([false, false]);
+      expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "call" },
+        args: [{ role: "object", text: "clinic" }, { role: "duration", relation: "after", quantity: { value: 1, unit: "h" } }] }]);
+      expect(members[1].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "page-practitioner" },
+        args: [{ role: "object", text: "the doctor" }, { role: "time", relation: "after", text: "breakfast" }] }]);
+      for (const member of members) expect(member.syntax?.instructionGraph?.relations?.map(link => link.kind))
+        .toEqual(marker === "," ? ["if"] : ["then", "if"]);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2026-10-21T08:00:00+00:00", "2026-10-21T18:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(3);
+    }
+  });
+
   it("keeps an authored event on the recipient directive", () => {
     for (const input of views("Take 1 tablet now, PRN call clinic after breakfast")) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];

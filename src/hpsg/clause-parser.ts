@@ -15103,20 +15103,29 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
               !head.dose.defaulted && !head.dose.unresolvedAmount ||
             !head.dose && (hasSelectedQualifiedProduct(sign.synsem) || indicatedAdministrationHead(head, valence)));
       }
-      if (!measuredDose) return false;
-      // Coordination can live on the original scalar sign rather than on an
-      // Utterance. Check its actual Action endpoints, not just the number of
-      // Actions. An OR, open reference or unselected adjunct is not this proof.
+      if (!measuredDose || valence.instructionReferences?.length || owner.polarity || owner.modality ||
+          !selectedActionOwnsMethod(owner, head.method)) return false;
+      // A bounded Action may be a coordination daughter or the actual
+      // recipient of a locally closed condition. The latter does not
+      // owe a conjunction and is not an independently free nominal.
       const links = valence.instructionCoordinations;
-      if (links?.length !== frames.length - 1 || valence.instructionReferences?.length ||
-          owner.polarity || owner.modality || !selectedActionOwnsMethod(owner, head.method)) return false;
+      if (links?.length && links.length !== frames.length - 1) return false;
+      let scoped: Set<AdviceFrame> | undefined;
+      if (ranges && sign.synsem.cont.scopeClosed) for (const scope of sign.synsem.cont.scopedAdministrations ?? []) {
+        const condition = scope.condition, target = condition.frames;
+        if (condition.predicateDaughter?.alternative || target.length !== 1 || scope.head.dose?.actionBinding) continue;
+        const frame = target[0];
+        if (condition.targetStart === frame.span.start && condition.targetEnd === frame.span.end)
+          (scoped ??= new Set()).add(frame);
+      }
       let measured = 0;
       for (let i = 0; i < frames.length; i++) {
-        const frame = frames[i];
+        const frame = frames[i], origin = selectedActionOrigin(frame);
         if (frame.polarity || frame.modality) return false;
-        if (selectedActionOrigin(frame) === selectedActionOrigin(owner)) measured++;
-        else if (!frame.args.length || !independentProcedureNominal(frame, context.options, true)) return false;
-        if (i && (links[i - 1].coordination !== "conjunction" ||
+        if (origin === selectedActionOrigin(owner)) measured++;
+        else if (!scoped?.has(frame) && (!links?.length || !frame.args.length ||
+            !independentProcedureNominal(frame, context.options, true))) return false;
+        if (i && links?.length && (links[i - 1].coordination !== "conjunction" ||
             links[i - 1].left !== frames[i - 1] || links[i - 1].right !== frame)) return false;
       }
       return measured === 1 && selectedDirectiveClosure(sign).closed;
@@ -15269,8 +15278,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       const link = (left: HpsgSign, right: HpsgSign, previous?: HpsgSign) => {
         const owners = signedScopes.get(right.span.start);
         // A terminal conditional follow-up can attach to the actual
-        // measured member without inheriting its dose or timing.
-        const advice = previous?.synsem.head.dose && right.synsem.valence.instructionConditionAntecedents?.[0];
+        // measured member without inheriting its dose or timing. A new
+        // measured right operand owns its own adjunct and is not one itself.
+        const advice = previous?.synsem.head.dose && !right.synsem.head.dose && right.synsem.valence.instructionConditionAntecedents?.[0];
         const followUp = advice && advice.frames.length === 1 && isFollowUpAction(advice.frames[0]);
         const annex = annexCandidates.get(right);
         if (annex && terminalDelimiter(left) && left.span.end === right.span.start)
