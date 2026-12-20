@@ -3675,20 +3675,21 @@ export function selectCoordinatedAdministrationComplements(
     marker.coordination === "conjunction" &&
     !marker.implicit && ownSite.end <= link.start &&
     link.end <= coordinatedAmount.start;
-  // An ungoverned Time may be selected directly by the measured
-  // Action without an Event phrase. Its bare anchor, both authored
-  // Amounts and their link must exhaust the provisional Object.
+  // Two independently authored Amounts and their connective can exhaust a
+  // provisional Object. A local bare Time is optional; only its actual
+  // recipient can contribute coverage. Never discard residual wording.
   const anchors = first.valence.temporal?.eventAnchors;
   const anchor = anchors?.length === 1 ? anchors[0] : undefined;
-  const bareObject = separateDose && ownAmount && coordinatedAmount && anchor?.bare && !anchor.relation &&
-    anchor.selectedScope === "administration" && anchor.owner && selectedActionOrigin(anchor.owner) === origin &&
-    ownAmount.end <= anchor.sourceRange.start && anchor.sourceRange.end <= link.start &&
+  const localAnchor = anchor?.bare && !anchor.relation && anchor.selectedScope === "administration" &&
+    anchor.owner && selectedActionOrigin(anchor.owner) === origin && ownAmount &&
+    ownAmount.end <= anchor.sourceRange.start && anchor.sourceRange.end <= link.start ? anchor.sourceRange : undefined;
+  const bareObject = separateDose && ownAmount && coordinatedAmount &&
     owner.args.find(a => {
       if (a.role !== AdviceArgumentRole.Object || a.relation || a.quantity || !a.span ||
           a.span.end !== coordinatedAmount.end || !unannotatedCoordinatedArgument(a)) return false;
       const amount = a.span.start === ownAmount.start ? ownAmount : introducedAmountRange(left, ownAmount);
       return a.span.start === amount.start && coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
-        a.span, [amount, anchor.sourceRange, link, coordinatedAmount]);
+        a.span, localAnchor ? [amount, localAnchor, link, coordinatedAmount] : [amount, link, coordinatedAmount]);
     });
   if (!actualTime.length && !siteCoordination && !localBound && !bareObject && !frontedTime) return undefined;
   const rightSite = coordinatedSiteRange(right);
