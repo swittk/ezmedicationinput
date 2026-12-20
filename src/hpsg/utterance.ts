@@ -30602,7 +30602,9 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
   if (source?.kind === "scalar-unification" && source.precedingProcedure &&
       left.stage === "scalar-source" && right.stage === "scalar-source" &&
       (left.source.precedingProcedure && !right.source.members ||
-        left.source.localSiteCoordination === "marked-successor" && !!(right.source.traits & SIGN_TRAIT_BITS.dose))) return source;
+        left.source.localSiteCoordination === "marked-successor" && !!(right.source.traits & SIGN_TRAIT_BITS.dose) ||
+        left.source.directiveCoordination === "marked-ancillary" && left.source.localProcedureActivity === "bound" &&
+          !!(right.source.traits & SIGN_TRAIT_BITS["administration-head"]))) return source;
   if (source?.kind === "scalar-unification" && source.precedingProcedure &&
       left.stage === "procedure-program-observation" && left.source.markerSide === "trailing" &&
       right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose &&

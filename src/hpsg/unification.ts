@@ -4920,8 +4920,9 @@ function selectedActionCalendarDaughters(
         return undefined;
       const source = context.sourceText, action = target.valence.instructionActions?.[0], arg = period.argument;
       if (!source || !arg || !action || target.valence.instructionActions?.length !== 1 || target.head.dose ||
-          !(target.head.method?.procedureHead && target.valence.site?.actionOwner === action ||
-            !target.head.method && !target.valence.site && action.args.some(a =>
+          !((target.head.method?.procedureHead || !target.head.method && target.valence.site?.attachmentClass === "procedure") &&
+            target.valence.site?.actionOwner === action ||
+            (!target.head.method || target.head.method.procedureHead) && !target.valence.site && action.args.some(a =>
               a.role === AdviceArgumentRole.Object && !a.relation && !a.quantity)) ||
           calendarSign.span.end !== targetSign.span.start || period.sourceRange.end > action.span.start ||
           action.span.end !== conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)!.sourceEnd) return null;
