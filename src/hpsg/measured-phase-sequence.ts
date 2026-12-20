@@ -2477,38 +2477,27 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     return closePhaseProduct(operands, utterance, finalDelimiter, admit);
   }
   function unambiguousTemporalRoles(part: PhaseExtent): boolean {
-    // A coded nominal can compete with a clockable Event at exactly
-    // these source positions. Resolve that role in the ordinary chart;
-    // calendar coverage alone is not an ownership proof.
-    for (let at = part.amount!.span.end; at < part.end; at++) {
-      for (const { sign } of starts[at] ?? []) {
-        const syntax = sign?.synsem.cont.eventSyntax;
-        if (syntax?.kind !== "phrase" || sign!.span.end > part.end ||
-            syntax.selection.representation === "schedule") continue;
-        for (const { nominal } of syntax.selection.daughters) {
-          const argument = nominal.argument;
-          if (nominal.temporalActivity || argument?.conceptId || argument?.coding?.code ||
-              argument?.codings?.length) return false;
-        }
-      }
-    }
-    return true;
-  }
-  function hasIndependentlyBoundTime(part: PhaseExtent): boolean {
-    if (!closedTemporalGroup(part) && !part.timings.some(calendarPosition)) return false;
-    const plan = partners(EVENT_CONSTITUENT_PHRASE_RULE);
+    const plan = localSelection ? partners(EVENT_CONSTITUENT_PHRASE_RULE) : undefined;
     function immediate(sign: HpsgSign): boolean {
       const syntax = sign.synsem.cont.eventSyntax;
       return syntax?.kind === "nominal" && syntax.nominal.event?.timing === EventTiming.Immediate;
     }
-    // Check actual Event inputs, not just those already projected as a
-    // Schedule. A separate stat occurrence and a qualifier on a neighbor
-    // can share a lexical row. Calendar ownership cannot choose between them.
     for (let at = part.amount!.span.end; at < part.end; at++) {
       for (const { sign } of starts[at] ?? []) {
         const syntax = sign?.synsem.cont.eventSyntax;
-        if (!sign || sign.span.end >= part.end || !syntax ||
-            !immediate(sign) && syntax.kind !== "phrase") continue;
+        if (!sign || sign.span.end > part.end || !syntax) continue;
+        // A coded nominal occupying the same position is still a
+        // competing native argument, not a second inferred schedule.
+        if (syntax.kind === "phrase" && syntax.selection.representation !== "schedule") {
+          for (const { nominal } of syntax.selection.daughters) {
+            const argument = nominal.argument;
+            if (nominal.temporalActivity || argument?.conceptId || argument?.coding?.code ||
+                argument?.codings?.length) return false;
+          }
+        }
+        // An authored immediate occurrence can compete with an adjunct
+        // to its neighbor. Ask the actual Event recipient before closure.
+        if (!plan || sign.span.end === part.end || !immediate(sign) && syntax.kind !== "phrase") continue;
         for (const { sign: next } of plan(sign, starts[sign.span.end])) {
           if (next.span.end > part.end ||
               !(immediate(sign) ? next.synsem.cont.eventSyntax?.kind === "phrase" : immediate(next))) continue;
@@ -2536,9 +2525,13 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     const local = localEventProduct(part);
     return !!local && local.span.start <= first && end <= local.span.end;
   }
+  // An explicit local connective lets the native scalar product prove
+  // the selected temporal arguments together. The resulting complete
+  // member still has to own every source; one lexical Time shape is not
+  // a prerequisite for a valid mixed temporal group.
   if (single && (!pointOnly && !localNeed || localChoice || counted || parts[0].modifier || parts[0].onset ||
       parts[0].openNeed || parts[0].terminalGuard || !unambiguousTemporalRoles(parts[0]) ||
-      (localSelection ? !hasIndependentlyBoundTime(parts[0]) : !closedTemporalGroup(parts[0])))) return;
+      !localSelection && !closedTemporalGroup(parts[0]))) return;
   const conflict = dependent ? conflictingTarget(starts, parts, context.limit) : undefined;
   // An explicit Then keeps its original boundary. Continuation Time
   // resolves on the complete ordered links, so it need not copy every

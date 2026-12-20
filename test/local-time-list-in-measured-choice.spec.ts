@@ -44,7 +44,25 @@ const cases = [
     terms: [{ anchors: ["ACM", "PCV"], actual: ["08:00:00", "18:15:00"] },
       { anchors: ["PCD", "ACV"], actual: ["13:15:00", "17:00:00"] }] },
   { text: "Take 1 tablet after breakfast and before dinner or take 2 tablets at 21:00 only if dizzy",
-    terms: [{ anchors: ["PCM", "ACV"], actual: ["09:15:00", "17:00:00"] }, night], guarded: true }
+    terms: [{ anchors: ["PCM", "ACV"], actual: ["09:15:00", "17:00:00"] }, night], guarded: true },
+  { text: "Take 1 tablet at 20:00 and after dinner or take 2 tablets at 21:00",
+    terms: [{ clocks: ["20:00:00"], anchors: ["PCV"], actual: ["18:15:00", "20:00:00"] }, night] },
+  { text: "Take 1 tablet before breakfast and at 20:00 or take 2 tablets before dinner and at 21:00",
+    terms: [{ clocks: ["20:00:00"], anchors: ["ACM"], actual: ["08:00:00", "20:00:00"] },
+      { clocks: ["21:00:00"], anchors: ["ACV"], actual: ["17:00:00", "21:00:00"] }] },
+  { text: "Take 1 tablet before dinner and at 20:00 or redose 2 tablets at 21:00 and after lunch",
+    terms: [{ clocks: ["20:00:00"], anchors: ["ACV"], actual: ["17:00:00", "20:00:00"] },
+      { clocks: ["21:00:00"], anchors: ["PCD"], actual: ["13:15:00", "21:00:00"] }], custom: true },
+  { text: "Take 1 tablet before breakfast and at 20:00 or take 2 tablets at 21:00 only if dizzy",
+    terms: [{ clocks: ["20:00:00"], anchors: ["ACM"], actual: ["08:00:00", "20:00:00"] }, night], guarded: true },
+  { text: "รับประทาน 1 เม็ดเวลา 20:00 และก่อนนอน หรือรับประทาน 2 เม็ดเวลา 21:00",
+    terms: [{ clocks: ["20:00:00"], anchors: ["HS"], actual: ["20:00:00", "22:30:00"] }, night], thai: true },
+  { text: "รับประทาน 1 เม็ดเวลา 20:00 และก่อนอาหารเช้า หรือรับประทาน 2 เม็ดเวลา 21:00 และก่อนนอน",
+    terms: [{ clocks: ["20:00:00"], anchors: ["ACM"], actual: ["08:00:00", "20:00:00"] },
+      { clocks: ["21:00:00"], anchors: ["HS"], actual: ["21:00:00", "22:30:00"] }], thai: true },
+  { text: "Take 1 tablet at 20:00 or take 2 tablets at 21:00 and after dinner",
+    terms: [{ clocks: ["20:00:00"], actual: ["20:00:00"] },
+      { clocks: ["21:00:00"], anchors: ["PCV"], actual: ["18:15:00", "21:00:00"] }] }
 ];
 
 it.each(cases)("keeps original time daughters jointly inside one selected measured operand: $text", config => {
@@ -52,7 +70,7 @@ it.each(cases)("keeps original time daughters jointly inside one selected measur
   const parsed = parseSig(source, config.custom ? registered : undefined);
   expect(parsed.meta.leftoverText).toBeFalsy();
   const day = "2027-01-04", from = day + "T00:00:00Z";
-  const eventClock = { ACM: "08:00", ACD: "11:00", ACV: "17:00", PCM: "09:15", PCD: "13:15", PCV: "18:15" };
+  const eventClock = { ACM: "08:00", ACD: "11:00", ACV: "17:00", PCM: "09:15", PCD: "13:15", PCV: "18:15", HS: "22:30" };
   for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
     toFhirR5Dosages(parsed.fhir, parsed.course)]) {
     const wire = JSON.parse(JSON.stringify(projection));
