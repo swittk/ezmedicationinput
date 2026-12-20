@@ -2055,10 +2055,13 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
  * keep their own receivers. */
 const FOLLOWING_STEP_CLASSES = new Set(["ingest", "manipulate", "cleanse", "wait", "position", "course-completion", "apply", "administration_pattern"]);
 
+function mannerOnlyPreparation(action: AdviceFrame): boolean {
+  return action.predicate.semanticClass === "prepare" && action.args.length > 0 &&
+    action.args.every(arg => arg.role === AdviceArgumentRole.Manner);
+}
+
 function followingStep(owner: AdviceFrame): boolean {
-  return FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) ||
-    owner.predicate.semanticClass === "prepare" && owner.args.length > 0 &&
-      owner.args.every(arg => arg.role === AdviceArgumentRole.Manner);
+  return FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) || mannerOnlyPreparation(owner);
 }
 
 /** One complete affirmative step that is not itself an administration. */
@@ -21311,6 +21314,21 @@ function orderedMeasureObservation(sign: HpsgSign): OrderedMeasureObservation | 
   return amount && { stage: "ordered-measure-owner", amount, key: "ordered-measure:" + amount.start + ":" + amount.end };
 }
 
+/** An explicit sequence selects the whole preceding regimen. Only the
+ * conjunction internal to its Dose and complete preparation closes here. */
+function scheduledPreparationPredecessor(sign: HpsgSign): boolean {
+  const { head, cont, valence } = sign.synsem, marker = cont.coordinationMarker;
+  if (!marker?.sourceRange || marker.coordination !== "conjunction" || cont.utterance ||
+      !head.dose || !head.schedule || valence.prn || valence.instructionActions?.length !== 1) return false;
+  const action = valence.instructionActions[0], amount = doseSource(sign);
+  return !!amount && amount.end <= marker.sourceRange.start && marker.sourceRange.end <= action.span.start &&
+    action.force === AdviceForce.Sequence && !action.polarity && !action.modality && mannerOnlyPreparation(action);
+}
+
+function selectsScheduledPreparation(sign: HpsgSign, pending: HpsgUtterance["pending"]): boolean {
+  return pending?.kind === "sequence" && !pending.implicit && !pending.condition && scheduledPreparationPredecessor(sign);
+}
+
 function measuredProcedurePredecessor(sign: HpsgSign): boolean {
   const { head, cont } = sign.synsem, dose = head.dose;
   if (cont.utterance || !administration(sign)) return false;
@@ -22031,6 +22049,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       if (!recipient) {
         if (terminalDelimiterOperand(sign)) roles |= UtteranceRole.Terminal;
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
+        if (scheduledPreparationPredecessor(sign)) roles |= UtteranceRole.Pending;
         if (weekdayProcedure(sign) || independentInstructionBody(sign, context) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
         if (frontedMeasuredWarning(sign, context) || indicatedLimit(sign) || closedIndependentScopedAdvice(sign))
           roles |= UtteranceRole.BeforeIndependent;
@@ -23649,6 +23668,23 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
       (scalar.signedAlternative === "closed-action" || scalar.independentLimit ||
        scalar.directiveCoordination === "marked-ancillary" && scalar.independentAdvice && scalar.members === 1))
     return projectScalarReceiving(context, scalar, undefined, start);
+  // A scheduled scalar may already carry an independent procedure.
+  // A route and cadence alone still need their Dose before a phase join.
+  if (scalar.kind === "scalar-unification" && scalar.type === "clause-sign" && scalar.clause === "administration" &&
+      scalar.members === 1 && !scalar.scopeOwner && scalar.schedule && !scalar.preparationBinding &&
+      scalar.pendingStart === undefined && scalar.pendingEnd === undefined && !scalar.directiveScope &&
+      !scalar.prn && !scalar.cycle && !scalar.signedNegative &&
+      scalar.traits & SIGN_TRAIT_BITS.procedure && scalar.traits & SIGN_TRAIT_BITS["instruction-action"]) {
+    if (scalar.traits & SIGN_TRAIT_BITS.dose)
+      return measuredAdministrationObservation(scalar, "foreign-advised-administration:");
+    if (scalar.route)
+      return { key: "foreign-advised-route:" + scalar.key, members: 1, rankMode: 12,
+        actionCount: scalar.members, featureBound: scalar.features, ownCore: scalar.owned, ownFull: scalar.owned,
+        hasExternalRange: false,
+        nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
+          adjunct: false, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+        nativeRoles: { left: UtteranceRole.Terminal, right: 0 } };
+  }
   const program = input as ProcedureSequenceConstraint | ProcedureAtomConstraint;
   if (program.kind === "procedure-atom" ||
       program.kind === "procedure-sequence" && program.method.kind !== "absent-method" &&
@@ -33669,7 +33705,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (rightComposed && right.pending &&
         (leftAdministration || selectedPositionTail || localProcedure || ac?.independentLimit && right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition || ac?.leadingRepeatChoice && pendingSlots(right.pending) === UtteranceRole.LeadingChoice ||
           ac?.closedLiteralInstruction && !right.pending.condition ||
-          a && (leadingProcedureOperand(a, right.pending, context) ||
+          a && (selectsScheduledPreparation(a, right.pending) || leadingProcedureOperand(a, right.pending, context) ||
             right.pending.kind === "sequence" && !right.pending.condition && bareProcedurePredecessor(a)))) {
       // The headless coordination must satisfy pairedWeekdayPositions.
       // There are no exclusions, offsets, Sites or other ellipsis licenses
@@ -34261,14 +34297,16 @@ export function utterancePhraseRule(
     }
     const pendingBody = pending?.kind === "sequence" && !pending.condition && bareProcedurePredecessor(left) &&
       right.synsem.cont.utterance?.members.length === 1 ? memberSigns.get(right.synsem.cont.utterance.members[0]) : undefined;
-    if (pending && (administration(left) || leadingProcedureOperand(left, pending, context) ||
+    const predecessor = selectsScheduledPreparation(left, pending)
+      ? memberWithSynsem(left, { ...left.synsem, cont: { ...left.synsem.cont, coordinationMarker: undefined } }) : left;
+    if (pending && (administration(predecessor) || leadingProcedureOperand(left, pending, context) ||
         pendingBody && closedMaterialProcedure(pendingBody))) {
       const grounded = groundedGuardJoin(left, right, context);
       if (grounded) return makeMother(left, right, grounded, context, this.id, acceptMother, true);
       if (pending.implicit && pending.kind === "independent" && !pending.condition &&
           left.synsem.head.dose?.actionBinding?.preparation && acceptMother?.sharedDaughterDemand &&
           issuedMeasuredJoin(context, acceptMother, left, right)) return undefined;
-      const value = join(left, right, pending, context);
+      const value = join(predecessor, right, pending, context);
       if (value && acceptMother && left.synsem.head.dose?.actionBinding?.preparation &&
           admittedRecipient(context, left, right, acceptMother, value)) return undefined;
       const selected = value && composeUtteranceDaughters(value, context,
