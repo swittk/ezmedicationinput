@@ -5915,7 +5915,12 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
     // A selected ordered prefix can receive its predicate on the whole
     // sequence. Its first Action ends at the actual local delimiter.
     const ordered = context.clinicalCache.explicitPhaseSequence && context.tokens[end]?.kind === LexKind.Separator;
-    if (!ordered) {
+    // A delimited procedure owns its quantified material. Keep this
+    // attachment available without opening another medication Amount.
+    const material = start > 0 && context.tokens[start - 1].kind === LexKind.Separator &&
+      valence.instructionActions?.[0]?.args.some(arg => arg.quantity &&
+        (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material));
+    if (!ordered && !material) {
       if (!start) return;
       const boundary = context.tokens[start - 1].kind === LexKind.Separator ? start - 1 : start;
       if (!conditionalDirectiveBoundaryAt(context, boundary)) return;
