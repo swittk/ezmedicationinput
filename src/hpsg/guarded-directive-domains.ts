@@ -1,3 +1,4 @@
+import { emptyNegativeWithholding } from "./withholding-source";
 import { getDoseQuantityUnit } from "../maps";
 import { unresolvedAuthoredTime } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
@@ -3219,7 +3220,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // A measured sister may already own a still-unconsumed clock. Keep the
   // exact lexical extent; no other outstanding argument can be discharged here.
   if (!guarded && action && pendingStart === undefined && pendingEnd !== undefined &&
-      ownsLocalActionDose(sign.synsem, action) && signedPeerAdmission(sign, action, context)) {
+      ownsLocalActionDose(sign.synsem, action, true) && signedPeerAdmission(sign, action, context)) {
     let amount = false, time = false, compatible = true;
     for (const arg of action.args) {
       const span = arg.span;
@@ -4052,7 +4053,8 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
  * supply a conjunct of a selected signed target without becoming a dose. */
 /** Signed projection begins at the actual complete explicit Directive.
  * The registered coordination equation, not this read, selects its peer. */
-function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | undefined): ScalarUnificationConstraint | undefined {
+function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | undefined,
+  scalar?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
   // A complete negative clause with no adjacent authored alternative
   // keeps its own ordinary receiver; this sparse lexical role is for the
   // connector immediately next to its original selected Directive.
@@ -4071,7 +4073,7 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   if (!observed) return;
   const owned = completeExplicitProhibition(sign);
   if (owned === undefined) return;
-  return signedAlternativeScope(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+  return signedAlternativeScope(scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     sign.synsem.cont.clauseKind, 1, owned, false, sign.tokens.length, false), "governor");
 }
 
@@ -4088,9 +4090,13 @@ function completeExplicitProhibition(sign: HpsgSign): number | undefined {
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       selectedActionOrigin(directive.frame) !== selectedActionOrigin(frame) ||
       !onlyProcedureFields(head, ["method", "route"]) || head.method && head.method.headClass !== "procedure" ||
-      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
+      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions", "instructionWithholding"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !selectedDirectiveClosure(sign).closed) return;
+  // Some native negative Methods also carry their own empty latent
+  // withholding target. It does not own an independent dose, time or guard.
+  const withholding = valence.instructionWithholding;
+  if (withholding?.length && (withholding.length !== 1 || !emptyNegativeWithholding(withholding[0], frame))) return;
   // A provisional Object covering a separately signed, unresolved operand
   // is not one closed scope owner. Its original opaque coordinate survives.
   if (directive.directObjectCoordinations) for (const peer of directive.directObjectCoordinations)
@@ -5273,6 +5279,10 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     // numeric port as an administration. The signed list can receive its
     // original Action without reclassifying it as an executable dose.
     if (scalar.signedAlternative || scalar.expectsOwnAmount || scalar.pendingEnd !== undefined || scalar.members !== 1) return scalar;
+    // A native scalar can also be the explicit signed coordinator's
+    // original governor. Preserve its actual scalar roles and owner.
+    const governor = raw?.polarity === AdvicePolarity.Negate ? explicitProhibitionSource(sign, context, scalar) : undefined;
+    if (governor) return governor;
     const binding = sign.synsem.head.dose?.actionBinding;
     const measuredPeer = !scalar.localMeasuredAdviceTarget && raw &&
       acceptsInheritedNegation(raw) && binding && (!binding.preparation || !binding.administration) &&

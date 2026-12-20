@@ -1,5 +1,5 @@
 import { selectedActionOrigin } from "../action-origin";
-import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
+import { AdviceArgumentRole, AdvicePolarity, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor, type SourceToken, type SourceVector } from "./source-history";
 import { isCadenceArgument } from "../timing-coding";
@@ -37,6 +37,17 @@ export function selectsWithholdingTime(
     }
   }
   return false;
+}
+
+/** An explicit negative Method can emit its own empty target without
+ * selecting a dose, Clock, nominal, or another clause's recipient. */
+export function emptyNegativeWithholding(target: HpsgInstructionWithholdingDaughter, owner: AdviceFrame): boolean {
+  if (owner.polarity !== AdvicePolarity.Negate || selectedActionOrigin(target.frame) !== selectedActionOrigin(owner))
+    return false;
+  for (const key in target)
+    if (key !== "frame" && key !== "target" && target[key as keyof typeof target] !== undefined) return false;
+  for (const key in target.target) if (target.target[key as keyof typeof target.target] !== undefined) return false;
+  return true;
 }
 
 type Target = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;

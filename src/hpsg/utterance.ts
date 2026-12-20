@@ -1928,7 +1928,7 @@ function localWarningArguments(frames: readonly AdviceFrame[]): boolean {
   const owner = frames[frames.length - 1];
   let sharedTimes: Set<AdviceArgument> | undefined;
   for (const frame of frames) {
-    let quantities: Map<number, Set<number>> | undefined;
+    let quantities: Map<number, Map<number, AdviceArgument["quantity"]>> | undefined;
     for (const argument of frame.args) {
       if (argument.role === AdviceArgumentRole.Amount && argument.quantity) continue;
       const span = argument.span;
@@ -1946,18 +1946,22 @@ function localWarningArguments(frames: readonly AdviceFrame[]): boolean {
         if (sharedTimes.has(argument)) continue;
         return false;
       }
-      if (argument.role !== AdviceArgumentRole.Object || !span) return false;
+      if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme || !span) return false;
       if (!quantities) {
         quantities = new Map();
         for (const amount of frame.args) {
           if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity || !amount.span) continue;
           let ends = quantities.get(amount.span.start);
-          if (!ends) quantities.set(amount.span.start, ends = new Set());
-          ends.add(amount.span.end);
+          if (!ends) quantities.set(amount.span.start, ends = new Map());
+          ends.set(amount.span.end, amount.quantity);
         }
       }
-      if (!quantities.get(span.start)?.has(span.end) &&
-          (quantities.size || selectedActionOrigin(frame).args.indexOf(argument) < 0)) return false;
+      const amount = quantities.get(span.start)?.get(span.end);
+      // A quantified preparation Theme can be another grammatical role
+      // of this very same Amount. A distinct medium or product is not.
+      if (argument.role === AdviceArgumentRole.Theme
+        ? !amount || !argument.quantity || !equalStructuredValues(amount, argument.quantity)
+        : !amount && (quantities.size || selectedActionOrigin(frame).args.indexOf(argument) < 0)) return false;
     }
   }
   return true;

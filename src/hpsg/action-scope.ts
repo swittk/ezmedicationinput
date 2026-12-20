@@ -2659,11 +2659,11 @@ export function selectedUnresolvedEventTiming(
 
 /** The original Action keeps its selected Method and Amount. This
  * applies to dosing, manipulation and preparation before any signed scope. */
-export function ownsLocalActionDose(target: HpsgSynsem, frame: AdviceFrame): boolean {
+export function ownsLocalActionDose(target: HpsgSynsem, frame: AdviceFrame, localPreparation = false): boolean {
   const { head, cont, valence } = target, dose = head.dose, binding = dose?.actionBinding;
   const method = head.method;
-  return !!binding && !binding.preparation && !dose?.defaulted &&
-    !frame.polarity && !frame.modality &&
+  return !!binding && (!binding.preparation || localPreparation && binding.preparation === "amount" && !binding.administration) &&
+    !dose?.defaulted && !frame.polarity && !frame.modality &&
     selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
     (method?.headClass !== "administration" || selectedActionOwnsMethod(frame, method)) &&
     !head.schedule && !valence.prn && !cont.utterance && !cont.eventSelections?.length &&

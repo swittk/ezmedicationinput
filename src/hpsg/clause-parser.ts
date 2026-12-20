@@ -139,7 +139,7 @@ import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { containingRanges } from "./source-ranges";
-import { WithholdingSources } from "./withholding-source";
+import { emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
@@ -13237,6 +13237,7 @@ function groundedSentenceRegion(
         // reading. Only a selected sign or an original Action extent
         // leaving this clause can constrain another grounded clause.
         for (const target of valence.instructionWithholding) {
+          if (signed?.owners.has(selectedActionOrigin(target.frame)) && emptyNegativeWithholding(target, target.frame)) continue;
           if (!target.requiresNegation || target.frame.polarity || target.frame.modality ||
               target.frame.span.start < sourceStart || target.frame.span.end > sourceEnd) return false;
         }
