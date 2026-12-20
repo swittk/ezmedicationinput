@@ -279,45 +279,87 @@ function closedCoordination(context: HpsgClauseContext, rule: HpsgPhraseRule<Hps
   return live ? undefined : group;
 }
 
+/** A bare registered Event and its actual exclusive head/nominal leaves. */
+function closedPlainEvent(context: HpsgClauseContext, rows: Rows, at: number, hi: number) {
+  const row = rows[at];
+  if (row?.length !== 2) return;
+  let head: HpsgSign | undefined, term: HpsgSign | undefined, noun: HpsgSign | undefined;
+  for (const {sign} of row) {
+    if (!sign) return;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "head" && syntax.heads.length === 1) head = sign;
+    else if (syntax?.kind === "phrase" && syntax.selection.kind === "complement" && syntax.selection.representation === "schedule" &&
+        syntax.selection.daughters.length === 1 && syntax.selection.timing?.arguments.length === 1) term = sign;
+    else return;
+  }
+  if (!head || !term || head.span.end >= term.span.end) return;
+  const event = term.synsem.cont.eventSelections?.[0];
+  const argument = event?.timing?.arguments[0];
+  if (head.warnings?.length || term.warnings?.length || head.span.start !== at || term.span.end > hi ||
+      !argument?.span ||
+      !event?.daughters[0].nominal.event || event.daughters[0].bare || event.daughters[0].quantity ||
+      event.daughters[0].nominal.adjuncts?.length || event.daughters[0].nominal.locations?.length) return;
+  for (let i = at + 1; i < term.span.end; i++) for (const {sign} of rows[i] ?? []) {
+    if (!sign || i !== head.span.end || sign.span.end !== term.span.end) return;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "nominal" && !noun) noun = sign;
+    // A stock nominal can also supply an ungoverned schedule. The existing
+    // scalar operand proof checks that exact bare anchor against this noun.
+    else if (sign.type === "schedule-sign" && scalarEventAt(rows, at, true, true) === term) continue;
+    else if (syntax?.kind !== "modifier" || syntax.article || !only(sign.synsem.head) ||
+        !only(sign.synsem.valence) || !only(sign.synsem.cont, "eventSyntax") ||
+        sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
+  }
+  if (!noun || lexicalEventComplement(context, head, noun) !== term ||
+      context.clinicalCache.eventDaughters?.observations?.has(term)) return;
+  return { head, term, noun };
+}
+
+/** A measured Event still uses the same two registered receiving operations.
+ * Its quantity must uniquely own the exact preceding intrinsic leaves. */
+function closedMeasuredEvent(context: HpsgClauseContext, rows: Rows, at: number, hi: number,
+  rule: HpsgPhraseRule<HpsgClauseContext>, measure: HpsgSign): HpsgSign | undefined {
+  const measured = measure.synsem.cont.eventSyntax;
+  const end = measure.span.end;
+  if (measure.span.start !== at || end >= hi || measure.warnings?.length ||
+      measured?.kind !== "measure" || measured.start !== at) return;
+  // A second lexical reading or competing hook must still enter the chart.
+  for (let i = at + 1; i < end; i++) for (const { sign } of rows[i] ?? []) {
+    const syntax = sign?.synsem.cont.eventSyntax;
+    if (!sign || sign.warnings?.length || sign.span.end !== end ||
+        syntax?.kind !== "modifier" || syntax.article ||
+        !only(sign.synsem.head) || !only(sign.synsem.valence) || !only(sign.synsem.cont, "eventSyntax") ||
+        sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
+  }
+  const plain = closedPlainEvent(context, rows, end, hi);
+  const head = plain?.head.synsem.cont.eventSyntax;
+  if (!plain || head?.kind !== "head" || head.heads[0].relation !== "before" && head.heads[0].relation !== "after") return;
+  let live = false;
+  const accept: HpsgMotherAcceptance = Object.assign(() => true, { observeLive() { live = true; } });
+  const directed = registeredNativeDaughter(rule, context, measure, plain.head, accept);
+  const result = directed && registeredNativeDaughter(rule, context, directed, plain.noun, accept);
+  const event = result?.synsem.cont.eventSelections?.[0];
+  if (live || !result || event?.representation !== "schedule" || event.daughters.length !== 1 ||
+      event.daughters[0].quantity !== measured.quantity || !event.daughters[0].nominal.event ||
+      event.daughters[0].nominal.adjuncts?.length || event.daughters[0].nominal.locations?.length ||
+      event.timing?.arguments.length !== 1 || result.span.start !== at || result.span.end !== plain.term.span.end) return;
+  return result;
+}
+
 /** Return the actual closed homogeneous Event built by the original registered
  * rule, not permission to hide its interior from the rest of the grammar.
  * A consumer must separately establish that it owns this entire frontier. */
 export function closedEventCoordination(context: HpsgClauseContext, rows: Rows, lo: number, hi: number,
-  rule: HpsgPhraseRule<HpsgClauseContext>, mode: "conjunction" | "disjunction"): HpsgSign | undefined {
+  rule: HpsgPhraseRule<HpsgClauseContext>, mode: "conjunction" | "disjunction", allowSingle = false): HpsgSign | undefined {
   const terms: HpsgSign[] = [], links: HpsgSign[] = [];
   let at = lo;
   while (at < hi) {
     const row = rows[at];
-    if (!row || row.length !== 2) return;
-    let head: HpsgSign | undefined, term: HpsgSign | undefined, noun: HpsgSign | undefined;
-    for (const {sign} of row) {
-      if (!sign) return;
-      const syntax = sign.synsem.cont.eventSyntax;
-      if (syntax?.kind === "head" && syntax.heads.length === 1) head = sign;
-      else if (syntax?.kind === "phrase" && syntax.selection.kind === "complement" && syntax.selection.representation === "schedule" &&
-          syntax.selection.daughters.length === 1 && syntax.selection.timing?.arguments.length === 1) term = sign;
-      else return;
-    }
-    if (!head || !term || head.span.end >= term.span.end) return;
-    const event = term.synsem.cont.eventSelections?.[0];
-    const argument = event?.timing?.arguments[0];
-    if (head.warnings?.length || term.warnings?.length || head.span.start !== at || term.span.end > hi ||
-        !argument?.span ||
-        !event?.daughters[0].nominal.event || event.daughters[0].bare || event.daughters[0].quantity ||
-        event.daughters[0].nominal.adjuncts?.length || event.daughters[0].nominal.locations?.length) return;
-    for (let i = at + 1; i < term.span.end; i++) for (const {sign} of rows[i] ?? []) {
-      if (!sign || i !== head.span.end || sign.span.end !== term.span.end) return;
-      const syntax = sign.synsem.cont.eventSyntax;
-      if (syntax?.kind === "nominal" && !noun) noun = sign;
-      // A stock nominal can also supply an ungoverned schedule. The existing
-      // scalar operand proof checks that exact bare anchor against this noun.
-      else if (sign.type === "schedule-sign" && scalarEventAt(rows, at, true, true) === term) continue;
-      else if (syntax?.kind !== "modifier" || syntax.article || !only(sign.synsem.head) ||
-          !only(sign.synsem.valence) || !only(sign.synsem.cont, "eventSyntax") ||
-          sign.synsem.nonlocal && !only(sign.synsem.nonlocal)) return;
-    }
-    if (!noun || lexicalEventComplement(context, head, noun) !== term ||
-        context.clinicalCache.eventDaughters?.observations?.has(term)) return;
+    if (!row) return;
+    const measure = row.length === 1 ? row[0].sign : undefined;
+    const term = measure ? closedMeasuredEvent(context, rows, at, hi, rule, measure)
+      : closedPlainEvent(context, rows, at, hi)?.term;
+    if (!term) return;
     terms.push(term);
     at = term.span.end;
     if (at === hi) break;
@@ -338,7 +380,8 @@ export function closedEventCoordination(context: HpsgClauseContext, rows: Rows, 
     links.push(link);
     at = link.span.end;
   }
-  if (at !== hi || links.length === 0) return;
+  if (at !== hi) return;
+  if (!links.length) return allowSingle ? terms[0] : undefined;
   const group = closedCoordination(context, rule, terms, links);
   return group?.span.start === lo && group.span.end === hi ? group : undefined;
 }
