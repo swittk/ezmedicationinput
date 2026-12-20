@@ -9177,8 +9177,12 @@ export function instructionActionLexicalCandidates(
       // A marked Date is a separate chart constituent, not part of the
       // lexical action. The measured head may also own intervening
       // arguments; adjacency to its Amount is not required.
-      if (calendarAmount?.unit && end >= calendarAmount.end && dates?.get(parts[end].sourceStart)?.explicitLead)
-        break;
+      if (calendarAmount?.unit && end >= calendarAmount.end) {
+        const date = dates?.get(parts[end].sourceStart);
+        // A range after a governed Activity can also look like a date
+        // bound. Only a dated event closes across intervening arguments.
+        if (date?.explicitLead && (end === calendarAmount.end || date.relation === "event")) break;
+      }
       // A recognized date owns its internal punctuation, including
       // the periods of a dotted month abbreviation.
       if (dates && definition.semanticClass === "repeat") {
@@ -9393,7 +9397,8 @@ export function instructionActionLexicalCandidates(
     const localTimeBeforeAdjunct = governedTime?.event && governedTime.end < parts.length &&
       (governedTime.end < end && !PRN_STANDALONE_REASON_LEADS.has(key(parts[governedTime.end])) &&
         isExplicitPrnClauseLead(parts, governedTime.end) ||
-        relationHasGrammarFeature(actionArgumentRelation(key(parts[governedTime.end])), "conditionalTail"));
+        start > 0 && coordinationConnectorKind(key(parts[start - 1])) === "disjunction" &&
+          relationHasGrammarFeature(actionArgumentRelation(key(parts[governedTime.end])), "conditionalTail"));
     if (localTimeBeforeAdjunct) end = governedTime.end;
     if (!wholeNominal) for (let index = objectEnd; index < end; index++) {
       // A delimited fronted Clock selects the following Action. Keep it
