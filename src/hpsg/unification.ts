@@ -4345,7 +4345,17 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
       frame.args.some(arg => arg.role === AdviceArgumentRole.Manner));
 }
 
-export function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
+/** An authored, unowned occurrence count is a procedure Time complement,
+ * not a medication frequency. Admission and semantic binding use this same operand. */
+export function standaloneProcedureCount(value: HpsgSynsem): boolean {
+  const schedule = value.head.schedule, constraints = value.valence.temporal?.constraints;
+  return !!schedule?.count && constraints?.length === 1 && !constraints[0].argument &&
+    constraints[0].value.count === schedule.count && !constraints[0].owner &&
+    !constraints[0].selectedScope && schedule.sourceRanges?.length === 1 &&
+    !value.cont.clinicalAdjunct && !value.cont.coordinationMarker;
+}
+
+export function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions, withTime = false): AdviceFrame | undefined {
   const { instructionActions, instructions, site } = value.valence;
   if (value.head.dose || value.head.schedule || instructionActions?.length !== 1 ||
       value.head.route && value.head.route.attachmentClass !== "procedure") return;
@@ -4353,9 +4363,9 @@ export function independentNominalDirective(value: HpsgSynsem, options?: ParseOp
   if (site && (site.attachmentClass !== "procedure" || site.actionOwner !== frame)) return;
   if (object?.role === AdviceArgumentRole.Object && selectedActionLocalDuration(frame))
     return durationProcedure(value) === frame && selectedProcedureHead(value, frame) &&
-      independentProcedureNominal(frame, options) ? frame : undefined;
+      independentProcedureNominal(frame, options, withTime) ? frame : undefined;
   if (site) return;
-  if (!method && independentProcedureNominal(frame, options) &&
+  if (!method && independentProcedureNominal(frame, options, withTime) &&
       value.valence.instructionDirectives?.some(d => d.frame === frame && !d.dependent && !d.activityForm &&
         (frame.args.length ? frame.args[frame.args.length - 1].span?.end : d.head.end) === frame.span.end))
     return frame;
@@ -5215,11 +5225,8 @@ function selectedActionCalendarDaughters(
     // A complete occurrence count can fill an independent procedure's
     // Time before a neighbouring dose acquires any schedule. A marked
     // dose limit or a compound schedule retains its own recipient.
-    const count = schedule?.count && constraints?.length === 1 && !constraints[0].argument &&
-      constraints[0].value.count === schedule.count && !constraints[0].owner &&
-      !constraints[0].selectedScope && schedule.sourceRanges?.length === 1 &&
-      !adjunct && !calendar.cont.coordinationMarker && targetSign.span.end === calendarSign.span.start &&
-      independentNominalDirective(target, context.options) ? schedule.count : undefined;
+    const count = targetSign.span.end === calendarSign.span.start && standaloneProcedureCount(calendar) &&
+      independentNominalDirective(target, context.options) ? schedule?.count : undefined;
     const timeRange = recurrence ?? elapsed?.sourceRange ?? (count ? constraints![0].sourceRange : undefined) ??
       (restricted ? dated ?? point ?? alternatives ?? course ?? window?.sourceRange ?? incomplete : undefined);
     // A coordinated calendar is a single complement only for its
