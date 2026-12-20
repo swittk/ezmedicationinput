@@ -20753,6 +20753,16 @@ function isVerbMealState(relation: AdviceRelation | undefined): boolean {
   return relation === AdviceRelation.On || relation === AdviceRelation.Without;
 }
 
+/** An explicit sequence can introduce a second measured Action. Its
+ * Amount cannot license an organ reading of the preceding procedure. */
+function separateMeasuredSuccessor(context: HpsgClauseContext, start: number): boolean {
+  if (start + 1 >= context.limit ||
+      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[start]))) return false;
+  return framesStartingAt(context, context.tokens[start + 1].sourceStart).some(frame =>
+    frame.predicate.semanticClass === "administration" &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity));
+}
+
 /** A registered "with" relation opens the next constituent, so a companion
  * phrase can still take the measured head with its cadence or time. */
 function companionFollows(context: HpsgClauseContext, next: number): boolean {
@@ -20968,7 +20978,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
           ? right.type === "site-sign" && left.tokens[left.tokens.length - 1].sourceEnd === right.tokens[0].sourceStart &&
             right.span.end < context.limit &&
             // The Amount follows the organ, or one Time written between them.
-            (context.clinicalCache.lastLexicalAmountStart ?? -1) >= context.tokens[right.span.end].sourceStart
+            (context.clinicalCache.lastLexicalAmountStart ?? -1) >= context.tokens[right.span.end].sourceStart &&
+            !separateMeasuredSuccessor(context, right.span.end)
           : left.type === "head-complement-phrase" && !!left.synsem.valence.site &&
             left.tokens[0].sourceEnd === left.tokens[1]?.sourceStart &&
             (right.type === "dose-sign" || right.type === "head-marker-phrase" && !!right.synsem.head.dose ||
