@@ -19088,9 +19088,18 @@ function extendCore(
   // member. Its following cadence cannot jump backwards over that authored head.
   if (headSide === "left" && defersScheduleAtBoundary(adjunct, false)) {
     const last = value.members[value.members.length - 1];
-    for (const directive of last.synsem.valence.instructionDirectives ?? []) {
+    const { head, valence } = last.synsem;
+    const binding = head.dose?.actionBinding;
+    const owner = binding?.administration ?? binding?.frame;
+    // The shared adjunct may have extended the member's cover through its
+    // own signed frame. Compare the actual recipient's source instead.
+    const recipientEnd = owner && !owner.polarity ? owner.span.end :
+      head.method?.sourceRange?.end ?? last.sourceRange.end;
+    const newSentence = beginsIndependentDirective(context, adjunct.span.start);
+    for (const directive of valence.instructionDirectives ?? []) {
       const start = directive.frame.span.start;
-      if (!directive.dependent && !directive.complementRelation && start >= last.sourceRange.end &&
+      if (!directive.dependent && !directive.complementRelation &&
+          (start >= last.sourceRange.end || !newSentence && start >= recipientEnd) &&
           beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", start))) return;
     }
   }
