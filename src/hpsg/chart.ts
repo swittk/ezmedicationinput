@@ -5207,6 +5207,11 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           for (const entry of bucket.entries) {
             const head = entry.owner.current.sign;
             if (supplies && head && supplies(head, start, entry.end)) continue;
+            // On this exhaustively seeded, positive-span native chart every
+            // mother inherits its outer endpoints from real daughters. An
+            // interval with no left or right seed cannot discharge a request
+            // or compete with the local product. Its posting remains live.
+            if (!byStart[start] || !byEnd[entry.end]) continue;
             if (!head || !staged.prefix[head.span.start] || !staged.suffix[head.span.end] ||
                 !staged.prefix[start] || !staged.suffix[entry.end] ||
                 sections && !coveredRequest(sections, entry, head)) {

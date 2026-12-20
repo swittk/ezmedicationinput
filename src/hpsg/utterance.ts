@@ -306,14 +306,14 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
   // first token must be at an actual registered independent boundary.
   if (!beginsIndependentDirective(context, sign.span.start)) return false;
   if (sign.synsem.valence.instructionConditionAntecedents?.length) {
-    // A prohibited administration supplies its own negative target. It
-    // cannot become a second procedural dose beside the affirmative order.
-    const action = sign.synsem.valence.instructionActions?.[0];
-    if (action?.polarity === AdvicePolarity.Negate && action.predicate.semanticClass === "administration") return false;
-    // A guarded preparation keeps its own predicate and timing as advice
-    // on the measured recipient, even across a sentence boundary.
-    if (action?.predicate.semanticClass === "prepare" || action?.predicate.semanticClass === "prepare_device") return false;
-    return !pendingConditionalTarget(sign.synsem) && guardedInstruction(sign);
+    // A prohibited administration or a guarded preparation stays with its
+    // recipient, even when another closed procedure precedes it.
+    for (const action of sign.synsem.valence.instructionActions ?? []) {
+      const kind = action.predicate.semanticClass;
+      if (kind === "administration" && action.polarity === AdvicePolarity.Negate ||
+          kind === "prepare" || kind === "prepare_device") return false;
+    }
+    return !pendingConditionalTarget(sign.synsem) && guardedInstruction(sign, true);
   }
   // The next predicate selects its own consequent, not this nominal. Without
   // that owner the ordinary procedure-sequence construction can still relate
@@ -15950,34 +15950,41 @@ function groundedGuardJoin(left: HpsgSign, right: HpsgSign, context: HpsgClauseC
 /** A saturated instruction has its own predicate and its own selected
  * Action. It can coordinate with another independently guarded recipient
  * without becoming an administration or supplying that recipient's Dose. */
-function guardedInstruction(sign: HpsgSign): boolean {
-  const { head, valence, cont } = sign.synsem;
-  if (head.dose || cont.utterance || !cont.scopeClosed ||
-      valence.instructionConditionAntecedents?.length !== 1 || !valence.instructionActions?.length) return false;
-  const guard = valence.instructionConditionAntecedents[0], actions = valence.instructionActions;
-  if (guard.alternative || guard.frames.length !== actions.length) return false;
+function guardedInstruction(sign: HpsgSign, independent = false): boolean {
+  const { head, valence, cont } = sign.synsem, guards = valence.instructionConditionAntecedents;
+  const actions = valence.instructionActions;
+  if (head.dose || cont.utterance || !cont.scopeClosed || !guards?.length ||
+      guards.length > 1 && !independent || !actions?.length ||
+      guards[0].sourceStart !== sign.tokens[0].sourceStart ||
+      guards[guards.length - 1].targetEnd !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
   const occurrences = selectedActionOccurrences(actions);
-  for (let i = 0; i < actions.length; i++) {
-    const frame = guard.frames[i], action = actions[i];
-    if (action.span.start < guard.targetStart || action.span.end > guard.targetEnd) return false;
-    if (occurrences.current(frame) === action) continue;
-    if (actions.length !== 1) return false;
-    // The Directive and its selected Event may independently refine the
-    // same head. Require both witnesses and the identical ordered arguments.
-    const directive = selectedDirectiveClosure(sign).heads;
-    const events = cont.eventSelections;
-    if (directive.length !== 1 || directive[0].frame !== frame || events?.length !== 1 ||
-        events[0].representation !== "instruction" || events[0].owner !== action ||
-        selectedActionOrigin(frame) !== selectedActionOrigin(action) ||
-        frame.span.start !== action.span.start || frame.span.end !== action.span.end ||
-        frame.predicate.lemma !== action.predicate.lemma || frame.args.length !== action.args.length ||
-        !frame.args.every((arg, i) => arg === action.args[i]) ||
-        !preservesAdviceFrameFacts(frame, action) || !preservesAdviceFrameFacts(action, frame)) return false;
+  let index = 0, previousEnd = guards[0].sourceStart;
+  for (const guard of guards) {
+    if (!guard.frames.length || guard.alternative || guard.sourceStart < previousEnd ||
+        guard.sourceEnd > guard.targetStart || guard.targetStart !== actions[index]?.span.start ||
+        !selectedConditionPredicateSign(guard)) return false;
+    previousEnd = guard.targetEnd;
+    for (const frame of guard.frames) {
+      const action = actions[index++];
+      if (!action || action.span.start < guard.targetStart || action.span.end > guard.targetEnd) return false;
+      if (occurrences.current(frame) === action) continue;
+      if (guard.frames.length !== 1 || actions.length !== 1) return false;
+      // The Directive and its selected Event may independently refine the
+      // same head. Require both witnesses and the identical ordered arguments.
+      const directive = selectedDirectiveClosure(sign).heads;
+      const events = cont.eventSelections;
+      if (directive.length !== 1 || directive[0].frame !== frame || events?.length !== 1 ||
+          events[0].representation !== "instruction" || events[0].owner !== action ||
+          selectedActionOrigin(frame) !== selectedActionOrigin(action) ||
+          frame.span.start !== action.span.start || frame.span.end !== action.span.end ||
+          frame.predicate.lemma !== action.predicate.lemma || frame.args.length !== action.args.length ||
+          !frame.args.every((arg, i) => arg === action.args[i]) ||
+          !preservesAdviceFrameFacts(frame, action) || !preservesAdviceFrameFacts(action, frame)) return false;
+    }
   }
-  return guard.sourceStart === sign.tokens[0].sourceStart && guard.sourceEnd <= guard.targetStart &&
-    guard.targetStart === actions[0].span.start && actions[actions.length - 1].span.end <= guard.targetEnd &&
-    guard.targetEnd === sign.tokens[sign.tokens.length - 1].sourceEnd &&
-    !!selectedConditionPredicateSign(guard) && closed(sign) && selectedDirectiveClosure(sign).closed;
+  // A run of adjacent independent clauses is closed only when each
+  // original guard consumes precisely its own ordered Action operands.
+  return index === actions.length && closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
 function separatelyGuarded(left: HpsgSign, body: HpsgUtterance): boolean {

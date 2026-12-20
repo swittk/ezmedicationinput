@@ -121,3 +121,27 @@ it.each([
     expect(rows[1].route?.coding?.[0]?.code).toBe("26643006");
   }
 });
+
+it.each([
+  ["ถ้าระคายเคือง ล้างหน้า ถ้าผิวแดง ล้างมือ ถ้าจำเป็น ล้างตา. กิน 1 เม็ด ทุกวัน", "th", ["ล้างหน้า", "ล้างมือ", "ล้างตา"], 1],
+  ["If flagstone clean skin if sapphire wash hands. Take 2 tablets daily", "en", ["clean skin", "wash hands"], 2]
+] as const)("leaves every guard on its own unmeasured Action before a measured sentence: %s", (source, locale, sites, amount) => {
+  const p = parseSig(source, { locale, symptomMap: {
+    first: { text: "stone", aliases: ["flagstone"], coding: { system: "urn:test:scope", code: "stone" } },
+    second: { text: "gem", aliases: ["sapphire"], coding: { system: "urn:test:scope", code: "gem" } }
+  } });
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => source.slice(action.span.start, action.span.end))).toEqual(sites);
+    expect(graph?.relations?.map(edge => [edge.kind, edge.toActionIndex])).toEqual(sites.map((_, i) => ["if", i]));
+    if (locale === "en") expect(graph?.relations?.map(e => e.condition?.coding?.code)).toEqual(["stone", "gem"]);
+    expect(rows[0].amounts).toBeUndefined();
+    expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: amount, unit: "tab" });
+    expect(rows[1].route?.coding?.[0]?.code).toBe("26643006");
+    expect(rows[1].schedule?.recurrence?.frequency).toBe(1);
+    expect(rows[1].asNeeded).toBeFalsy();
+  }
+});
