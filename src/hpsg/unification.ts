@@ -2773,7 +2773,10 @@ function conditionRelationContent(
   const paired = conditionSign.synsem.cont.coordinationMarker;
   if (!fronted && (!paired?.implicit || !paired.sourceRange ||
       paired.sourceRange.start < condition.targetEnd || paired.sourceRange.end > condition.sourceStart ||
-      !pendingConditionalTarget(mother))) return undefined;
+      !pendingConditionalTarget(mother) && !(predicate.prnReading?.conditional && mother.valence.prn?.enabled &&
+        mother.valence.instructionConditionAntecedents?.some(daughter => daughter.prnReading === predicate.prnReading &&
+          daughter.sourceStart === condition.sourceStart && daughter.targetStart === condition.targetStart &&
+          daughter.targetEnd === condition.targetEnd)))) return undefined;
   const candidate = conditionSign.synsem.cont.instructionRelationMarkers?.find(marker =>
     marker.implicit && marker.kind === AdviceRelation.Then && (fronted
       ? marker.sourceRange.start === predicate.sourceEnd && marker.sourceRange.end === condition.sourceEnd

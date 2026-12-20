@@ -10,7 +10,7 @@ import { conditionAffixEnd } from "../condition-morphology";
 import { EvidenceHistory, evidenceHistory } from "./evidence-history";
 import { guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
 import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
-import { medicationLimit, plainScopeTarget, conditionCanCloseMarker, markerPrecedesPredicate, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
+import { conditionCommandStart, medicationLimit, plainScopeTarget, conditionCanCloseMarker, markerPrecedesPredicate, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
 import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "../action-complements";
@@ -751,12 +751,12 @@ export function selectSchema(leftTraits: number, rightTraits: number,
  * a WITHOUT complement. Clipping a lexical argument does not change
  * its selected origin. Preparation, references and shared prohibitions
  * keep their full target equation in selectedInstructionCondition. */
-function excludesPostfixTarget(sign: HpsgConditionInput, traits: number): boolean {
+function excludesPostfixTarget(sign: HpsgConditionInput, traits: number, source?: HpsgSign["tokens"]): boolean {
   const { valence, head, cont } = sign.synsem;
   if (hasTrait(traits, "marker") || valence.instructionCondition || cont.condition ||
       cont.eventSyntax?.kind === "phrase") return false;
   const actions = valence.instructionActions, dose = head.dose;
-  if (!actions?.length) return !dose && (sign.span.start !== 0 || !medicationLimit(head.schedule));
+  if (!actions?.length) return !dose && (!medicationLimit(head.schedule) || !conditionCommandStart(sign.span.start, true, source));
   const binding = dose?.actionBinding;
   if (!binding || actions.length < 2 || binding.preparation || dose?.attachmentClass === "procedure" ||
       valence.instructionReferences?.length) return false;
@@ -809,7 +809,7 @@ export function constructionDaughterJoin(
       ordered[sign.span.start]?.sourceStart <= predicate.sourceStart && predicate.sourceStart < predicate.sourceEnd);
     const excludesPostfix = !!(ordered && sign.tokens.length &&
       conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd <= ordered[sign.span.end - 1]?.sourceEnd &&
-      excludesPostfixTarget(sign, traits));
+      excludesPostfixTarget(sign, traits, source));
     // Already selected scope, Activity predicates and a rate whose
     // consequent can be reified are different observed operand plans.
     const intrinsicCondition = !!(predicate && !cont.condition && !cont.eventSyntax);

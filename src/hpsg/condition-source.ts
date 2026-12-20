@@ -58,9 +58,13 @@ export function medicationLimit(schedule: HpsgSign["synsem"]["head"]["schedule"]
 /** Scope of an implicit medication recipient cannot cross the preceding command. */
 export function initialConditionTarget(start: number, targetStart: number, conditional: boolean,
   sourceTokens?: HpsgSign["tokens"]): boolean {
+  return conditionCommandStart(Math.min(start, targetStart), conditional, sourceTokens);
+}
+
+/** The first constituent of a local indication may be its predicate or its limit. */
+export function conditionCommandStart(start: number, conditional: boolean, sourceTokens?: HpsgSign["tokens"]): boolean {
   const before = sourceTokens?.[start - 1], precedingUnit = sourceTokens?.[start - 2];
-  return start === 0 || targetStart === 0 ||
-    start < targetStart && conditional && !!before &&
+  return start === 0 || conditional && !!before &&
     hardConditionDelimiter(before) && !(before.original === "." && precedingUnit && sourceTokens &&
       (precedingUnit.clockSuffixLength === 2 || precedingUnit.dottedCanonical || dottedDoseUnitAt(sourceTokens, start - 2)));
 }

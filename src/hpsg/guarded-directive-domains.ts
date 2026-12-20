@@ -1510,6 +1510,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly scopeCoordination?: "target" | "leading";
   /** A sourced medication limit may have an indication but no selected Amount. */
   readonly unmeasuredLimit?: true;
+  /** Original PRN scope closed on this medication limit without an administration Amount. */
+  readonly independentLimit?: true;
   readonly closedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly attachedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly eventTail?: EventTail;
@@ -5678,6 +5680,9 @@ export function composeScopePredicateConstraint(
     target.signedNegative);
   // Scope qualifies the same measured recipient; the preceding procedure
   // does not become a second administered amount or own the guard.
+  if (target.unmeasuredLimit && predicate.conditionalIndication && original.prn && !target.members) {
+    original = { ...original, key: original.key + "|scoped-limit", countFreeKey: original.countFreeKey + "|scoped-limit", independentLimit: true };
+  }
   if (target.precedingProcedure) original = retainProceduralAdministration(original);
   // Guard attachment preserves the target's selected schedule. The
   // resulting current interface must retain the same position role.

@@ -290,7 +290,7 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
 }
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
-  if (closedLiteralInstructionOperand(sign)) return true;
+  if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit && indicatedLimit(sign)) return true;
   // A methodless procedure inside a temporal complement is the
   // governor's Activity, not an independent head of the next sequence.
   const prior = !sign.synsem.head.method && sign.span.start > 0
@@ -447,10 +447,15 @@ function indicatedLimit(sign: HpsgSign): boolean {
   const prn = valence.prn, guards = valence.instructionConditionAntecedents;
   if (!prn?.enabled || !prn.sourceRange || guards?.length !== 1 || head.dose || head.method ||
       valence.instructionActions?.length || valence.site || cont.utterance || !medicationLimit(head.schedule)) return false;
-  const condition = guards[0];
-  return !!condition.prnReading?.conditional && condition.sourceStart === sourceRange(sign).start &&
-    condition.sourceStart === prn.sourceRange.start && condition.sourceEnd === prn.sourceRange.end &&
-    condition.sourceEnd <= condition.targetStart && !!valence.temporal?.constraints?.some(c =>
+  const condition = guards[0], reading = condition.prnReading, range = reading?.sourceRange;
+  // Delimiters extend the scoped constituent, not its selected PRN reading.
+  // Either order is independent when both constituents belong to this member.
+  if (!reading?.conditional || !range || range.start !== prn.sourceRange.start || range.end !== prn.sourceRange.end) return false;
+  const extent = sourceRange(sign);
+  return Math.min(condition.sourceStart, condition.targetStart) === extent.start &&
+    Math.max(condition.sourceEnd, condition.targetEnd) === extent.end &&
+    (condition.sourceEnd <= condition.targetStart || condition.targetEnd <= condition.sourceStart) &&
+    !!valence.temporal?.constraints?.some(c =>
       c.sourceRange.start >= condition.targetStart && c.sourceRange.end <= condition.targetEnd &&
       (c.value.countMax !== undefined || !!c.value.occurrenceCap || !!c.value.maxDosePerPeriod)) && closed(sign);
 }
@@ -16255,6 +16260,11 @@ function join(
         indicationBeforeOccurrenceLimit(prior.synsem.head.method, prior.synsem.valence.prn, next.sourceRange)) &&
       !next.synsem.head.method && !next.synsem.valence.site) {
     const actions = next.synsem.valence.instructionActions;
+    // A separate command cannot borrow a Method to turn its distinct
+    // occurrence ceiling into an administered quantity, even with cadence.
+    const boundarySign = connectiveSigns.get(connective);
+    if (!actions?.length && connective.kind === "independent" && connective.implicit &&
+        !connective.condition && boundarySign && terminalDelimiter(boundarySign)) return undefined;
     // A comparative limit after a postposed predicate can carry a
     // provisional Dose. That nominal cannot itself be the consequent
     // of the guard on the preceding elapsed procedure.
@@ -20733,17 +20743,30 @@ function openTemporalGovernor(sign: HpsgSign): boolean {
   return relation === AdviceRelation.Before || relation === AdviceRelation.After;
 }
 
+/** Some selected adjuncts carry the source of their attachment in Schedule
+ * even though there is no timing or numeric fact in that Schedule. */
+function authoredScheduleRange(head: HpsgSynsem["head"]): TextRange | undefined {
+  const schedule = head.schedule;
+  return schedule?.attachmentClass === "administration" && schedule.sourceRanges?.length === 1 &&
+    onlyDefinedFields(head, ["schedule"]) && onlyDefinedFields(schedule, ["attachmentClass", "sourceRanges"])
+    ? schedule.sourceRanges[0] : undefined;
+}
+
 /** A lexical authored text row already carrying its selected separator
  * has no Amount or timing port. Retain its exact independently bound span. */
 function separatedInstructionText(sign: HpsgSign): TextRange | undefined {
   if (sign.tokens.length < 2) return;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const row = valence.instructions?.length === 1 && valence.instructions[0];
+  const source = authoredScheduleRange(head);
   if (!row || row.frames?.length || row.attachment !== "administration" ||
-      !onlyDefinedFields(head, []) || !onlyDefinedFields(valence, ["instructions"]) ||
+      !source && !onlyDefinedFields(head, []) || !onlyDefinedFields(valence, ["instructions"]) ||
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, [])) return;
   const first = sign.tokens[0], ranges = row.evidence?.[0]?.spans;
-  const span = ranges?.length === 1 && ranges[0];
+  // Source provenance is sufficient behind a new command. An ordinary comma
+  // can instead carry its original numeric/Time complement into the same dose.
+  const span = ranges?.length === 1 ? ranges[0] : !ranges?.length && hardConditionDelimiter(first) ? source : undefined;
+  if (source && span && (span.start !== source.start || span.end !== source.end)) return;
   return span && isPunctuation(normalizeTokenLower(first)) && span.start === sign.tokens[1].sourceStart &&
     span.end === sign.tokens[sign.tokens.length - 1].sourceEnd ? span : undefined;
 }
@@ -21193,7 +21216,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
         if (closedTerminalInstruction(sign)) roles |= UtteranceRole.Terminal;
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
         if (weekdayProcedure(sign) || independentInstructionBody(sign, context) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
-        if (frontedMeasuredWarning(sign, context)) roles |= UtteranceRole.BeforeIndependent;
+        if (frontedMeasuredWarning(sign, context) || indicatedLimit(sign)) roles |= UtteranceRole.BeforeIndependent;
         if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
         // An open Method may still select an entire meal pattern.
         if (!scopeOperand(sign)) return roles | ports;
@@ -21267,6 +21290,7 @@ interface NativeUtteranceConstraints {
   readonly postposedMaterialAdjunct?: true;
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
+  readonly independentLimit?: true;
   readonly scheduledLocalSite?: true;
   readonly leadingRepeatChoice?: true;
   readonly independentInstructionHost?: true;
@@ -22798,7 +22822,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
         (closedMeasuredMember ? UtteranceRole.Pending | UtteranceRole.Following : 0) | (choice ? UtteranceRole.LeadingChoice : 0),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | marker | (marker === 8 ? UtteranceRole.Juxtaposition : 0) } };
   }
-  if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.signedAlternative === "closed-action")
+  if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.signedAlternative === "closed-action" || scalar.independentLimit))
     return projectScalarReceiving(context, scalar, undefined, start);
   const program = input as ProcedureSequenceConstraint | ProcedureAtomConstraint;
   if (program.kind === "procedure-atom" ||
@@ -23553,18 +23577,16 @@ function unionTextRanges(left: TextRange | undefined, right: TextRange | undefin
 /** A registered but unresolved medication limit has an authored attachment,
  * not an executable Time, Amount or medication-wide numeric allowance. */
 function authoredScalarQualifier(sign: HpsgSign): TextRange | undefined {
-  const { head, valence } = sign.synsem, schedule = head.schedule, notes = valence.instructions;
-  if (!schedule || !onlyDefinedFields(head, ["schedule"]) ||
-      !onlyDefinedFields(schedule, ["attachmentClass", "sourceRanges"]) ||
-      schedule.attachmentClass !== "administration" || schedule.sourceRanges?.length !== 1) return;
+  const { head, valence } = sign.synsem, source = authoredScheduleRange(head), notes = valence.instructions;
+  if (!source) return;
   const constraints = valence.temporal?.constraints;
   if (!notes?.length && constraints?.length === 1) {
-    const range = unresolvedAuthoredTime(constraints[0]), source = schedule.sourceRanges[0];
+    const range = unresolvedAuthoredTime(constraints[0]);
     if (range?.start === source.start && range.end === source.end) return range;
   }
   if (notes?.length !== 1 || notes[0].attachment !== "administration" ||
       !(notes[0].unresolvedMaximum || notes[0].textualMaximum) || notes[0].frames?.length || !notes[0].text) return;
-  return schedule.sourceRanges[0];
+  return source;
 }
 
 function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, recipient = false,
@@ -25264,6 +25286,11 @@ function independentProcedureCoordination(source: ScalarUnificationConstraint | 
 
 function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
+  if (source.independentLimit) return { key: "foreign-indicated-limit:" + source.key, members: 1, rankMode: 12,
+    ownCore: source.owned, ownFull: source.owned, featureBound: source.features, hasExternalRange: false,
+    nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+      adjunct: false, terminal: false, independentLimit: true, acceptsMarker: UtteranceRole.ImplicitIndependent, frontedPendingRight: UtteranceRole.BeforeIndependent },
+    nativeRoles: { left: UtteranceRole.BeforeIndependent, right: UtteranceRole.ImplicitIndependent } };
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(context, source, start);
   if ((source.precedingProcedure || timedFollowUp(source)) && source.type === "head-marker-phrase")
     return { key: "foreign-marked-procedure-administration:" + source.key, members: 1, rankMode: 12,
@@ -31230,6 +31257,13 @@ export function utteranceCurrentQuery(
         const authored = markedDirectiveObservation(sign);
         if (authored) return authored;
       }
+      const separatedText = separatedInstructionText(sign);
+      if (separatedText) {
+        const independentAuthoredScope = postposedAuthoredText(sign, context) ? true : undefined;
+        return { stage: "instruction-text", independentAuthoredScope,
+          key: "separated-instruction-text:" + separatedText.start + ":" + separatedText.end +
+            (independentAuthoredScope ? ":local-authored-scope" : ""), featureBound: 1, separatedText };
+      }
       if (valence.instructions?.length === 1 &&
           !valence.instructions[0].frames?.length && valence.instructions[0].attachment === "administration" &&
           onlyDefinedFields(head, []) && onlyDefinedFields(valence, ["instructions"]) &&
@@ -31237,13 +31271,6 @@ export function utteranceCurrentQuery(
         const first = sign.tokens[0];
         const ranges = valence.instructions[0].evidence?.[0]?.spans;
         const range = ranges?.length === 1 && ranges[0];
-        const separatedText = separatedInstructionText(sign);
-        if (separatedText) {
-          const independentAuthoredScope = postposedAuthoredText(sign, context) ? true : undefined;
-          return { stage: "instruction-text", independentAuthoredScope,
-            key: "separated-instruction-text:" + separatedText.start + ":" + separatedText.end +
-              (independentAuthoredScope ? ":local-authored-scope" : ""), featureBound: 1, separatedText };
-        }
         if (sign.type === "instruction-sign") {
           const evidence = range && range.start === first.sourceStart &&
             range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd ? range : undefined;
@@ -32309,7 +32336,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       (right.pending.kind === "independent" && right.pending.implicit || right.pending.kind === "sequence" ||
        ac.scheduledLocalSite && (right.pending.kind === "coordination" || right.pending.kind === "alternative" && !right.pending.implicit));
     if (rightComposed && right.pending &&
-        (leftAdministration || localProcedure || ac?.leadingRepeatChoice && pendingSlots(right.pending) === UtteranceRole.LeadingChoice ||
+        (leftAdministration || localProcedure || ac?.independentLimit && right.pending.kind === "independent" && right.pending.implicit && !right.pending.condition || ac?.leadingRepeatChoice && pendingSlots(right.pending) === UtteranceRole.LeadingChoice ||
           ac?.closedLiteralInstruction && !right.pending.condition ||
           a && (leadingProcedureOperand(a, right.pending, context) ||
             right.pending.kind === "sequence" && !right.pending.condition && bareProcedurePredecessor(a)))) {
