@@ -14495,6 +14495,8 @@ function explicitPhaseLinks(context: HpsgClauseContext, starts: LexicalBoundarie
   let courseEnd = 0, amountStart: number | undefined;
   if (context.clinicalCache.explicitPhaseSequence) for (let at = 1; at < end; at++) {
     if (requireCourse) for (const { sign } of starts[at] ?? []) {
+      // A bounded choice needs its own group for each phase.
+      if (sign?.synsem.cont.coordinationMarker?.coordination === "disjunction") return [];
       // A duration following several Amounts belongs to their own
       // coordinated phase product, not a single measured head.
       if (sign?.synsem.head.dose) {
