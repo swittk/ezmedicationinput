@@ -296,7 +296,11 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
 }
 /** An independently selected predicate owns the whole source extent.
  * Headless Time or Course alone cannot act as the procedure. */
-export function sourceClosedProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
+export function sourceClosedProcedure(sign: HpsgSign, context: HpsgClauseContext, allowNominal = true): boolean {
+  // Here the original Action, not a copy extended over a following
+  // separator, must account for the entire local operand.
+  if (!terminalInstructionBodies.has(sign) && closedLocalProcedureBody(sign, context)) return true;
+  if (!allowNominal) return false;
   const frame = independentNominalDirective(sign.synsem, context.options, true);
   return !!frame?.args.length && frame.span.start === context.tokens[sign.span.start].sourceStart &&
     frame.span.end === context.tokens[sign.span.end - 1].sourceEnd && selectedDirectiveClosure(sign).closed;

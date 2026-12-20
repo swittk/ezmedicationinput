@@ -603,3 +603,49 @@ it("keeps independently measured doses, interior notes and provider Events linea
     }
   }
 }, 30_000);
+
+it("keeps each independently measured Action and its own timed procedure when another measured Action follows", () => {
+  const provider: ParseOptions = { instructionConceptMap: {
+    "clinic chime": { role: AdviceArgumentRole.Time, display: "Clinic chime", code: "local-chime", eventTiming: EventTiming.Evening }
+  } };
+  const expanded: ParseOptions = { instructionConceptMap: { ...provider.instructionConceptMap } };
+  for (let i = 0; i < 128; i++) {
+    const term = "unrelated material " + i;
+    expanded.instructionConceptMap![term] = { role: AdviceArgumentRole.Material, display: term, code: "material-" + i };
+  }
+  const counts: [number, number][] = [];
+  for (const [n, options] of [[2, provider], [4, provider], [8, provider], [4, expanded]] as const) {
+    const sentences: string[] = [];
+    for (let i = 1; i <= n; i++)
+      sentences.push("Take " + i + (i === 1 ? " tablet" : " tablets") + " at noon",
+        "Keep in original box at clinic chime for " + i + (i === 1 ? " day" : " days"));
+    sentences.push("Take " + (n + 1) + " tablets at breakfast");
+    observations.length = 0;
+    const p = parseSig(sentences.join(". "), options);
+    expect(p.meta.leftoverText).toBeFalsy();
+    let pairs = 0, reads = 0;
+    for (const s of observations) { pairs += s.constructivePairs; reads += s.requestActivationReads; }
+    expect(pairs).toBeGreaterThan(0);
+    expect(reads).toBeGreaterThan(0);
+    counts.push([pairs, reads]);
+    for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(s => s.administrations);
+      expect(rows).toHaveLength(n + 1);
+      for (let i = 0; i <= n; i++) {
+        expect(rows[i].amounts?.[0].quantity.value).toBe(i + 1);
+        expect(rows[i].schedule?.recurrence?.anchors).toEqual(i < n ? ["NOON"] : ["CM"]);
+        expect(rows[i].schedule?.recurrence?.courseLength).toBeUndefined();
+        const actions = rows[i].syntax?.instructionGraph?.actions ?? [];
+        if (i === n) { expect(actions.some(a => a.predicate.lemma === "keep")).toBe(false); continue; }
+        expect(actions).toHaveLength(1);
+        expect(actions[0].predicate.lemma).toBe("keep");
+        expect(actions[0].args).toContainEqual(expect.objectContaining({ role: "duration",
+          quantity: expect.objectContaining({ value: i + 1, unit: "d" }) }));
+        expect(actions[0].args).toContainEqual(expect.objectContaining({ role: "time", normalized: "EVE", conceptId: "local-chime" }));
+      }
+    }
+  }
+  for (let k = 0; k < 2; k++)
+    expect(counts[2][k] - counts[1][k]).toBeLessThanOrEqual(2 * (counts[1][k] - counts[0][k]) + 2);
+  expect(counts[3]).toEqual(counts[1]);
+}, 30000);

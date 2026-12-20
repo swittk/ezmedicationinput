@@ -14835,7 +14835,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (!head.dose && frames?.length === 1) {
         if (ranges && independentNominalDirective(sign.synsem, context.options, true)?.args.length)
           return selectedDirectiveClosure(sign).closed;
-        if (!ranges && localConditions.size && sourceClosedProcedure(sign, context)) return true;
+        // A procedure with its own closed Time needs no external predicate.
+        // Untimed nominal-only participants keep their original predicate requirement.
+        if (!ranges && sourceClosedProcedure(sign, context, localConditions.size > 0)) return true;
       }
       if (!frames?.length || head.method?.headClass !== "administration") return false;
       const owner = binding?.administration ?? binding?.frame;
