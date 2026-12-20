@@ -345,15 +345,29 @@ export function closedEventCoordination(context: HpsgClauseContext, rows: Rows, 
 
 /** Share a constituent, not a sentence verdict. All registered operations
  * outside its two closed frontiers still compete, with the original HPSG sign. */
-export function closedArgumentConstituents(signs: readonly HpsgSign[], limit: number): ForestSpanAdmission | undefined {
+export function closedArgumentConstituents(signs: readonly HpsgSign[], limit: number,
+  rows: readonly (readonly { sign?: Pick<HpsgSign, "span"> }[] | undefined)[]): ForestSpanAdmission | undefined {
   if (!signs.length) return;
-  const interior = new Uint8Array(limit + 1);
+  const interior = new Int32Array(limit + 1);
   let previousEnd = 0;
-  for (const { span: { start, end } } of signs) {
+  for (let i = 0; i < signs.length; i++) {
+    const { start, end } = signs[i].span;
     // Overlapping certificates are not independent outside frontiers.
     if (start < previousEnd || start >= end || end > limit) return;
-    interior.fill(1, start + 1, end);
+    interior.fill(i + 1, start + 1, end);
     previousEnd = end;
+  }
+  // A registered multi-token lexeme may enter or leave an otherwise
+  // closed interval. Its original exterior reading must remain available.
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    for (const { sign } of row) {
+      if (!sign) return;
+      const { start, end } = sign.span;
+      const left = interior[start], right = interior[end];
+      if (left && end > signs[left - 1].span.end || right && start < signs[right - 1].span.start) return;
+    }
   }
   const admits = (i: number, j: number) => !interior[i] && !interior[j];
   return Object.assign(admits, {sealed: {constituents: signs, admits,
@@ -428,5 +442,5 @@ export function witnessedSelectedEventArgument(context: HpsgClauseContext, rows:
   if (!group) return;
   const supply = scalarUnificationConstraint(group, context);
   return supply?.kind === "scalar-unification" && supply.localTimeIdentity === identity
-    ? closedArgumentConstituents([group], context.limit) : undefined;
+    ? closedArgumentConstituents([group], context.limit, rows) : undefined;
 }

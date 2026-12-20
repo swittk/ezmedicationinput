@@ -3,6 +3,7 @@ import {
   AdviceArgumentRole, EventTiming, getMedicationInstructionAction, importCanonicalCourse, parseSig, toFhirR5Dosages
 } from "../src";
 import * as chartParser from "../src/hpsg/chart";
+import { closedArgumentConstituents } from "../src/hpsg/associative-operand-domains";
 
 import type { constraintForest } from "../src/hpsg/constraint-forest";
 type Stats = ReturnType<typeof constraintForest>["stats"];
@@ -111,3 +112,35 @@ it("does not multiply the chart work of an exact selected argument under unrelat
     previous = same;
   }
 }, 30_000);
+
+
+it("keeps both independent native arguments and refuses a new lexeme crossing either argument", () => {
+  const original = chartParser.parseHpsgChart;
+  let observed = false;
+  const hook = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation((ctx, g, o, closure, ranks) =>
+    original(ctx, g, o, { ...closure, nativeDependencyCut(context, grammar, rows) {
+      const terms = rows.flatMap(row => row?.flatMap(({ sign }) =>
+        sign?.type === "event-complement-phrase" ? [sign] : []) ?? []);
+      if (terms.length === 2) {
+        observed = true;
+        const limit = ctx.tokens.length;
+        expect(closedArgumentConstituents(terms, limit, rows)?.sealed?.constituents).toEqual(terms);
+        // Incidence only: simulate future lexical entries entering or
+        // leaving either original argument. Their meaning is immaterial.
+        for (const t of terms) {
+          const { start, end } = t.span;
+          for (const span of [{ start: start - 1, end: start + 1 }, { start: end - 1, end: end + 1 }]) {
+            // All occurrences must actually fit within the given chart.
+            if (span.start < 0 || span.end > limit) continue;
+            expect(closedArgumentConstituents(terms, limit, [[{ sign: { span } }]])).toBeUndefined();
+          }
+        }
+        expect(closedArgumentConstituents([terms[0], terms[0]], limit, rows)).toBeUndefined();
+      }
+      return closure?.nativeDependencyCut?.(context, grammar, rows);
+    } }, ranks));
+  try {
+    parseSig("Wash the face at yardbell and at shiftbell", options);
+    expect(observed).toBe(true);
+  } finally { hook.mockRestore(); }
+});
