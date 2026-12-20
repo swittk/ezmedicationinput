@@ -26731,13 +26731,17 @@ function boundSelectedAmount(context: HpsgClauseContext, source: ScalarUnificati
   start: number, split: number, end: number): ScalarAdministrationReceivingRead | undefined {
   const owner = amount.ownerRange, range = amount.doseRange, extent = amount.measuredNominal ?? range;
   if (!owner || source.kind !== "scalar-unification" || source.type !== "head-complement-phrase" ||
-      !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || left.traits & SIGN_TRAIT_BITS.dose ||
+      !(left.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+      left.traits & SIGN_TRAIT_BITS.dose && (!left.openAmount || left.openAmount.start !== range.start ||
+        left.openAmount.end !== range.end) ||
       source.members !== 1 || !(source.traits & SIGN_TRAIT_BITS.dose) ||
       source.prn || source.schedule || source.preparationBinding ||
       context.tokens[start].sourceStart !== owner.start ||
       context.tokens[split].sourceStart !== extent.start || context.tokens[end - 1].sourceEnd !== extent.end) return;
   if (amount.measuredNominal) {
-    if (left.type !== "method-sign" || context.tokens[split - 1]?.sourceEnd !== amount.methodHeadEnd ||
+    if (left.openAmount && left.traits & SIGN_TRAIT_BITS.dose
+      ? left.pendingEnd !== owner.end
+      : left.type !== "method-sign" || context.tokens[split - 1]?.sourceEnd !== amount.methodHeadEnd ||
         left.pendingEnd !== undefined && left.pendingEnd !== owner.end) return;
   } else if (left.traits & SIGN_TRAIT_BITS.site) {
     const marker = context.tokens[split - 1], site = amount.precedingSite;

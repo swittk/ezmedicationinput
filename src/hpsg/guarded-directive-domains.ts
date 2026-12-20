@@ -31,7 +31,7 @@ import { nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedur
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, type HpsgEventSelection } from "./event-constituents";
@@ -1552,9 +1552,10 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingSiteHead?: AdviceFrame;
   readonly amountOwner?: TextRange & {
     readonly siteHead?: AdviceFrame;
-    readonly site: boolean; readonly measuredNominal?: true; readonly priorComplement?: true;
+    readonly site: boolean; readonly measuredNominal?: true; readonly priorComplement?: true; readonly argument: TextRange;
   };
   readonly expectsOwnAmount?: true;
+  readonly openAmount?: TextRange;
   readonly localProcedureScope?: true;
   readonly scopedProcedureLink?: true;
   readonly outgoingScopedProcedureLink?: TextRange;
@@ -2778,6 +2779,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     actions[0].args.indexOf(binding.argument) >= 0 && binding.argument.role === AdviceArgumentRole.Amount &&
     binding.argument.span && binding.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
     valence.instructionAmounts?.length === 1 && !valence.instructionCoordinations?.length;
+  let openAmount: TextRange | undefined;
   let expectsOwnAmount = !localObject && !prepared && method?.procedureHead && !binding && !mannerPort;
   if (method && !localObject && (method.headClass !== "administration" ||
       expectsOwnAmount && !lexicalMethodAmountOwner(sign, method, actions, context?.options))) return;
@@ -2851,11 +2853,13 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       // Carry its original exposed Amount as a receiving requirement; it
       // cannot supply a prohibition or a completed dose on its own.
       const soleAmount = context?.clinicalCache.measuredAmountNominals && action.args.length === 1 ? action.args[0] : undefined;
-      if (!guarded && sign.type === "method-sign" && method.headClass === "administration" &&
-          !head.dose && !valence.site && !action.polarity && soleAmount?.role === AdviceArgumentRole.Amount &&
+      if (!guarded && (sign.type === "method-sign" && !head.dose ||
+          sign.type === "head-complement-phrase" && method.durationValence &&
+          unboundAdministrationFlow(head.dose)) && method.headClass === "administration" && !valence.site && !action.polarity && soleAmount?.role === AdviceArgumentRole.Amount &&
           !!soleAmount.quantity && soleAmount.quantity === hold.target.dose && !soleAmount.relation &&
           soleAmount.span && soleAmount.span.start >= end && soleAmount.span.end <= action.span.end &&
           context?.clinicalCache.measuredAmountNominals?.has(soleAmount)) {
+        openAmount = soleAmount.span;
         expectsOwnAmount = true;
         continue;
       }
@@ -3083,14 +3087,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const site = !!selectedSite, boundary = context?.tokens[sign.span.start - 1]?.sourceEnd;
     const priorComplement = !site && !measuredNominal && boundary !== undefined &&
       (selectedDoseObjectEnd(frame, amount) ?? coveredDoseComplementEnd(frame, amount, boundary)) === boundary;
-    if (measuredNominal ? measuredNominal.headEnd !== boundary :
+    if (measuredNominal ? boundary === undefined || measuredNominal.headEnd > boundary :
         site || priorComplement ? frame.span.end < span.end : frame.span.end !== boundary) return;
     const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false);
     const siteHead = site ? siteAmountHead(frame) : undefined;
     const key = scalar.key + "|amount-owner:" + frame.span.start + ":" + frame.span.end + ":" + Number(site) +
+      (measuredNominal ? ":" + span.start + ":" + span.end : "") +
       (measuredNominal ? ":measured-nominal" : priorComplement ? ":prior-complement" : "") + (siteHead ? siteHeadKey(siteHead) : "");
-    return { ...scalar, key, countFreeKey: key, amountOwner: { ...frame.span, site, siteHead,
+    return { ...scalar, key, countFreeKey: key, amountOwner: { ...frame.span, site, siteHead, argument: span,
       measuredNominal: measuredNominal ? true : undefined, priorComplement: priorComplement ? true : undefined } };
   }
   if (binding && (!action || binding.preparation && !prepared && !localPreparation ||
@@ -3186,8 +3191,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     return withLocalArgumentPort(result, { mode: "required", role: AdviceArgumentRole.Activity,
       owner: action.span, argument: pendingActivity });
   if (expectsOwnAmount) {
-    const key = result.key + "|expects-own-amount";
-    return { ...result, expectsOwnAmount: true, key, countFreeKey: key };
+    return awaitingSelectedAmount(result, openAmount);
   }
   if (elapsedDemand) return withElapsedDemand(result, elapsedDemand);
   if (eventMeasure) result = withBoundedEventMeasure(result, eventMeasure);
@@ -4514,6 +4518,11 @@ function signedLocalAdjunctsOpen(value: ScalarConstraintFields): number {
   return slots & ~(value.localAdjunctSlots ?? 0);
 }
 
+function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: TextRange): ScalarUnificationConstraint {
+  const key = source.key + "|expects-own-amount" + (amount ? ":" + amount.start + ":" + amount.end : "");
+  return { ...source, expectsOwnAmount: true, openAmount: amount, key, countFreeKey: key };
+}
+
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | undefined {
@@ -4525,7 +4534,10 @@ function composeScalarConstraintFields(
   if (left.immediate && right.elapsedClosed || right.immediate && left.elapsedClosed) return;
   // The provisional lexical Method may close its original Amount port,
   // but cannot license a schedule, marker or unrelated recipient alone.
-  if (right.expectsOwnAmount || left.expectsOwnAmount && !right.amountOwner) return;
+  const openAmount = left.openAmount;
+  const suppliesIndependentMeasure = !!openAmount && !left.schedule && !(left.traits & SIGN_TRAIT_BITS.dose) &&
+    right.administrationMeasure === "local" && !!(right.traits & SIGN_TRAIT_BITS.dose) && sourceEnd <= openAmount.start;
+  if (right.expectsOwnAmount || left.expectsOwnAmount && !right.amountOwner && !suppliesIndependentMeasure) return;
   // The lexical type also realizes dosing-by-symptom adjuncts. Only a
   // registered regimen operator selects a replacement Dose or cadence.
   if (right.type === "adjustment-sign" && right.traits & SIGN_TRAIT_BITS["regimen-adjustment-head"]) return;
@@ -4775,12 +4787,16 @@ function composeScalarConstraintFields(
   if (amountOwner?.siteHead && left.pendingSiteHead &&
       amountOwner.siteHead.span.start !== left.pendingSiteHead.span.start &&
       !selectedArgumentHeads([left.pendingSiteHead])(amountOwner.siteHead)) return;
-  if (amountOwner && (left.members !== 1 || left.traits & SIGN_TRAIT_BITS.dose ||
+  const completesMeasuredOwner = openAmount && amountOwner?.measuredNominal && !amountOwner.site && !amountOwner.priorComplement &&
+    openAmount.start === amountOwner.argument.start && openAmount.end === amountOwner.argument.end &&
+    left.pendingEnd === amountOwner.end;
+  if (amountOwner && (left.members !== 1 ||
       !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || sourceStart !== amountOwner.start ||
-      (amountOwner.site ? !(left.traits & SIGN_TRAIT_BITS.site) || left.pendingEnd !== amountOwner.end :
-        amountOwner.priorComplement ? left.type !== "head-complement-phrase" || left.pendingEnd !== amountOwner.end :
-        left.type !== "method-sign" || (amountOwner.measuredNominal
-          ? left.pendingEnd !== undefined && left.pendingEnd !== amountOwner.end : left.pendingEnd !== undefined)))) return;
+      !completesMeasuredOwner && (left.traits & SIGN_TRAIT_BITS.dose ||
+        (amountOwner.site ? !(left.traits & SIGN_TRAIT_BITS.site) || left.pendingEnd !== amountOwner.end :
+          amountOwner.priorComplement ? left.type !== "head-complement-phrase" || left.pendingEnd !== amountOwner.end :
+          left.type !== "method-sign" || (amountOwner.measuredNominal
+            ? left.pendingEnd !== undefined && left.pendingEnd !== amountOwner.end : left.pendingEnd !== undefined))))) return;
   if (right.indicatedConsequent) return;
   if (left.indicatedConsequent && (right.members !== 1 || right.prn || right.preparationBinding ||
       right.signedNegative || !right.scopeOwner || !(right.traits & SIGN_TRAIT_BITS.dose) ||
@@ -4893,6 +4909,8 @@ function composeScalarConstraintFields(
   let result = scalarConstraint(selected, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  if (suppliesIndependentMeasure && selected.construction.kind === "head-complement" && selected.construction.headSide === "left")
+    return awaitingSelectedAmount(result, openAmount);
   if (owner?.pendingSiteHead && pendingEnd && members === 1 && !(traits & SIGN_TRAIT_BITS.dose))
     result = withPendingSiteHead(result, owner.pendingSiteHead);
   if (left.materialAttachment && !right.members && right.schedule && selected.construction.headSide === "left")

@@ -9892,6 +9892,14 @@ function explicitWarningList(daughter: HpsgConditionInput): boolean {
   return !links?.length || links.some(edge => !edge.implicit);
 }
 
+/** Flow is a measured complement, not the selected administered Amount. */
+export function unboundAdministrationFlow(dose: HpsgDoseFeature | undefined) {
+  if (!dose || dose.value !== undefined || dose.range || dose.actionBinding) return;
+  const quantity = dose.clinicalQuantity;
+  if (quantity?.representation === "rate-quantity" && quantity.status === "resolved" &&
+      !quantity.projectedDose && !quantity.dailyTotal && !quantity.administrationDuration) return quantity;
+}
+
 /** A flow rate and an administration duration are dependents of an Amount,
  * not scalar doses. A bare argument may carry its local separator until
  * the complementary Amount is actually selected. */
@@ -9901,21 +9909,15 @@ export function administrationMeasure(s: HpsgSynsem): boolean {
   const amount = s.head.dose, schedule = s.head.schedule;
   if (!amount) return schedule?.administrationDuration !== undefined &&
     schedule.attachmentClass !== "procedure" && !hasRecurringTiming(schedule);
-  const quantity = amount.clinicalQuantity;
-  return !schedule && amount.value === undefined && !amount.range && !amount.actionBinding &&
-    quantity?.representation === "rate-quantity" && quantity.status === "resolved" &&
-    !quantity.projectedDose && !quantity.dailyTotal && !quantity.administrationDuration;
+  return !schedule && !!unboundAdministrationFlow(amount);
 }
 
 /** A single administration head with a separate dose and bare flow has
  * two complementary arguments. A second method or a timed flow is a
  * distinct head, not an argument supplied by the measured administration. */
 export function complementaryAdministrationFlow(rate: HpsgSynsem, target: HpsgSynsem): boolean {
-  const flow = rate.head.dose, amount = target.head.dose;
-  if (!flow || !amount || flow.clinicalQuantity?.representation !== "rate-quantity" ||
-      flow.clinicalQuantity.status !== "resolved" || flow.clinicalQuantity.dailyTotal ||
-      flow.clinicalQuantity.projectedDose || flow.clinicalQuantity.administrationDuration ||
-      flow.value !== undefined || flow.range || flow.actionBinding || rate.head.schedule ||
+  const flow = unboundAdministrationFlow(rate.head.dose), amount = target.head.dose;
+  if (!flow || !amount || rate.head.schedule ||
       rate.valence.site || rate.valence.prn || rate.cont.condition || rate.cont.guard ||
       !amount.unit || amount.defaulted || amount.attachmentClass === "procedure" ||
       amount.value === undefined && !amount.range || amount.clinicalQuantity &&
@@ -9926,7 +9928,7 @@ export function complementaryAdministrationFlow(rate: HpsgSynsem, target: HpsgSy
       rate.head.method && (!rate.head.method.durationValence || target.head.method) ||
       target.head.route || rate.head.route || !rate.head.method && rate.valence.instructionActions?.length ||
       !target.head.method && target.valence.instructionActions?.length) return false;
-  return flow.clinicalQuantity.numerator.dimension === "volume" &&
+  return flow.numerator.dimension === "volume" &&
     (amount.unit === "mL" || amount.unit === "L");
 }
 
