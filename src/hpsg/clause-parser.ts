@@ -69,7 +69,7 @@ import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { eventOffsetQuantityAt, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
-import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalSubstanceClosure } from "./event-constituents";
+import { admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
@@ -12954,7 +12954,7 @@ function witnessedLocalInstructionSuffix(context: HpsgClauseContext, starts: Lex
     if (!head || head.span.end >= end || head.synsem.cont.eventSyntax?.kind !== "head") continue;
     for (const { sign: nominal } of starts[head.span.end] ?? []) {
       if (!nominal || nominal.span.end > end || nominal.synsem.cont.eventSyntax?.kind !== "nominal") continue;
-      const phrase = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, head, nominal);
+      const phrase = lexicalEventComplement(context, head, nominal);
       const observed = phrase && closedInstructionEvent(phrase);
       if (!observed || observed.kind !== "complement" || observed.daughters.length !== 1) continue;
       if (first && (first.end !== observed.end ||
@@ -13134,7 +13134,7 @@ function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundar
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
-  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeConjunction?: () => void
+  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination") => void
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -13263,6 +13263,23 @@ function groundedSentenceRegion(
         for (const daughter of syntax.selection.daughters)
           if (daughter.nominal.kind === "opaque") { ownedEvent = false; break; }
       }
+      if (i === witnessed && syntax?.kind === "head") {
+        // Witness the source interval with the original registered production,
+        // not with a separate list of admissible relations or noun classes.
+        for (const { sign: noun } of starts[sign.span.end] ?? []) {
+          const nominal = noun?.synsem.cont.eventSyntax;
+          if (!noun || noun.span.end > end || nominal?.kind !== "nominal" || !nominal.nominal.argument?.conceptId ||
+              nominal.nominal.action || nominal.nominal.actionSynsem) continue;
+          const phrase = lexicalEventComplement(context, sign, noun);
+          const local = phrase && closedInstructionEvent(phrase), argument = local?.arguments?.[0];
+          if (local?.kind === "complement" && local.daughters.length === 1 && local.arguments?.length === 1 &&
+              argument?.conceptId === nominal.nominal.argument.conceptId && argument.span?.end === local.source.end &&
+              argument.span.start >= local.source.start) {
+            witnessed = Math.max(witnessed, local.end);
+            observeLocalProduct?.("scalar");
+          }
+        }
+      }
       if (hasLocalReference && i === witnessed && isCalendarGovernor(syntax)) {
         let selected: HpsgSign | undefined, incompatible = false;
         // The original signed Calendar governor plus its actual Day may
@@ -13316,7 +13333,7 @@ function groundedSentenceRegion(
           if (selected?.synsem.cont.utterance?.pending?.sourceRange.start === marker.sourceRange.start &&
               selected.synsem.cont.utterance.pending.sourceRange.end === marker.sourceRange.end) {
             localConjunction = true;
-            observeConjunction?.();
+            observeLocalProduct?.("coordination");
             break;
           }
         }
@@ -13324,7 +13341,7 @@ function groundedSentenceRegion(
       if (!localConjunction && measuredNominal && marker?.coordination === "conjunction" &&
           !marker.implicit && i === witnessed && measuredNominal.conjunctions.has(i)) {
         localConjunction = true;
-        observeConjunction?.();
+        observeLocalProduct?.("coordination");
       }
       if (localDay && localConjunction) localDayConjunction = true;
       const introduction = measuredNominal && i === measuredNominal.end && i === witnessed &&
@@ -13563,15 +13580,19 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const cuts = authoredSentenceDelimiters(context, starts, false, true, true);
   if (!cuts) return;
   const ends = new Int32Array(context.limit + 1);
+  const scalarEnds = new Map<number, number>();
   const scopes: { start: number; end: number; link?: HpsgSign }[] = [];
   let start = 0;
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
   for (let i = 0; i <= cuts.length; i++) {
     const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
-    let coordinated = false;
-    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, () => { coordinated = true; }) ||
-        !coordinated) return;
+    let scalar = false, coordinated = false;
+    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, kind => {
+      if (kind === "scalar") scalar = true;
+      else coordinated = true;
+    }) || !coordinated && !scalar) return;
+    if (scalar && !coordinated) scalarEnds.set(start, end);
     scopes.push({ start, end, link: cut });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
@@ -13581,8 +13602,19 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   let local = true;
   const closed = (sign: HpsgSign) => {
     const utterance = sign.synsem.cont.utterance;
-    if (!utterance || utterance.pending || sign.warnings?.length ||
+    if (utterance?.pending || sign.warnings?.length ||
         sign.synsem.nonlocal?.scopeRequirements?.length) return false;
+    if (!utterance) {
+      if (scalarEnds.get(sign.span.start) !== sign.span.end) return false;
+      const h = sign.synsem.head, binding = h.dose?.actionBinding;
+      const frame = sign.synsem.valence.instructionActions?.[0];
+      return !!frame && sign.synsem.valence.instructionActions!.length === 1 &&
+        !frame.polarity && !frame.modality && !binding?.preparation && !!binding &&
+        h.method?.headClass === "administration" && selectedActionOwnsMethod(frame, h.method) &&
+        selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
+        !!h.dose?.unit && !h.dose.defaulted && !h.dose.unresolvedAmount &&
+        selectedDirectiveClosure(sign).closed;
+    }
     for (const member of utterance.members) {
       if (!member.synsem.head.dose?.unit || member.synsem.head.dose.defaulted ||
           member.synsem.head.dose.unresolvedAmount || member.synsem.nonlocal?.scopeRequirements?.length ||
@@ -13609,6 +13641,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const closed: HpsgSign[] = [];
         const sources = new Map<HpsgSign, HpsgSign>();
         for (const candidate of candidates) {
+          if (!candidate.synsem.cont.utterance) {
+            closed.push(candidate);
+            sources.set(candidate, candidate);
+            continue;
+          }
           const completed = completeLocalUtterance(candidate, context);
           if (!completed) continue;
           let reference = false;
@@ -14618,6 +14655,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let protectedEnd: Int32Array | undefined, through = 0;
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
+    let alternativeAmountEnds: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
     let application = false, divided = false;
     let finalAmountStart: number | undefined;
@@ -14711,6 +14749,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           const prior = indexed.get(sourceStart);
           // A short, independently typed Amount suffices to refute the
           // claim that the entire same-start nominal is opaque.
+          if (prior !== undefined && prior !== end) (alternativeAmountEnds ??= new Set()).add(Math.max(prior, end));
           if (prior === undefined || end < prior) indexed.set(sourceStart, end);
           if (finalAmountStart === undefined || sourceStart > finalAmountStart) finalAmountStart = sourceStart;
         }
@@ -14725,6 +14764,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     context.clinicalCache.lexicalPredicateEnd = protectedEnd;
     context.clinicalCache.lexicalAmountEnd = amounts;
+    context.clinicalCache.lexicalAmountAlternativeEnds = alternativeAmountEnds;
     context.clinicalCache.lexicalCompanionTimeEnds = times;
     context.clinicalCache.signedCoordinationIncoming = signedIncoming;
     context.clinicalCache.lastLexicalAmountStart = finalAmountStart;

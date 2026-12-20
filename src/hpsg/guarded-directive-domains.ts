@@ -1795,8 +1795,8 @@ function isRegisteredList(argument: AdviceFrame["args"][number]): boolean {
   return heads > 1;
 }
 
-/** The completed lexical census retains one canonical extent per start.
- * Share its inverse endpoint lookup across all native companion reads. */
+/** The opaque-noun probe needs the shortest Amount; an adjacent companion
+ * can follow any actual Amount ending, including a longer measured nominal. */
 const lexicalAmountEndpoints = new WeakMap<ReadonlyMap<number, number>,
   { readonly direct: ReadonlySet<number>; throughTime?: ReadonlySet<number> }>();
 
@@ -1808,15 +1808,18 @@ function followsDoseAmount(context: HpsgClauseContext | undefined, start: number
   let ends = lexicalAmountEndpoints.get(amounts);
   if (!ends) {
     const indexed = new Set<number>();
-    for (const end of amounts.values()) {
+    const register = (end: number) => {
       indexed.add(end);
       const after = exactSourceTokenIndex(context.tokens, "ends", end) + 1;
-      if (!after) continue;
+      if (!after) return;
       for (const route of context.clinicalCache.routeLookahead?.get(after) ?? []) {
         if (route.span.start === after && route.synsem.head.route?.code &&
             !route.warnings?.length) indexed.add(context.tokens[route.span.end - 1].sourceEnd);
       }
-    }
+    };
+    for (const end of amounts.values()) register(end);
+    const alternate = context.clinicalCache.lexicalAmountAlternativeEnds;
+    if (alternate) for (const end of alternate) register(end);
     lexicalAmountEndpoints.set(amounts, ends = { direct: indexed });
   }
   if (ends.direct.has(previous)) return true;

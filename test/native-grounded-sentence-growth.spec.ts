@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { AdviceArgumentRole, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 import type { constraintForest } from "../src/hpsg/constraint-forest";
 
 type Stats = ReturnType<typeof constraintForest>["stats"];
@@ -163,4 +163,42 @@ it("does not rebracket independent measured doses with closed, uncoded wording",
   }
   for (let m = 0; m < counts[0].length; m++)
     expect(counts[2][m] - counts[1][m]).toBeLessThanOrEqual(2 * (counts[1][m] - counts[0][m]) + 1);
+}, 30_000);
+
+it("solves independently measured, selected companions without crossing sentence boundaries", () => {
+  const names: NonNullable<ParseOptions["instructionConceptMap"]> = {
+    nerava: { role: AdviceArgumentRole.Material, code: "product", display: "Nerava" },
+    "a glass of water": { role: AdviceArgumentRole.Substance, code: "drink", display: "a glass of water" }
+  };
+  const extra = { ...names };
+  for (let i = 0; i < 128; i++) extra["unrelated filing " + i] =
+    { role: AdviceArgumentRole.Material, code: "filing-" + i, display: "Filing " + i };
+  const finalCounts: number[][] = [];
+  for (const terminology of [names, extra]) {
+    const counts: number[] = [];
+    for (const width of [3, 6, 12]) {
+      const clauses: string[] = [];
+      const companions = ["with water", "without water", "with a glass of water"];
+      for (let i = 0; i < width; i++) clauses.push("Take " + (i + 1) + " tablets nerava " +
+        companions[i % companions.length] + " for 7 days");
+      observations.length = 0;
+      const p = parseSig(clauses.join(". "), { instructionConceptMap: terminology });
+      for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+        const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(stage => stage.administrations);
+        expect(rows).toHaveLength(width);
+        for (let i = 0; i < width; i++) {
+          expect(rows[i].amounts?.[0]?.quantity?.value).toBe(i + 1);
+          expect(rows[i].schedule?.recurrence?.courseLength?.value).toBe(7);
+          expect(rows[i].syntax?.instructionGraph?.actions.flatMap(a => a.args)).toContainEqual(
+            expect.objectContaining({ role: "substance", relation: i % 3 === 1 ? "without" : "with",
+              conceptId: i % 3 === 2 ? "drink" : "water" }));
+        }
+      }
+      counts.push(observations.reduce((n, s) => n + s.constructivePairs, 0));
+    }
+    expect(counts[0]).toBeGreaterThan(0);
+    expect(counts[2] - counts[1]).toBeLessThanOrEqual(2 * (counts[1] - counts[0]) + counts[0]);
+    finalCounts.push(counts);
+  }
+  expect(finalCounts[1]).toEqual(finalCounts[0]);
 }, 30_000);

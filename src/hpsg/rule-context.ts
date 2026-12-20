@@ -295,6 +295,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     localRepeatHeads?: Set<number>;
     /** Smallest exact native Amount extent at each original source start. */
     lexicalAmountEnd?: Map<number, number>;
+    /** Other extents produced at the same Amount start; the shorter opaque-noun probe is unchanged. */
+    lexicalAmountAlternativeEnds?: ReadonlySet<number>;
     /** Actual time-only lexical spans, indexed by original start token. */
     lexicalCompanionTimeEnds?: Map<number, ReadonlySet<number>>;
     /** Starts admitted by a registered signed coordination and its authored
