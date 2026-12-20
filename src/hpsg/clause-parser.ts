@@ -13827,11 +13827,12 @@ function groundedSentenceRegion(
       if (i === witnessed && ownsAdministrationNote(sign, context) && sign.span.end === end) witnessed = end;
       const route = sign.type === "route-sign" && head.route?.code && !head.route.productFormKey && head.route.sourceRange;
       const explicitRoute = route && route.start === tokens[i].sourceStart && route.end === tokens[sign.span.end - 1].sourceEnd;
+      const signedEvent = signed?.tail?.event && signed.tail.event === cont.eventSelections?.[0]?.arguments;
       if (!valence.patientInstruction && !valence.opaqueInstruction &&
           (head.method || head.dose || explicitRoute || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
            connective || cont.coordinationMarker?.implicit || localConjunction ||
-           introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context) || localSignedLink || clockLink || localTimeLink ||
+           introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context) || localSignedLink || signedEvent || clockLink || localTimeLink ||
            adjustment?.operands.has(sign) || valence.instructionActions?.[0] &&
            (signed?.owners.has(selectedActionOrigin(valence.instructionActions[0])) ||
              adjustment?.warnings.has(selectedActionOrigin(valence.instructionActions[0])))))
@@ -14079,17 +14080,26 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
 
 /** Nominate the original typed Time after the last signed Action. The
  * local product still has to consume it on that actual Action occurrence. */
-type SignedSentenceTime = { time: TextRange; course?: TextRange };
+type SignedSentenceTail = { extent: TextRange; time: TextRange; course?: TextRange; event?: undefined } |
+  { extent: TextRange; event: readonly AdviceFrame["args"][number][] };
 
-function signedSentenceTime(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number): SignedSentenceTime | undefined {
+function signedSentenceTail(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number): SignedSentenceTail | undefined {
   const range = (first: number, after: number) =>
     ({ start: context.tokens[first].sourceStart, end: context.tokens[after - 1].sourceEnd });
-  let proof: SignedSentenceTime | undefined;
+  let proof: SignedSentenceTail | undefined;
   for (const { sign } of starts[start] ?? []) {
     if (!sign || sign.span.end > end) continue;
     const time = scalarScopeConstraint(sign, context.options, context);
-    if (time?.kind !== "scalar-unification" || signedLocalAdjunctOperand(time) !== ProhibitionSlot.Time) continue;
+    if (time?.kind !== "scalar-unification") continue;
     const extent = range(start, sign.span.end);
+    if (time.localProcedureActivity === "open" && sign.span.end === end) {
+      const event = sign.synsem.cont.eventSelections?.[0], args = event?.arguments;
+      if (!args?.length || !args[args.length - 1].span || args[args.length - 1].span?.end !== extent.end) continue;
+      if (proof && (!proof.event || !equalStructuredValues(proof.event, args))) return;
+      proof ??= { extent, event: args };
+      continue;
+    }
+    if (signedLocalAdjunctOperand(time) !== ProhibitionSlot.Time) continue;
     let course: TextRange | undefined;
     if (sign.span.end < end) {
       for (const { sign: bound } of starts[sign.span.end] ?? []) {
@@ -14102,8 +14112,8 @@ function signedSentenceTime(context: HpsgClauseContext, starts: LexicalBoundarie
       }
       if (!course) continue;
     }
-    if (proof && (proof.time.end !== extent.end || proof.course?.start !== course?.start)) return;
-    proof ??= { time: extent, course };
+    if (proof && (proof.event || proof.time.end !== extent.end || proof.course?.start !== course?.start)) return;
+    proof ??= { extent: course ? { start: extent.start, end: course.end } : extent, time: extent, course };
   }
   return proof;
 }
@@ -14112,10 +14122,10 @@ function signedSentenceTime(context: HpsgClauseContext, starts: LexicalBoundarie
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
 function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
-  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>) {
-  // A sequence delimiter alone does not establish an independent signed
-  // host. Use the same boundary as the original directive receiver.
-  if (!beginsIndependentDirective(context, start)) return;
+  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign) {
+  // Reuse the actual independently closed delimiter selected for the
+  // product. An unselected sequence marker is not such a boundary.
+  if (boundary?.span.end !== start && !beginsIndependentDirective(context, start)) return;
   type Link = NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
   const members: AdviceFrame[] = [], separators: Link[] = [];
   const owners = new Set<AdviceFrame>(), links = new Set<Link>();
@@ -14209,7 +14219,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     }
     if (!link || after === undefined || after >= end) {
       if (members.length === 1) return single();
-      const tail = signedSentenceTime(context, starts, cursor, end);
+      const tail = signedSentenceTail(context, starts, cursor, end);
       return tail && { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail,
         closed: undefined, localCadence: true } as const;
     }
@@ -14322,7 +14332,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const localSignedPlan = () => signedPlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
   for (let i = 0; i <= cuts.length; i++) {
     const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
-    const signed = localSignedSentence(context, starts, start, end, localSignedPlan);
+    const signed = localSignedSentence(context, starts, start, end, localSignedPlan, coordinate ? undefined : cuts[i - 1]);
     const adjustment = !signed && context.clinicalCache.explicitPhaseSequence
       ? adjustmentSentenceGround(context, starts, start, end) : undefined;
     if (adjustment) adjustments.set(start, adjustment);
@@ -19677,7 +19687,7 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
 
 function ownsSignedMembers(actions: readonly AdviceFrame[],
   edges: NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>,
-  proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">, tail?: SignedSentenceTime): boolean {
+  proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">, tail?: SignedSentenceTail): boolean {
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i], left = actions[i], right = actions[i + 1];
     const anchor = proof.separators[i], frame = proof.members[i];
@@ -19687,7 +19697,7 @@ function ownsSignedMembers(actions: readonly AdviceFrame[],
         selectedActionOrigin(left) !== selectedActionOrigin(frame) ||
         selectedActionOrigin(right) !== selectedActionOrigin(next) ||
         left.span.start !== frame.span.start || left.span.end !== frame.span.end ||
-        right.span.start !== next.span.start || right.span.end !== (i + 1 === edges.length && tail ? (tail.course ?? tail.time).end : next.span.end) ||
+        right.span.start !== next.span.start || right.span.end !== (i + 1 === edges.length && tail ? tail.extent.end : next.span.end) ||
         selectedActionOrigin(edge.left) !== selectedActionOrigin(left) ||
         selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||
         left.polarity !== proof.polarity || right.polarity !== proof.polarity ||
@@ -19696,6 +19706,16 @@ function ownsSignedMembers(actions: readonly AdviceFrame[],
   }
   if (tail) {
     const owner = actions[actions.length - 1];
+    if (tail.event) {
+      let index = 0;
+      for (const argument of owner.args) {
+        const span = argument.span;
+        if (!span || span.end <= tail.extent.start) continue;
+        const selected = tail.event[index++];
+        if (argument !== selected && !equalStructuredValues(argument, selected)) return false;
+      }
+      return index === tail.event.length;
+    }
     let time = false, course = !tail.course;
     for (const argument of owner.args) {
       const span = argument.span;

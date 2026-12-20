@@ -73,3 +73,40 @@ it("keeps an actual earlier administration Activity next to a different warning 
       ]);
   }
 });
+
+it("keeps two separately authored provider Activities with their own warning groups and doses", () => {
+  const parsed = parseSig("Take 1 tablet daily; do not eat or drink after handover. " +
+    "Take 2 tablets daily; do not eat or drink after rehab.", {
+    instructionConceptMap: {
+      handover: { role: AdviceArgumentRole.Activity, display: "Ward handover", code: "WARD_HANDOVER" },
+      rehab: { role: AdviceArgumentRole.Activity, display: "Ward rehab", code: "WARD_REHAB" }
+    }
+  });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of representations(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 2]);
+    expect(rows.map(row => row.schedule?.recurrence?.activityTiming)).toEqual([undefined, undefined]);
+    expect(rows.map(row => row.syntax?.instructionGraph?.actions?.filter(action => action.polarity === AdvicePolarity.Negate)
+      .map(action => action.args.find(arg => arg.role === AdviceArgumentRole.Activity)?.normalized)))
+      .toEqual([["Ward handover", "Ward handover"], ["Ward rehab", "Ward rehab"]]);
+  }
+});
+
+it("retains every warning and medication through a series with distinct actual Activity origins", () => {
+  const source: string[] = [], amounts: number[] = [], expected: string[][] = [];
+  for (let i = 1; i <= 8; i++) {
+    const after = Boolean(i % 2);
+    source.push("Take " + i + " tablets daily; do not eat or drink " + (after ? "after taking." : "before bathing."));
+    amounts.push(i);
+    const qualifier = after ? "taking medication" : "bathing";
+    expected.push([qualifier, qualifier]);
+  }
+  const parsed = parseSig(source.join(" "));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const rows = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+  expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual(amounts);
+  expect(rows.every(row => !row.schedule?.recurrence?.activityTiming?.length)).toBe(true);
+  expect(rows.map(row => row.syntax?.instructionGraph?.actions?.filter(action => action.polarity === AdvicePolarity.Negate)
+    .map(action => action.args.find(arg => arg.role === AdviceArgumentRole.Activity)?.normalized))).toEqual(expected);
+});
