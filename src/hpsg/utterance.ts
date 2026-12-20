@@ -24,7 +24,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { markedScheduleObservation, RepeatFields, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarMealStateAdvice, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -25751,8 +25751,11 @@ function measuredRepeatObservation(active: HpsgActiveConstraint | undefined): Me
 function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const source = scalarProcedureSource(active);
-  return source?.sequencedDirective && left.stage === "sequence-marker" && !left.pending.implicit &&
-    right.stage === "scalar-source" && right.source.declaredSafetyScope ? source : undefined;
+  if (!source?.sequencedDirective || right.stage !== "scalar-source") return;
+  if (source.sequencedDirective === "guarded")
+    return (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
+      guardedSequenceAdvice(right.source) ? source : undefined;
+  return left.stage === "sequence-marker" && !left.pending.implicit && right.source.declaredSafetyScope ? source : undefined;
 }
 
 /** A local explicit coordinator selects an elapsed Action, not a new
