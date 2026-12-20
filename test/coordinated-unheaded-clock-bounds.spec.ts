@@ -120,3 +120,29 @@ it.each([
       } else expect(rows.map(r => r.choice)).toEqual([undefined, undefined]);
     }
   });
+
+it.each(["and", "or"])("a later explicitly routed Action does not govern the earlier omitted Method: %s", link => {
+  const parts = [
+    "Apply 1 g to right knee 30 minutes before 08:30", "3 g to left elbow 5 minutes after 09:00",
+    "2 drops in left eye 5 minutes before 10:15", "take 2 tablets by mouth 10 minutes before 07:00"
+  ];
+  const parsed = parseSig(parts.join(" " + link + " ") + ".");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(r => [r.amounts?.[0]?.quantity.value, r.amounts?.[0]?.quantity.unit,
+      r.target?.text, r.route?.coding?.[0]?.code])).toEqual([
+      [1, "g", "right knee", "6064005"], [3, "g", "left elbow", "6064005"],
+      [2, "drop", "left eye", "54485002"], [2, "tab", undefined, "26643006"]
+    ]);
+    expect(rows.map(r => r.syntax?.instructionGraph?.actions[0]?.args.find(a => a.role === "time")?.text ??
+      r.additionalInstructions?.[0]?.text)).toEqual([
+      "30 minutes before 08:30", "5 minutes after 09:00", "5 minutes before 10:15", "10 minutes before 07:00"
+    ]);
+    expect(rows.some(r => r.schedule?.recurrence?.clocks?.length)).toBe(false);
+    if (link === "or") {
+      expect(rows.every(r => r.choice && r.choice.groupId === rows[0].choice?.groupId)).toBe(true);
+      expect(new Set(rows.map(r => r.choice?.branchId)).size).toBe(4);
+    } else expect(rows.some(r => r.choice)).toBe(false);
+  }
+});

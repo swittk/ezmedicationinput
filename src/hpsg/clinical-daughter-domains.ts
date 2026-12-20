@@ -3724,7 +3724,6 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // scoped modifier. A bare Amount + Clock may follow the sole Method.
     const methodRoute = !!methodRange && !!routeRange && methodRange.start === routeRange.start &&
       methodRange.end === routeRange.end;
-    let omittedMethod = false;
     const owners = new Set<AdviceFrame>();
     for (let i = 0; i < signs.length; i++) {
       const sign = signs[i], { head, valence, cont } = sign.synsem, source = sources[i];
@@ -3749,7 +3748,6 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
       const bare = complete && !source.owner && i > 0 && explicit;
       if (explicit && !bare) {
-        if (omittedMethod) return false;
         if (!owner || valence.instructionActions?.length !== 1 || owner.polarity || owner.modality ||
             !dose.actionBinding || dose.actionBinding.preparation || !source.owner ||
             selectedActionOrigin(dose.actionBinding.frame) !== source.owner ||
@@ -3769,15 +3767,29 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           }
           if (!local) return false;
         } else if (head.route || source.daughters.length !== 2) return false;
-        if (bare) {
-          if (owners.size !== 1) return false;
-          omittedMethod = true;
+        // Only preceding Actions can donate a missing Method. A later
+        // fully owned Action is not another reading of this Amount.
+        if (bare && owners.size !== 1) return false;
+      }
+      // Every original local Action/Amount pair above was checked by
+      // its binding. A Route stated by that same operand is not an
+      // invitation to inherit some preceding administration's Site.
+      let localRoute = false;
+      if (complete && owner && head.route?.sourceRange) {
+        for (const daughter of source.daughters) {
+          const route = daughter.synsem.head.route;
+          if (route?.code !== head.route.code || !route.sourceRange || daughter.synsem.head.method) continue;
+          if (equalStructuredValues(head.route.sourceRange, route.sourceRange) ||
+              head.route.sourceRanges?.some(r => equalStructuredValues(r, route.sourceRange))) {
+            localRoute = true;
+            break;
+          }
         }
       }
-      if (!!head.route !== hasRoute && !(bare && (methodRoute || bound && valence.site && complete && (hasSite || first.route))) ||
+      if (!localRoute && !!head.route !== hasRoute && !(bare && (methodRoute || bound && valence.site && complete && (hasSite || first.route))) ||
           (time ? time.timeOfDay?.length !== 1 ||
             Object.keys(time).some(key => key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass") : !bound) ||
-          !!valence.site !== hasSite && !(complete && bound && valence.site && !hasSite) || valence.site?.coordination || valence.prn || valence.instructions?.length ||
+          !!valence.site !== hasSite && !localRoute && !(complete && bound && valence.site && !hasSite) || valence.site?.coordination || valence.prn || valence.instructions?.length ||
           valence.patientInstruction || valence.instructionCondition || valence.instructionWithholding?.some(h => !h.requiresNegation) ||
           cont.clauseKind !== "administration" || cont.guard || cont.condition ||
           cont.scopedAdministrations?.length || cont.clinicalAdjunct || cont.eventSelections?.length ||
