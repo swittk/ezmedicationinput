@@ -147,7 +147,7 @@ import {
   completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, certifyAuthoredText, postposedAuthoredText,
+  beginsIndependentDirective, closedSignedSentenceMember, certifyAuthoredText, postposedAuthoredText,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -13680,8 +13680,26 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     const closed = closedIndependentDirective(context, starts, start, end, plan);
     if (!closed) return;
     const owner = selectedActionOrigin(closed.synsem.valence.instructionActions![0]);
-    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, tail: undefined } as const;
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links, closed, localCadence: true, tail: undefined } as const;
   };
+  let lexical: HpsgSign | undefined;
+  const span = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
+  for (const { sign } of starts[start] ?? []) {
+    if (sign?.span.end !== end || sign.consumedTokenIndices.length !== end - start || sign.warnings?.length ||
+        sign.synsem.valence.instructionActions?.length !== 1 || sign.synsem.valence.instructionReferences?.length ||
+        sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.utterance || !selectedDirectiveClosure(sign).closed ||
+        !closedSignedSentenceMember(sign.synsem, span, context)) continue;
+    const action = sign.synsem.valence.instructionActions[0];
+    const time = action.args[action.args.length - 1];
+    if (!time?.authoredPhrase || !isCadenceArgument(time) || time.span?.end !== action.span.end) continue;
+    if (lexical && !equalStructuredValues(lexical.synsem, sign.synsem)) return;
+    if (!lexical || lexical.score < sign.score) lexical = sign;
+  }
+  if (lexical) {
+    const owner = selectedActionOrigin(lexical.synsem.valence.instructionActions![0]);
+    return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
+      closed: lexical, tail: undefined, localCadence: true } as const;
+  }
   let at = start;
   for (;;) {
     let owner: AdviceFrame | undefined;
@@ -13716,13 +13734,17 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     if (!link || after === undefined || after >= end) {
       if (members.length === 1) return single();
       const tail = signedSentenceTime(context, starts, cursor, end);
-      return tail && { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail, closed: undefined } as const;
+      return tail && { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail,
+        closed: undefined, localCadence: true } as const;
     }
     separators.push(link);
     at = after;
   }
-  if (members.length > 1) return { members, separators, polarity: AdvicePolarity.Negate, owners, links,
-    tail: undefined, closed: undefined } as const;
+  if (members.length > 1) {
+    const last = members[members.length - 1], time = last.args[last.args.length - 1];
+    return { members, separators, polarity: AdvicePolarity.Negate, owners, links,
+      tail: undefined, closed: undefined, localCadence: !!time?.authoredPhrase && isCadenceArgument(time) } as const;
+  }
   return single();
 }
 
@@ -13821,7 +13843,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       edges.length === scope.separators.length && !sign.warnings?.length && !nonlocal?.scopeRequirements?.length &&
       selectedDirectiveClosure(sign).closed && ownsSignedMembers(actions, edges, scope, scope.tail);
   };
-  const signedCadenceRun = signedScopes.size === scopes.length && scopes.some(scope => !!scope.signed?.tail);
+  const signedCadenceRun = signedScopes.size === scopes.length && scopes.some(scope =>
+    scope.signed?.localCadence && scope.signed.members.length > 1);
   let local = true;
   function closesLocalConditions(sign: HpsgSign, ranges: Map<number, number>, from: number, to: number): boolean {
     const received = new Set<number>();

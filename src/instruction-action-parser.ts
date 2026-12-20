@@ -7321,10 +7321,13 @@ function buildActionFrame(
       if (args.length !== 1) return;
       const argument = args[0], nominal = bound.nominal;
       if (nominal) {
-        if (argument.role !== nominal.role || (nominal.role === AdviceArgumentRole.Substance
-          ? !selectedMaterialNominal(argument) || !!argument.quantity || !!argument.relation ||
-            !!nominal.conceptId && argument.conceptId !== nominal.conceptId : !argument.coding?.code)) return;
-        if (nominal.role === AdviceArgumentRole.Substance && !argument.span && argument.text === sourceFor(parts, argumentStart, bound.start, input))
+        if (argument.role !== nominal.role) return;
+        if (nominal.role === AdviceArgumentRole.Substance) {
+          if (!selectedMaterialNominal(argument) || argument.quantity || argument.relation ||
+              nominal.conceptId && argument.conceptId !== nominal.conceptId) return;
+        } else if (nominal.conceptId ? argument.conceptId !== nominal.conceptId : !argument.coding?.code) return;
+        // The same registered noun now has its exact extent before the adjunct.
+        if (!argument.span && argument.text === sourceFor(parts, argumentStart, bound.start, input))
           argument.span = rangeFor(parts, argumentStart, bound.start, offset);
       } else if (!repeatObject(argument) && !repeatMedicationReference(argument) &&
           !(argument.role === AdviceArgumentRole.Amount && argument.quantity?.unit)) return;
@@ -10969,6 +10972,24 @@ export function instructionActionLexicalCandidates(
         const header = followingCourseDurationHeaderAt(parts, index);
         if (header && header.tokenEnd <= end) courseDurationEnd = header.tokenEnd;
         if (index < courseDurationEnd) continue;
+      }
+      // A complete quantified Event can fill the same terminal Time
+      // valence as numeric cadence. A competing registered noun retains
+      // its exact author-defined meaning.
+      const time = EVERY_INTERVAL_TOKENS.has(key(parts[index])) &&
+        !wholeNominal && !prefix?.modality && definition.procedural && !dependentRepeat &&
+        recurringEventAt(parts, index, end, sourceText, 0, options);
+      if (time && time.end === end && time.args.length === 1) {
+        const noun = argumentStart < index
+          ? argumentFromParts(parts, argumentStart, index, sourceText, undefined, options) : undefined;
+        const nominal = noun && (noun.conceptId || noun.coding?.code)
+          ? { role: noun.role, conceptId: noun.conceptId } : undefined;
+        const complete = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
+          options, prefix, undefined, { start: index, args: time.args, nominal }, elapsed, match, routeEndAt);
+        if (complete) {
+          completedValence = complete;
+          break;
+        }
       }
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;

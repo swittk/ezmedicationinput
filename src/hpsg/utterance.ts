@@ -2526,7 +2526,7 @@ function closedSignedSentenceRun(body: HpsgUtterance, context: HpsgClauseContext
 
 /** A hard sentence starts one independent directive. Its later signed
  * peers only belong to it when the original overt links retain them. */
-function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange, context: HpsgClauseContext): boolean {
+export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange, context: HpsgClauseContext): boolean {
   const { head, valence, cont, nonlocal } = synsem;
   const actions = valence.instructionActions, directives = valence.instructionDirectives;
   const links = valence.instructionCoordinations ?? [];
