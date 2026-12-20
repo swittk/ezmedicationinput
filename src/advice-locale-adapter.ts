@@ -1,3 +1,4 @@
+import { hasRegisteredInstructionActionWording } from "./instruction-locale-providers";
 import { changeProvider } from "./native-callbacks";
 import { stockLetterClass } from "./unicode-patterns";
 import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
@@ -181,6 +182,12 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
   const key = baseLanguageTag(locale) ?? locale.toLowerCase();
   return ADAPTERS.get(key) ?? ADAPTERS.get("en")!;
+}
+
+/** Canonical instruction labels use the reference locale. The caller may
+ * supply different wording for the selected Action and its complement. */
+export function hasRegisteredReferenceWording(negated: boolean): boolean {
+  return hasRegisteredInstructionActionWording("en", negated) || hasRegisteredAdviceWording("en");
 }
 
 /** A registered wording provider keeps its complete advice realization even

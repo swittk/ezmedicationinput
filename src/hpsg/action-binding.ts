@@ -9,8 +9,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { introducedAmountRange, selectedUnitPeriod } from "./quantity-lexicon";
 import { selectNativeAdditionalInstruction } from "./instruction-wording";
-import { hasRegisteredInstructionActionWording } from "../instruction-locale-providers";
-import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
+import { hasRegisteredReferenceWording } from "../advice-locale-adapter";
 import { getMedicationInstructionConcept, isReciprocalManner, repeatObject, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference } from "../advice";
@@ -3007,7 +3006,7 @@ export function publishSelectedActionOccurrences(
         !value.coding && !value.i18n && value.text && frames[0].modality &&
         frames[0].predicate.semanticClass === "repeat" && bindings.get(frames[0])?.localPrn &&
         frames[0].span.end > value.frames![0].span.end && frames[0].sourceText &&
-        !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en") &&
+        !hasRegisteredReferenceWording(false) &&
         (value.wordingIntent || value.text === value.frames![0].sourceText)) {
       const { wordingIntent, ...rest } = next;
       next = { ...rest, text: frames[0].sourceText };
@@ -3026,8 +3025,7 @@ export function publishSelectedActionOccurrences(
       const fronted = frame.span.start < prior.span.start && frame.span.end === prior.span.end &&
         bindings.get(frame)?.events.some(event => event.owner === frame && event.source.end <= prior.span.start &&
           selectedVerbalActivity(event) && event.arguments?.length === 1 && frame.args.indexOf(event.arguments[0]) >= 0) &&
-        !hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) &&
-        !hasRegisteredAdviceWording("en");
+        !hasRegisteredReferenceWording(frame.polarity === AdvicePolarity.Negate);
       if ((measured || fronted) && value.evidence?.some(proof => proof.lexicalCategory === "instruction" &&
           proof.spans.length === 1 && proof.spans[0].start === prior.span.start &&
           proof.spans[0].end === prior.span.end && proof.spans[0].text === prior.sourceText))
@@ -5110,8 +5108,7 @@ function completeEventValue(
     // The provider has already seen the provisional frame. Preserve any
     // distinct result and never replay that callback on the bound view.
     const supplied = (sharedAmount || event.arguments.some(argument => argument.role === AdviceArgumentRole.Object)) &&
-      (hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) ||
-       hasRegisteredAdviceWording("en"));
+      hasRegisteredReferenceWording(frame.polarity === AdvicePolarity.Negate);
     if (!supplied) selectedInstruction.wordingIntent = "selected-action-or-source";
     else if (instruction.text) {
       const mode = instruction.wordingIntent, prior = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
@@ -5122,7 +5119,7 @@ function completeEventValue(
   } else if (provisional && instruction.text && frame.predicate.lemma === original.predicate.lemma &&
       frame.force === AdviceForce.Instruction && frame.modality && !original.modality &&
       frame.polarity !== AdvicePolarity.Negate && !event.arguments.some(argument => argument.authoredPhrase) &&
-      !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en")) {
+      !hasRegisteredReferenceWording(false)) {
     // The nominal already supplied the body. Its selected head also owns
     // the modal. Keep provider wording and authored phrases intact.
     selectedInstruction.wordingIntent = "apply-selected-modality";
@@ -5408,8 +5405,10 @@ function bindEvent(
     ? [{ rule: "hpsg.cx.action.material-complement", lexicalCategory: "instruction" as const,
         spans: [{ ...frame.span, text: frame.sourceText }] }]
     : undefined;
-  if (selectedOperand && row?.text && ownerInstruction?.text &&
-      row.text.toLowerCase() === ownerInstruction.text.toLowerCase()) {
+  const sharedMaterial = evidence && row?.wordingIntent === "selected-action-or-source" &&
+    !hasRegisteredReferenceWording(false);
+  if (selectedOperand && (sharedMaterial || row?.text && ownerInstruction?.text &&
+      row.text.toLowerCase() === ownerInstruction.text.toLowerCase())) {
     const instruction: HpsgInstructionFeature = { ...ownerInstruction!, frames: [next],
       ...(evidence ? { evidence } : {}) };
     selectedEvents.push({ ...completed, owner: next, instruction });
