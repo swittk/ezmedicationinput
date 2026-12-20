@@ -26102,7 +26102,7 @@ interface ProcedureMaterialObservation extends HpsgActiveConstraint {
 
 function procedureMaterialObservation(active: HpsgActiveConstraint | undefined): ProcedureMaterialObservation | undefined {
   const source = active as ProcedureMaterialObservation["source"] | undefined;
-  if (!source || !(source.kind === "procedure-method" && source.nonfinite ||
+  if (!source || !(source.kind === "procedure-method" && (source.nonfinite || source.sequence) ||
       source.kind === "procedure-atom" && source.nonfinite ||
       source.kind === "procedure-sequence-marker" &&
         (source.relation === AdviceRelation.Before || source.relation === AdviceRelation.After) ||
@@ -26678,7 +26678,8 @@ function measuredProcedureHead(source: ScalarUnificationConstraint | GuardedScal
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
-      (source.kind === "scalar-unification" && (source.positionedTime || source.calendarExclusion) &&
+      (source.measuredProcedureStep ||
+       source.kind === "scalar-unification" && (source.positionedTime || source.calendarExclusion) &&
         measuredPreparationRecipient(source) || source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.kind === "guarded-scalar" && source.localProcedureScope || independentProcedureCoordination(source) || measuredProcedureHead(source) ||
         source.scopeOwner && !source.preparationBinding &&
@@ -26781,6 +26782,25 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
   start: number, split: number, end: number): ScalarAdministrationReceivingRead | null | undefined {
+  if (source?.localProcedureActivity === "bound" && source.type === "head-marker-phrase" &&
+      (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
+      right.stage === "scalar-source" && right.source.localProcedureActivity === "bound") return null;
+  // The sequence keeps its measured recipient. A closed step has no
+  // medication port of its own, even when it contributes a local Site.
+  if (source?.measuredProcedureStep && left.stage === "scalar-source") {
+    const local = left.source.measuredProcedureStep === "activity" && right.stage === "terminal-directive-observation";
+    if (local && !left.receiving) return null;
+    const dose = left.receiving;
+    if (dose?.kind === "scalar-administration" && dose.bound && dose.directiveClosed && dose.doseRange && !dose.guarded &&
+        (local || right.stage === "scalar-source" &&
+          (source.measuredProcedureStep === "activity" && right.source.localProcedureActivity === "bound" ||
+           source.measuredProcedureStep === "site" && (right.source.selectedProcedureSite === "closed" ||
+             right.receiving?.kind === "scalar-administration" && right.receiving.unmeasured &&
+             right.receiving.selectedSiteRange && right.receiving.directiveClosed)))) return dose;
+  }
+  if (source?.kind === "scalar-unification" && source.localProcedureActivity === "bound" && source.ownsProcedureActivities &&
+      left.stage === "terminal-directive-observation" && left.positiveProcedure &&
+      right.stage === "scalar-source" && right.source.localProcedureActivity === "open") return null;
   // The selected Result already identifies this adjacent destination
   // volume. Its bare or marked nominal offers no administration slot.
   if (source && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&

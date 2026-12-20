@@ -101,3 +101,23 @@ it("preserves an application frequency following a transfer", () => {
     expect(members[1].amounts?.[0]?.quantity?.value).not.toBe(2);
   }
 });
+
+it("keeps a later noon tablet independent of the measured preparation and rinse", () => {
+  const source = "ใช้ 2 มล. เช้าเย็น เขย่าขวดก่อนใช้ ทาที่แขน แล้วล้างออกด้วยน้ำสะอาด. Take 1 tablet at noon.";
+  for (const input of views(source)) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+    expect(rows[0].syntax?.instructionGraph?.actions).toMatchObject([
+      { predicate: { lemma: "shake" }, args: [{ role: "container" }, { role: "activity", relation: "before", text: "ใช้" }] },
+      { predicate: { lemma: "apply" }, args: [{ role: "site", text: "แขน" }] },
+      { predicate: { lemma: "rinse" }, args: [{ role: "substance", text: "น้ำสะอาด" }] }
+    ]);
+    expect(rows[1].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+    const from = "2027-01-04T00:00:00Z";
+    expect(nextDueDoses(input, { from, orderedAt: from, timeZone: "UTC", limit: 3,
+      eventClock: { MORN: "08:00", EVE: "18:00" } }).map(t => t.slice(11, 16))).toEqual(["08:00", "12:00", "18:00"]);
+  }
+});
