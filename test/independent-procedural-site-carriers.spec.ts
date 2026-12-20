@@ -60,3 +60,18 @@ it.each([
     expect(graph.relations?.filter(r => r.kind === "if").map(r => r.toActionIndex) ?? []).toEqual(guarded ? [0, 1] : []);
   }
 });
+
+it("lets the registered procedural Method retain its literal Object while its local Activity is outstanding", () => {
+  const source = "ถ้าระคายเคือง ล้างหน้า หลังออกกำลังกาย หรือล้างมือ หลังออกกำลังกาย";
+  const parsed = parseSig(source, { locale: "th" });
+  for (const form of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const [row] = importCanonicalCourse(form).stages[0].administrations;
+    const graph = row.syntax?.instructionGraph!;
+    expect(graph.actions.map(action => action.args.map(arg => [arg.role, arg.normalized])))
+      .toEqual([[["object", "หน้า"], ["activity", "exercise"]], [["site", "hand"], ["activity", "exercise"]]]);
+    expect(graph.connectorSpans?.map(c => c.coordination)).toEqual(["disjunction"]);
+    expect(graph.relations?.filter(r => r.kind === "if").map(r => r.toActionIndex)).toEqual([0, 1]);
+    expect(row.amounts ?? []).toHaveLength(0);
+  }
+});

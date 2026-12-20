@@ -29,7 +29,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -2789,20 +2789,30 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       onlyProcedureFields(cont, ["clauseKind"]) &&
       valence.instructionActions?.length === 1 && valence.instructionDirectives?.length === 1 &&
       selectedActionOrigin(valence.instructionDirectives[0].frame) === selectedActionOrigin(valence.instructionActions[0])) {
-    const act = valence.instructionActions[0];
-    const obj = act.args.length === 1 ? act.args[0] : undefined;
-    if (act.predicate.semanticClass === "cleanse" && act.force === AdviceForce.Sequence &&
+    const act = valence.instructionActions[0], obj = act.args[0], adjunct = act.args[1];
+    const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    // The local Object may be complete while the same finite head is still
+    // waiting for its one Event daughter. Keep the authored endpoint open;
+    // neither a shortened Event nor the next directive can satisfy it.
+    const ownsPendingActivity = act.args.length === 2 && obj?.span?.end === end &&
+      adjunct.role === AdviceArgumentRole.Activity && !!adjunct.span &&
+      (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After) &&
+      end <= adjunct.span.start && adjunct.span.start < adjunct.span.end && adjunct.span.end === act.span.end;
+    if ((act.args.length === 1 || ownsPendingActivity) && selectedLexicalActionDefinition(act)?.procedural &&
+        selectedActionAttachment(act, undefined, head.method) === "procedure" &&
+        valence.instructionDirectives[0].activityForm !== "nonfinite" && act.force === AdviceForce.Sequence &&
         !act.polarity && !act.modality && obj?.role === AdviceArgumentRole.Object &&
         !!obj.span && !obj.relation && !obj.quantity && !obj.medicationReferenceI18n &&
-        obj.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
-        act.span.start === sign.tokens[0].sourceStart && selectedActionOwnsMethod(act, head.method) &&
-        selectedDirectiveClosure(sign).closed) {
+        obj.span.end <= end && act.span.start === sign.tokens[0].sourceStart &&
+        selectedActionOwnsMethod(act, head.method) && (ownsPendingActivity
+          ? selectedDirectiveClosure(sign).heads.length === 1 : selectedDirectiveClosure(sign).closed)) {
       const owned = scalarSourceOwned(sign);
       if (owned !== undefined) {
         const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
           cont.clauseKind, 1, owned, true, sign.tokens.length, false);
         const key = value.key + "|procedure-anchor";
-        return { ...value, localProcedureAnchor: true, key, countFreeKey: key };
+        return procedureAdjunctExtent({ ...value, localProcedureAnchor: true, key, countFreeKey: key },
+          ownsPendingActivity ? adjunct.span!.end : undefined);
       }
     }
   }
