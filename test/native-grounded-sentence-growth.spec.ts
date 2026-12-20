@@ -284,3 +284,38 @@ it.each(["receive", "precede"] as const)("folds independent registered procedure
   for (let i = 0; i < 2; i++)
     expect(counts[2][i] - counts[1][i]).toBeLessThanOrEqual(2 * (counts[1][i] - counts[0][i]) + 2);
 }, 30000);
+
+it("retains each local indication once without crossing the following independent period", () => {
+  const samples: number[][] = [];
+  for (const width of [2, 4, 8]) {
+    const clauses: string[] = [];
+    for (let i = 0; i < width; ++i) clauses.push("Check blood pressure daily if dizzy, take " + (i + 1) + " tablets twice daily");
+    observations.length = 0;
+    const parsed = parseSig(clauses.join(". "));
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    let pairs = 0, visits = 0;
+    for (const m of observations) { pairs += m.constructivePairs; visits += m.inputIncidenceVisits; }
+    expect(pairs).toBeGreaterThan(0);
+    expect(visits).toBeGreaterThan(0);
+    samples.push([pairs, visits]);
+    for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const rows = importCanonicalCourse(structuredClone(view)).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(width);
+      for (let i = 0; i < width; ++i) {
+        const row = rows[i], graph = row.syntax?.instructionGraph;
+        expect(row.amounts?.[0].quantity?.value).toBe(i + 1);
+        expect(row.schedule?.recurrence?.frequency).toBe(2);
+        expect(row.asNeeded).toBeFalsy();
+        expect(graph?.actions).toHaveLength(1);
+        expect(graph?.actions[0].predicate.lemma).toBe("check");
+        expect(graph?.relations).toContainEqual(expect.objectContaining({
+          kind: "if", toActionIndex: 0, condition: expect.objectContaining({ text: "dizzy" })
+        }));
+      }
+    }
+  }
+  // The initial and terminal boundaries contribute a constant intercept.
+  // Doubling the number of additional independent sentences doubles the added work.
+  for (let j = 0; j < samples[0].length; ++j)
+    expect(samples[2][j] - samples[1][j]).toBeLessThanOrEqual(2 * (samples[1][j] - samples[0][j]) + 1);
+}, 30_000);

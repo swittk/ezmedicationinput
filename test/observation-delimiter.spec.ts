@@ -119,3 +119,15 @@ it.each([
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
   }
 });
+
+it("keeps the Thai local need with the observation rather than the following daily dose", () => {
+  for (const dosage of views("ตรวจความดันโลหิต วันละครั้ง เมื่อจำเป็น, กิน 2 เม็ด วันละ 2 ครั้ง")) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.frequency).toBe(2);
+    expect(row.amounts?.[0].quantity?.value).toBe(2);
+    expect(row.syntax?.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({ role: "time", text: "วันละครั้ง" }));
+    expect(row.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({ kind: "when", toActionIndex: 0 }));
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(16);
+  }
+});

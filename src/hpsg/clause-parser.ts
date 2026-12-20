@@ -14,7 +14,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scopedLocalCoverage } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, hasSelectedQualifiedProduct, qualifiedMaterialManner, selectedLocalArgumentOperand, closedInstructionEvent, scopePredicateConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -13141,7 +13141,8 @@ function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
   allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination") => void,
-  signed?: ReturnType<typeof localSignedSentence>
+  signed?: ReturnType<typeof localSignedSentence>,
+  observeCondition?: (start: number, end: number) => boolean
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -13284,6 +13285,14 @@ function groundedSentenceRegion(
       // A registered daughter can attest to its actual original text.
       // Opaque evidence alone cannot rule out a reference or discourse
       // connector not yet attached to a different sentence.
+      // This daughter establishes its source, not its recipient. The original
+      // local root must subsequently return a closed antecedent for that range.
+      const condition = valence.instructionCondition;
+      if (observeCondition && condition && i <= witnessed && scopePredicateConstraint(sign)?.localPredicate &&
+          condition.sourceStart === tokens[i].sourceStart && condition.sourceEnd === tokens[sign.span.end - 1].sourceEnd) {
+        if (!observeCondition(condition.sourceStart, condition.sourceEnd)) return false;
+        witnessed = Math.max(witnessed, sign.span.end);
+      }
       const syntax = cont.eventSyntax;
       // An alternative introduces an open choice owner, even when its
       // clock/event word spans both lexical branches. This lexical
@@ -13710,6 +13719,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   if (!cuts?.length) return;
   const ends = new Int32Array(context.limit + 1);
   const scalarEnds = new Map<number, number>();
+  const localConditions = new Map<number, Map<number, number>>();
   const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
   let start = 0, hasProduct = false, hasSigned = false;
   const last = starts[context.limit - 1]?.[0]?.sign;
@@ -13723,7 +13733,14 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, kind => {
       if (kind === "scalar") scalar = true;
       else coordinated = true;
-    }, signed)) return;
+    }, signed, (from, to) => {
+      let ranges = localConditions.get(start);
+      if (!ranges) localConditions.set(start, ranges = new Map());
+      const previous = ranges.get(from);
+      if (previous !== undefined && previous !== to) return false;
+      ranges.set(from, to);
+      return true;
+    })) return;
     if (coordinate) {
       if (signed) return;
       // A repeated independent Action must cover the whole operand.
@@ -13768,7 +13785,24 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       selectedDirectiveClosure(sign).closed && ownsSignedMembers(actions, edges, scope);
   };
   let local = true;
+  function closesLocalConditions(sign: HpsgSign, ranges: Map<number, number>, from: number, to: number): boolean {
+    const received = new Set<number>();
+    function accept(synsem: HpsgSynsem) {
+      for (const condition of synsem.valence.instructionConditionAntecedents ?? []) {
+        if (ranges.get(condition.sourceStart) !== condition.sourceEnd || !condition.frames?.length ||
+            condition.targetStart < from || condition.targetEnd > to) continue;
+        received.add(condition.sourceStart);
+      }
+    }
+    accept(sign.synsem);
+    for (const member of sign.synsem.cont.utterance?.members ?? []) accept(member.synsem);
+    return received.size === ranges.size;
+  }
   const closed = (sign: HpsgSign) => {
+    const ranges = localConditions.get(sign.span.start);
+    if (ranges && sign.span.end === ends[sign.span.start] &&
+        !closesLocalConditions(sign, ranges, context.tokens[sign.span.start].sourceStart, context.tokens[sign.span.end - 1].sourceEnd))
+      return false;
     const utterance = sign.synsem.cont.utterance;
     if (utterance?.pending || sign.warnings?.length ||
         sign.synsem.nonlocal?.scopeRequirements?.length) return false;
