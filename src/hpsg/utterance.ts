@@ -14,7 +14,7 @@ import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { convertQuantityValue } from "../utils/units";
-import { prefixOfSelectedTreatmentIndex, selectedClockChoiceRange } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, prefixOfSelectedTreatmentIndex, selectedClockChoiceRange } from "./rules/timing-rules";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import { AUTHORED_PROHIBITION_RULE } from "./rules/instruction-rules";
 import { daughterRoleMask, registeredNativeDaughter } from "./daughter-relation";
@@ -26457,9 +26457,7 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
         // Action. A different outstanding role cannot close as that Time.
         const boundary = sign.tokens[sign.tokens.length - 1].sourceEnd;
         let time: TextRange | undefined;
-        // Repeat already owns its Time argument. A meal on that Action
-        // must not become a second schedule on the measured recipient.
-        if (original.frame.predicate.semanticClass !== "repeat") for (const arg of original.frame.args) {
+        for (const arg of original.frame.args) {
           const span = arg.span;
           if (!span || span.end <= boundary) continue;
           if (time || arg.role !== AdviceArgumentRole.Time || span.start < boundary || span.end !== scalar.pendingEnd) {
@@ -26467,6 +26465,13 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
             break;
           }
           time = span;
+        }
+        // A selected Repeat Time can schedule this dose alone. Before
+        // an independent cadence it stays local to the Action instead.
+        if (time && original.frame.predicate.semanticClass === "repeat") {
+          const next = exactSourceTokenIndex(context.tokens, "ends", time.end) + 1;
+          if (next > 0 && next < context.limit && closedCadenceNominalEnd(context, next) !== undefined)
+            time = undefined;
         }
         return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem),
           pendingPreparation: { amount: range, time }, receiving: scalarReceivingRead(context, sign, scalar) };
