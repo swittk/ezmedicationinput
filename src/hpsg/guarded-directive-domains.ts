@@ -1623,7 +1623,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly ownsProcedureActivities?: true;
   /** One measured owner with a local Activity can receive a closed step
    * or its final located application. An operand supplies no Dose. */
-  readonly measuredProcedureStep?: "activity" | "site" | "operand";
+  readonly measuredProcedureStep?: "activity" | "site" | "operand" | "follow-up";
   readonly localSiteGovernor?: { readonly relation: AdviceRelation; readonly system?: string; readonly code: string };
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
@@ -5041,6 +5041,8 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
       const result = scalarConstraint(schema, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
         a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members, a.owned + b.owned,
         true, a.sourceWidth + b.sourceWidth, false);
+      if (b.followUp && b.members === 1 && a.traits & SIGN_TRAIT_BITS.site)
+        return measuredProcedureStep(result, "follow-up");
       if (boundProcedureAdvice(b) &&
           a.schedule && !a.prn && !a.cycle && !(a.traits & SIGN_TRAIT_BITS.site))
         return measuredProcedureStep(result, "activity");
@@ -6325,6 +6327,7 @@ export function composeScopePredicateConstraint(
   // resulting current interface must retain the same position role.
   if (target.positionedTime) original = positionedCalendarSource(original);
   if (target.immediate) original = immediateSource(original);
+  if (target.measuredProcedureStep === "follow-up") original = measuredProcedureStep(original, "follow-up");
   if (directive) {
     original = withPositionedWithhold(original, !!target.positionedWithholdTarget);
     if (target.displacedClock === "signed-argument") original = clockSourceRole(original, "signed-argument");
@@ -8064,6 +8067,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           const phrase = scalarConstraint(schema, interval ? a.traits | b.traits : a.traits,
             a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members, a.owned + b.owned,
             !interval, a.sourceWidth + b.sourceWidth, false);
+          // A measured Site belongs to the administration before the
+          // marker. The guarded follow-up has no new dose or Site.
+          if (!interval && !calendar && guarded && b.followUp && a.traits & SIGN_TRAIT_BITS.site)
+            return measuredProcedureStep(phrase, "follow-up");
           return interval ? repeatState(phrase, interval) : phrase;
         }
       }

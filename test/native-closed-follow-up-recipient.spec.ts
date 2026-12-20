@@ -67,3 +67,21 @@ it.each([
       .toEqual([["09:00", 1]]);
   }
 });
+
+it("keeps a weekday and eye on the measured dose when only the follow-up is conditional", () => {
+  const parsed = parseSig("Use 1 drop in the right eye every morning on Wednesday then call the clinic if dizzy.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+    expect(row.target?.text).toBe("right eye");
+    expect(row.schedule?.recurrence?.dayOfWeek).toEqual(["wed"]);
+    expect(row.asNeeded).not.toBe(true);
+    expect(row.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["call"]);
+    expect(row.syntax?.instructionGraph?.relations).toMatchObject([
+      { kind: "then", toActionIndex: 0 }, { kind: "if", toActionIndex: 0 }
+    ]);
+  }
+});

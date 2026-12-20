@@ -2199,7 +2199,7 @@ function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bo
 /** A selected, closed Scope whose consequent is advice, not an
  * administration or an open withholding target. The actual caution stays
  * on the advice Action after joining an adjacent medication. */
-export function scopedAdviceAttachment(sign: HpsgSign): "independent" | "recipient" | undefined {
+export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseContext): "independent" | "recipient" | undefined {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   const conditions = valence.instructionConditionAntecedents;
   const procedure = head.method?.headClass === "procedure" && !head.method.doseReference ? head.method : undefined;
@@ -2230,9 +2230,10 @@ export function scopedAdviceAttachment(sign: HpsgSign): "independent" | "recipie
     independent ||= !isFollowUpAction(action);
   }
   if (independent) return "independent";
-  // A following guard belongs to the already authored Action. Only a
-  // guard preceding its selected follow-up offers an external recipient.
-  if (scope.sourceEnd <= scope.targetStart) return "recipient";
+  // A local sequence delimiter can attach a qualified follow-up to
+  // the preceding administration. A new sentence retains its own scope.
+  if (scope.sourceEnd <= scope.targetStart ||
+      context && independentDirectiveStarts.get(context)?.get(sign.span.start)?.sentence === false) return "recipient";
 }
 
 /** Standalone advice must not open a recipient/clock search. Its own
@@ -2313,7 +2314,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
-  const scoped = implicit && adjacent && right.type !== "utterance-adjunct-phrase" && scopedAdviceAttachment(right);
+  const scoped = implicit && adjacent && right.type !== "utterance-adjunct-phrase" && scopedAdviceAttachment(right, context);
   if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" &&
       (scoped === "independent" || scoped === "recipient" && slot === AdjunctSlot.Independent || localMannerAdvice(right)))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
@@ -27281,7 +27282,10 @@ function closedInstructionReceiving(context: HpsgClauseContext,
     const dose = left.receiving;
     if (dose?.kind === "scalar-administration" && dose.bound && dose.directiveClosed && dose.doseRange && !dose.guarded &&
         (local || right.stage === "scalar-source" &&
-          (source.measuredProcedureStep === "activity" && right.source.localProcedureActivity === "bound" ||
+          (source.measuredProcedureStep === "follow-up" && right.source.followUp &&
+            (right.source.sequencedDirective || guardedSequenceAdvice(right.source) ||
+             right.source.directiveCoordination === "marked-ancillary" || right.source.directiveCoordination === "ancillary") ||
+           source.measuredProcedureStep === "activity" && right.source.localProcedureActivity === "bound" ||
            source.measuredProcedureStep === "site" && (right.source.selectedProcedureSite === "closed" ||
              right.receiving?.kind === "scalar-administration" && right.receiving.unmeasured &&
              right.receiving.selectedSiteRange && right.receiving.directiveClosed)))) return dose;

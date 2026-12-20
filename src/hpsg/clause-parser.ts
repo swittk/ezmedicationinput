@@ -15146,7 +15146,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       // A locally closed follow-up is a possible adjunct, not an independent
       // instruction. Only the exterior join can supply its actual recipient.
       if (ranges && (independentInstructionOperand(sign, context) ||
-          localScope && scopedAdviceAttachment(sign) === "recipient")) return true;
+          localScope && scopedAdviceAttachment(sign, context) === "recipient")) return true;
       if (!head.dose && frames?.length === 1) {
         if (ranges && independentNominalDirective(sign.synsem, context.options, true)?.args.length)
           return selectedDirectiveClosure(sign).closed;
@@ -15359,7 +15359,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         // A terminal conditional follow-up can attach to the actual
         // measured member without inheriting its dose or timing. A new
         // measured right operand owns its own adjunct and is not one itself.
-        const followUp = previous?.synsem.head.dose?.actionBinding && scopedAdviceAttachment(right) === "recipient";
+        const followUp = previous?.synsem.head.dose?.actionBinding && scopedAdviceAttachment(right, context) === "recipient";
         const annex = annexCandidates.get(right);
         if (annex && terminalDelimiter(left) && left.span.end === right.span.start)
           return annex.marked;
@@ -15427,7 +15427,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const scope = scopes[i];
         if (!localConditions.has(scope.start)) continue;
         for (const { sign } of inventory[scope.start] ?? []) {
-          if (sign?.span.end === scope.end && scopedAdviceAttachment(sign) === "recipient") {
+          if (sign?.span.end === scope.end && scopedAdviceAttachment(sign, context) === "recipient") {
             scopedLinks = true;
             break;
           }
@@ -15436,7 +15436,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       let contextual: HpsgSign[] | undefined;
       const dependency = (index: number, left: HpsgSign, right: HpsgSign) => {
         if (scopes[index + 1].annex) return "dependent";
-        if (left.synsem.head.dose?.actionBinding && scopedAdviceAttachment(right) === "recipient") return "recipient";
+        if (left.synsem.head.dose?.actionBinding && scopedAdviceAttachment(right, context) === "recipient") return "recipient";
         const signed = scopes[index].signed;
         if (!signed || !("frontedTime" in signed) || scopes[index + 1].signed) return;
         const next = right.synsem;
