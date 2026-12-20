@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { AdviceArgumentRole, EventTiming, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 import * as chart from "../src/hpsg/chart";
+import { registeredNativeDaughter } from "../src/hpsg/daughter-relation";
+import { EVENT_CONSTITUENT_PHRASE_RULE } from "../src/hpsg/event-constituents";
+import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
 import type { constraintForest } from "../src/hpsg/constraint-forest";
 
 type Stats = ReturnType<typeof constraintForest>["stats"];
@@ -405,5 +408,36 @@ it("leaves inline Event measures open to additional registered productions", () 
     expect(seen.has(60)).toBe(true);
     const rows = importCanonicalCourse(result.meta.canonical.course!).stages.flatMap(stage => stage.administrations);
     expect(rows.map(row => [row.schedule?.recurrence?.offset, row.schedule?.recurrence?.frequency])).toEqual([[30, 1], [60, 1]]);
+  } finally { spy.mockRestore(); }
+});
+
+
+it("gives same-span registered cadence readings their own whole Event interpretation", () => {
+  const original = chart.parseHpsgChart, observed = new Set<number>();
+  const spy = vi.spyOn(chart, "parseHpsgChart").mockImplementation((ctx, grammar, options, closure, ranks) =>
+    original(ctx, { ...grammar, phraseRules: [...grammar.phraseRules, {
+      id: "test.distinct-provider-cadences", admission: "exhaustive",
+      left: "event-coordination-phrase", right: "schedule-sign",
+      combine(context, left, right) {
+        const syntax = left.synsem.cont.eventSyntax, schedule = right.synsem.head.schedule;
+        if (syntax?.kind !== "positions" || syntax.cadence || schedule?.frequency !== 2 ||
+            !right.synsem.valence.temporal?.independentFrequency) return;
+        const synsem = { ...right.synsem, head: { ...right.synsem.head, schedule: { ...schedule, frequency: 1, timingCode: undefined } } };
+        const alternative = { ...right, synsem, fs: { ...right.fs,
+          features: { ...right.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+        for (const cadence of [right, alternative]) {
+          const selected = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, left, cadence)?.synsem.cont.eventSyntax;
+          if (selected?.kind === "positions" && selected.cadence?.head.schedule?.frequency !== undefined)
+            observed.add(selected.cadence.head.schedule.frequency);
+        }
+        return undefined;
+      }
+    }] }, options, closure, ranks));
+  try {
+    const parsed = parseSig("Take 1 tablet 30 minutes before breakfast and 1 hour after dinner twice daily.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const rows = importCanonicalCourse(parsed.meta.canonical.course!).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.schedule?.recurrence?.offset, row.schedule?.recurrence?.frequency])).toEqual([[30, 1], [60, 1]]);
+    expect(observed).toEqual(new Set([2, 1]));
   } finally { spy.mockRestore(); }
 });

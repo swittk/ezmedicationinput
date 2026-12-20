@@ -190,7 +190,9 @@ export type HpsgEventSyntax =
   | { kind: "clock-reference"; head: HpsgEventHead; nominal: HpsgEventNominal;
       argument: AdviceArgument; components: NonNullable<AdviceArgument["components"]>;
       link?: { connector: string; range: TextRange } }
-  | { kind: "positions"; modifiers: readonly HpsgSynsem[]; shared: HpsgSynsem; links: readonly TextRange[] }
+  | { kind: "positions"; modifiers: readonly HpsgSynsem[]; shared: HpsgSynsem; links: readonly TextRange[];
+      /** A selected postfix cadence governs the whole local position vector. */
+      cadence?: HpsgSynsem }
   | { kind: "phrase"; selection: HpsgEventSelection };
 
 function source(context: HpsgClauseContext, start: number, end: number): string {
@@ -2754,7 +2756,7 @@ const enum EventSlot {
   ComplementList = 32, Displacement = 64, Clock = 128,
   Site = 256, Amount = 512, Constraint = 1024, Action = 2048, Actions = 4096,
   Activity = 8192, Conjunct = 16384, Product = 32768, Daypart = 65536,
-  Modifiable = 131072, Time = 262144, Bounded = 524288, MeasureList = 1048576, Positions = 2097152
+  Modifiable = 131072, Time = 262144, Bounded = 524288, MeasureList = 1048576, Positions = 2097152, PositionCadence = 4194304
 }
 
 /** These are the same clinical obligations for an indexed and a
@@ -2914,6 +2916,15 @@ function nominalSupply(nominal: HpsgEventNominal): number {
   return slots;
 }
 
+function positionedCadence(sign: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem, schedule = head.schedule;
+  return sign.type === "schedule-sign" && !cont.eventSyntax && !!valence.temporal?.independentFrequency &&
+    !!schedule && schedule.frequency !== undefined && !schedule.when?.length && !schedule.timeOfDay?.length &&
+    schedule.duration === undefined && !schedule.dayOfWeek?.length && !schedule.calendarEvents?.length &&
+    !head.method && !head.dose && !valence.instructionActions?.length && !valence.prn && !cont.condition &&
+    !nonlocal?.scopeRequirements?.length;
+}
+
 function eventDemand(sign: HpsgSign): number {
   const value = sign.synsem.cont.eventSyntax;
   if (!value) return 0;
@@ -2933,7 +2944,7 @@ function eventDemand(sign: HpsgSign): number {
     case "phrase": return clinical | EventSlot.Time | EventSlot.Phrase | EventSlot.ComplementList |
       (openEventDisplacement(value.selection) ? EventSlot.Displacement : 0);
     case "nominal": return clinical | nominalContinuation(value.nominal);
-    case "positions": return EventSlot.ComplementList;
+    case "positions": return value.cadence ? 0 : EventSlot.ComplementList | EventSlot.PositionCadence;
     case "tail": return clinical;
   }
 }
@@ -2946,7 +2957,8 @@ function eventSupply(context: HpsgClauseContext, sign: HpsgSign): number {
   // also carries Event syntax. Keep both roles for the same daughter.
   const clock = sign.type === "schedule-sign" && !sign.construction &&
     sign.synsem.valence.temporal?.clocks?.length === 1 ? EventSlot.Clock : 0;
-  return clock | (value ? syntacticEventSupply(value) : clinicalEventSupply(sign, context));
+  return clock | (value ? syntacticEventSupply(value) : clinicalEventSupply(sign, context) |
+    (positionedCadence(sign) ? EventSlot.PositionCadence : 0));
 }
 
 function syntacticEventSupply(value: HpsgEventSyntax): number {
@@ -2954,7 +2966,7 @@ function syntacticEventSupply(value: HpsgEventSyntax): number {
     case "head": return EventSlot.Head;
     case "nominal": return nominalSupply(value.nominal);
     case "phrase": return EventSlot.Phrase;
-    case "positions": return EventSlot.Positions;
+    case "positions": return value.cadence ? 0 : EventSlot.Positions;
     case "connector": return EventSlot.Connector;
     case "tail": return value.daughter.kind === "head" ? EventSlot.HeadList :
       value.daughter.kind === "measure" || value.daughter.kind === "measure-choice" ? EventSlot.MeasureList : EventSlot.ComplementList;
@@ -3338,6 +3350,7 @@ function supportedEvent(fact: SupportedEvent, left: HpsgSign, right: HpsgSign): 
       case "tail": return { ...value, daughter: result(value.daughter) as HpsgEventSyntax };
       case "phrase": return { kind: "phrase", selection: selection(value.selection) };
       case "offset-groups": return { ...value, groups: value.groups.map(selection), shared: selection(value.shared) };
+      case "positions": return { ...(l.kind === "positions" ? l : value), cadence: value.cadence && current(value.cadence) };
       default: return value;
     }
   }
@@ -3363,6 +3376,7 @@ function eventClinicalInput(sign: HpsgSign, slots: number, ports: NativeObserved
     !!c.condition, !!c.utterance, !!c.utterance?.pending, !!c.scopedAdministrations?.length,
     !!c.coordinationMarker, !!nonlocal?.scopeRequirements?.length,
     t?.constraints?.every(value => !value.owner && !!value.value.dayOfWeek?.length)] });
+  if (slots & EventSlot.PositionCadence) ports.push({ kind: "synsem", synsem: sign.synsem });
   if (slots & EventSlot.Site) {
     ports.push({ kind: "value", value: site });
     owner(site?.actionOwner);
@@ -3433,9 +3447,11 @@ function deduceEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   let l = left.synsem.cont.eventSyntax, r = right.synsem.cont.eventSyntax;
   // The original conjunction may extend a completed heterogeneous position
   // list. Its exact daughters remain in the shared native selection.
+  if (l?.kind === "positions" && !l.cadence && !r && positionedCadence(right))
+    return eventMother(context, left, "event-coordination-phrase", { ...l, cadence: right.synsem });
   if (l?.kind === "positions" && r?.kind === "tail" && r.coordination === "conjunction")
     l = l.shared.cont.eventSyntax;
-  if (l?.kind === "connector" && l.coordination === "conjunction" && r?.kind === "positions")
+  if (l?.kind === "connector" && l.coordination === "conjunction" && r?.kind === "positions" && !r.cadence)
     r = r.shared.cont.eventSyntax;
   if (!l) return undefined;
   if (l.kind === "clock-reference") return extendReferenceTime(context, left, right, l);
@@ -3538,6 +3554,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
   daughterKeys: [
     { left: ordinaryEventDaughter, right: ordinaryEventDaughter },
     { left: ordinaryEventDaughter, right: implicitEventDaughter },
+    { left: sign => !!(eventDemand(sign) & EventSlot.PositionCadence), right: positionedCadence },
     { left: sign => sign.synsem.cont.eventSyntax?.kind === "measure",
       right: sign => sign.type === "schedule-sign" && !sign.construction &&
         !!sign.synsem.valence.temporal?.clocks?.[0].relation },

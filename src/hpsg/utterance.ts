@@ -33034,11 +33034,12 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // positions unless its explicit count conflicts; a negative has one
     // instruction with both temporal dependents.
     if (b?.synsem.cont.eventSyntax?.kind === "positions") {
-      const shared = b.synsem.cont.eventSyntax.shared;
+      const { shared, cadence: posterior } = b.synsem.cont.eventSyntax;
       if (a ? negativeAdjunct(a) : ac?.measuredProhibition) return make(undefined, undefined, 1, undefined);
       if (ac?.administration) {
         const cadence = left.selectedPositionCadence;
-        const disposition = a ? displacedEventArity(a.synsem.head.schedule, a.synsem.valence.temporal, shared) :
+        const disposition = posterior ? displacedEventArity(posterior.head.schedule, posterior.valence.temporal, shared) :
+          a ? displacedEventArity(a.synsem.head.schedule, a.synsem.valence.temporal, shared) :
           cadence === "each" ? "positions" : cadence ? statedDisplacedEventArity(cadence, true, shared) : undefined;
         if (disposition)
           return make(undefined, undefined, disposition === "review" ? 1 : b.synsem.cont.eventSyntax.modifiers.length, undefined);
@@ -33300,6 +33301,7 @@ function sharedEventPositions(
   const syntax = right.synsem.cont.eventSyntax;
   if (syntax?.kind !== "positions" || left.synsem.cont.utterance) return;
   const courseAction = course?.synsem.valence.instructionActions?.[0];
+  const adjunct = course?.synsem ?? syntax.cadence;
   // The complete grouped Event already discharged the Action's original
   // source-wide demand. Each now-scoped position retains its own Event;
   // do not reopen the whole coordination on every one of its daughters.
@@ -33308,12 +33310,15 @@ function sharedEventPositions(
   const closedDirectives = selectedDirective?.pendingEvent
     ? [{ ...selectedDirective, pendingEvent: undefined }] : directives;
   function selectPosition(modifier: HpsgSynsem): HpsgSynsem {
-    if (!courseAction || !course) return modifier;
-    const { head, valence, cont } = course.synsem;
+    if (!adjunct) return modifier;
+    const { head, valence, cont } = adjunct;
     const event = modifier.cont.eventSelections?.[0];
-    const events = event && [{ ...event, owner: courseAction }];
-    return { ...course.synsem,
-      head: { ...head, schedule: { ...modifier.head.schedule, ...head.schedule } },
+    const events = event && [courseAction ? { ...event, owner: courseAction } : event];
+    const localRanges = modifier.head.schedule?.sourceRanges, scopeRanges = head.schedule?.sourceRanges;
+    const sourceRanges = localRanges?.length && scopeRanges?.length ? [...scopeRanges, ...localRanges] :
+      scopeRanges ?? localRanges;
+    return { ...adjunct,
+      head: { ...head, schedule: { ...modifier.head.schedule, ...head.schedule, sourceRanges } },
       valence: { ...valence, instructionDirectives: closedDirectives,
         temporal: { ...valence.temporal, ...modifier.valence.temporal } },
       cont: { ...cont, eventSyntax: modifier.cont.eventSyntax, eventSelections: events } };
@@ -33321,7 +33326,7 @@ function sharedEventPositions(
   // The complete prohibition governs both of its temporal dependents.
   // Neither the displacement nor its anchor opens a positive regimen.
   if (negativeAdjunct(left)) {
-    const selected = combineSigns(left, memberWithSynsem(right, syntax.shared), context.deps,
+    const selected = combineSigns(left, memberWithSynsem(right, selectPosition(syntax.shared)), context.deps,
       "hpsg.cx.utterance.signed-event-positions");
     if (!selected || !closed(selected) || selected.synsem.head.dose ||
         selected.synsem.head.schedule && selected.synsem.head.schedule.attachmentClass !== "procedure" ||
@@ -33329,11 +33334,13 @@ function sharedEventPositions(
     return utterance(selected);
   }
   if (!administration(left)) return;
-  const range = doseSource(left), cadence = left.synsem.head.schedule;
-  if (!range || !left.synsem.head.dose || cadence && hasAnchors({ ...cadence, dayOfWeek: undefined })) return;
+  const before = left.synsem.head.schedule, posterior = syntax.cadence;
+  if (posterior && (course || left.synsem.valence.temporal?.independentFrequency)) return;
+  const range = doseSource(left), cadence = posterior?.head.schedule ?? before;
+  if (!range || !left.synsem.head.dose || before && hasAnchors({ ...before, dayOfWeek: undefined })) return;
   // A proven explicit count conflict retains all required Event anchors
   // together for review. Neither displacement applies to the other slot.
-  const disposition = displacedEventArity(cadence, left.synsem.valence.temporal, syntax.shared);
+  const disposition = displacedEventArity(cadence, posterior?.valence.temporal ?? left.synsem.valence.temporal, syntax.shared);
   if (!disposition) return;
   if (disposition === "review") {
     const selected = combineSigns(left, memberWithSynsem(right, selectPosition(syntax.shared)), context.deps,

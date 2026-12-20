@@ -197,3 +197,35 @@ it("does not execute a smaller stated total against a wider measured Event conju
     expect(() => nextDueDoses(wire, day)).toThrowError(conflict);
   }
 });
+
+it.each(["", " for 5 days"])("binds a trailing total to the whole native position vector (%j)", bound => {
+  const result = parseSig("Take 1 tablet " + distinctEventPositions + " 4 times daily" + bound + ".");
+  expect(result.meta.leftoverText).toBeFalsy();
+  expect(result.warnings).toEqual([]);
+  const day = { ...query, limit: 4, eventClock: { ACM: "08:00", ACD: "12:00", PCV: "19:00", PCM: "08:00" } };
+  for (const wire of [result.fhir, ...views(result)]) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+      row.schedule?.recurrence?.offset, row.schedule?.recurrence?.courseLength?.value]))
+      .toEqual([[1, 1, 15, bound ? 5 : undefined], [1, 1, 20, bound ? 5 : undefined],
+        [1, 1, 60, bound ? 5 : undefined], [1, 1, 80, bound ? 5 : undefined]]);
+    expect(nextDueDoses(wire, day)).toEqual(["2027-01-02T07:45:00+00:00", "2027-01-02T09:20:00+00:00",
+      "2027-01-02T11:40:00+00:00", "2027-01-02T20:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...day, dosage: wire }).totalUnits).toBe(4);
+  }
+});
+
+it("retains a trailing count conflict without scheduling an invented dose", () => {
+  const result = parseSig("Take 1 tablet " + distinctEventPositions + " once daily for 5 days.");
+  expect(result.meta.leftoverText).toBeFalsy();
+  expect(result.warnings.filter(warning => warning.includes(code))).toHaveLength(1);
+  const day = { ...query, eventClock: { ACM: "08:00", ACD: "12:00", PCV: "19:00", PCM: "08:00" } };
+  for (const wire of [result.fhir, ...views(result)]) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, courseLength: { value: 5 } });
+    expect(new Set(rows[0].schedule?.recurrence?.anchors)).toEqual(new Set(["ACM", "ACD", "PCV", "PCM"]));
+    expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
+    expect(() => nextDueDoses(wire, day)).toThrowError(conflict);
+  }
+});
