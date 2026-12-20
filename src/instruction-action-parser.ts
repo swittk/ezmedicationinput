@@ -224,8 +224,10 @@ function actionAtDirectiveBoundary(parts: Lexeme[], index: number): boolean {
 
 /** A directive-only surface can exclude a competing nominal only at
  * an occurrence where the same grammar would license that directive. */
-export function directiveSurfaceLicensed(parts: Lexeme[], index: number): boolean {
-  return actionAtDirectiveBoundary(parts, index) || actionDirectiveLicenseAt(parts, index) === true;
+export function directiveSurfaceLicensed(parts: Lexeme[], index: number,
+  conditionalBoundaryAt?: (index: number) => boolean): boolean {
+  return actionAtDirectiveBoundary(parts, index) || actionDirectiveLicenseAt(parts, index) === true ||
+    conditionalBoundaryAt?.(index) === true;
 }
 
 function directivePrefixIsLicensed(
@@ -360,7 +362,8 @@ export function actionMatchAt(
   directivePrefixEnd?: number,
   productComplement = false,
   includeSeparable = true,
-  endExclusive = parts.length
+  endExclusive = parts.length,
+  conditionalBoundaryAt?: (index: number) => boolean
 ): ActionMatch | undefined {
   const current = parts[index];
   const next = parts[index + 1];
@@ -440,7 +443,7 @@ export function actionMatchAt(
           if (!accepted) continue;
         }
         if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(selectedSurface)) ?? -1) >= 0 &&
-            !directiveSurfaceLicensed(parts, index)) continue;
+            !directiveSurfaceLicensed(parts, index, conditionalBoundaryAt)) continue;
         // A recognized nominal owns its modifier, even when the modifier is
         // also a verb: "contact lenses" is an object, "open wounds" a site,
         // and "double vision" is diplopia, not an instruction to double a dose.
@@ -9055,7 +9058,8 @@ const ALL_ACTION_TOKENS_AVAILABLE: ReadonlySet<number> = new Set();
  * do not consume, negate or complete one another. The chart owns those decisions. */
 export function instructionActionLexicalCandidates(
   sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options),
-  routeEndAt?: RouteEndAt, dateSpans?: readonly MedicationDateListMatch[]
+  routeEndAt?: RouteEndAt, dateSpans?: readonly MedicationDateListMatch[],
+  conditionalBoundaryAt?: (index: number) => boolean
 ): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals" | "widerResults"> {
   type Head = { start: number; actionStart: number; argumentStart: number;
     prefix: ReturnType<typeof prefixedActionAt>; match: NonNullable<ReturnType<typeof actionMatchAt>> };
@@ -9077,7 +9081,7 @@ export function instructionActionLexicalCandidates(
     }
     if (start >= nominalStart && start < nominalEnd) continue;
     const prefix = prefixedActionAt(parts, start, options);
-    const match = prefix?.match ?? actionMatchAt(parts, start, options, true);
+    const match = prefix?.match ?? actionMatchAt(parts, start, options, true, undefined, false, true, parts.length, conditionalBoundaryAt);
     if (!match || actionCandidateIsDoseUnit(parts, start, options) ||
         actionCandidateIsAnchoredSiteModifier(parts, start, options)) continue;
     const actionStart = prefix?.actionIndex ?? start;

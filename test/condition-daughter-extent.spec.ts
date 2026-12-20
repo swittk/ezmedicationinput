@@ -140,3 +140,74 @@ describe("a registered fronted predicate on a procedure without a comma", () => 
     }
   });
 });
+
+describe("a directive-only lexical entry can follow an actual grammatical boundary", () => {
+  const provider = {
+    symptomMap: { smoky: { text: "Smoke", coding: { system: "urn:provider:finding", code: "smoke" } } },
+    instructionActionMap: { survey: { code: "survey", semanticClass: "observe", display: "Survey",
+      procedural: true, argumentParser: "object-duration" as const, realizer: "object-duration" as const,
+      directiveOnlyAliases: ["survey"] } }
+  };
+  it.each([
+    ["If dizzy check blood pressure", "check", "404640003"],
+    ["If dizzy watch blood pressure", "observe", "404640003"],
+    ["ถ้าเวียนศีรษะ ตรวจความดันโลหิต", "check", "404640003"],
+    ["If smoky survey temperature", "survey", "smoke"]
+  ])("accepts the registered imperative in %s", (text, lemma, code) => {
+    const p = parseSig(text, provider);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const rows = [];
+      for (const stage of importCanonicalCourse(structuredClone(wire)).stages) rows.push(...stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].asNeeded).toBeFalsy();
+      expect(rows[0].syntax?.instructionGraph).toMatchObject({ actions: [{ predicate: { lemma } }],
+        relations: [{ kind: "if", toActionIndex: 0, condition: { coding: { code } } }] });
+    }
+  });
+  it.each([["Wear a watch daily", "wear"], ["Consult a doctor for a check", "consult"],
+    ["If the watch stops call the clinic", "call"]])("does not turn the noun in %s into an imperative", (text, verb) => {
+    const p = parseSig(text);
+    for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const rows = [];
+      for (const stage of importCanonicalCourse(structuredClone(wire)).stages) rows.push(...stage.administrations);
+      const actions = [];
+      for (const row of rows) for (const action of row.syntax?.instructionGraph?.actions ?? []) actions.push(action.predicate.lemma);
+      expect(actions).toEqual([verb]);
+    }
+  });
+});
+
+it("keeps a separately guarded action at each period, even if it can also serve as an adjunct", () => {
+  const source = "If dizzy check blood pressure. If smoky watch temperature. If dizzy survey the pulse. Take 2 tablets.";
+  const p = parseSig(source, {
+    symptomMap: { smoky: { text: "Smoke", coding: { system: "urn:provider:finding", code: "smoke" } } },
+    instructionActionMap: { survey: { code: "survey", semanticClass: "observe", display: "Survey", procedural: true,
+      argumentParser: "object-duration", realizer: "object-duration", directiveOnlyAliases: ["survey"] } }
+  });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = [];
+    for (const stage of importCanonicalCourse(structuredClone(wire)).stages) rows.push(...stage.administrations);
+    expect(rows).toHaveLength(4);
+    for (const [i, [lemma, code]] of [["check", "404640003"], ["observe", "smoke"], ["survey", "404640003"]].entries())
+      expect(rows[i].syntax?.instructionGraph).toMatchObject({ actions: [{ predicate: { lemma } }],
+        relations: [{ kind: "if", toActionIndex: 0, condition: { coding: { code } } }] });
+    expect(rows[3].amounts?.[0].quantity?.value).toBe(2);
+    expect(rows[3].predicate).toBeUndefined();
+    expect(rows[3].asNeeded).toBeFalsy();
+  }
+});
+
+it("does not treat a guarded observation as exclusively attached to a neighboring observation", () => {
+  const p = parseSig("If dizzy monitor blood pressure. If dizzy, check the pulse. If dizzy monitor temperature.");
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = [];
+    for (const stage of importCanonicalCourse(structuredClone(wire)).stages) rows.push(...stage.administrations);
+    expect(rows).toHaveLength(3);
+    for (const [i, lemma] of ["observe", "check", "observe"].entries())
+      expect(rows[i].syntax?.instructionGraph).toMatchObject({ actions: [{ predicate: { lemma } }],
+        relations: [{ kind: "if", toActionIndex: 0, condition: { coding: { code: "404640003" } } }] });
+  }
+});

@@ -2461,18 +2461,22 @@ function includeIndependentMaximum(bounds: IndependentMaximumBounds | undefined,
   return bounds;
 }
 
-interface IntrinsicConditionHead extends IntrinsicConditionMarker {
+export interface IntrinsicConditionMarker {
+  relation: AdviceRelation;
+  markerEnd: number;
+  lexical?: MedicationGuardLeadLexeme;
   start: number;
   lexicon: MedicationConditionLexicalFeatures;
   sign?: HpsgSign;
   predicates?: Map<number, {
     selected: ReturnType<typeof instructionConditionDaughter>;
     guard?: HpsgSign;
+    directiveBoundary?: boolean;
   }>;
 }
 
 function intrinsicConditionSign(
-  context: HpsgClauseContext, head: IntrinsicConditionHead, end: number,
+  context: HpsgClauseContext, head: IntrinsicConditionMarker, end: number,
   requiredPredicate?: "measurement" | "prospective-course" | "known" | "known-or-explicit-state",
   followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] },
   independentMaxima?: IndependentMaximumBounds
@@ -2586,12 +2590,6 @@ function intrinsicConditionSign(
     get evidence() { return history.read(); } });
 }
 
-export interface IntrinsicConditionMarker {
-  relation: AdviceRelation;
-  markerEnd: number;
-  lexical?: MedicationGuardLeadLexeme;
-}
-
 /** Registered marker extent only; no predicate, consequent or branch is selected. */
 export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: number): IntrinsicConditionMarker | undefined {
   const cache = context.clinicalCache.conditionMarkerLookahead ??= new Map();
@@ -2617,7 +2615,7 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
         ? selectedRelation : AdviceRelation.If
     : selectedRelation;
   const marker = relation && relationHasGrammarFeature(relation, "conditionalTail")
-    ? { relation, markerEnd: lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd,
+    ? { relation, start, lexicon, markerEnd: lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd,
         ...(lexical?.start === 0 ? { lexical } : {}) } : undefined;
   cache.set(start, marker);
   return marker;
@@ -2629,10 +2627,10 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
 const FRONTED_STATE = new WeakMap<IntrinsicConditionMarker, { end: number; sign?: HpsgSign }>();
 
 function frontedState(context: HpsgClauseContext, marker: IntrinsicConditionMarker,
-  head: IntrinsicConditionHead, end: number): HpsgSign | undefined {
+  end: number): HpsgSign | undefined {
   const prior = FRONTED_STATE.get(marker);
   if (prior?.end === end) return prior.sign;
-  const sign = intrinsicConditionSign(context, head, end);
+  const sign = intrinsicConditionSign(context, marker, end);
   FRONTED_STATE.set(marker, { end, sign });
   return sign;
 }
@@ -2656,7 +2654,7 @@ function simpleDirectiveEnd(context: HpsgClauseContext, at: number): number | un
   if (last < limit && tokens[last].sourceEnd === frame.span.end) return last + 1;
 }
 
-function followingFrontedCondition(context: HpsgClauseContext, head: IntrinsicConditionHead, at: number): boolean {
+function followingFrontedCondition(context: HpsgClauseContext, head: IntrinsicConditionMarker, at: number): boolean {
   const { tokens, limit, options } = context;
   const start = simpleDirectiveEnd(context, at);
   if (start === undefined || start >= limit) return false;
@@ -2680,7 +2678,7 @@ function followingFrontedCondition(context: HpsgClauseContext, head: IntrinsicCo
     const end = simpleDirectiveEnd(context, i);
     if (end === undefined || end !== limit &&
         (end + 1 >= limit || intrinsicConditionMarkerAt(context, end)?.lexical?.marker !== "if")) return false;
-    const second = frontedState(context, marker, { ...marker, start, lexicon: head.lexicon }, tokens[i - 1].sourceEnd);
+    const second = frontedState(context, marker, tokens[i - 1].sourceEnd);
     return second?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "state";
   }
   return false;
@@ -2718,10 +2716,10 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   if (!lead || context.state.consumed.has(lead.index)) { cache.set(start, signs); return signs; }
   const marker = intrinsicConditionMarkerAt(context, start);
   if (!marker) { cache.set(start, signs); return signs; }
-  const { markerEnd } = marker;
-  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  const { markerEnd, lexicon } = marker;
   const ends = new Set<number>();
-  const head: IntrinsicConditionHead = { ...marker, start, lexicon };
+  const head = marker;
+  const boundaryAt = (at: number) => conditionalDirectiveBoundaryAt(context, at);
   let independentMaxima: IndependentMaximumBounds | undefined;
   let signedConsequentEnd: number | undefined, measuredConsequentEnd: number | undefined;
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
@@ -2822,7 +2820,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
     const delimiter = conditionDelimiterSourceStart(token);
     if (delimiter !== undefined) ends.add(delimiter);
-    const action = actionMatchAt(context.tokens, cursor, context.options);
+    const action = actionMatchAt(context.tokens, cursor, context.options, false, undefined, false, true, context.limit, boundaryAt);
     if (action && token.sourceStart > markerEnd) {
       const consequent = selectedConsequentPrefixAt(context.tokens, cursor, markerEnd, context.options);
       let boundary = consequent.start;
@@ -2873,7 +2871,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
         if (head.relation === AdviceRelation.If && head.lexical?.marker === "if" &&
             !directive && boundary === cursor && boundary > start + 1 && !ends.size && !signs.length &&
             followingFrontedCondition(context, head, cursor)) {
-          const sign = frontedState(context, marker, head, context.tokens[boundary - 1].sourceEnd);
+          const sign = frontedState(context, marker, context.tokens[boundary - 1].sourceEnd);
           if (sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "state") {
             signs.push(sign);
             break;
@@ -2896,7 +2894,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   for (const end of ends) {
     const sign = !independentMaxima && signedConsequentEnd === undefined && measuredConsequentEnd === undefined &&
         FRONTED_STATE.get(marker)?.end === end
-      ? frontedState(context, marker, head, end)
+      ? frontedState(context, marker, end)
       : intrinsicConditionSign(context, head, end,
       signedConsequentEnd !== undefined && end >= signedConsequentEnd ||
       measuredConsequentEnd !== undefined && end >= measuredConsequentEnd ? "known" : undefined,
@@ -2909,14 +2907,14 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   return signs;
 }
 
-const precedingMeasurementHeads = new WeakMap<HpsgClauseContext,
+const precedingConditionHeads = new WeakMap<HpsgClauseContext,
   { heads: number[]; head: number; markerEnd: number }>();
 
-function precedingMeasurementHead(context: HpsgClauseContext, start: number): number {
-  let row = precedingMeasurementHeads.get(context);
+function precedingConditionHead(context: HpsgClauseContext, start: number): number {
+  let row = precedingConditionHeads.get(context);
   if (!row) {
     row = { heads: [], head: -1, markerEnd: -1 };
-    precedingMeasurementHeads.set(context, row);
+    precedingConditionHeads.set(context, row);
   }
   while (row.heads.length < start) {
     const at = row.heads.length, token = context.tokens[at];
@@ -2932,13 +2930,33 @@ function precedingMeasurementHead(context: HpsgClauseContext, start: number): nu
   return row.heads[start - 1] ?? -1;
 }
 
+/** A directive-only Action surface can open after the overt marker and its
+ * complete, independently registered predicate. Ambiguous or incomplete
+ * nominal wording does not supply this boundary. */
+export function conditionalDirectiveBoundaryAt(context: HpsgClauseContext, at: number): boolean {
+  const start = precedingConditionHead(context, at);
+  if (start < 0 || start + 1 >= at) return false;
+  const marker = intrinsicConditionMarkerAt(context, start);
+  if (!marker) return false;
+  const end = context.tokens[at - 1].sourceEnd;
+  const cached = marker.predicates?.get(end);
+  if (cached?.directiveBoundary !== undefined) return cached.directiveBoundary;
+  const sign = intrinsicConditionSign(context, marker, end, "known");
+  const selected = marker.predicates?.get(end);
+  if (selected) selected.directiveBoundary = !!sign;
+  // The stricter proof is also a valid unrestricted candidate. Keep the
+  // actual daughter for its ordinary lexical visit; don't synthesize a second.
+  if (sign) FRONTED_STATE.set(marker, { end, sign });
+  return !!sign;
+}
+
 /** A complete registered guard owns its terminal measurement numeral
  * and any opaque proper suffix of its original predicate. A text-valued
  * predicate supplies the same evidence boundary, without making its
  * internal measurement an independently executable condition. */
 export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: number, end: number,
   sourceStart = context.tokens[start].sourceStart, opaqueTail?: TextRange): boolean {
-  const head = precedingMeasurementHead(context, start);
+  const head = precedingConditionHead(context, start);
   if (head < 0) return false;
   const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
   const value = context.state.input.slice(first, last);
@@ -2962,7 +2980,7 @@ export function predicateOwnsElapsedWindow(context: HpsgClauseContext, start: nu
   const delimiter = context.tokens[end];
   if (!delimiter || conditionDelimiterSourceStart(delimiter) !== delimiter.sourceStart ||
       !context.tokens[end + 1] || !actionMatchAt(context.tokens, end + 1, context.options)) return false;
-  const head = precedingMeasurementHead(context, start);
+  const head = precedingConditionHead(context, start);
   if (head < 0) return false;
   const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
   for (const sign of intrinsicConditionCandidatesAt(context, head)) {
@@ -2981,7 +2999,7 @@ export function predicateOwnsElapsedWindow(context: HpsgClauseContext, start: nu
  * qualifier, even when a marker was grouped with the comparator tail. */
 export function scalarCrossesMeasuredGuard(context: HpsgClauseContext, start: number,
   split: number, end: number): boolean {
-  const head = precedingMeasurementHead(context, start);
+  const head = precedingConditionHead(context, start);
   if (head < 0) return false;
   const first = context.tokens[start].sourceStart, boundary = context.tokens[split].sourceStart;
   const last = context.tokens[end - 1].sourceEnd;
@@ -3004,7 +3022,7 @@ export function scalarCrossesMeasuredGuard(context: HpsgClauseContext, start: nu
 /** An unheaded scalar and its following marker cannot form an
  * independent choice inside one complete, registered Boolean guard. */
 export function registeredGuardOwnsScalarLink(context: HpsgClauseContext, start: number, end: number): boolean {
-  const head = precedingMeasurementHead(context, start);
+  const head = precedingConditionHead(context, start);
   if (head < 0) return false;
   const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
   for (const sign of intrinsicConditionCandidatesAt(context, head)) {

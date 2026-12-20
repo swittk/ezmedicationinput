@@ -2601,6 +2601,11 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
   // The delimiter can attach this procedure to a measured recipient. Its
   // independently closed Action is still a valid next procedure or phase.
   if (closedIndependentProcedure(right, context)) return false;
+  // An adjunct reading cannot consume a distinct, closed sentence reading
+  // of the same daughter. Use the same independent operand as the join.
+  const link = utteranceLink(left);
+  if (link?.kind === "independent" && link.implicit && !link.condition &&
+      independentDirectiveSentence(right, context)) return false;
   // A complete local Day+Time is also a potential coordinated position.
   // Its earlier measured recipient decides whether it coalesces. Keep
   // the ordinary adjunct reading live, but do not discard the clause.

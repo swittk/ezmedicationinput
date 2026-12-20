@@ -21,6 +21,7 @@ import { suffixedSiteAt, isBodySiteNominalModifier, bodySiteModifierNominalAt, b
 import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition, unilateralBodySiteComplement } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { conditionalDirectiveBoundaryAt } from "../constructions";
 import { directiveSurfaceLicensed } from "../../instruction-action-parser";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
@@ -298,7 +299,7 @@ function actionStartsAtSiteBoundary(token: Token, lower: string, context: HpsgCl
   if (!action) return false;
   if (!action.directiveOnlyAliases || action.directiveOnlyAliases.indexOf(lower) < 0) return true;
   const position = context.tokens[token.index] === token ? token.index : context.tokens.indexOf(token);
-  return position >= 0 && directiveSurfaceLicensed(context.tokens, position);
+  return position >= 0 && directiveSurfaceLicensed(context.tokens, position, at => conditionalDirectiveBoundaryAt(context, at));
 }
 
 function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMarker = false, routePresent?: boolean): boolean {

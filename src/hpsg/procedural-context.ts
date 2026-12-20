@@ -17,7 +17,7 @@ import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
 import { clinicalDurationAt, isPunctuation, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { precedingMedicationAmountEnd } from "./quantity-lexicon";
-import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
+import { conditionalDirectiveBoundaryAt, guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { INSTRUCTION_LEADING_SEPARATORS, LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
@@ -57,7 +57,8 @@ export function getInstructionActionCandidates(
   if (cached) return cached;
   const candidates = instructionActionLexicalCandidates(
     context.state.input, context.options, context.rawTokens,
-    (start, compound, required) => explicitRouteEnd(context, start, compound, required), context.dateSpans
+    (start, compound, required) => explicitRouteEnd(context, start, compound, required), context.dateSpans,
+    at => conditionalDirectiveBoundaryAt(context, at)
   );
   INSTRUCTION_CANDIDATE_CACHE.set(context.state, candidates);
   return candidates;
