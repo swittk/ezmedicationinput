@@ -9151,18 +9151,16 @@ export function instructionActionLexicalCandidates(
     }
     // Boundary identity is shared across lexical heads. A head still
     // decides whether its actual date or dotted operand can extend it.
-    const stops = argumentStops(!!dates && definition.semanticClass === "repeat");
-    // A complete Amount immediately followed by a marked calendar adjunct
-    // closes the direct argument. Keep complex rate and duration complements
-    // with their own lexical heads.
-    const calendarEdge = calendarAmount?.unit && calendarAmount.end < parts.length &&
-      dates?.get(parts[calendarAmount.end].sourceStart)?.explicitLead
-      ? calendarAmount.end : undefined;
+    const stops = argumentStops(!!dates && (!!calendarAmount?.unit || definition.semanticClass === "repeat"));
     let end = argumentStart;
     while (end < parts.length) {
       end = stops[end];
-      if (calendarEdge !== undefined && calendarEdge <= end) { end = calendarEdge; break; }
       if (end >= parts.length || sequenceStops![end]) break;
+      // A marked Date is a separate chart constituent, not part of the
+      // lexical action. The measured head may also own intervening
+      // arguments; adjacency to its Amount is not required.
+      if (calendarAmount?.unit && end >= calendarAmount.end && dates?.get(parts[end].sourceStart)?.explicitLead)
+        break;
       // A recognized date owns its internal punctuation, including
       // the periods of a dotted month abbreviation.
       if (dates && definition.semanticClass === "repeat") {
