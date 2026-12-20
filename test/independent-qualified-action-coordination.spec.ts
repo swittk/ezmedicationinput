@@ -8,7 +8,7 @@ const a = "Apply a thick strip of ointment to left eye nightly";
 const b = "apply a thin line of ointment to right eye at bedtime";
 const c = "take 2 tablets orally every morning";
 it.each([
-  [[a, b], " OR "], [[c, a], " OR "], [[a, b, c], " OR "], [[a, b], " and "]
+  [[a, b], " OR "], [[c, a], " OR "], [[a, b, c], " OR "], [[a, b], " and "], [[a, a], " OR "], [[b, b], " and "]
 ] as const)("preserves each independent Action with its own original arguments: %j joined by %s", (instructions, conjunction) => {
   const result = parseSig(instructions.join(conjunction), clinic);
   expect(result.meta.leftoverText).toBeFalsy();

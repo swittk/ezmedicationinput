@@ -161,10 +161,10 @@ function referencedActions(root: HpsgSynsem) {
   return starts;
 }
 
-function realizes(dep: SignedMemberDependency, actual: ActualMeaning, timePosition?: number): boolean {
+function realizes(context: HpsgClauseContext, dep: SignedMemberDependency, actual: ActualMeaning, timePosition?: number): boolean {
   if ("producing" in actual) {
-    if (actual.nativeSign) return realizes(dep, actual.nativeSign.synsem, timePosition);
-    if ("semantic" in actual) return realizes(dep, actual.semantic, timePosition);
+    if (actual.nativeSign) return realizes(context, dep, actual.nativeSign.synsem, timePosition);
+    if ("semantic" in actual) return realizes(context, dep, actual.semantic, timePosition);
   }
   const source = "producing" in actual ? actual : undefined;
   const synsem = "producing" in actual ? undefined : actual;
@@ -186,7 +186,7 @@ function realizes(dep: SignedMemberDependency, actual: ActualMeaning, timePositi
         !synsem?.valence.instructionAmounts?.some(a => a.dose.actionBinding?.argument === binding.argument)) return false;
   }
   if (course && course.span.end > input.end &&
-      !realizesClinicalDaughter(course.synsem, actual, dep.owner, true, false)) return false;
+      !realizesClinicalDaughter(context, course.synsem, actual, dep.owner, true, false)) return false;
   const list = input.eventList, last = list?.[list.length - 1];
   if (list && last && !synsem?.cont.eventSelections?.some(e => e.start === list[0].span.start &&
       e.end === last.span.end && e.coordination === "conjunction" && e.representation === "schedule" &&
@@ -215,9 +215,9 @@ function realizes(dep: SignedMemberDependency, actual: ActualMeaning, timePositi
       if (!ok) return false;
       continue;
     }
-    if (realizesClinicalDaughter(d.synsem, actual, input.owner, true, false,
+    if (realizesClinicalDaughter(context, d.synsem, actual, input.owner, true, false,
         input.calendarList ? "dayOfWeek" : undefined, d === input.time ? timePosition : undefined)) continue;
-    if (ownsAccompaniment(input, d, actual)) continue;
+    if (ownsAccompaniment(context, input, d, actual)) continue;
     const event = d === input.time && d.synsem.cont.eventSelections?.[0];
     if (!event || !input.owner || event.daughters.length !== 1 ||
         !conjunctEvent(actual, input.owner, event.source.start, event.source.end) ||
@@ -230,7 +230,7 @@ function realizes(dep: SignedMemberDependency, actual: ActualMeaning, timePositi
 // A selective modifier splits a Clock list into one member per position.
 // Require the original Time arguments in order, the same owner, and the
 // remaining signed daughters (including the Calendar) in every position.
-function realizesClockList(dep: SignedMemberDependency, u: HpsgUtterance, m: number, start: number, end: number) {
+function realizesClockList(context: HpsgClauseContext, dep: SignedMemberDependency, u: HpsgUtterance, m: number, start: number, end: number) {
   const time = dep.input.time?.synsem;
   const clocks = time?.valence.temporal?.clocks;
   if (clocks?.length !== 1 || !dep.input.calendarList || dep.group !== dep.input) return false;
@@ -248,7 +248,7 @@ function realizesClockList(dep: SignedMemberDependency, u: HpsgUtterance, m: num
         member.choice || member.allowance || member.phase !== u.members[m].phase ||
         !actual.valence.temporal?.clocks?.some(c => c.arguments === clock.arguments && c.values === clock.values &&
           c.selectedScope === "administration" && c.owner && selectedActionOrigin(c.owner) === dep.owner) ||
-        !realizes(dep, actual, i)) return false;
+        !realizes(context, dep, actual, i)) return false;
   }
   return true;
 }
@@ -873,7 +873,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
     const meaning = nativeSourceMeaning(s);
     const u = "producing" in meaning ? undefined : meaning.cont.utterance;
     const actual = u ? u.members[first ? 0 : u.members.length - 1]?.synsem : meaning;
-    return !!actual && realizes(dep, actual);
+    return !!actual && realizes(context, dep, actual);
   }
   function pending(s: ActualSource, dep: SignedMemberDependency) {
     const meaning = nativeSourceMeaning(s);
@@ -1254,7 +1254,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
           selectedActionOrigin(r.from.action) === selectedActionOrigin(subject) && r.to.action &&
           selectedActionOrigin(r.to.action) === consequent.owner);
         if (!linked || !consequent.daughters.every(d =>
-            realizesClinicalDaughter(d.synsem, root.synsem, consequent.owner, true, false))) {
+            realizesClinicalDaughter(context, d.synsem, root.synsem, consequent.owner, true, false))) {
           if (!visit) return nested[0];
           visit(nested[0]);
         }
@@ -1318,9 +1318,9 @@ export function signedMemberFactors(context: HpsgClauseContext,
       if (dep.input.sharedSchedule) {
         const held = (s: HpsgSynsem) => {
           for (const d of dep.group.daughters)
-            if (!realizesClinicalDaughter(d.synsem, s, dep.owner, true, false, "timeOfDay")) return false;
+            if (!realizesClinicalDaughter(context, d.synsem, s, dep.owner, true, false, "timeOfDay")) return false;
           for (const d of dep.input.daughters)
-            if (!realizesClinicalDaughter(d.synsem, s, dep.owner, true, false, "timeOfDay")) return false;
+            if (!realizesClinicalDaughter(context, d.synsem, s, dep.owner, true, false, "timeOfDay")) return false;
           return true;
         };
         if (!held(root.synsem) && !u?.members.some(m => held(m.synsem))) {
@@ -1384,7 +1384,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
         visit(dep);
         continue;
       }
-      if (!u && (bare || dep.input.calendarList && dependencies.length === 1) && realizes(dep, root.synsem)) continue;
+      if (!u && (bare || dep.input.calendarList && dependencies.length === 1) && realizes(context, dep, root.synsem)) continue;
       const start = context.tokens[dep.start].sourceStart;
       const end = context.tokens[dep.end - 1].sourceEnd;
       // A later condition may extend the selected member's evidence past
@@ -1397,7 +1397,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
       }
       const member = u?.members[m];
       let ok = !!member && member.sourceRange.start <= start && member.sourceRange.end >= end &&
-        (realizes(dep, member.synsem) || !!u && realizesClockList(dep, u, m, start, end));
+        (realizes(context, dep, member.synsem) || !!u && realizesClockList(context, dep, u, m, start, end));
       if (ok && dep.input.antecedent && member) {
         // The two local schedules must still select the same actual
         // Amount and Action, including the original argument bindings.
@@ -1406,7 +1406,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
           // may borrow its argument without claiming another occurrence.
           const dose = head.synsem.head.dose;
           if (dose && !realizesClinicalAmount(dose, member.synsem.head.dose) ||
-              head.synsem.head.method && !realizesClinicalDaughter(head.synsem, member.synsem, dep.owner, true, false))
+              head.synsem.head.method && !realizesClinicalDaughter(context, head.synsem, member.synsem, dep.owner, true, false))
             ok = false;
         }
       }
@@ -1468,7 +1468,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
         }
         if (dep.input.antecedent || dep.input.sharedSchedule || dep.input.prohibition ||
             sign.span.start !== dep.start || sign.span.end !== dep.end ||
-            sign.consumedTokenIndices.length !== dep.end - dep.start || !realizes(dep, sign.synsem)) return false;
+            sign.consumedTokenIndices.length !== dep.end - dep.start || !realizes(context, dep, sign.synsem)) return false;
       }
       return true;
     },

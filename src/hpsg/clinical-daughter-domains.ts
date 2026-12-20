@@ -65,13 +65,13 @@ function realizesWeekdays(schedule: NonNullable<HpsgSynsem["head"]["schedule"]>,
       schedule.sourceRanges?.some(r => c.sourceRange.start <= r.start && r.end <= c.sourceRange.end)));
 }
 
-function realizes(reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSource, owner: AdviceFrame | undefined,
+function realizes(context: HpsgClauseContext, reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSource, owner: AdviceFrame | undefined,
   local: boolean, requireTypedNominal: boolean, jointField?: "timeOfDay" | "dayOfWeek", timePosition?: number): boolean {
   if ("producing" in actual) {
     if (actual.nativeSign)
-      return realizes(reading, actual.nativeSign.synsem, owner, local, requireTypedNominal, jointField, timePosition);
+      return realizes(context, reading, actual.nativeSign.synsem, owner, local, requireTypedNominal, jointField, timePosition);
     if ("semantic" in actual)
-      return realizes(reading, actual.semantic, owner, local, requireTypedNominal, jointField, timePosition);
+      return realizes(context, reading, actual.semantic, owner, local, requireTypedNominal, jointField, timePosition);
   }
   const source = "producing" in actual ? actual : undefined;
   const synsem = "producing" in actual ? undefined : actual;
@@ -85,7 +85,6 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSou
   // separate from its unpublished head and source-range vector.
   if (source && (reading.head.method && reading.head.method.verb !== selectedMethod?.verb ||
       reading.head.dose && !realizesAmount(reading.head.dose, head?.dose) ||
-      reading.head.route && reading.head.route.code !== head?.route?.code ||
       reading.head.schedule || reading.cont.clinicalAdjunct?.excludedDates?.length ||
       reading.cont.clinicalAdjunct?.excludedWeekdays?.length)) return false;
   const event = reading.cont.eventSelections?.[0];
@@ -128,9 +127,18 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSou
   if (dose && (!realizesAmount(dose, head?.dose) ||
       !reading.valence.temporal?.doseRanges?.every(source => temporal?.doseRanges?.some(r =>
         r.start === source.start && r.end === source.end)))) return false;
-  if (route && (route.code !== head?.route?.code || route.sourceRange &&
-      !equalStructuredValues(route.sourceRange, head?.route?.sourceRange) &&
-      !head?.route?.sourceRanges?.some(range => equalStructuredValues(range, route.sourceRange)))) return false;
+  if (route) {
+    const selected = head?.route, origin = route.sourceRange;
+    if (!selected || route.productFormKey && route.productFormKey !== selected.productFormKey ||
+        origin && !equalStructuredValues(origin, selected.sourceRange) &&
+          !selected.sourceRanges?.some(range => equalStructuredValues(range, origin))) return false;
+    // A retained lexical Route can be refined by its co-selected daughter.
+    // Use the very relation used by native route unification. A different
+    // occurrence or a competing unmerged reading is not such a witness.
+    if (route.code !== selected.code && (!origin || !selected.sourceRanges ||
+        (route.attachmentClass ?? "administration") !== (selected.attachmentClass ?? "administration") ||
+        !context.deps.isCompatibleRouteRefinement(route.code, selected.code))) return false;
+  }
   const site = reading.valence.site;
   if (site && (!equalStructuredValues(site.range, selectedSite?.range) ||
       !equalStructuredValues(site.coding, selectedSite?.coding) ||
@@ -358,13 +366,13 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
         return !!relation && point.selectedScope === "procedure" && point.owner === selected && point.relation === relation &&
           equalStructuredValues(point.sourceRange, supplied.sourceRange) && equalStructuredValues(point.values, supplied.values);
       }
-      return realizes(r.synsem, actual, governor, false, requireTypedNominal);
+      return realizes(context, r.synsem, actual, governor, false, requireTypedNominal);
     }));
   }
   function completed(sign: NativeClinicalDaughter): boolean {
     const slot = entry[sign.span.start];
     return !slot || slot.end !== sign.span.end ||
-      slot.readings.some(r => realizes(r.synsem, nativeSourceMeaning(sign), governor, true, false));
+      slot.readings.some(r => realizes(context, r.synsem, nativeSourceMeaning(sign), governor, true, false));
   }
   function admitsDaughters(left: NativeClinicalDaughter, right: NativeClinicalDaughter, _inventory?: Daughters,
     _observe?: HpsgMotherAcceptance["observeLive"]): boolean {
@@ -532,7 +540,7 @@ function scheduledProcedureScope(context: HpsgClauseContext, starts: Daughters, 
     return (preparer ? binding?.preparation === "amount" && selectedActionOrigin(binding.frame) === preparer :
       !s.head.dose) &&
       actions?.length === owners.length && actions.every((f, i) => selectedActionOrigin(f) === owners[i]) &&
-      realizes(cadence.synsem, s, owners[owners.length - 1], true, true);
+      realizes(context, cadence.synsem, s, owners[owners.length - 1], true, true);
   }
   function admits(start: number, end: number) {
     if (end > stop) return !start || start === boundary.span.start;
@@ -603,10 +611,10 @@ function accompanyingArgument(starts: Daughters, time: HpsgSign) {
   return other;
 }
 
-export function ownsAccompaniment(member: ClinicalMemberInput, d: HpsgSign, actual: HpsgSynsem | NativeUnificationSource): boolean {
+export function ownsAccompaniment(context: HpsgClauseContext, member: ClinicalMemberInput, d: HpsgSign, actual: HpsgSynsem | NativeUnificationSource): boolean {
   const other = member.accompaniment;
   return !!other && member.time === d && other.span.start === d.span.start && !!member.owner &&
-    realizes(other.synsem, actual, member.owner, false, true);
+    realizes(context, other.synsem, actual, member.owner, false, true);
 }
 
 type Boundary = "coordination" | "alternative" | "independent" | "sequence" | "adjacent";
@@ -2688,7 +2696,7 @@ export function measuredConsequent(
         local = registeredNativeDaughter(adjacent, context, local, member.daughters[i]);
       if (!local) return;
       for (const daughter of member.daughters) if (daughter.synsem.valence.site &&
-          !realizes(daughter.synsem, local.synsem, member.owner, true, false)) return;
+          !realizes(context, daughter.synsem, local.synsem, member.owner, true, false)) return;
       if (target && link) {
         const tail = registeredNativeDaughter(utterance, context, link, local);
         target = tail && registeredNativeDaughter(utterance, context, target, tail);
@@ -2957,7 +2965,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   function ownsModifier(sign: HpsgSign, actual: HpsgSynsem | NativeUnificationSource): boolean {
     const synsem = nativeSourceMeaning(actual), valence = sign.synsem.valence;
     const need = valence.prn ?? valence.instructionCondition?.prnReading;
-    if (!need) return realizes(sign.synsem, synsem, final.owner, true, true);
+    if (!need) return realizes(context, sign.synsem, synsem, final.owner, true, true);
     // The guard's conditional feature is discharged on attachment.
     const { conditional, ...bound } = need;
     return !("producing" in synsem) && equalStructuredValues(bound, synsem.valence.prn);
@@ -3129,15 +3137,15 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         // measured complement. Calendar links still need a Time witness.
         const next = member.daughters[i + 1];
         if (member.owner && next && amountIntroducer(d) && bindsAmount(member.owner, d.span.end, next))
-          return realizes(next.synsem, actual, member.owner, true, true);
+          return realizes(context, next.synsem, actual, member.owner, true, true);
         return temporal?.constraints?.some(c =>
           c.sourceRange.start <= tokens[d.span.start].sourceStart && c.sourceRange.end >= tokens[d.span.end - 1].sourceEnd);
       }
       const schedule = d.synsem.head.schedule;
       if (closed && member.accompaniment === d)
-        return realizes(d.synsem, actual, member.owner, false, true);
-      if (closed) return !schedule || realizes(d.synsem, actual, member.owner, true, true) ||
-        ownsAccompaniment(member, d, actual);
+        return realizes(context, d.synsem, actual, member.owner, false, true);
+      if (closed) return !schedule || realizes(context, d.synsem, actual, member.owner, true, true) ||
+        ownsAccompaniment(context, member, d, actual);
       const modified = d.synsem.cont.eventSelections?.[0]?.daughters[0];
       const immediate = modified?.immediateSource;
       if (immediate) {
@@ -3149,9 +3157,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (!rows) immediateEventRows.set(d, rows = new WeakMap());
         return eventPresent(source, rows, matches);
       }
-      if (!schedule) return realizes(d.synsem, actual, member.owner, true, true) ||
+      if (!schedule) return realizes(context, d.synsem, actual, member.owner, true, true) ||
         d === member.daughters[0] && member.alternateAmounts?.some(other =>
-          realizes(other.synsem, actual, selectedActionOrigin(other.synsem.head.dose!.actionBinding!.frame), true, true));
+          realizes(context, other.synsem, actual, selectedActionOrigin(other.synsem.head.dose!.actionBinding!.frame), true, true));
       if (schedule.dayOfWeek) return !!synsem && realizesWeekdays(schedule, synsem);
       // The selected Time can acquire further arguments. Its actual
       // source still belongs to this same measured recipient.
@@ -3356,7 +3364,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         const row = course.members[at], actual = row?.synsem;
         const local = original.daughters.find(sign => sign.synsem.valence.site);
         const actualParts = actual?.valence.site && anatomicalRecipientParts(actual.valence.site);
-        if (row && actual && local && realizes(local.synsem, actual, original.owner, true, true) &&
+        if (row && actual && local && realizes(context, local.synsem, actual, original.owner, true, true) &&
             actualParts?.length === parts.length && parts.every((part, i) =>
                 equalStructuredValues(part.coding, actualParts[i].coding) &&
                 equalStructuredValues(part.spatialRelation, actualParts[i].spatialRelation))) {
@@ -3417,8 +3425,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             actual.head.dose?.actionBinding?.argument !== parentDose || !composite && !part.coding?.code ||
             !equalStructuredValues(selected.coding, part.coding) || !equalStructuredValues(selected.range, anatomical.range) ||
             !equalStructuredValues(selected.spatialRelation, part.spatialRelation) ||
-            original.sharedBound && !realizes(original.sharedBound.synsem, actual, original.owner, true, true) ||
-            !original.daughters.every(d => d.synsem.valence.site || realizes(d.synsem, actual, original.owner, true, true)))
+            original.sharedBound && !realizes(context, original.sharedBound.synsem, actual, original.owner, true, true) ||
+            !original.daughters.every(d => d.synsem.valence.site || realizes(context, d.synsem, actual, original.owner, true, true)))
           return false;
         let expected: NonNullable<typeof allocations[number]["clinical"]["condition"]>[] | undefined;
         const projected = actual.cont.scopedAdministrations;
@@ -4573,7 +4581,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               const rows = whole?.synsem.cont.utterance?.members;
               if (whole && !whole.warnings?.length && whole.consumedTokenIndices.length === limit &&
                   rows?.length === members.length && this.owns(whole) && rows.every((row, j) =>
-                    realizes(course.synsem, row.synsem, members[j].owner, true, true))) return whole;
+                    realizes(context, course.synsem, row.synsem, members[j].owner, true, true))) return whole;
             }
           }
           local = tail && registeredNativeDaughter(utterance, context, local, tail);
@@ -4708,7 +4716,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             if (!course) return joined;
             const rows = joined.synsem.cont.utterance?.members;
             if (!joined.warnings?.length && rows?.length === members.length && rows.every((r, i) =>
-                members[i] === final ? !r.choice && realizes(course.synsem, r.synsem, final.owner, true, true) :
+                members[i] === final ? !r.choice && realizes(context, course.synsem, r.synsem, final.owner, true, true) :
                 !!r.choice && !r.synsem.head.schedule?.duration)) return joined;
           }
           if (course) return;
@@ -5188,20 +5196,20 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           position = lastProjection(member, rows, links, position);
           return position >= 0;
         }
-        if (member.sharedBound && !realizes(member.sharedBound.synsem, selected.synsem, member.owner, true, true)) return false;
+        if (member.sharedBound && !realizes(context, member.sharedBound.synsem, selected.synsem, member.owner, true, true)) return false;
         const prior = member.antecedent;
         if (prior) {
           const previous = rows[position - 1];
           if (!oppositeBranches(previous.choice, selected.choice) ||
               !previous.synsem.head.dose || !realizesAmount(previous.synsem.head.dose, selected.synsem.head.dose) ||
               member.time!.synsem.head.schedule?.dayOfWeek && !prior.time!.synsem.head.schedule?.dayOfWeek &&
-                !realizes(prior.time!.synsem, selected.synsem, prior.owner, true, true)) return false;
+                !realizes(context, prior.time!.synsem, selected.synsem, prior.owner, true, true)) return false;
           // The authored dose range is licensed on the antecedent.
           // An elided operand must retain its Method and the selected
           // Amount argument, but need not introduce a second range.
           if (attachments && !prior.daughters.every(d => d.synsem.head.dose
               ? realizesAmount(d.synsem.head.dose, selected.synsem.head.dose)
-              : !d.synsem.head.method || realizes(d.synsem, selected.synsem, prior.owner, true, true))) return false;
+              : !d.synsem.head.method || realizes(context, d.synsem, selected.synsem, prior.owner, true, true))) return false;
         }
         const prn = selected.synsem.valence.prn;
         const required = member.prn?.synsem.valence;
@@ -5212,8 +5220,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               prn?.sourceRange) ||
             !member.prn && prn?.sourceRange && prn.sourceRange.end > tokens[begin].sourceStart &&
               prn.sourceRange.start < tokens[end - 1].sourceEnd) return false;
-        return member.daughters.every(d => realizes(d.synsem, selected.synsem, member.owner, true, true) ||
-          ownsAccompaniment(member, d, selected.synsem));
+        return member.daughters.every(d => realizes(context, d.synsem, selected.synsem, member.owner, true, true) ||
+          ownsAccompaniment(context, member, d, selected.synsem));
       }) && (!!begin || end !== limit || position + 1 === rows.length);
     }
   };
