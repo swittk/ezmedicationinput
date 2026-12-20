@@ -3030,11 +3030,11 @@ function sparseProcedureConstraint(fields: ProcedureSequenceFields): ProcedureSe
  * Action retains its existing declaration; an argumentless complete Action
  * enters this sequence declaration only. Both actual leaves have no row,
  * Event or scope and retain their original Directive, without a verb filter. */
-export function procedureSequenceConstraint(context: HpsgClauseContext, sign: HpsgSign):
+export function procedureSequenceConstraint(context: HpsgClauseContext, sign: HpsgSign, localNominal?: AdviceFrame):
   ProcedureSequenceConstraint | undefined {
   let action = procedureActionConstraint(sign) ?? closedProcedureActionObservation(sign, "empty");
   if (!action) {
-    const observed = closedProcedureActionObservation(sign, "closed-arguments", context);
+    const observed = closedProcedureActionObservation(sign, "closed-arguments", context, localNominal);
     const frame = observed && sign.synsem.valence.instructionActions![0];
     const definition = frame && frameActionDefinition(frame, context.options);
     if (!observed || !definition?.procedural || definition.primaryAdministrationHead) return;
@@ -3065,6 +3065,18 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
     sourceStart: sign.tokens[0].sourceStart, sourceEnd: sign.tokens[sign.tokens.length - 1].sourceEnd,
     first: boundary, last: boundary
   });
+}
+
+/** A local bound argument extends only the frontier of this original
+ * member. Its source origin, owned head and technique do not move. */
+export function refineLocalSequenceMember(source: ProcedureSequenceConstraint, type: HpsgType, traits: number,
+  spanEnd: number, sourceEnd: number): ProcedureSequenceConstraint | undefined {
+  if (source.members !== 1 || source.rows || source.events || source.markerSide ||
+      source.traits !== traits || source.method.kind !== "absent-method" ||
+      !inertProcedureSequenceTechnique(source.technique)) return;
+  const boundary = { ...source.first, actionEnd: sourceEnd };
+  return sparseProcedureConstraint({ ...source, localNeed: undefined, type, spanEnd, sourceEnd,
+    first: boundary, last: boundary });
 }
 
 /** The Method producer already proved the original one-time Action/Event

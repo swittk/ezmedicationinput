@@ -1,5 +1,6 @@
 import { getDoseQuantityUnit } from "../maps";
 import { unresolvedAuthoredTime } from "./schedule-recurrence";
+import { isCadenceArgument } from "./cadence-argument";
 import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
 import { conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
@@ -19,7 +20,7 @@ import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
 import { bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
-import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
+import { preparedRecipientDomains, sealOrderedPrefix, refineLocalSequenceMember, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, inertThenSiteArity, spansSitePair,
   procedureSequenceConstraintForSite, type ProcedureSequenceBoundary, type ProcedureSequenceConstraint,
   type ProcedureSequenceInputConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
@@ -5220,12 +5221,19 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
           else if (isClockTimeArgument(arg)) slots |= LocalProcedureCalendar.Clock;
           else if (isWeekdayTimeArgument(arg)) slots |= LocalProcedureCalendar.Day;
         }
-        return procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(scalarConstraint(sign.type,
+        const scalar = procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(scalarConstraint(sign.type,
           signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind, 1, owned, false,
           sign.tokens.length, false), "ancillary"), true), timed ? "bound" : manner ? "indicated" : "owner", slots);
+        const sequence = !asSequence && !temporal && procedureSequenceConstraint(context, sign, frame);
+        return sequence ? withSequenceMember(scalar, sequence) : scalar;
       }
     }
   }
+}
+
+function withSequenceMember(value: ScalarUnificationConstraint, sequence: ProcedureSequenceConstraint): ScalarUnificationConstraint {
+  const port = "|" + sequence.key;
+  return { ...value, procedureSequence: sequence, key: value.key + port, countFreeKey: value.countFreeKey + port };
 }
 
 const enum LocalProcedureCalendar { Day = 1, Clock = 2 }
@@ -6435,10 +6443,10 @@ function completeProcedureOccurrence(sign: HpsgSign): boolean {
  * leaf share these source and closure predicates, but keep distinct argument
  * obligations and producing roles. No row, Event or semantic head is supplied. */
 export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: "duration" | "empty" | "closed-arguments",
-  context?: HpsgClauseContext):
+  context?: HpsgClauseContext, localNominal?: AdviceFrame):
   Pick<ProcedureActionConstraint, "features" | "owned" | "technique"> | undefined {
   const { valence: v, cont: c } = sign.synsem;
-  if (sign.type !== "instruction-sign" || !completeProcedureOccurrence(sign) ||
+  if ((sign.type !== "instruction-sign" && !(localNominal && sign.type === "clause-sign")) || !completeProcedureOccurrence(sign) ||
       !onlyProcedureFields(v, ["instructionActions", "instructionDirectives"]) ||
       !onlyProcedureFields(c, ["clauseKind"]) ||
       v.instructionActions?.length !== 1 || v.instructionDirectives?.length !== 1) return;
@@ -6460,6 +6468,9 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
     if (!argument.span || argument.span.start < low || argument.span.end > high ||
         argument.span.start >= argument.span.end) return;
     if (argumentShape === "closed-arguments") {
+      if (localNominal === action && (ownsProcedureIndication(action, argument) ||
+          isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Object && argument.relation &&
+          !argument.quantity && !argument.medicationReferenceI18n && !argument.administrationSiteReference)) continue;
       // Read local measured and nominal complements, not a reference
       // whose actual antecedent may lie in the other sequence member.
       if (argument.role === AdviceArgumentRole.Object && context) {
@@ -6842,11 +6853,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
              !((receiver.localCalendarSlots ?? 0) & position))) {
         const schema = selectSchema(receiver.traits, b.traits, undefined, undefined, false);
         if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
-        return procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(
+        const result = procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(
           scalarConstraint(schema, receiver.traits, false, false, false, false, receiver.clause, 1,
             receiver.owned + b.owned, false, receiver.sourceWidth + b.sourceWidth, false), "ancillary"), !!receiver.independentAdvice),
             position ? receiver.procedureCadence! : b.procedureCadence === "manner" ? "indicated" : "bound",
             (receiver.localCalendarSlots ?? 0) | (position || 0));
+        const seq = a.kind === "procedure-sequence" ? a : receiver.procedureSequence;
+        // A selected calendar position can retain a separate Temporal constraint.
+        // The sparse sequence columns do not carry that independent obligation.
+        const refined = !position && seq && refineLocalSequenceMember(seq, result.type, result.traits, end, context.tokens[end - 1].sourceEnd);
+        return refined ? withSequenceMember(result, refined) : result;
       }
       const measureDelimiter = a.kind === "procedure-sequence-marker" ? a :
         a.kind === "implicit-then-marker" || a.kind === "predicate-boundary" ? a.sequence : undefined;
