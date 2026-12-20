@@ -4472,7 +4472,7 @@ function guardedActionOwnsInterval(synsem: HpsgSynsem, context: HpsgUnificationC
 
 /** A selected Repeat Object takes its own recurrence. A medication
  * reference retains a dependent Amount. A complete measure can select a Dose. */
-function nominalRepeatTarget(value: HpsgSynsem): AdviceFrame | undefined {
+export function nominalRepeatTarget(value: HpsgSynsem): AdviceFrame | undefined {
   const actions = value.valence.instructionActions;
   if (actions?.length !== 1 || value.head.schedule || value.valence.instructionConditionAntecedents?.length) return;
   if (repeatCadenceNominal(actions[0]) && openObjectCadence(actions[0], value)) return actions[0];
