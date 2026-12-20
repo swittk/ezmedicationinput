@@ -33420,6 +33420,20 @@ function sharedEventPositions(
     return selected && closed(selected) && displacedEventConflict(selected.synsem, selected.synsem)
       ? utterance(selected) : undefined;
   }
+  // The lexical Action can still carry provisional arguments inside
+  // another position. Discharge those against the complete selected Event
+  // once, before distributing its independently timed daughters.
+  const actions = left.synsem.valence.instructionActions;
+  const owner = actions?.length === 1 ? actions[0] : undefined;
+  const shared = syntax.shared.cont.eventSelections?.[0];
+  if (!course && owner && shared && owner.args.some(arg => arg.span &&
+      arg.span.start < shared.source.end && shared.source.start < arg.span.end)) {
+    const whole = combineSigns(left, memberWithSynsem(right, syntax.shared), context.deps,
+      "hpsg.cx.utterance.measured-event-position");
+    const selected = whole?.synsem.valence.instructionActions;
+    if (selected?.length !== 1 || selectedActionOrigin(selected[0]) !== selectedActionOrigin(owner)) return;
+    left = memberWithSynsem(left, publishSelectedActionOccurrences(left.synsem, left.synsem.head.method, selected));
+  }
   const group = `administration-${range.start}-${range.end}`;
   const members: HpsgUtteranceMember[] = [];
   for (const modifier of syntax.modifiers) {

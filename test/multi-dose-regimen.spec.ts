@@ -1690,6 +1690,7 @@ describe("shared course bounds on dose-elliptic event lists", () => {
   it.each([
     ["Take 1 tablet 30 minutes before breakfast and 15 minutes after dinner for 7 days.", [30, 15], ["ACM", "PCV"]],
     ["Take 1 tablet 30 minutes before breakfast and 15 minutes before dinner for 7 days.", [30, 15], ["ACM", "ACV"]],
+    ["Take 1 tablet 10 minutes after breakfast, 25 minutes before lunch and 30 minutes before dinner for 7 days.", [10, 25, 30], ["PCM", "ACD", "ACV"]],
     ["Take 1 tablet 30 minutes before breakfast, 20 minutes before lunch and 15 minutes after dinner for 7 days.", [30, 20, 15], ["ACM", "ACD", "PCV"]]
   ])("keeps each relative event independent and scopes the shared end: %s", (source, offsets, events) => {
     const parsed = parseSig(source as string);
