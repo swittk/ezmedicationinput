@@ -14843,6 +14843,9 @@ function guardedSignedSentence(context: HpsgClauseContext, starts: LexicalBounda
         at === start ? delimiter ?? sign : boundary, sign) ?? null;
       (bodies ??= new Map()).set(endpoint, signed);
     }
+    // A guarded medication reference still selects a prior administration.
+    // It cannot certify a self-contained warning sentence.
+    if (signed?.members.some(frame => frame.predicate.semanticClass === "administration")) continue;
     if (!signed) continue;
     const prior = witness?.guard.synsem.valence.instructionCondition;
     if (witness && (witness.from !== from || witness.to !== to || prior?.relation !== predicate.relation ||

@@ -4432,6 +4432,9 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   // The original construction still chooses and closes the actual peer.
   if (!observed) for (const peer of framesStartingAt(context!, peerStart!)) {
     if (peer.span.start === peerStart && ((operator === "disjunction" || intrinsicActionDirective(peer)?.dependent) && acceptsInheritedNegation(peer, true) ||
+        // A delimited conjunct already has an outer recipient (including
+        // a fronted Clock). Its two explicit warnings coordinate there.
+        (operator === "disjunction" || !peer.polarity || context!.tokens[sign.span.start - 1]?.kind !== LexKind.Separator) &&
         explicitIndependentDirective(peer))) {
       observed = true;
       break;
@@ -6355,7 +6358,7 @@ export function composeScopePredicateConstraint(
   // A marked predicate can take the next follow-up only when it starts a
   // command. A delimiter after the predicate alone also separates a
   // complete indicated dose from an independent follow-up.
-  const localFollowUp = target.followUp && (localAntecedent && (!predicate.marked || fronted) ||
+  const localFollowUp = target.followUp && (fronted || localAntecedent && predicate.type === "conditional-sign" ||
     !leftPredicate && predicate.clinical && predicate.localPredicate && !predicate.marked && !predicate.leadingDelimiter &&
     target.kind === "scalar-unification" && target.members === 1 && target.procedureCadence === "owner" &&
     !target.schedule && !target.prn && !target.signedNegative);
@@ -8553,7 +8556,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           rightScalar.kind !== "scope-predicate" && rightScalar.localProcedureActivity === "open" &&
           independentActivityAnchor(context, start, _split),
           leftScalar.kind === "scope-predicate" && (witnessedFrontedTarget(context, start, _split, end) ||
-            !initial && leftScalar.marked && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
+            !initial && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
             directiveSurfaceLicensed(context.tokens, start)));
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
