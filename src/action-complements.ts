@@ -45,6 +45,12 @@ export function isWeekdayTimeArgument(arg: AdviceArgument): boolean {
   return arg.role === AdviceArgumentRole.Time && !!arg.normalized && FHIR_DAYS_OF_WEEK.has(arg.normalized);
 }
 
+/** Direct participant roles whose authored nominal can contain its own Amount. */
+export function measuredParticipantRole(role: AdviceArgumentRole): boolean {
+  return role === AdviceArgumentRole.Object || role === AdviceArgumentRole.Theme ||
+    role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material;
+}
+
 export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined): boolean {
   return Boolean(arg?.quantity && !arg.conceptId && !arg.coding && !arg.codings?.length &&
     (arg.normalized !== undefined && arg.normalized === arg.quantity.unit ||

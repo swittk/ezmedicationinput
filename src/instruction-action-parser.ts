@@ -60,7 +60,7 @@ import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } fro
 import { baseLanguageTag, composeLocalizedRecords, localeKeys, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { weekdayListLabels } from "./weekday-wording";
-import { quantityOnlyInstructionArgument } from "./action-complements";
+import { measuredParticipantRole, quantityOnlyInstructionArgument } from "./action-complements";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, occurrenceCountLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import {
@@ -9362,6 +9362,21 @@ export function instructionActionLexicalCandidates(
       ? instructionQuantityNominalStart(parts, measured.end, end) : undefined;
     const undosed = routeEndAt && !wholeNominal && primary && definition.administrationMethod &&
       !measured && argumentStart < end && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate;
+    // A declared participant can precede its Amount. Only its exact registered
+    // lexical prefix is eligible; a longer registered noun owns its interior.
+    let participantMeasureEnd = doseStart > argumentStart && measured?.unit ? measured.end : undefined;
+    if (undosed) {
+      const last = Math.min(end - 1, argumentStart + medicationInstructionConceptSpanLimit(key(parts[argumentStart]), options));
+      for (let at = last; at > argumentStart; at--) {
+        const noun = completeConcept(argumentStart, at);
+        if (!noun) continue;
+        if (measuredParticipantRole(noun.role)) {
+          const measure = medicationAmountAt({ tokens: parts, options, limit: end }, at);
+          if (measure?.unit) participantMeasureEnd = measure.end;
+        }
+        break;
+      }
+    }
     const mannerLimit = undosed && definition.applicationVerb
       ? argumentStart + medicationInstructionConceptSpanLimit(key(parts[argumentStart]), options) : argumentStart;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
@@ -10798,14 +10813,15 @@ export function instructionActionLexicalCandidates(
       const directRoute = undosed && index === argumentStart;
       const required = directRoute && definition.argumentParserConfig?.implicitMatchedConcept !== "medication-administration"
         ? definition.methodRouteOverride ?? definition.verbRouteHint : undefined;
-      if ((measured?.unit && measured.end === index || nominalBeforeRoute || directRoute) &&
+      if ((measured?.unit && measured.end === index || participantMeasureEnd === index || nominalBeforeRoute || directRoute) &&
           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
         const route = routeEndAt?.(index, Boolean(argumentRelation), required);
         // A lexical route may include the terminal punctuation daughter.
         const routeEnd = route !== undefined && route > end
           ? semanticArgumentBounds(parts, index, route).endExclusive : route;
         if (routeEnd !== undefined && routeEnd <= end &&
-            (routeEnd === end || isExplicitPrnClauseLead(parts, routeEnd) ||
+            (index === participantMeasureEnd && !completeConcept(argumentStart, routeEnd) ||
+              routeEnd === end || isExplicitPrnClauseLead(parts, routeEnd) ||
               cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, routeEnd) ||
               singleOccurrencePhraseAt({ tokens: parts, options, limit: end }, routeEnd)?.length === end - routeEnd ||
               indicatedAdministrationEvent(parts, routeEnd, end, sourceText, options) ||

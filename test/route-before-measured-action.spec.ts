@@ -67,6 +67,69 @@ describe("routes around a measured action", () => {
     }
   });
 
+  it.each(["medication", "Calveon slow release"])("keeps %s with its route before the clock and course", product => {
+    const result = parseSig(`Suck ${product} 1 tablet by clinic path at 08:00 for 3 days`, {
+      routeMap: { "by clinic path": sublingual },
+      instructionConceptMap: { "Calveon slow release": { role: AdviceArgumentRole.Object, code: "clinic-product" } }
+    });
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const source of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+      const view = structuredClone(source);
+      const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].route?.coding?.[0].code).toBe(sublingual);
+      if (product !== "medication")
+        expect(rows[0].syntax?.instructionGraph?.actions[0].args[0].coding?.code).toBe("clinic-product");
+      const from = "2027-01-01T00:00:00Z";
+      expect(nextDueDoses(view, { from, orderedAt: from, timeZone: "UTC", limit: 5 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00", "2027-01-03T08:00:00+00:00"
+      ]);
+    }
+  });
+
+  it("retains the ordered product, route and duration in each independent measured phase", () => {
+    const source = [1, 2, 3, 4].map(n =>
+      `Suck Calveon XR ${n} tablets by clinic path at 08:00 for 3 days`).join("; then ");
+    const result = parseSig(source, {
+      routeMap: { "by clinic path": sublingual },
+      instructionConceptMap: { "Calveon XR": { role: AdviceArgumentRole.Object, code: "clinical-product" } }
+    });
+    expect(result.meta.leftoverText).toBeFalsy();
+    const from = "2027-01-01T00:00:00Z";
+    for (const source of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+      const view = structuredClone(source), stages = importCanonicalCourse(view).stages;
+      expect(stages).toHaveLength(4);
+      for (let i = 0; i < stages.length; i++) {
+        const rows = stages[i].administrations;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: i + 1, unit: "tab" });
+        expect(rows[0].route?.coding?.[0].code).toBe(sublingual);
+        expect(rows[0].syntax?.instructionGraph?.actions[0].args[0].coding?.code).toBe("clinical-product");
+        expect(rows[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(rows[0].schedule?.recurrence?.courseLength?.value).toBe(3);
+      }
+      const due = nextDueDoses(view, { from, orderedAt: from, timeZone: "UTC", limit: 13 });
+      expect(due).toHaveLength(12);
+      expect(due[11]).toBe("2027-01-12T08:00:00+00:00");
+    }
+  });
+
+  it("keeps both original alternatives and each administration's route", () => {
+    const result = parseSig("Suck medication 1 tablet by clinic path or swallow 2 capsules orally", {
+      routeMap: { "by clinic path": sublingual }
+    });
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const source of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+      const rows = importCanonicalCourse(structuredClone(source)).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(rows.map(row => row.route?.coding?.[0].code)).toEqual([sublingual, RouteCode["Oral route"]]);
+      expect(rows[0].choice?.groupId).toBeTruthy();
+      expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+      expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+    }
+  });
+
   it("keeps the shared evening dose with either oral morning choice", () => {
     const parsed = parseSig("Take orally 1 tablet at 06:00 or take orally 2 tablets at 07:00 " +
       "and take orally 1 tablet at 18:00.", { locale: "en" });

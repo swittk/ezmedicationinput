@@ -1,3 +1,4 @@
+import { measuredParticipantRole } from "../action-complements";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { isSelectedProductPurpose, bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
   selectedActionOrigin, type BoundAction } from "../action-origin";
@@ -3303,8 +3304,7 @@ export function coveredDoseComplementEnd(frame: AdviceFrame, amount: AdviceArgum
 export function nominalContainsSelectedAmount(nominal: AdviceArgument, amount: AdviceArgument): boolean {
   const extent = nominal.span, span = amount.span;
   return !nominal.relation && !!extent && !!span && !!nominal.quantity && !!amount.quantity &&
-    (nominal.role === AdviceArgumentRole.Object || nominal.role === AdviceArgumentRole.Theme ||
-     nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
+    measuredParticipantRole(nominal.role) &&
     extent.start <= span.start && span.end <= extent.end && (extent.start < span.start || span.end < extent.end) &&
     equalStructuredValues(nominal.quantity, amount.quantity);
 }

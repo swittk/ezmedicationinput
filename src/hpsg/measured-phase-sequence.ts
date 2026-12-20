@@ -1,3 +1,4 @@
+import { selectedMeasuredAmountNominal } from "./action-binding";
 import { selectedActionOrigin } from "../action-origin";
 import { disjointBodySiteSelections } from "../body-site-selection";
 import { registeredNativeDaughter } from "./daughter-relation";
@@ -2081,7 +2082,26 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
         continue;
       }
       if (!part.reference && !closedPointPhase(part, pointOnly && i !== 0)) return;
-      const head = part.method, amount = part.amount!;
+      const head = part.method;
+      let amount = part.amount!;
+      if (head && head.span.end < amount.span.start) {
+        // The measured daughter can be a product phrase over this very
+        // Amount. Use the registered mother, never skip intervening tokens.
+        const binding = amount.synsem.head.dose?.actionBinding;
+        if (!binding) return;
+        let phrase: HpsgSign | undefined;
+        for (const { sign } of starts[head.span.end] ?? []) {
+          if (sign?.span.end !== amount.span.end) continue;
+          const original = sign.synsem.head.dose?.actionBinding;
+          if (original?.argument !== binding.argument ||
+              selectedActionOrigin(original.frame) !== selectedActionOrigin(binding.frame) ||
+              !selectedMeasuredAmountNominal(sign)) continue;
+          if (phrase && phrase !== sign) return;
+          phrase = sign;
+        }
+        if (!phrase) return;
+        amount = phrase;
+      }
       if (head ? head.span.end !== amount.span.start : !pointOnly && (!boundTailReference || part !== tail)) return;
       let measured = head ? registeredNativeDaughter(adjacent, context, head, amount) : amount;
       if (!measured) return;
