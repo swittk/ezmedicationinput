@@ -300,8 +300,11 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
   // A saturated phrase can still be part of a larger open sentence. Its
   // first token must be at an actual registered independent boundary.
   if (!beginsIndependentDirective(context, sign.span.start)) return false;
-  return sign.synsem.valence.instructionConditionAntecedents?.length
-    ? guardedInstruction(sign) : sourceClosedProcedure(sign, context);
+  if (sign.synsem.valence.instructionConditionAntecedents?.length) return guardedInstruction(sign);
+  // The next predicate selects its own consequent, not this nominal. Without
+  // that owner the ordinary procedure-sequence construction can still relate
+  // both Actions; a complete local frame alone cannot cut that relation.
+  return independentDirectiveStarts.get(context)?.get(sign.span.end + 1) === true && sourceClosedProcedure(sign, context);
 }
 
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
@@ -20831,7 +20834,7 @@ function postposedTextCandidate(sign: HpsgSign): boolean {
     !!separatedInstructionText(sign);
 }
 const closedAuthoredSource = new WeakMap<HpsgClauseContext, WeakSet<HpsgSign>>();
-const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Set<number>>();
+const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, boolean>>();
 export function beginsIndependentDirective(context: HpsgClauseContext, start: number): boolean {
   return start === 0 || independentDirectiveStarts.get(context)?.has(start) === true;
 }
@@ -20843,7 +20846,7 @@ export function certifyAuthoredText(
   context: HpsgClauseContext, starts: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]
 ): void {
   let sawCandidate = false;
-  let independent: Set<number> | undefined;
+  let independent: Map<number, boolean> | undefined;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     if (!isSentenceBoundaryChar(token.original, 0)) continue;
@@ -20852,8 +20855,15 @@ export function certifyAuthoredText(
       if (!sawCandidate && postposedTextCandidate(sign)) sawCandidate = true;
       if (sign.span.end === i + 1 && utteranceLink(sign)?.kind === "independent" &&
           isSentenceBoundaryChar(context.state.input, token.sourceStart)) {
-        independent ??= new Set();
-        independent.add(sign.span.end);
+        independent ??= new Map();
+        if (!independent.has(sign.span.end)) {
+          let predicate = false;
+          for (const next of starts[sign.span.end] ?? []) if (next.sign?.synsem.valence.instructionCondition?.predicate) {
+            predicate = true;
+            break;
+          }
+          independent.set(sign.span.end, predicate);
+        }
       }
     }
   }

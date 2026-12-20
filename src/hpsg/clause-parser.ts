@@ -13874,7 +13874,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (!head.dose && frames?.length === 1) {
         if (ranges && independentNominalDirective(sign.synsem, context.options, true)?.args.length)
           return selectedDirectiveClosure(sign).closed;
-        if (!ranges && sourceClosedProcedure(sign, context)) return true;
+        if (!ranges && localConditions.size && sourceClosedProcedure(sign, context)) return true;
       }
       if (!frames?.length || head.method?.headClass !== "administration") return false;
       const owner = binding?.administration ?? binding?.frame;
