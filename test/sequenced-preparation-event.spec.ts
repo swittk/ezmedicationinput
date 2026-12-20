@@ -483,3 +483,25 @@ it.each([
     expect(label).toContain("apply");
   }
 });
+
+it.each([
+  ["30 minutes", 30, "min", "1 g "],
+  ["2 hours", 2, "h", ""]
+] as const)("keeps %s on Wash and the wound on Apply", (text, value, unit, dose) => {
+  const parsed = parseSig("Wash the face after " + text + " and apply " + dose + "to the wound");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    const { stages } = importCanonicalCourse(view);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(row => row.target?.text)).toEqual(["face", "wound"]);
+    expect(rows[0].amounts ?? []).toEqual([]);
+    expect(rows[0].syntax?.instructionGraph?.actions[0]).toMatchObject({
+      predicate: { lemma: "wash" },
+      args: [{ role: "site" }, { role: "duration", relation: "after", quantity: { value, unit } }]
+    });
+    if (dose) expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+    else expect(rows[1].amounts ?? []).toEqual([]);
+    expect(rows[1].delayMinutes).toBeUndefined();
+  }
+});

@@ -26778,6 +26778,7 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly independentAdvice?: true;
   readonly selectedAdministration?: ScalarAdministrationReceivingRead;
   readonly localProcedureActivity?: true;
+  readonly orderedProcedureEnd?: number;
   readonly positiveProcedure?: true;
   readonly frontedProcedure?: true;
   readonly scopedProcedureTail?: true;
@@ -27184,6 +27185,18 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   }
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
+  if (sign.type === "instruction-sign" && action.args.length === 1 && action.force === AdviceForce.Sequence &&
+      action.predicate.semanticClass === "administration" && !action.polarity && !action.modality &&
+      action.span.start === sign.tokens[0].sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      valence.temporal?.eventAnchors?.length === 1 && cont.eventSelections?.length === 1) {
+    const anchor = valence.temporal.eventAnchors[0], event = cont.eventSelections[0], time = action.args[0];
+    if (anchor.owner === action && anchor.lexicalArgument === time && event.owner === action &&
+        event.representation === "instruction" && event.kind === "complement" && event.end === sign.span.end &&
+        time.relation === AdviceRelation.In && argumentEventTiming(time) === anchor.event &&
+        valence.instructions?.length === 1 && valence.instructions[0].frames?.[0] === action &&
+        valence.instructions[0].attachment === "independent" && selectedDirectiveClosure(sign).closed)
+      return terminalDirectiveBound(2 * sign.tokens.length + 4);
+  }
   // A closed warning selects its occurrence through its original calendar
   // target; the preceding weekday or delimiter does not own this restriction.
   if (cont.clinicalAdjunct?.conditionTarget && valence.instructionWithholding?.length &&
@@ -27495,7 +27508,8 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
       (source.measuredProcedureStep ||
        source.kind === "scalar-unification" && (source.positionedTime || source.calendarExclusion) &&
-        measuredPreparationRecipient(source) || source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+        measuredPreparationRecipient(source) || source.preparedContinuation === "joined" ||
+        source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.kind === "guarded-scalar" && source.localProcedureScope || independentProcedureCoordination(source) || measuredProcedureHead(source) ||
         source.scopeOwner && !source.preparationBinding &&
           (source.calendarHold === "attached" || source.calendarHold === "direct-attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
@@ -27650,6 +27664,14 @@ function closedInstructionReceiving(context: HpsgClauseContext,
   if (source?.signedAlternative === "marked" && left.stage === "terminal-directive-observation" &&
       right.stage === "alternative-marker" && right.receiving?.marker.coordination === "disjunction" &&
       !right.receiving.marker.implicit) return null;
+  // The Method has received its own Site. Only the selected duration
+  // remains open, and it has no independent medication slot.
+  if (source?.selectedProcedureSite === "closed" && source.pendingProcedureDuration &&
+      left.stage === "recipient" && right.stage === "scalar-source") return null;
+  if (source?.preparedContinuation === "marked") return null;
+  if (source?.preparedContinuation === "joined" && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound && left.receiving.doseRange)
+    return scalarAdministrationReceiving(context, left.receiving, start, end);
   // The native UNIFY recipient is the preceding administration. The signed
   // operand keeps its own canonical restriction; it contributes no schedule.
   if (source?.calendarHold === "direct-attached" && (right.stage === "terminal-directive-observation" ||
@@ -31556,8 +31578,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
       left.source.pendingEnd === undefined && left.receiving?.kind === "scalar-administration" &&
       left.receiving.directiveClosed && !left.receiving.requiredSite &&
-      left.receiving.bound && right.stage === "terminal-directive-observation")
+      left.receiving.bound && right.stage === "terminal-directive-observation") {
+    if (right.orderedProcedureEnd !== undefined && left.receiving.doseRange &&
+        left.receiving.doseRange.end <= context.tokens[split].sourceStart)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        orderedProcedureEnd: right.orderedProcedureEnd,
+        key: "closed-directive-pair:amount-procedure:" + state.members + ":" + right.orderedProcedureEnd };
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
+  }
   if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
       left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
       left.receiving.withholdingTarget && !left.receiving.requiredSite &&
@@ -31591,7 +31619,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   const ownsClosedUndosedMethod = (read: ScalarAdministrationReceivingRead | undefined) =>
     !!read?.unmeasured && !read.guarded && !read.doseRange && !read.requiredSite && !read.requiredTime &&
-    !!read.directiveClosed && !!(read.unmeasuredObject || read.ownedEventRange);
+    !!read.directiveClosed && !!(read.unmeasuredObject || read.ownedEventRange ||
+      read.selectedSiteRange && !read.dimensions && !read.incoming && !read.outgoing);
   const named = (input: P) => input.stage === "scalar-source" && input.source.pendingEnd === undefined &&
     input.receiving?.kind === "scalar-administration" && ownsClosedUndosedMethod(input.receiving)
     ? input.receiving : undefined;
@@ -31604,6 +31633,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (input.stage === "bound-time-choice")
       return { members: input.memberCount ?? 2, undosed: false, amount: true,
         pending: input.outerPending, local: undefined };
+    if (input.stage === "closed-directive-pair" && input.orderedProcedureEnd !== undefined &&
+        input.hasAmountSource && !input.outerPending && !input.trailingAlternative && !input.alternativeTail)
+      return { members: input.memberCount ?? 2, undosed: false, amount: true, pending: undefined, local: undefined };
     if (input.stage === "closed-directive-pair" && input.hasClosedUndosedMethod &&
         !input.trailingAlternative && !input.alternativeTail)
       return { members: input.memberCount ?? 2, undosed: true, amount: !!input.hasAmountSource,
@@ -31672,7 +31704,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // The original connective is now an exterior dependency of the
     // already-closed member or group, not a timing/dose within it.
     const local = secondGroup.local;
-    const extent = local?.unmeasuredObject ?? local?.ownedEventRange;
+    const extent = local?.unmeasuredObject ?? local?.ownedEventRange ?? local?.selectedSiteRange;
     if (right.stage === "scalar-source" && local && extent && state.pending.sourceRange.end <= extent.start) {
       const receipt = terminalDirectiveBound(right.source.features);
       return { ...receipt, selectedAdministration: local, outerPending: state.pending,
@@ -31913,6 +31945,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       }
       return value;
     }
+  }
+  if (left.stage === "sequence-marker" && state.pending && state.members === 1 &&
+      retainsScalarMemberMarker(active, left) && right.stage === "scalar-source" &&
+      right.source.selectedProcedureSite === "closed" && right.source.pendingProcedureAdjunctEnd === undefined &&
+      state.pending.sourceRange.end === context.tokens[split - 1].sourceEnd) {
+    const receipt = terminalDirectiveBound(right.source.features);
+    const orderedProcedureEnd = context.tokens[end - 1].sourceEnd;
+    return { ...receipt, orderedProcedureEnd, key: receipt.key + ":ordered-procedure:" + orderedProcedureEnd };
   }
   // An explicit phase or alternative keeps the closed Method with its Site.
   // The original Utterance still owns the link and the preceding Amount.
@@ -33207,7 +33247,7 @@ export function utteranceCurrentQuery(
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
         if (source.type === "site-relative-clause" || source.administrationMeasure === "marked" ||
-            source.signedAlternative === "marked" ||
+            source.signedAlternative === "marked" || source.preparedContinuation === "marked" ||
             source.kind === "scalar-unification" && source.indicatedConsequent) return undefined;
         if (source.pendingProcedureAdjunctEnd !== undefined || source.amountOwner ||
             source.elapsedDemand || source.elapsedPoint || source.frontedElapsed) return undefined;
