@@ -428,6 +428,35 @@ describe("A named exception across a meal choice and a fixed clock", () => {
     }
   });
 
+  it.each([
+    { start: "Take 1 tablet at 20:00 30 minutes before or 1 hour after breakfast and dinner", separate: false },
+    { start: "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 20:00 three times daily", separate: false },
+    { start: "Take 1 tablet at 20:00 for 7 days, then take 1 tablet 30 minutes before or 1 hour after breakfast and dinner", separate: true }
+  ])("resolves only the original shared Amount's previous times from $start", ({ start, separate }) => {
+    const result = parseSig(start + " for 7 days, " +
+      "then increase only the before-dinner dose to 2 tablets 45 minutes before dinner for 7 days, " +
+      "then take 4 tablets at the same times every Monday except the morning dose");
+    expect(result.meta.leftoverText).toBeFalsy();
+    const native = result.meta.canonical.course!, fresh = <T>(input: T): T => JSON.parse(JSON.stringify(input));
+    for (const dosage of [native, fresh(projectCanonicalCourse(native).fhir), fresh(result.fhirNext),
+        fresh(toFhirR5Dosages(result.fhir, result.course))]) {
+      const { stages } = importCanonicalCourse(dosage);
+      expect(stages).toHaveLength(separate ? 4 : 3);
+      const alternatives = stages[separate ? 1 : 0].administrations.filter(row => row.choice);
+      expect(alternatives.map(row => row.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      const from = separate ? "2027-01-25T00:00:00Z" : base.from;
+      for (const [i, row] of alternatives.entries()) {
+        const choice = row.choice!, query = { ...base, from,
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const expected = separate ? [i ? "19:00" : "17:15"] : [i ? "19:00" : "17:15", "20:00"];
+        expect(nextDueDosesDetailed(dosage, { ...query, limit: expected.length }).map(dose =>
+          [dose.time, dose.administration.amounts?.[0]?.quantity?.value])).toEqual(
+          expected.map(at => [from.slice(0, 10) + "T" + at + ":00+00:00", 4]));
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(separate ? 4 : 8);
+      }
+    }
+  });
+
   it("keeps an ambiguous exception unresolved in both meal choices", () => {
     const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 08:00 for 7 days, " +
       "then take 2 tablets at the same times every Monday except the morning dose";

@@ -5262,14 +5262,16 @@ export function selectedReplacementPositions(
   }
   // The independent Clock is the common projection of the same selected
   // Event choice. Only its unchanged, retained occurrence may continue.
-  const fixed = members[sources[0]], commonSchedule = fixed.synsem.head.schedule;
-  const commonClock = !paired && !fixed.choice && fixed.synsem.head.dose && commonSchedule?.timeOfDay?.length &&
+  const fixed = members[sources[0]], commonSchedule = fixed.synsem.head.schedule, fixedDose = fixed.synsem.head.dose;
+  const sameFixedAmount = (other: HpsgSynsem["head"]["dose"]) => sameSelectedAmount(fixedDose, other) &&
+    sameFields(fixedDose, other, AMOUNT_SOURCE);
+  const commonClock = !paired && !fixed.choice && fixedDose && commonSchedule?.timeOfDay?.length &&
     !commonSchedule.when?.length && !commonSchedule.eventAlternatives?.length &&
     !hasCalendarRestriction(fixed.synsem) && !fixed.synsem.cont.condition && !fixed.synsem.valence.prn &&
     fixed.synsem.cont.eventSelections?.find(event => event.representation === "schedule" &&
       event.timing?.schedule.eventAlternatives?.length && sources.length === event.timing.schedule.eventAlternatives.length + 1 &&
       sources.every((index, i) => !i || members[index].choice?.groupId === eventChoiceGroup(event) &&
-        members[index].synsem.head.dose === fixed.synsem.head.dose));
+        sameFixedAmount(members[index].synsem.head.dose)));
   const options: HpsgUtteranceMember[] = [];
   let occurrence: TextRange | undefined, complete = true;
   const seen = new Set<ReturnType<typeof key>>();
@@ -5284,7 +5286,7 @@ export function selectedReplacementPositions(
           current.when?.length || current.eventAlternatives?.length || current.activityTiming?.length ||
           current.clockWindow || current.eventWindow || hasCalendarRestriction(retained.synsem) ||
           retained.synsem.cont.condition || retained.synsem.valence.prn ||
-          retained.synsem.head.dose !== fixed.synsem.head.dose) complete = false;
+          !sameFixedAmount(retained.synsem.head.dose)) complete = false;
       else options.push(retained);
       continue;
     }
@@ -18285,16 +18287,20 @@ function preparationForChoice(sign: HpsgSign, value: HpsgUtterance): boolean {
   return singleAdministrationChoice(value, "weekday");
 }
 
+/** A selected Action may be copied while adding local Time evidence.
+ * Its original Amount and governor, not that projection's identity,
+ * certify whether two views still refer to the same selected argument. */
+function sameSelectedAmount(left: HpsgSynsem["head"]["dose"], right: HpsgSynsem["head"]["dose"]): boolean {
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const a = left.actionBinding, b = right.actionBinding;
+  return !!a && !!b && a.argument === b.argument && a.preparation === b.preparation &&
+    selectedActionOrigin(a.administration ?? a.frame) === selectedActionOrigin(b.administration ?? b.frame);
+}
+
 function continuesMeasuredChoice(value: HpsgUtterance, left: HpsgSynsem, right: HpsgSynsem): boolean {
   const dose = left.head.dose, a = dose?.actionBinding;
-  if (!dose) return false;
-  function sameAmount(s: HpsgSynsem): boolean {
-    if (!a) return s.head.dose === dose;
-    const b = s.head.dose?.actionBinding;
-    return !!b && a.argument === b.argument && a.preparation === b.preparation &&
-      selectedActionOrigin(a.administration ?? a.frame) === selectedActionOrigin(b.administration ?? b.frame);
-  }
-  if (!sameAmount(right)) return false;
+  if (!dose || !sameSelectedAmount(dose, right.head.dose)) return false;
   if (a && (singleAdministrationChoice(value, "application") || singleAdministrationChoice(value, "independent")))
     return true;
   // The right alternative can introduce an Amount while borrowing the
@@ -18306,7 +18312,7 @@ function continuesMeasuredChoice(value: HpsgUtterance, left: HpsgSynsem, right: 
   for (let i = value.members.length - 1; i > 0; i--) {
     const item = value.members[i], link = value.links[i - 1];
     if (item.choice?.groupId !== choice.groupId || item.choice.branchId !== choice.branchId ||
-        item.choice.nested || item.allowance || item.phase !== last.phase || !sameAmount(item.synsem) ||
+        item.choice.nested || item.allowance || item.phase !== last.phase || !sameSelectedAmount(dose, item.synsem.head.dose) ||
         link.from !== i - 1 || link.to !== i || link.implicit || link.condition || link.phaseBoundary) return false;
     if (link.kind === "alternative") {
       const range = doseSource(memberSigns.get(item)!);
