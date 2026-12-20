@@ -953,6 +953,13 @@ function normalizedClockValue(time: string): string {
 
 export { isClockTimeArgument } from "./action-complements";
 
+/** A terminal clock limit is advisory without a selected calendar.
+ * Keep its direction distinct from the direct administration point. */
+export function terminalDirectionalClock(frame: AdviceFrame, arg: AdviceArgument): boolean {
+  return (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
+    isClockTimeArgument(arg) && !arg.quantity && !arg.clockAlternatives?.length && arg.span?.end === frame.span.end;
+}
+
 export function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): string | undefined {
   if (!isClockTimeArgument(arg)) return undefined;
   const relation = arg.relation ?? inheritedFrameTimeRelation(frame);

@@ -5,7 +5,7 @@ import {
 import { absorbsIndicationAndPredicate, indicationDoseAt, prnAt } from "./prn-rules";
 import { hasAdviceArgumentFacts } from "../../advice";
 import { canPlanNativeUnification } from "../native-unification-context";
-import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
+import { argumentEventTiming, selectedDirectClock, terminalDirectionalClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, permissiveAction } from "../action-binding";
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, unresolvedHourAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
@@ -660,6 +660,7 @@ function selectMedicationWithholdingFrame(
     if (effect === "withhold-selected-dose" && time &&
         (selectedDirectClock(frame, time) &&
           (!frame.relation || relationHasGrammarFeature(frame.relation, "directTimeRealization")) ||
+         !second && terminalDirectionalClock(frame, time) ||
          !second && (time.relation === AdviceRelation.On || time.relation === AdviceRelation.In) &&
           isCompleteWithholdingWeekdayArgument(context, frame, time)) &&
         (amount.role === AdviceArgumentRole.Object || amount.role === AdviceArgumentRole.Theme) &&
