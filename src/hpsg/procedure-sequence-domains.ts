@@ -2168,14 +2168,19 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
   let leading = 0, trailing: HpsgSign | undefined;
   const initial = preparedTransfer(context, starts, 0);
   if (initial) {
-    const ingestion = preparedIngestion(context, starts, initial, adjacent, utterance);
-    if (ingestion) return ingestion.root;
-    // A fully proved member already owns the preparer, dose, consuming
-    // Method and its qualifiers. A span-only restriction is not that proof.
-    const single = selectedMember(initial, context.limit, undefined);
-    if (single) return single.root;
-    const indicated = indicatedTransfer(context, starts, initial, adjacent, utterance, context.limit);
-    if (indicated) return indicated.root;
+    const first = member(initial, context.limit);
+    if (first) return first.root;
+    const closing = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+    if (closing) {
+      const part = member(initial, closing.span.start, closing);
+      if (part) {
+        const finished = orderedRightOperands(utterance, context, "ordinal").combine(part.root, closing);
+        const u = finished?.synsem.cont.utterance;
+        if (finished && !finished.warnings?.length && closedRoot(finished, context.limit) &&
+            (!u || !u.pending && u.members.length === 1) &&
+            part.owns(u ? u.members[0].synsem : finished.synsem)) return finished;
+      }
+    }
     const choice = preparedTimeChoice(context, starts, initial, adjacent, utterance);
     if (choice) return choice;
     const modified = preparedRecipientModifiers(context, starts, initial);
@@ -2232,9 +2237,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       receipts.push({ start: leading, end: at, owns: value => equalSynsemMeaning(value, member.synsem) });
     } else {
       if (transfer.head.span.end > at) return;
-      const local = preparedIngestion(context, starts, transfer, adjacent, utterance, at) ??
-        selectedMember(transfer, at, delimiter) ??
-        indicatedTransfer(context, starts, transfer, adjacent, utterance, at);
+      const local = member(transfer, at, delimiter);
       if (!local) return;
       hasTransfer = true;
       operands.push(local.root);
@@ -2245,6 +2248,13 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     if (leading === context.limit) { trailing = delimiter; break; }
     links.push(delimiter);
     at = leading - 1; // Its lexical aliases end at the same selected boundary.
+  }
+
+  function member(transfer: NonNullable<ReturnType<typeof preparedTransfer>>, end: number,
+    delimiter?: HpsgSign) {
+    return preparedIngestion(context, starts, transfer, adjacent, utterance, end) ??
+      selectedMember(transfer, end, delimiter) ??
+      indicatedTransfer(context, starts, transfer, adjacent, utterance, end);
   }
 
   function selectedMember(transfer: NonNullable<ReturnType<typeof preparedTransfer>>, at: number,
