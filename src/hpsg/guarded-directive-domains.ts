@@ -4510,12 +4510,16 @@ function transportedProcedureActivity(value: ScalarUnificationConstraint, source
     ...(bound ? { localProcedureActivity: "bound" as const } : {}), key, countFreeKey: key };
 }
 
+function directiveConjunction(input: IndependentActionInput) {
+  if (input.kind === "conjunction-marker" || input.kind === "predicate-boundary" && input.sequence?.coordinates) return input;
+}
+
 type ActionOperator = NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>[number]["coordination"];
 /** Both operands come from the selected lexical coordinationMarker. Sharing
  * the compact observation never substitutes an operator on its source sign. */
 function actionOperator(value: IndependentActionInput): ActionOperator | undefined {
   // A single lexical occurrence may also be the registered predicate boundary.
-  if (value.kind === "conjunction-marker" || value.kind === "predicate-boundary" && value.sequence?.coordinates) return "conjunction";
+  if (directiveConjunction(value)) return "conjunction";
   if (value.kind === "scalar-unification" && value.signedAlternative === "connector") return value.pendingActionOperator;
 }
 function independentPositiveConjunct(term: ScalarUnificationConstraint): boolean {
