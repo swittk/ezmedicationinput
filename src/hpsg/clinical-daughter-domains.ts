@@ -94,6 +94,7 @@ function realizes(context: HpsgClauseContext, reading: HpsgSynsem, actual: HpsgS
   // becomes a schedule. Require the owner, complement and offset.
   const activity = local && owner && event?.representation === "instruction" &&
     reading.head.schedule?.activityTiming?.length === 1 && head?.schedule?.attachmentClass === "administration";
+  let containingEvent: HpsgEventSelection | undefined;
   if (event) {
     const accepts = (selected: HpsgEventSelection) => {
       if (event.kind === "coordination" && event.coordination === "conjunction" &&
@@ -119,7 +120,26 @@ function realizes(context: HpsgClauseContext, reading: HpsgSynsem, actual: HpsgS
         found.argumentRelation === daughter.argumentRelation;
     };
     if (!(source ? sourceEventMatches(source, event.start, event.end, accepts) :
-        synsem!.cont.eventSelections?.some(accepts))) return false;
+        synsem!.cont.eventSelections?.some(accepts))) {
+      // The original native Event equation may expand this exact
+      // complement within the same selected conjunctive timing. It
+      // cannot acquire a different owner or discharge another choice.
+      if (!synsem || !owner || event.kind !== "complement" || event.daughters.length !== 1 ||
+          event.representation !== "schedule" || !event.timing) return false;
+      const original = event.daughters[0];
+      for (const selected of synsem.cont.eventSelections ?? []) {
+        if (selected.kind !== "coordination" || selected.coordination !== "conjunction" ||
+            selected.representation !== "schedule" || !selected.owner ||
+            selectedActionOrigin(selected.owner) !== owner || selected.start > event.start || selected.end < event.end) continue;
+        for (const daughter of selected.daughters) {
+          if (!equalEventComplement(original, daughter) || requireTypedNominal && daughter.nominal.kind === "opaque") continue;
+          containingEvent = selected;
+          break;
+        }
+        if (containingEvent) break;
+      }
+      if (!containingEvent) return false;
+    }
   }
   const { method, dose, route, schedule } = reading.head;
   if (method && (method.verb !== selectedMethod?.verb ||
@@ -154,6 +174,23 @@ function realizes(context: HpsgClauseContext, reading: HpsgSynsem, actual: HpsgS
   const selected = head?.schedule;
   if (!schedule) return true;
   if (!selected) return false;
+  if (containingEvent) {
+    // The complete Event can publish one enclosing source range. Its
+    // original daughter and native active projection still have to agree.
+    const { sourceRanges, ...authored } = schedule;
+    for (const range of sourceRanges ?? []) {
+      let covered = false;
+      for (const actual of selected.sourceRanges ?? []) {
+        if (actual.start > range.start || range.end > actual.end || actual.start > containingEvent.source.start ||
+            containingEvent.source.end > actual.end) continue;
+        covered = true;
+        break;
+      }
+      if (!covered) return false;
+    }
+    if (timePosition !== undefined || !retainsScheduleContribution(selected, authored)) return false;
+    return true;
+  }
   if (Object.keys(schedule).every(key =>
     activity && key === "attachmentClass" || schedule[key as keyof typeof schedule] === undefined ||
     (jointField === "dayOfWeek" && key === "dayOfWeek" ? (!!synsem && realizesWeekdays(schedule, synsem)) :
