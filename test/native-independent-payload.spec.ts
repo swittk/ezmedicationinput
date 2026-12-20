@@ -662,22 +662,22 @@ it("preserves actual Site and Event factor fulfillment before native payload rea
       }
       for (let i = 0; i < fixture.bodies.length; i++) {
         const body = fixture.bodies[i];
-        const selectedSite = realizesClinicalDaughter(body.articleSite.synsem, step.mother.synsem,
+        const selectedSite = realizesClinicalDaughter(fixture.context, body.articleSite.synsem, step.mother.synsem,
           undefined, true, false);
         expect(selectedSite).toBe(i === arm.owner && i <= at + 1);
-        expect(realizesClinicalDaughter(body.articleSite.synsem, payload, undefined, true, false)).toBe(selectedSite);
-        const selectedEvent = realizesClinicalDaughter(body.absent.synsem, step.mother.synsem,
+        expect(realizesClinicalDaughter(fixture.context, body.articleSite.synsem, payload, undefined, true, false)).toBe(selectedSite);
+        const selectedEvent = realizesClinicalDaughter(fixture.context, body.absent.synsem, step.mother.synsem,
           undefined, true, false);
         expect(selectedEvent).toBe(i <= at + 1);
-        expect(realizesClinicalDaughter(body.absent.synsem, payload, undefined, true, false)).toBe(selectedEvent);
+        expect(realizesClinicalDaughter(fixture.context, body.absent.synsem, payload, undefined, true, false)).toBe(selectedEvent);
       }
       const events = required(step.mother.synsem.cont.eventSelections, "ordinary selected Events");
       const owner = selectedActionOrigin(required(events[0].owner, "first actual Event owner"));
       const other = selectedActionOrigin(required(events[1].owner, "second actual Event owner"));
-      expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, step.mother.synsem, owner, false, false)).toBe(true);
-      expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, payload, owner, false, false)).toBe(true);
-      expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, step.mother.synsem, other, false, false)).toBe(false);
-      expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, payload, other, false, false)).toBe(false);
+      expect(realizesClinicalDaughter(fixture.context, fixture.bodies[0].absent.synsem, step.mother.synsem, owner, false, false)).toBe(true);
+      expect(realizesClinicalDaughter(fixture.context, fixture.bodies[0].absent.synsem, payload, owner, false, false)).toBe(true);
+      expect(realizesClinicalDaughter(fixture.context, fixture.bodies[0].absent.synsem, step.mother.synsem, other, false, false)).toBe(false);
+      expect(realizesClinicalDaughter(fixture.context, fixture.bodies[0].absent.synsem, payload, other, false, false)).toBe(false);
       expect(sourceHasActionOrigin(payload, owner)).toBe(true);
       expectFactorSourceUnforced(payload);
     }
@@ -733,11 +733,11 @@ it("keeps actual Event observations bounded across changing native prefix querie
       // No SYNSEM shell, replacement predicate, or synthetic Event is supplied.
       const first = i === 1 ? leaves[0] : fixture.bodies[i - 1][0];
       const reading = required(UNIFY_ADJACENT.combine(fixture.context, first, leaves[i]), "ordinary query mother");
-      expect(realizesClinicalDaughter(reading.synsem, ordinary.synsem, undefined, true, false)).toBe(true);
+      expect(realizesClinicalDaughter(fixture.context, reading.synsem, ordinary.synsem, undefined, true, false)).toBe(true);
       prefixes.push({ payload, ordinary, reading });
     }
     const early = prefixes[0], late = prefixes[prefixes.length - 1];
-    expect(realizesClinicalDaughter(late.reading.synsem, early.ordinary.synsem, undefined, true, false)).toBe(false);
+    expect(realizesClinicalDaughter(fixture.context, late.reading.synsem, early.ordinary.synsem, undefined, true, false)).toBe(false);
     const events = required(ordinary.synsem.cont.eventSelections, "original Event rows");
     expect(events).toHaveLength(n);
     for (let i = 0; i < n; i++)
@@ -759,15 +759,15 @@ it("keeps actual Event observations bounded across changing native prefix querie
           get() { reads++; return value; } });
       }
       for (const row of prefixes) {
-        expect(realizesClinicalDaughter(row.reading.synsem, row.payload, undefined, true, false)).toBe(true);
+        expect(realizesClinicalDaughter(fixture.context, row.reading.synsem, row.payload, undefined, true, false)).toBe(true);
         const owner = selectedActionOrigin(row.payload.lastAction);
         expect(sourceHasActionOrigin(row.payload, owner)).toBe(true);
         expectFactorSourceUnforced(row.payload);
       }
       const growthReads = reads;
       // Reusing an old prefix after the longest lookup must keep its old cut.
-      expect(realizesClinicalDaughter(late.reading.synsem, early.payload, undefined, true, false)).toBe(false);
-      expect(realizesClinicalDaughter(early.reading.synsem, early.payload, undefined, true, false)).toBe(true);
+      expect(realizesClinicalDaughter(fixture.context, late.reading.synsem, early.payload, undefined, true, false)).toBe(false);
+      expect(realizesClinicalDaughter(fixture.context, early.reading.synsem, early.payload, undefined, true, false)).toBe(true);
       expect(sourceHasActionOrigin(early.payload, selectedActionOrigin(late.payload.lastAction))).toBe(false);
       expectFactorSourceUnforced(early.payload);
       return growthReads;
@@ -812,10 +812,10 @@ it("preserves original factor boundaries and clinical owners across a leading ma
   expect(factors.source(markerSource)).toBe(markerProjection);
   const firstOwner = selectedActionOrigin(required(fixture.bodies[0].absent.synsem.valence.instructionActions,
     "first native owner")[0]);
-  expect(realizesClinicalDaughter(marker.synsem, marker.synsem, undefined, true, false)).toBe(true);
-  expect(realizesClinicalDaughter(marker.synsem, markerSource, undefined, true, false)).toBe(true);
-  expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, marker.synsem, firstOwner, false, false)).toBe(false);
-  expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, markerSource, firstOwner, false, false)).toBe(false);
+  expect(realizesClinicalDaughter(fixture.context, marker.synsem, marker.synsem, undefined, true, false)).toBe(true);
+  expect(realizesClinicalDaughter(fixture.context, marker.synsem, markerSource, undefined, true, false)).toBe(true);
+  expect(realizesClinicalDaughter(fixture.context, fixture.bodies[0].absent.synsem, marker.synsem, firstOwner, false, false)).toBe(false);
+  expect(realizesClinicalDaughter(fixture.context, fixture.bodies[0].absent.synsem, markerSource, firstOwner, false, false)).toBe(false);
   expect(sourceHasActionOrigin(markerSource, firstOwner)).toBe(false);
 
   for (const arm of fixture.arms) {
@@ -862,13 +862,13 @@ it("preserves original factor boundaries and clinical owners across a leading ma
       const reading = fixture.bodies[i], event = events[i];
       const owner = selectedActionOrigin(required(event.owner, "actual marked Event owner"));
       const other = selectedActionOrigin(required(events[(i + 1) % events.length].owner, "different actual owner"));
-      const site = realizesClinicalDaughter(reading.articleSite.synsem, ordinary.synsem, owner, true, false);
+      const site = realizesClinicalDaughter(fixture.context, reading.articleSite.synsem, ordinary.synsem, owner, true, false);
       expect(site).toBe(i === arm.owner);
-      expect(realizesClinicalDaughter(reading.articleSite.synsem, source, owner, true, false)).toBe(site);
-      expect(realizesClinicalDaughter(reading.absent.synsem, ordinary.synsem, owner, false, false)).toBe(true);
-      expect(realizesClinicalDaughter(reading.absent.synsem, source, owner, false, false)).toBe(true);
-      expect(realizesClinicalDaughter(reading.absent.synsem, ordinary.synsem, other, false, false)).toBe(false);
-      expect(realizesClinicalDaughter(reading.absent.synsem, source, other, false, false)).toBe(false);
+      expect(realizesClinicalDaughter(fixture.context, reading.articleSite.synsem, source, owner, true, false)).toBe(site);
+      expect(realizesClinicalDaughter(fixture.context, reading.absent.synsem, ordinary.synsem, owner, false, false)).toBe(true);
+      expect(realizesClinicalDaughter(fixture.context, reading.absent.synsem, source, owner, false, false)).toBe(true);
+      expect(realizesClinicalDaughter(fixture.context, reading.absent.synsem, ordinary.synsem, other, false, false)).toBe(false);
+      expect(realizesClinicalDaughter(fixture.context, reading.absent.synsem, source, other, false, false)).toBe(false);
       expect(sourceHasActionOrigin(source, owner)).toBe(true);
     }
     expect(independentActionConstraint(ordinary)).toBeUndefined();
