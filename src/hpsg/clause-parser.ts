@@ -14732,15 +14732,31 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let protectedEnd: Int32Array | undefined, through = 0;
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
+    let application = false, divided = false;
     let finalAmountStart: number | undefined;
     let signedEnds: Set<number> | undefined, signedIncoming: Set<number> | undefined;
     let sourceEnds: Map<number, number> | undefined;
     for (let start = 0; start < context.limit; start++) {
+      if (application && start) {
+        const token = context.tokens[start], previous = context.tokens[start - 1];
+        for (let i = previous.sourceEnd; i < token.sourceStart; i++) {
+          if (context.state.input[i] === "\n") { application = false; break; }
+        }
+      }
       if (protectedEnd && through > start) protectedEnd[start] = through;
       let shared = Infinity;
       for (const entry of starting(start) ?? []) {
         if (entry.agendaIndex >= limit) break;
         const sign = entry.sign, condition = sign?.synsem.valence.instructionCondition;
+        // An opening application Method can take an adjacent complement
+        // until another Method, connective or sentence opens a new step.
+        if (sign?.type === "method-sign" && sign.synsem.head.method?.applicationVerb)
+          application = start === 0;
+        if (sign?.type === "connector-sign" && sign.span.end < context.limit) {
+          if (terminalDelimiter(sign)) divided = true;
+          if (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then))
+            application = false;
+        }
         if (sign && lexicalCompanionTime(sign)) postModifier(start, sign.span.end);
         // Register a qualified advice extent only when the actual lexical
         // governor and its own nominal satisfy the original Event equation.
@@ -14818,6 +14834,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     context.clinicalCache.lexicalCompanionTimeEnds = times;
     context.clinicalCache.signedCoordinationIncoming = signedIncoming;
     context.clinicalCache.lastLexicalAmountStart = finalAmountStart;
+    context.clinicalCache.singleApplication = application && !divided;
+    context.clinicalCache.interiorDelimiter = divided;
     // A Repeat still has one local predicate port. A proposed scoped head
     // does not in turn introduce another independently scoped successor.
     if (successors && scopedSuccessors)
@@ -19845,10 +19863,15 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
            right.span.end < context.limit &&
            isVerbMealState(scalarMealStateAdvice(right.synsem, { ...context, limit: right.span.end })?.arguments?.[0]?.relation))) &&
         (localGroup || (context.clinicalCache.lastLexicalAmountStart ?? -1) < right.tokens[right.tokens.length - 1].sourceEnd);
+      const applied = context.clinicalCache.singleApplication && left.span.start === 0 &&
+        left.synsem.head.method?.headClass === "administration" && left.synsem.head.method.applicationVerb &&
+        !left.synsem.head.dose && (right.type === "schedule-sign" || right.type === "event-complement-phrase" ||
+          right.type === "site-sign" || right.type === "head-marker-phrase" || right.type === "instruction-sign");
       // A Time or cadence that completes the input also closes a measured
       // head which already carries its meal state.
       const closesMealState = !!left.synsem.head.dose && left.span.start === 0 &&
-        right.span.end === context.limit &&
+        !context.clinicalCache.interiorDelimiter && (right.span.end === context.limit ||
+          right.span.end + 1 === context.limit && context.tokens[right.span.end].kind === LexKind.Separator) &&
         (right.type === "event-complement-phrase" || right.type === "schedule-sign") &&
         !!right.synsem.head.schedule &&
         // A before or after alternative is a competing Time, never a meal state.
@@ -19857,7 +19880,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
           event.daughters.every(daughter =>
             (daughter.relation === "with" || daughter.relation === "without") &&
             (right.type === "event-complement-phrase" || daughter.nominal.kind === "event")));
-      if (!marked && !timed && !offsetCourse && !closesMealState &&
+      if (!marked && !timed && !offsetCourse && !applied && !closesMealState &&
           !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },

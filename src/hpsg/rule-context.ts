@@ -300,6 +300,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     signedCoordinationIncoming?: ReadonlySet<number>;
     /** Largest original source start in the native lexical Amount index. */
     lastLexicalAmountStart?: number;
+    singleApplication?: boolean;
+    interiorDelimiter?: boolean;
     /** Nearest preceding temporal governor at each visited token boundary. */
     conditionGovernors?: ({ index: number; relation: AdviceRelation } | undefined)[];
     /** Lexical extent facts share this operation's stable vocabulary and source. */

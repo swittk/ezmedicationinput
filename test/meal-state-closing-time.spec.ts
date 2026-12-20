@@ -7,6 +7,7 @@ describe("a time or cadence closes a dose that already has a meal state", () => 
     ["1 tab without food or milk at bedtime", "HS", undefined],
     ["1 tab with food or milk at bedtime", "HS", undefined],
     ["รับประทาน 1 เม็ด พร้อมหรือไม่พร้อมอาหาร ก่อนนอน", "HS", undefined],
+    ["1 tab with or without food at bedtime.", "HS", undefined],
     ["1 tab with or without food bid", undefined, 2]
   ] as const) {
     it(input, () => {
