@@ -76,3 +76,21 @@ it("retains the separately expressed site and the original opposite polarity", (
     expect(tablet.syntax?.instructionGraph?.actions[0]).toMatchObject({ predicate: { lemma: "rinse" }, polarity: "negate" });
   }
 });
+
+it.each([
+  ["Take 1 tablet. Clean with water and take 2 capsules daily", "clean", "water"],
+  ["Take 1 tablet; rinse with milk and take 2 capsules daily", "rinse", "milk"],
+  ["Take 1 tablet. Zindle with clinic nectar and take 2 capsules daily", "clinic-zindle", "clinic nectar"]
+])("does not distribute a complete local procedure to both doses: %s", (source, lemma, material) => {
+  for (const view of views(source)) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows.flatMap(row => row.amounts ?? []).map(amount => amount.quantity)).toMatchObject([
+      { value: 1, unit: "tab" }, { value: 2, unit: "cap" }
+    ]);
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ predicate: { lemma }, args: [{ normalized: material, relation: "with" }] });
+    expect(rows.find(row => row.amounts?.[0]?.quantity?.unit === "cap")?.syntax?.instructionGraph?.actions ?? []).toEqual([]);
+    expect(rows.find(row => row.amounts?.[0]?.quantity?.unit === "cap")?.schedule?.recurrence).toBeDefined();
+  }
+});

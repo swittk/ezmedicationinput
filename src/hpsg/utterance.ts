@@ -290,7 +290,7 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
 /** A closed named Activity remains owned by its source Action. The
  * ordinary independent delimiter can concatenate it as an instruction,
  * without turning either side into an administration. */
-function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, independent?: HpsgClauseContext): boolean {
+function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, independent?: HpsgClauseContext, offset = 0): boolean {
   const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
   const localAmount = head.dose?.actionBinding;
   if (frames?.length !== 1 || head.dose && (!localAmount?.preparation || localAmount.administration) || head.method?.headClass === "administration" ||
@@ -300,7 +300,7 @@ function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, inde
       !cont.eventSelections?.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   const frame = frames[0];
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
-      frame.span.start !== sign.tokens[0].sourceStart ||
+      frame.span.start !== sign.tokens[offset]?.sourceStart ||
       frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
   let activity = false, material = false, amountClosed = false;
   const arguments_ = new Set(frame.args);
@@ -2251,8 +2251,9 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
 /** A non-dosing follow-up or complete local instruction stays on its own
  * Action when attached as advice to an existing medication. */
 function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.Independent, context?: HpsgClauseContext): boolean {
-  if (!offset && slot === AdjunctSlot.Independent && !sign.synsem.head.dose &&
-      closedIndependentProcedure(sign, context?.options, context)) return true;
+  // A leading delimiter is not part of the Action span or a new scope owner.
+  if (slot === AdjunctSlot.Independent && !sign.synsem.head.dose &&
+      closedIndependentProcedure(sign, context?.options, context, offset)) return true;
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
