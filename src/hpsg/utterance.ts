@@ -1963,8 +1963,8 @@ function standaloneStep(sign: HpsgSign): boolean {
   const owner = actions[0];
   return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
     FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
-    // An untimed manipulation can still belong to a longer procedure.
-    (owner.predicate.semanticClass !== "manipulate" ||
+    // An untimed manipulation or cleanse can still belong to a longer procedure.
+    ((owner.predicate.semanticClass !== "manipulate" && owner.predicate.semanticClass !== "cleanse") ||
       owner.args.some(arg => arg.role === AdviceArgumentRole.Duration)) &&
     // A measured, clocked or meal-relative step has its own schedule receiver.
     !owner.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
@@ -2039,7 +2039,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
   if (selected.safetyInstruction && context && left.span.start && adjunctSlot(left) === AdjunctSlot.Conjunction &&
       right.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate &&
       actionValencesEndingAtSource(context, context.tokens[left.span.start - 1].sourceEnd)
-        .some(({ frame }) => frame.polarity === AdvicePolarity.Negate)) return;
+        .some(({ frame }) => frame.polarity === AdvicePolarity.Negate &&
+          frame.predicate.semanticClass !== "administration")) return;
   if (selected.closingStep && context && (context.clinicalCache.lexicalAmountEnd?.size !== 1 ||
       context.tokens.slice(right.span.end, context.limit).some(token => !/^[.;,!]$/.test(token.original)))) return;
   // Nor can a several-Amount regimen receive a sequenced affirmative warning.
@@ -2311,7 +2312,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   const type = calendar || course || instruction && !closedAuthoredAdministrationAdjunct(right) || support
     ? "head-marker-phrase" : "utterance-adjunct-phrase";
   // A standalone warning closes the earlier clauses as a prohibition does.
-  return { type, closingStep: ownStep, safetyInstruction: localSafety || negative, affirmativeWarning: independentWarningAdvice(right), clauseFinal: ownStep || !implicit && !overtAdjunctOperand(right),
+  return { type, closingStep: ownStep, safetyInstruction: localSafety || negative && actions?.length === 1, affirmativeWarning: independentWarningAdvice(right), clauseFinal: ownStep || !implicit && !overtAdjunctOperand(right),
     boundary: Boolean(anatomical || negative || independentWarningAdvice(right)), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
