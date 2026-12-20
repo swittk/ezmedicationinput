@@ -1,3 +1,4 @@
+import { isSentenceBoundaryChar } from "../lexer/surface";
 import { coordinatedRightSiteTokens, selectedAnchoredSites } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure } from "./operand-closure";
@@ -6344,7 +6345,7 @@ export function composeScopePredicateConstraint(
   // away from the preceding medication's already typed predicate.
   // A registered local predicate selects this existing unmeasured member. It
   // does not turn its local cadence into an administration-level guard.
-  const localSuffix = !leftPredicate && !predicate.marked && predicate.clinical && predicate.localPredicate;
+  const localSuffix = sentenceInitial && !leftPredicate && !predicate.marked && predicate.clinical && predicate.localPredicate;
   const nominalNeed = !predicate.leadingDelimiter &&
     (leftPredicate ? predicate.clinical && (predicate.marked || fronted) && predicate.localPredicate :
       !predicate.marked && (!predicate.clinical || predicate.localPredicate)) &&
@@ -8539,14 +8540,20 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             rightScalar.kind !== "scope-predicate" && rightScalar.unmeasuredLimit) &&
             !initialConditionTarget(leftScalar === condition ? start : _split, leftScalar === condition ? _split : start,
               !!condition.conditionalIndication, context.tokens)) return;
+        // A new command can stand alone. A locally delimited follow-up
+        // still has its prior recipient and must retain that attachment.
+        const initial = leftScalar.kind === "scope-predicate"
+          ? start === 0 || afterSentenceBoundary(context, start)
+          : rightScalar.kind === "scope-predicate" && (start === 0 ||
+            isSentenceBoundaryChar(context.state.input, context.tokens[start - 1].sourceStart));
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd,
-          leftScalar.kind === "scope-predicate" && (start === 0 || afterSentenceBoundary(context, start)),
+          initial,
           leftScalar.kind !== "scope-predicate" && !!leftScalar.localProcedureAnchor &&
           rightScalar.kind !== "scope-predicate" && rightScalar.localProcedureActivity === "open" &&
           independentActivityAnchor(context, start, _split),
           leftScalar.kind === "scope-predicate" && (witnessedFrontedTarget(context, start, _split, end) ||
-            leftScalar.marked && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
+            !initial && leftScalar.marked && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
             directiveSurfaceLicensed(context.tokens, start)));
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
