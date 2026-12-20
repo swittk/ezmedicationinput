@@ -2,7 +2,7 @@ import { selectedActionOrigin } from "../action-origin";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { closedRoot, uniqueIndependentMaximum } from "./chart";
 import { associativeProcedureMethod } from "./procedure-method-interface";
-import { inertProcedureSequenceTechnique, neutralProcedureTechniqueEdge } from "./administration-technique";
+import { terminalRinseAction, inertProcedureSequenceTechnique, neutralProcedureTechniqueEdge } from "./administration-technique";
 import { durationProcedure } from "./unification";
 import type { NativeUnificationSource } from "./unification";
 import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
@@ -2938,6 +2938,7 @@ export interface ProcedureSequenceBoundary {
   readonly activityForm: HpsgInstructionDirective["activityForm"];
   readonly nonfinite: boolean;
   readonly cleansing: boolean;
+  readonly terminalRinse?: boolean;
   /** Original singleton boundary observation. The selected path and its
    * positions are carried separately by the whole producing interface. */
   readonly technique: IndependentActionTechnique;
@@ -3024,7 +3025,7 @@ function sparseProcedureTraits(method: ProcedureMethodInterface, rows: number, m
 function sparseBoundaryKey(value: ProcedureSequenceBoundary): string {
   return [value.actionStart, value.actionEnd, value.originStart, value.originEnd,
     value.headStart, value.headEnd, value.activityForm, Number(value.nonfinite),
-    Number(value.cleansing), value.technique.key].join(":");
+    Number(value.cleansing), Number(!!value.terminalRinse), value.technique.key].join(":");
 }
 
 // The receiving production distinguishes zero, one, an exact pair,
@@ -3099,7 +3100,7 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
     actionStart: frame.span.start, actionEnd: frame.span.end,
     originStart: origin.span.start, originEnd: origin.span.end,
     headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
-    nonfinite: false, cleansing: unlocatedCleansingAction(frame), technique: action.technique
+    nonfinite: false, cleansing: unlocatedCleansingAction(frame), terminalRinse: terminalRinseAction(frame), technique: action.technique
   };
   return sparseProcedureConstraint({
     type: sign.type, traits, members: 1, directives: 1, rows: 0, events: 0, relations: 0,

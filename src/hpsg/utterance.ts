@@ -27727,7 +27727,8 @@ function closedInstructionReceiving(context: HpsgClauseContext,
     if (local && !left.receiving) return null;
     const dose = left.receiving;
     if (dose?.kind === "scalar-administration" && dose.bound && dose.directiveClosed && dose.doseRange && !dose.guarded &&
-        (local || right.stage === "scalar-source" &&
+        (local || source.measuredProcedureStep === "activity" && right.stage === "procedure-program-observation" &&
+          right.source.markerSide === "leading" || right.stage === "scalar-source" &&
           (source.measuredProcedureStep === "follow-up" && right.source.followUp &&
             (right.source.sequencedDirective || guardedSequenceAdvice(right.source) ||
              right.source.directiveCoordination === "marked-ancillary" || right.source.directiveCoordination === "ancillary") ||

@@ -6849,6 +6849,7 @@ export interface ImplicitThenConstraint extends HpsgActiveConstraint {
  * Keep both finite observations on that one source; classifier order must not
  * remove the ordinary administration or prepared-transfer reading. */
 export type PreparedUnificationInput = (PreparedTransferConstraint | PreparedConjunctionConstraint) & {
+  readonly measuredDuration?: true;
   readonly scalar?: ScalarScopeConstraint;
 };
 
@@ -6950,6 +6951,13 @@ function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputCo
   if (active.kind === "procedure-action" || active.kind === "implicit-then-marker" || active.kind === "predicate-boundary") return active.sequence;
   if (active.kind === "scalar-unification") return active.procedureSequence;
   if (active.kind === "procedure-atom") return procedureSequenceConstraintFromAtom(active);
+}
+
+function terminalRinseStep(value: ProcedureSequenceConstraint): boolean {
+  return value.members === 1 && !value.events && !value.rows && value.method.kind === "absent-method" &&
+    value.markerSide === "leading" && value.marker?.relation === AdviceRelation.Then &&
+    !value.marker.coordinates && !value.marker.implicit && value.marker.sourceEnd <= value.sourceStart &&
+    !!value.first.terminalRinse;
 }
 
 /** A closed procedure exposes its authored boundary to a measured peer.
@@ -7621,6 +7629,13 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
     if (context && preparation.stage === "preparation" && preparation.continuable &&
         scalar?.kind === "scalar-unification") {
       const frame = sign.synsem.valence.instructionActions![0];
+      const last = frame.args[frame.args.length - 1];
+      if (last?.role === AdviceArgumentRole.Duration && last.quantity &&
+          last.span?.end === frame.span.end && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+        const input = sharedPreparedInput(preparation, scalar);
+        const key = input.key + "|duration";
+        return { ...input, measuredDuration: true, key, countFreeKey: key };
+      }
       if (frame.predicate.semanticClass === "repeat" &&
           frame.args[0] === sign.synsem.head.dose?.actionBinding?.argument) {
         const adjacent = !!context.clinicalCache.immediateSuccessors?.has(sign.span.start);
@@ -8106,6 +8121,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "procedure-sequence-marker" && state.relation === AdviceRelation.Then)
         return { left: sparse.left | RepeatMarker | (state.implicit ? LocalMeasureDelimiter : state.scalar ? DirectiveMarkerFromLeft : 0),
           right: sparse.right | (!state.implicit ? LocalSiteCoordinationRole | PredicateBoundaryRole : 0) };
+      if (state.kind === "procedure-sequence" && terminalRinseStep(state))
+        return { left: 0, right: sparse.right | PreparedTransferRole };
       if (state.kind === "procedure-sequence" && independentProcedureBoundary(state))
         return state.markerSide === "leading" ? { left: sparse.left, right: sparse.right | MeasuredSuccessor } :
           { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | MeasuredSuccessor, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) };
@@ -8307,6 +8324,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      if (a.kind === "prepared-transfer" && a.measuredDuration && b.kind === "procedure-sequence" && terminalRinseStep(b)) {
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.construction.kind !== "procedure-sequence" || schema.construction.operation !== "unify") return;
+        return measuredProcedureStep(scalarConstraint(schema, a.traits, a.route, false, false, false,
+          a.clause, a.members + b.members, a.owned + b.owned, true, end - start, false), "activity");
+      }
       const prefix = a.kind === "scalar-unification" ? a.localArgument : undefined;
       const manner = b.kind === "scalar-unification" ? b.localArgument : undefined;
       if (manner?.activity || prefix?.activity && prefix.mode !== "attached") {

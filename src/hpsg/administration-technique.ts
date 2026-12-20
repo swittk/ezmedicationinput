@@ -155,6 +155,13 @@ function rinseAction(frame: AdviceFrame): RinseAction {
   return bridge(frame) ? "bridge" : "other";
 }
 
+/** A local Time can block technique formation while the original
+ * procedure still owns its terminal action in an explicit sequence. */
+export function terminalRinseAction(frame: AdviceFrame): boolean {
+  const kind = rinseAction(frame);
+  return (kind === "spit" || kind === "swallow") && !frame.polarity && !frame.modality;
+}
+
 function continuationRinseAction(kind: RinseAction): boolean {
   return kind === "bridge" || kind === "spit" || kind === "swallow";
 }
