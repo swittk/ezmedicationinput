@@ -13329,6 +13329,9 @@ function groundedSentenceRegion(
       if (localDay && localConjunction) localDayConjunction = true;
       const introduction = measuredNominal && i === measuredNominal.end && i === witnessed &&
         sign.span.end === measuredNominal.amount && isPerDoseMarker(normalizeTokenLower(tokens[i]));
+      // The grammar has already selected this exact terminal as unsigned,
+      // administration-local wording. It supplies no cross-sentence argument.
+      if (i === witnessed && sign.administrationNote && sign.span.end === end) witnessed = end;
       if (!valence.patientInstruction && !valence.opaqueInstruction &&
           (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||

@@ -140,3 +140,27 @@ it("keeps the signed Clock list's work linear with a weekday on the other admini
   for (let i = 0; i < 2; i++)
     expect(counts[2][i] - counts[1][i]).toBeLessThanOrEqual(counts[1][i] - counts[0][i] + 1);
 }, 30_000);
+
+it("does not rebracket independent measured doses with closed, uncoded wording", () => {
+  const counts: number[][] = [];
+  for (const width of [2, 4, 8]) {
+    observations.length = 0;
+    const clauses = [];
+    for (let i = 1; i <= width; i++) clauses.push("Take " + i + " tablets daily store in refrigerator");
+    const p = parseSig(clauses.join(". "));
+    expect(p.meta.leftoverText).toBeUndefined();
+    for (const form of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+      const members = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(width);
+      for (let i = 0; i < width; i++) {
+        expect(members[i].amounts?.[0].quantity).toMatchObject({ value: i + 1, unit: "tab" });
+        expect(members[i].additionalInstructions?.map(n => n.text)).toEqual(["store in refrigerator"]);
+        expect(members[i].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      }
+    }
+    const metrics = ["edges", "receiverRowPairs", "constructivePairs", "graphGoalSourceVisits"] as const;
+    counts.push(metrics.map(metric => observations.reduce((a, s) => a + s[metric], 0)));
+  }
+  for (let m = 0; m < counts[0].length; m++)
+    expect(counts[2][m] - counts[1][m]).toBeLessThanOrEqual(2 * (counts[1][m] - counts[0][m]) + 1);
+}, 30_000);
