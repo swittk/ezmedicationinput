@@ -33,7 +33,7 @@ import type { HpsgClauseContext } from "./rule-context";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { actionCandidatePositions, framesStartingAt, getInstructionActionCandidates } from "./procedural-context";
+import { actionCandidatePositions, coveringFrames, framesStartingAt, getInstructionActionCandidates } from "./procedural-context";
 import { argumentFromConceptDefinition, medicationInstructionConceptSurfaceState, registeredConceptSurfaceState, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, sequenceConnectorEnd, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
@@ -2753,6 +2753,44 @@ function signedListHeadEnd(context: HpsgClauseContext, start: number, headStart:
   }
 }
 
+
+/** An overt connector can introduce another original finite Action and
+ * its own postposed predicate. Only that complete lexical witness can
+ * close the preceding state before an opaque Boolean suffix is built. */
+function independentlyGuardedSuccessor(context: HpsgClauseContext, start: number) {
+  const { tokens, limit } = context;
+  const a = tokens[start];
+  if (!a) return;
+  let result: { sourceStart: number; sourceEnd: number } | undefined;
+  action: for (const frame of framesStartingAt(context, a.sourceStart)) {
+    const directive = intrinsicActionDirective(frame);
+    if (!directive || directive.dependent || directive.complementRelation || directive.activityForm ||
+        frame.modality) continue;
+    for (const argument of frame.args)
+      if (argument.quantity && argument.role === AdviceArgumentRole.Amount) continue action;
+    const end = exactSourceTokenIndex(tokens, "ends", frame.span.end) + 1;
+    if (end <= start || end >= limit) continue;
+    const marker = intrinsicConditionMarkerAt(context, end);
+    if (!marker?.lexical || marker.relation !== AdviceRelation.If && marker.relation !== AdviceRelation.Unless) continue;
+    for (let i = end + 1; i <= limit; i++) {
+      const token = i < limit ? tokens[i] : undefined;
+      if (token && token.sourceStart < marker.markerEnd) continue;
+      if (token && conditionDelimiterSourceStart(token) === undefined &&
+          coordinationConnectorKind(normalizeTokenLower(token)) === "unknown" &&
+          !/^[.;!?]$/u.test(token.original)) continue;
+      const predicate = intrinsicConditionSign(context, marker, tokens[i - 1].sourceEnd);
+      const selected = predicate?.synsem.valence.instructionCondition;
+      if (!selected?.predicate || selected.alternative || !selected.clinicalCondition ||
+          selected.predicateTiming || selected.prnReading) break;
+      const sourceEnd = selected.sourceEnd;
+      if (result && result.sourceEnd !== sourceEnd) return;
+      result = { sourceStart: a.sourceStart, sourceEnd };
+      break;
+    }
+  }
+  return result;
+}
+
 /** Intrinsic predicate alternatives are shared by lookahead and the same main chart. */
 export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   const cache = context.clinicalCache.conditionLookahead ??= new Map();
@@ -2929,6 +2967,28 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
           const connector = coordinationConnectorKind(preceding) !== "unknown";
           if (!separator && !connector && !ACTION_SEQUENCE_MARKERS.has(preceding)) break;
           punctuated ||= separator; coordinated ||= connector; boundary--;
+        }
+        // A fully witnessed outgoing Action owns the authored connector,
+        // its own predicate, and its original finite source. Longer true
+        // registered predicate senses still retain their lexical authority.
+        if (coordinated && boundary > start + 1 && boundary < consequent.start && head.lexical &&
+            (head.relation === AdviceRelation.If || head.relation === AdviceRelation.Unless)) {
+          const previous = context.tokens[start - 1];
+          let ownAction = false;
+          if (previous) for (const frame of coveringFrames(context, previous.sourceStart, previous.sourceEnd)) {
+            if (frame.span.end === previous.sourceEnd && intrinsicActionDirective(frame)) { ownAction = true; break; }
+          }
+          const next = context.tokens[consequent.start];
+          if (ownAction && !canExtendRegisteredPredicate(next.original, context.options) &&
+              !canExtendRegisteredPredicate(context.state.input.slice(markerEnd, next.sourceEnd).trim(), context.options) &&
+              independentlyGuardedSuccessor(context, consequent.start)) {
+            const end = context.tokens[boundary - 1].sourceEnd;
+            const prefix = intrinsicConditionSign(context, head, end, "known", undefined, independentMaxima);
+            if (prefix?.synsem.valence.instructionCondition?.clinicalCondition) {
+              signs.push(prefix);
+              break;
+            }
+          }
         }
         // Close on the final predicate token. Whitespace before the
         // consequent belongs to neither daughter. Its overt delimiter is

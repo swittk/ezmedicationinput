@@ -310,6 +310,7 @@ export function sourceClosedProcedure(sign: HpsgSign, context: HpsgClauseContext
 function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext): boolean {
   // A saturated phrase can still be part of a larger open sentence. Its
   // first token must be at an actual registered independent boundary.
+  if (groundedSignedSentences.get(context)?.get(sign.span.start)?.independentScope?.(sign)) return true;
   if (sign.span.start && !independentDirectiveStarts.get(context)?.has(sign.span.start)) return false;
   if (sign.synsem.valence.instructionConditionAntecedents?.length) {
     // A prohibited administration or a guarded preparation stays with its
@@ -504,6 +505,10 @@ function indicatedLimit(sign: HpsgSign): boolean {
 /** Delimiter publication extends the member's source, not its lexical
  * valence. The exact original selected body remains the local carrier. */
 const terminalInstructionBodies = new WeakMap<HpsgSign, HpsgSign>();
+export function terminalInstructionBody(sign: HpsgSign): HpsgSign {
+  const body = terminalInstructionBodies.get(sign);
+  return body?.synsem === sign.synsem ? body : sign;
+}
 
 function measuredObjectDuration(action: AdviceFrame): boolean {
   return action.args[0]?.role === AdviceArgumentRole.Object &&
@@ -565,8 +570,7 @@ function closedMaterialProcedure(sign: HpsgSign): boolean {
 export function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
   // Terminal punctuation can close the source extent without becoming a
   // new clinical daughter. The original body still owns an unchanged SYNSEM.
-  const body = terminalInstructionBodies.get(sign);
-  if (body?.synsem === sign.synsem) sign = body;
+  sign = terminalInstructionBody(sign);
   if (independentDirectiveSentence(sign, context) || indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context) ||
       closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context) ||
       closedIndependentScopedAdvice(sign) || signedSentenceOperand(sign, context)) return true;
@@ -2637,7 +2641,7 @@ function closedSignedSentenceRun(body: HpsgUtterance, context: HpsgClauseContext
 /** Original local signed daughters closed by the current utterance
  * application. One receipt serves both bare and guarded sentence roles. */
 export const groundedSignedSentences = new WeakMap<HpsgClauseContext,
-  ReadonlyMap<number, { end: number; guard?: { from: number; to: number } }>>();
+  ReadonlyMap<number, { end: number; guard?: { from: number; to: number }; independentScope?: (sign: HpsgSign) => boolean }>>();
 
 export function signedSentenceQualifier(argument: AdviceArgument): boolean {
   return isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result;
@@ -21080,14 +21084,30 @@ export function closedScopedInstruction(sign: HpsgSign): boolean {
   const actions = valence.instructionActions, scopes = valence.instructionConditionAntecedents;
   if (head.dose || !cont.scopeClosed || !withholding && (head.method || valence.prn ||
       head.schedule && !ownsAdviceCadence(sign)) ||
-      scopes?.length !== 1 || !actions?.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
-  if (withholding && actions.length === 1) return true;
-  const scope = scopes[0], selected = selectedActionOccurrences(actions);
-  const offset = actions.length - scope.frames.length;
-  if (offset && (offset < 0 || scope.sourceStart < scope.targetEnd || offset !== signedPostfixIndex(actions) ||
-      scope.targetStart !== actions[offset].span.start)) return false;
-  for (let i = 0; i < scope.frames.length; i++) if (selected.current(scope.frames[i]) !== actions[i + offset]) return false;
-  return true;
+      !scopes?.length || !actions?.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  if (withholding && actions.length === 1 && scopes.length === 1) return true;
+  const selected = selectedActionOccurrences(actions);
+  if (scopes.length === 1) {
+    const scope = scopes[0];
+    const offset = actions.length - scope.frames.length;
+    if (offset && (offset < 0 || scope.sourceStart < scope.targetEnd || offset !== signedPostfixIndex(actions) ||
+        scope.targetStart !== actions[offset].span.start)) return false;
+    for (let i = 0; i < scope.frames.length; i++) if (selected.current(scope.frames[i]) !== actions[i + offset]) return false;
+    return true;
+  }
+  // The native coordinator already selected each Action with its own
+  // predicate. The complete group is no longer an open guard recipient.
+  if (valence.instructionCoordinations?.length !== actions.length - 1) return false;
+  const received = new Set<AdviceFrame>();
+  for (const scope of scopes) {
+    if (scope.alternative || !selectedConditionPredicateSign(scope)) return false;
+    for (const frame of scope.frames) {
+      const action = selected.current(frame);
+      if (!action || action.span.start < scope.targetStart || action.span.end > scope.targetEnd || received.has(action)) return false;
+      received.add(action);
+    }
+  }
+  return received.size === actions.length;
 }
 
 /** A procedure can own a measured quantity without prescribing it.

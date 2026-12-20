@@ -1210,12 +1210,40 @@ export function guardedPrnConjunct(right: HpsgSynsem, marker: TextRange, target:
     independentlyGuarded(right, marker, target, prn.sourceRange);
 }
 
+type SelectedGuard = NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
+const selectedPostposedGuards = new WeakMap<readonly SelectedGuard[], Map<AdviceFrame, SelectedGuard[]>>();
+
+function ownPostposedGuards(synsem: HpsgSynsem, frame: AdviceFrame): readonly SelectedGuard[] | undefined {
+  const source = synsem.valence.instructionConditionAntecedents;
+  if (!source?.length) return;
+  let owners = selectedPostposedGuards.get(source);
+  if (!owners) {
+    owners = new Map();
+    for (const guard of source) for (const owner of guard.frames) {
+      const origin = selectedActionOrigin(owner);
+      let rows = owners.get(origin);
+      if (!rows) owners.set(origin, rows = []);
+      rows.push(guard);
+    }
+    selectedPostposedGuards.set(source, owners);
+  }
+  return owners.get(selectedActionOrigin(frame));
+}
+
 /** A predicate selected on this exact head closed before the next overt marker. */
 export function hasPostfixGuard(synsem: HpsgSynsem, before: HpsgInstructionDirective, end: number): boolean {
-  const origin = selectedActionOrigin(before.frame);
-  return !!synsem.valence.instructionConditionAntecedents?.some(guard =>
-    before.head.end <= guard.sourceStart && guard.sourceEnd <= end &&
-    guard.frames.some(frame => selectedActionOrigin(frame) === origin));
+  for (const guard of ownPostposedGuards(synsem, before.frame) ?? [])
+    if (before.head.end <= guard.sourceStart && guard.sourceEnd <= end) return true;
+  return false;
+}
+
+function beginsPostposedCondition(synsem: HpsgSynsem, after: HpsgInstructionDirective, start: number): boolean {
+  if (!synsem.cont.scopeClosed) return false;
+  for (const guard of ownPostposedGuards(synsem, after.frame) ?? [])
+    if (guard.predicate && !guard.alternative && start <= guard.targetStart &&
+        guard.targetStart <= after.head.start && after.head.end <= guard.targetEnd &&
+        guard.targetEnd <= guard.sourceStart) return true;
+  return false;
 }
 
 /** Only a finite administration with its own selected dose and timing
@@ -1244,6 +1272,13 @@ export function closesDirectiveScope(
   // A new predicate on the next action closes a previous directive
   // for either conjunction or disjunction. Mere adjacency cannot do so.
   if (independentlyGuarded(right, edge.sourceRange, after.frame)) return true;
+  // Once both original Actions own separate postposed predicates, the
+  // boundary remains closed even when a later join has both in one daughter.
+  if (!after.dependent &&
+      (hasPostfixGuard(left, before, edge.sourceRange.start) ||
+       left !== right && hasPostfixGuard(right, before, edge.sourceRange.start)) &&
+      (beginsPostposedCondition(left, after, edge.sourceRange.end) ||
+       left !== right && beginsPostposedCondition(right, after, edge.sourceRange.end))) return true;
   // A nominal activity list can continue with another such activity.
   // A separately bound finite command after AND starts a new directive.
   if (edge.coordination === "conjunction" && before.activityForm === "nonfinite" &&

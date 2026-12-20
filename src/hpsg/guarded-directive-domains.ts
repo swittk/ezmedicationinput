@@ -5523,12 +5523,19 @@ function composeScalarConstraintFields(
   if (left.indicatedConsequent && (right.members !== 1 || right.prn || right.preparationBinding ||
       right.signedNegative || !right.scopeOwner || !(right.traits & SIGN_TRAIT_BITS.dose) ||
       !(right.traits & SIGN_TRAIT_BITS["administration-head"]) || right.directiveScope || right.relativeTime)) return;
-  if (left.relativeTime || right.relativeTime || left.directiveScope || right.directiveScope || left.members && right.members ||
-      (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+  // An already attached guard is not another open directive slot. Its
+  // original local Action can be the head selected by an overt marker.
+  const markedScopeHead = left.directiveScope && !right.directiveScope && left.localProcedureScope &&
+    left.directiveScope !== "target" && right.type === "connector-sign" && !right.members ? "left" :
+    right.directiveScope && !left.directiveScope && right.localProcedureScope &&
+    right.directiveScope !== "target" && left.type === "connector-sign" && !left.members ? "right" : undefined;
+  if (left.relativeTime || right.relativeTime || (left.directiveScope || right.directiveScope) && !markedScopeHead ||
+      left.members && right.members || (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
       (right.traits & SIGN_TRAIT_BITS["administration-head"])) return;
   const members = left.members || right.members;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
-  if (!selected) return;
+  if (!selected || markedScopeHead && (selected.construction.kind !== "head-marker" ||
+      selected.construction.headSide !== markedScopeHead)) return;
   // A native Schedule may carry its eligibility before the Amount/Method
   // closes. This is one selected dependency, not a new day or dose.
   const activityDay = right.activityDay === "operand";
@@ -6491,6 +6498,10 @@ export function composeScopePredicateConstraint(
       target.procedureCadence!, target.localCalendarSlots)));
   if (procedure) return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(scoped, true)));
   const received = retainRegisteredFollowUp(scoped, !!target.followUp);
+  if ((localFollowUp || directive && !!target.signedNegative && !!predicate.localPredicate) &&
+      target.members > 0 && !(target.traits & SIGN_TRAIT_BITS.dose) &&
+      !target.schedule && !target.prn && !target.preparationBinding)
+    return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(received, true)));
   return guardedScalarDescriptor(retainDeclaredSafetyScope(retainIndependentAdvice(received, !!advice &&
     (!!target.independentAdvice || !!safety)), !!safety));
 }
@@ -7927,7 +7938,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return { left: MeasuredSuccessor, right: 0 };
         if (state.kind === "guarded-scalar" && state.localProcedureScope)
           return { left: (procedureSequenceHead(state) ? SequenceMarker : 0) | scalar | DirectiveConjunctLeft | DirectiveMarkerFromLeft | (state.procedureCadence ? SignedTimeScopeRole : 0) |
-            (receivesTimedProcedureActivity(state) ? LocalProcedureActivityRole : 0), right: scalar | DirectiveMarkerFromLeft };
+            (receivesTimedProcedureActivity(state) ? LocalProcedureActivityRole : 0),
+            right: scalar | DirectiveMarkerFromLeft | DirectiveMarkerFromRight };
         if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
           state.treatmentInterruption.state !== "bound" ? ScheduledDirectiveRecipient : 0 };
         if (state.calendarHold === "fronted") return { left: 0, right: HoldBoundary };

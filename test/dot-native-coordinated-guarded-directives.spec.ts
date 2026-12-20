@@ -1,0 +1,96 @@
+import { expect, it } from "vitest";
+import { getMedicationInstructionAction, importCanonicalCourse, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+
+const dizzy = "404640003", rash = "271807003", drowsy = "79519003";
+
+it.each([
+  { source: "Do not drive if dizzy and call your doctor if rash occurs.", operator: "conjunction", lemmas: ["drive", "call"],
+    polarity: ["negate", undefined], conditions: [dizzy, rash] },
+  { source: "Do not drive if dizzy or call your doctor if rash occurs.", operator: "disjunction", lemmas: ["drive", "call"],
+    polarity: ["negate", undefined], conditions: [dizzy, rash] },
+  { source: "Do not drive if dizzy and do not call your doctor if rash occurs.", operator: "conjunction", lemmas: ["drive", "call"],
+    polarity: ["negate", "negate"], conditions: [dizzy, rash] },
+  { source: "Do not drive if dizzy or do not call your doctor if rash occurs.", operator: "disjunction", lemmas: ["drive", "call"],
+    polarity: ["negate", "negate"], conditions: [dizzy, rash] },
+  { source: "ห้ามขับรถถ้าเวียนศีรษะและโทรหาแพทย์ถ้ามีผื่น", operator: "conjunction", lemmas: ["drive", "call"],
+    polarity: ["negate", undefined], conditions: [dizzy, rash] },
+  { source: "ห้ามขับรถถ้าเวียนศีรษะและห้ามโทรหาแพทย์ถ้ามีผื่น", operator: "conjunction", lemmas: ["drive", "call"],
+    polarity: ["negate", "negate"], conditions: [dizzy, rash] },
+  { source: "Call your doctor if dizzy or call your doctor if rash occurs.", operator: "disjunction", lemmas: ["call", "call"],
+    polarity: [undefined, undefined], conditions: [dizzy, rash] },
+  { source: "Do not drink alcohol or drive if drowsy.", operator: "disjunction", lemmas: ["drink", "drive"],
+    polarity: ["negate", "negate"], conditions: [drowsy, drowsy] }
+])("keeps each coordinated directive's own polarity and clinical guard: $source", row => {
+  const parsed = parseSig(row.source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const course = importCanonicalCourse(structuredClone(form));
+    const administrations = course.stages.flatMap(stage => stage.administrations);
+    expect(administrations).toHaveLength(1);
+    const graph = administrations[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(row.lemmas);
+    expect(graph?.actions.map(action => action.polarity)).toEqual(row.polarity);
+    expect(graph?.relations?.map(relation => [relation.kind, relation.toActionIndex, relation.condition?.coding?.code]))
+      .toEqual(row.conditions.map((code, index) => ["if", index, code]));
+    expect(graph?.connectorSpans?.map(link =>
+      [link.coordination, link.actionEndpoints?.leftActionIndex, link.actionEndpoints?.rightActionIndex]))
+      .toEqual([[row.operator, 0, 1]]);
+    expect(graph?.coverage?.complete).toBe(true);
+  }
+});
+
+
+const short = "Do not drive if dizzy or call your doctor if rash occurs.";
+const clauses = ["Do not drive if dizzy", "call your doctor if rash occurs", "do not drive if drowsy", "call your doctor if dizzy"];
+const operators = { and: "conjunction", or: "disjunction" } as const;
+const custom: ParseOptions = { instructionActionMap: {
+  wardcall: { ...getMedicationInstructionAction("call")!, code: "wardcall", display: "Wardcall", aliases: ["wardcall"], i18n: {} }
+} };
+
+it.each([
+  { words: ["and", "and", "and"] as const, count: 4 },
+  { words: ["or", "or", "or"] as const, count: 8 },
+  { words: ["and", "or", "and"] as const, count: 8 }
+])("keeps each already guarded command when its enclosing sentence joins the next: $words", ({ words, count }) => {
+  let source = clauses[0];
+  for (let i = 1; i < count; i++) source += " " + words[(i - 1) % 3] + " " + clauses[i % 4];
+  const parsed = parseSig(source + ". " + short);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(form)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    const graph = rows[0].syntax?.instructionGraph, next = rows[1].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => [action.predicate.lemma, action.polarity]))
+      .toEqual(Array.from({ length: count }, (_, i) => i % 2 ? ["call", undefined] : ["drive", "negate"]));
+    expect(graph?.relations?.map(edge => [edge.kind, edge.toActionIndex, edge.condition?.coding?.code]))
+      .toEqual(Array.from({ length: count }, (_, i) => ["if", i, [dizzy, rash, drowsy, dizzy][i % 4]]));
+    expect(graph?.connectorSpans?.map(edge => [edge.coordination, edge.actionEndpoints?.leftActionIndex,
+      edge.actionEndpoints?.rightActionIndex]))
+      .toEqual(Array.from({ length: count - 1 }, (_, i) => [operators[words[i % 3]], i, i + 1]));
+    expect(next?.actions.map(action => [action.predicate.lemma, action.polarity]))
+      .toEqual([["drive", "negate"], ["call", undefined]]);
+    expect(next?.relations?.map(edge => edge.condition?.coding?.code)).toEqual([dizzy, rash]);
+  }
+});
+
+it("keeps a true disjunction inside one predicate while transporting an independent registered Action", () => {
+  const input = "Do not drive if dizzy or nausea and wardcall your doctor if rash occurs. " +
+    "Do not drive if dizzy or wardcall your doctor if rash occurs.";
+  const parsed = parseSig(input, custom);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(form)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    for (const [i, row] of rows.entries()) {
+      const g = row.syntax?.instructionGraph;
+      expect(g?.actions.map(a => [a.predicate.lemma, a.polarity]))
+        .toEqual([["drive", "negate"], ["wardcall", undefined]]);
+      expect(g?.connectorSpans?.[0]?.coordination).toBe(i ? "disjunction" : "conjunction");
+      expect(g?.relations?.[1]?.condition?.coding?.code).toBe(rash);
+    }
+    const first = rows[0].syntax?.instructionGraph?.relations?.[0]?.condition;
+    expect(first).toMatchObject({ operator: "any", operands: [
+      { coding: { code: dizzy } }, { normalized: "Nausea" }
+    ] });
+  }
+});

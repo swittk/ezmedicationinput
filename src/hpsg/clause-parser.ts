@@ -150,7 +150,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { displacedEventConflict,
-  completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
+  completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, groundedSignedSentences, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
@@ -14993,6 +14993,131 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
 
 /** The same grounded source interface lets the chart rank each local
  * operand once before the original utterance relation folds them. */
+/** A finite sequence of already saturated local predicate/Action scopes.
+ * The original productions, not an inferred connector or spelling, witness
+ * every scope and its exterior link. Competing complete interiors remain
+ * in the ordinary local native inventory. */
+function licensedLocalScopeProduct(context: HpsgClauseContext, starts: LexicalBoundaries,
+  origin: number, limit: number, plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>) {
+  let start = origin;
+  const operands: HpsgSign[] = [], connectors: HpsgSign[] = [];
+  const overlaps: Array<{ start: number; end: number }> = [];
+  // A raw nominal can contain the literal text of a later original
+  // Action. It does not select that Action. A shorter competing scope
+  // can close only when the whole crossed source is subsequently
+  // consumed by other registered, fully guarded Actions.
+  function opaqueOverlap(sign: HpsgSign, marker: HpsgSign): boolean {
+    const from = context.tokens[marker.span.end]?.sourceStart;
+    const to = context.tokens[sign.span.end - 1].sourceEnd;
+    if (from === undefined) return false;
+    for (const condition of sign.synsem.valence.instructionConditionAntecedents ?? []) {
+      const root = condition.predicate;
+      if (!root || !("operator" in root)) continue;
+      const parts: CanonicalInstructionCondition[] = [root];
+      const consumed: Array<{ start: number; end: number }> = [];
+      let first = to, last = from;
+      while (parts.length) {
+        const part = parts.pop()!;
+        if (part.span && part.span.end <= from) continue;
+        if ("operator" in part) {
+          for (const term of part.operands) parts.push(term);
+          continue;
+        }
+        const span = part.span;
+        if (!span || span.start < from || span.end > to || part.normalized || hasAdviceArgumentFacts(part)) return false;
+        const a = exactSourceTokenIndex(context.tokens, "starts", span.start);
+        const b = exactSourceTokenIndex(context.tokens, "ends", span.end);
+        if (a < marker.span.end || b < a) return false;
+        consumed.push({ start: a, end: b + 1 });
+        if (span.start < first) first = span.start;
+        if (span.end > last) last = span.end;
+      }
+      if (first !== from || last !== to) continue;
+      for (const range of consumed) overlaps.push(range);
+      return true;
+    }
+    return false;
+  }
+  while (start < limit) {
+    let body: HpsgSign | undefined, next: HpsgSign | undefined, conflict = false;
+    function propose(sign?: HpsgSign): void {
+      if (conflict || !sign || sign.span.start !== start || sign.span.end > limit ||
+          sign.consumedTokenIndices.length !== sign.span.end - start || sign.warnings?.length ||
+          sign.synsem.cont.utterance || !closedScopedInstruction(sign)) return;
+      let link: HpsgSign | undefined;
+      if (sign.span.end < limit) {
+        for (const { sign: candidate } of starts[sign.span.end] ?? []) {
+          const marker = candidate?.synsem.cont.coordinationMarker;
+          if (!candidate || marker?.implicit || !marker?.sourceRange || candidate.span.end >= limit ||
+              marker.coordination !== "conjunction" && marker.coordination !== "disjunction") continue;
+          if (link && (link.span.end !== candidate.span.end ||
+              !equalStructuredValues(link.synsem, candidate.synsem))) { conflict = true; return; }
+          link ??= candidate;
+        }
+        if (!link) return;
+      }
+      if (body && body.span.end !== sign.span.end) {
+        if (body.span.end < sign.span.end && next && opaqueOverlap(sign, next)) return;
+        if (sign.span.end < body.span.end && link && opaqueOverlap(body, link)) {
+          body = sign;
+          next = link;
+          return;
+        }
+        conflict = true;
+        return;
+      }
+      if (body && !equalStructuredValues(body.synsem, sign.synsem)) { conflict = true; return; }
+      if (!body || sign.score > body.score) { body = sign; next = link; }
+    }
+    for (const { sign: first } of starts[start] ?? []) {
+      if (!first || first.span.end >= limit) continue;
+      const predicate = scopePredicateConstraint(first);
+      const actual = first.synsem.valence.instructionActions;
+      if (predicate?.localPredicate) {
+        for (const { sign: target } of plan()(first, starts[first.span.end])) {
+          if (target.span.end > limit) continue;
+          if (target.synsem.valence.instructionActions?.length === 1)
+            propose(plan().combine(first, target));
+          else if (implicitCoordinationDelimiter(target)) {
+            const marked = plan().combine(first, target);
+            if (marked) for (const { sign: head } of plan()(marked, starts[marked.span.end])) {
+              if (head.span.end <= limit && head.synsem.valence.instructionActions?.length === 1)
+                propose(plan().combine(marked, head));
+            }
+          }
+        }
+      } else if (actual?.length === 1) {
+        for (const { sign: guard } of plan()(first, starts[first.span.end]))
+          if (guard.span.end <= limit && scopePredicateConstraint(guard)?.localPredicate) {
+            propose(plan().combine(first, guard));
+          }
+      }
+    }
+    if (conflict || !body) return;
+    operands.push(body);
+    if (!next) break;
+    connectors.push(next);
+    start = next.span.end;
+  }
+  if (operands.length < 2 || operands[operands.length - 1].span.end !== limit) return;
+  if (overlaps.length) {
+    const starts = new Set<number>(), ends = new Set<number>();
+    for (const body of operands) { starts.add(body.span.start); ends.add(body.span.end); }
+    for (const raw of overlaps) if (!starts.has(raw.start) || !ends.has(raw.end)) return;
+  }
+  const scopes = operands.map((proof, index) => ({
+    ...proof.span, proof, link: connectors[index]
+  }));
+  function join(left: HpsgSign, right: HpsgSign) { return plan().combine(left, right); }
+  const formed = joinIndependentOperands(operands, (left, at, right) => {
+    const marked = join(connectors[at - 1], right);
+    return marked && join(left, marked);
+  });
+  if (formed && closedScopedInstruction(formed) &&
+      formed.synsem.valence.instructionCoordinations?.length === connectors.length)
+    return { proof: formed, scopes, join };
+}
+
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const attachedAnnexes = new Map<HpsgSign, Annex>();
   let cuts = authoredSentenceDelimiters(context, starts, false, true, (preceding, sequence, measured) => {
@@ -15122,6 +15247,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     annex?: Annex; signed?: LocalSignedScope;
     guarded?: GuardedSignedScope };
   const scopes: Scope[] = [];
+  const closedGuardGroups = new Map<number, NonNullable<ReturnType<typeof licensedLocalScopeProduct>>>();
   const positionedProofs = new Map<number, HpsgSign>();
   const dependentStarts = new Set<number>();
   function annexObservation(sign: HpsgSign): AnnexObservation | undefined {
@@ -15250,8 +15376,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
     }
     const boundary = coordinate ? undefined : cuts[i - 1];
-    const bare = localSignedSentence(context, starts, start, end, localSignedPlan, boundary);
-    const source = !bare && !coordinate
+    const scopedGroup = !coordinate ? licensedLocalScopeProduct(context, starts, start, end, localSignedPlan) : undefined;
+    const bare = !scopedGroup ? localSignedSentence(context, starts, start, end, localSignedPlan, boundary) : undefined;
+    const source = !scopedGroup && !bare && !coordinate
       ? guardedSentenceSource(starts, start, end, (from, to, marker, guard) => {
         const signed = localSignedSentence(context, starts, from, to, localSignedPlan, marker, guard);
         // A guarded medication reference still selects a prior administration.
@@ -15302,11 +15429,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
       for (const marker of measuredChoice.armMarkers) frontier[marker.span.start] = marker.span.end;
     }
-    let scalar = false, coordinated = !!adjustment || !!measuredChoice, nestedEvent: LocalAdministrationEventWitness | undefined;
+    let scalar = false, coordinated = !!adjustment || !!measuredChoice || !!scopedGroup, nestedEvent: LocalAdministrationEventWitness | undefined;
     let differentEvent = false, selectedTime: LocalTimeWitness | undefined, positionedProof: HpsgSign | undefined;
     // A coordinator has its own pending scope (including punctuation plus OR).
     // Closing a Time within either operand does not prove that this scope has closed.
-    if (!measuredChoice && !guarded && !modalScope && !groundedSentenceRegion(context, starts, start, end, true, true, true, true, (kind, event) => {
+    if (!scopedGroup && !measuredChoice && !guarded && !modalScope && !groundedSentenceRegion(context, starts, start, end, true, true, true, true, (kind, event) => {
       if (kind === "administration-event") {
         if (!event) return;
         if (nestedEvent && (nestedEvent.governor !== event.governor || nestedEvent.nested !== event.nested || nestedEvent.measured !== event.measured ||
@@ -15348,6 +15475,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
     if (positionedProof) positionedProofs.set(start, positionedProof);
+    if (scopedGroup) closedGuardGroups.set(start, scopedGroup);
     scopes.push({ start, end, link: cut, signed, guarded, proof: bare?.closed ?? modalScope ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
@@ -15426,9 +15554,42 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   // signed adjacency recipient; it does not need this group interface.
   const independentSignedRun = signedScopes.size === scopes.length &&
     scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0);
-  const signedRun = independentSignedRun ? new Map<number, { end: number; guard?: { from: number; to: number } }>() : undefined;
-  if (signedRun) for (const scope of scopes)
-    signedRun.set(scope.start, { end: context.tokens[scope.end - 1].sourceEnd, guard: scope.guarded });
+  // Validate only the original independent scoped interface, not which
+  // interpretation of a particular predicate or Action won locally.
+  function ownsScopedGroup(sign: HpsgSign, original: HpsgSign): boolean {
+    sign = terminalInstructionBody(sign);
+    if (sign.span.start !== original.span.start || sign.span.end !== original.span.end ||
+        sign.synsem.cont.utterance || !closedScopedInstruction(sign)) return false;
+    const left = original.synsem.valence, right = sign.synsem.valence;
+    const authored = left.instructionActions!, received = right.instructionActions!;
+    if (authored.length !== received.length) return false;
+    for (let i = 0; i < authored.length; i++) {
+      if (selectedActionOrigin(authored[i]) !== selectedActionOrigin(received[i]) ||
+          authored[i].polarity !== received[i].polarity || authored[i].modality !== received[i].modality) return false;
+    }
+    const before = left.instructionConditionAntecedents!, after = right.instructionConditionAntecedents!;
+    const links = left.instructionCoordinations ?? [], selected = right.instructionCoordinations ?? [];
+    if (before.length !== after.length || links.length !== selected.length) return false;
+    for (let i = 0; i < before.length; i++) {
+      const a = before[i], b = after[i];
+      if (a.sourceStart !== b.sourceStart || a.sourceEnd !== b.sourceEnd ||
+          a.targetStart !== b.targetStart || a.targetEnd !== b.targetEnd) return false;
+    }
+    for (let i = 0; i < links.length; i++) {
+      const a = links[i], b = selected[i];
+      if (a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end ||
+          a.coordination !== b.coordination) return false;
+    }
+    return true;
+  }
+  const independentlyScoped = closedGuardGroups.size === scopes.length;
+  const signedRun = independentSignedRun || independentlyScoped
+    ? new Map<number, { end: number; guard?: { from: number; to: number }; independentScope?: (sign: HpsgSign) => boolean }>() : undefined;
+  if (signedRun) for (const scope of scopes) {
+    const group = closedGuardGroups.get(scope.start);
+    signedRun.set(scope.start, { end: context.tokens[scope.end - 1].sourceEnd, guard: scope.guarded,
+      independentScope: group && (sign => ownsScopedGroup(sign, group.proof)) });
+  }
   function closesLocalConditions(sign: HpsgSign, claims: ConditionClaims, from: number, to: number): boolean {
     const received = new Set<number>();
     function receive(predicate: CanonicalInstructionCondition | undefined, start: number, end: number, marker?: number) {
@@ -15593,6 +15754,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   let local = true;
   const closed = (sign: HpsgSign, localScope = false) => {
     const sourceStart = sign.tokens[0].sourceStart;
+    const group = closedGuardGroups.get(sign.span.start);
+    if (independentlyScoped && group?.proof.span.end === sign.span.end) return ownsScopedGroup(sign, group.proof);
     const localEvent = localEvents.get(sourceStart);
     const ranges = localConditions.get(sign.span.start);
     if (ranges && sign.span.end === ends[sign.span.start] &&
@@ -15708,7 +15871,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if ((timeChoice || !localScope && timeChoices.size) && !retainsTimeChoices(utterance, timeChoice)) return false;
     let retainedEvents = 0;
     for (const member of utterance.members) {
+      const originalScope = memberSigns.get(member), group = originalScope && closedGuardGroups.get(originalScope.span.start);
       const required = localEvents.get(member.sourceRange.start);
+      if (independentlyScoped && group && originalScope && ownsScopedGroup(originalScope, group.proof) && !required) continue;
       if (required) {
         if (member.sourceRange.end < required.end || !ownsLocalEvent(member.synsem, required.witness)) return false;
         retainedEvents++;
@@ -15738,6 +15903,26 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     return (!interior || end <= interior) && (!frontier || end <= frontier || !!choiceBounds.closed[end]);
   }
   const nested = factorNativeOperands(scopes, scope => {
+    const group = independentlyScoped && closedGuardGroups.get(scope.start);
+    if (group) {
+      // Keep the original scalar scopes as local forest operands. A
+      // closed Action chooses its own Guard before the overt connector
+      // can combine it, instead of rebuilding every source association.
+      const localEnds = new Int32Array(scope.end - scope.start);
+      for (const source of group.scopes) {
+        localEnds.fill(source.end, source.start - scope.start, source.end - scope.start);
+        if (source.link) localEnds.fill(source.link.span.end, source.link.span.start - scope.start,
+          source.link.span.end - scope.start);
+      }
+      const admits = (start: number, end: number) => end <= localEnds[start - scope.start];
+      return { localOperandSpans: group.scopes, admits, unrestricted: admits,
+        owns: (sign: HpsgSign) => ownsScopedGroup(sign, group.proof),
+        completeProduct(inventory: LexicalBoundaries, unique: (readings: HpsgSign[]) => HpsgSign | undefined) {
+          return completeClosedNativeProduct(group.scopes, inventory, (sign, source) =>
+            ownsScopedGroup(sign, source.proof), unique, group.join);
+        }
+      };
+    }
     if ((localConditions.get(scope.start)?.firstEnd.size ?? 0) < 2) return;
     const child = conditionalDirectives(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, scope);
     if (child && "completeProduct" in child && child.completeProduct && child.localOperandSpans && child.unrestricted)
