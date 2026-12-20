@@ -26385,10 +26385,17 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     }
     if (source.measuredProhibition || source.displacedClock === "signed-argument") {
       const initial = beginsIndependentDirective(context, start);
+      // A weekday and its clock belong to this one signed target. Its
+      // own cadence may also be explicit. The original calendar adjunct
+      // still selects the actual recipient and validates the restriction.
+      const weekdayPoint = target && source.signedNegative && source.members === 1 &&
+        ((source.measuredProhibition ?? 0) & ~ProhibitionSlot.Cadence) ===
+          (ProhibitionSlot.Head | ProhibitionSlot.Day | ProhibitionSlot.Time);
       return { key: "foreign-prohibition:" + start + ":" + source.key, members: 1, rankMode: 12,
         actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
         hasExternalRange: false,
         nativeConstraints: { measuredProhibition: !!source.measuredProhibition, administration: false, juxtaposition: false, terminalBody: true,
+          selectedCalendarTarget: weekdayPoint ? "coordination" : undefined,
           adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: UtteranceRole.BeforeIndependent | (initial ? UtteranceRole.BeforeSequence : 0) },
         nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent | (initial ? UtteranceRole.BeforeSequence : 0) |
           UtteranceRole.Terminal | UtteranceRole.Following | UtteranceRole.Warning | (initial ? UtteranceRole.Pending : 0),
