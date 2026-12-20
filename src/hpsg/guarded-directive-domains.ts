@@ -1,4 +1,5 @@
 import { getDoseQuantityUnit } from "../maps";
+import { unresolvedAuthoredTime } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
 import { conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
@@ -2009,14 +2010,19 @@ function scalarSourceOwned(sign: HpsgSign, retainedAdjuncts = false): number | u
       sign.fs.type !== sign.type || !sign.fs.features.SYNSEM) return;
   // Source retained for review need not claim executable tokens. Each
   // omission must be licensed twice on this very Sign: by its attached
-  // note's exact evidence and by the corresponding original Schedule.
+  // authored Time or note evidence, and by the same Schedule's exact range.
   let retained: Map<number, number> | undefined;
   if (sign.consumedTokenIndices.length !== sign.tokens.length) {
     const ranges = sign.synsem.head.schedule?.sourceRanges, notes = sign.synsem.valence.instructions;
-    if (!retainedAdjuncts || !notes?.length || !ranges?.length) return;
+    if (!retainedAdjuncts || !ranges?.length) return;
     const scheduled = new Set<string>();
     for (const range of ranges) scheduled.add(range.start + ":" + range.end);
-    for (const note of notes) {
+    for (const constraint of sign.synsem.valence.temporal?.constraints ?? []) {
+      const span = unresolvedAuthoredTime(constraint);
+      if (span && scheduled.has(span.start + ":" + span.end))
+        (retained ??= new Map()).set(span.start, Math.max(span.end, retained?.get(span.start) ?? span.end));
+    }
+    for (const note of notes ?? []) {
       if (note.attachment !== "administration" || !note.text || note.frames?.length ||
           note.evidence?.length !== 1 || note.evidence[0].spans?.length !== 1) continue;
       const span = note.evidence[0].spans[0];

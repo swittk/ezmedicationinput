@@ -3252,7 +3252,7 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
   const occurrence = noun && quantityTokenAvailable(context, nounIndex) &&
     (OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(noun)) ||
      (noun.annotations?.wordClasses?.indexOf(TokenWordClass.CountKeyword) ?? -1) >= 0);
-  if (total && (range || !occurrence || occurrenceCapPeriodAt(context, nounIndex + 1))) return undefined;
+  if (total && (!occurrence || occurrenceCapPeriodAt(context, nounIndex + 1))) return undefined;
   if (range) return occurrence
     ? { end: numericEnd + (hasModifier ? 3 : 2), headed, unresolvedRange: true } : undefined;
   if (!valueToken || value === undefined || value <= 0 || !Number.isInteger(value) ||
@@ -3603,13 +3603,13 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         const sourceRange = rangeFromTokens(matched)!;
         const count = marked.unresolvedRange ? {} : { count: marked.value };
         const occurrence = lexicalSign({
-          type: marked.unresolvedRange ? "word-sign" : "schedule-sign",
+          type: "schedule-sign",
           rule: marked.unresolvedRange ? "hpsg.lex.schedule.count.unresolvedRange"
             : marked.headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
           tokens: matched,
           ...(marked.unresolvedRange ? { consumedTokenIndices: [] } : {}),
           synsem: {
-            head: marked.unresolvedRange ? {} : { schedule: count },
+            head: { schedule: marked.unresolvedRange ? { attachmentClass: "administration", sourceRanges: [sourceRange] } : count },
             valence: { temporal: { constraints: [{ sourceRange, value: count,
               argument: { role: AdviceArgumentRole.Time, authoredPhrase: true,
                 text: context.state.input.slice(sourceRange.start, sourceRange.end), span: sourceRange } }] } },

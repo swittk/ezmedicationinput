@@ -1,5 +1,5 @@
-import { FhirPeriodUnit } from "../types";
-import type { HpsgScheduleFeature, HpsgTemporalValence } from "./signature";
+import { AdviceArgumentRole, FhirPeriodUnit, type TextRange } from "../types";
+import type { HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgTemporalValence } from "./signature";
 
 // Every modeled fact other than a bare clock point and its source/scope
 // changes what executing a point would mean. Unknown provider annotations
@@ -101,4 +101,13 @@ export function ordinalWeekdaySelectorDefault(schedule: HpsgScheduleFeature,
   return schedule.frequency === 1 && schedule.weekdayOrdinal !== undefined &&
     (schedule.periodUnit === FhirPeriodUnit.Month || schedule.periodUnit === FhirPeriodUnit.Year) &&
     !!temporal?.weeklySelectorFrequency && !temporal.independentFrequency;
+}
+
+/** A fully recognized source nominal whose value cannot be executed. */
+export function unresolvedAuthoredTime(row: HpsgScheduleConstraintDaughter): TextRange | undefined {
+  const argument = row.argument, range = row.sourceRange;
+  if (!argument?.authoredPhrase || argument.role !== AdviceArgumentRole.Time || !argument.text ||
+      argument.span?.start !== range.start || argument.span.end !== range.end) return;
+  for (const field in row.value) if (row.value[field as keyof HpsgScheduleFeature] !== undefined) return;
+  return range;
 }

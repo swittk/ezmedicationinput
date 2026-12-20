@@ -39,3 +39,28 @@ it("keeps a provider-coded recipient and the method's own amount before a separa
     expect(member.schedule?.recurrence?.countMax).toBe(3);
   }
 });
+
+it.each([
+  ["Take 1 tablet OD for 1-3 doses as needed for pain", "tab", true],
+  ["Instill 1 drop in clinicarm for 1-3 doses as needed for pain", "drop", false]
+] as const)("keeps the selected medication and indication alongside an uncoded range: %s", (source, unit, daily) => {
+  const code = { system: "urn:clinic:example", code: "target-17" };
+  const parsed = parseSig(source, { siteCodeMap: { clinicarm: { text: "clinicarm", coding: code } } });
+  expect(parsed.meta.leftoverText).toBe("for 1-3 doses");
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const row = rows[0], schedule = row.schedule?.recurrence;
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit });
+    expect(row.asNeeded).toBe(true);
+    expect(schedule?.count).toBeUndefined();
+    expect(schedule?.countMax).toBeUndefined();
+    if (daily) {
+      expect(row.target).toBeUndefined();
+      expect(schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    } else {
+      expect(row.target?.coding).toContainEqual(expect.objectContaining(code));
+      expect(schedule?.frequency).toBeUndefined();
+    }
+  }
+});

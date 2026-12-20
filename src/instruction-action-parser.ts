@@ -10808,7 +10808,8 @@ export function instructionActionLexicalCandidates(
       if (primaryAmount?.unit && primaryAmount.end < index && !prefix?.modality &&
           prefix?.polarity !== AdvicePolarity.Negate && (MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index])) ||
           argumentRelation === AdviceRelation.For) &&
-          authoredOccurrenceMaximumAt({ tokens: parts, options, limit: end }, index)) {
+          (authoredOccurrenceMaximumAt({ tokens: parts, options, limit: end }, index) ||
+           markedCountNominalAt({ tokens: parts, options, limit: end }, index))) {
         const relation = resolveActionRelationSurface(key(parts[primaryAmount.end]), ["locative"]);
         const siteStart = primaryAmount.end + (relationHasSemanticClass(relation, "locative") ? 1 : 0);
         const site = siteStart < index && argumentFromParts(parts, siteStart, index, sourceText, undefined, options);

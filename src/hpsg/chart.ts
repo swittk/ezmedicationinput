@@ -1592,8 +1592,9 @@ function isBetterSign(
   }
   // For equal partial coverage, rank an authored Dose with its own
   // recurrence above fragments before comparing source character counts.
-  // Full roots keep their existing rank and pruning bounds.
-  if (candidateCount < limit) {
+  // Two measured readings compete normally, even when another qualifier
+  // remains uncoded. Full roots keep their existing rank and pruning bounds.
+  if (candidateCount < limit && (!candidate.synsem.head.dose || !best.synsem.head.dose)) {
     const measured = measuredRecurrence(candidate), prior = measuredRecurrence(best);
     if (measured !== prior) return measured;
   }

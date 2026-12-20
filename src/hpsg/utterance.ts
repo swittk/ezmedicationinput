@@ -75,7 +75,7 @@ import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, 
 import { unresolvedCoordinatedNominal, selectedOpaqueActionEnd, crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionEnd, unboundConjunctiveClockPositions, sharedSignedClockRecipients, bindFrontedSignedClockPositions, implicitCoordinationRange, selectedInstructionCondition, indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
+import { exactPointSchedule, fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming, unresolvedAuthoredTime } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -23452,8 +23452,13 @@ function authoredScalarQualifier(sign: HpsgSign): TextRange | undefined {
   const { head, valence } = sign.synsem, schedule = head.schedule, notes = valence.instructions;
   if (!schedule || !onlyDefinedFields(head, ["schedule"]) ||
       !onlyDefinedFields(schedule, ["attachmentClass", "sourceRanges"]) ||
-      schedule.attachmentClass !== "administration" || schedule.sourceRanges?.length !== 1 ||
-      notes?.length !== 1 || notes[0].attachment !== "administration" ||
+      schedule.attachmentClass !== "administration" || schedule.sourceRanges?.length !== 1) return;
+  const constraints = valence.temporal?.constraints;
+  if (!notes?.length && constraints?.length === 1) {
+    const range = unresolvedAuthoredTime(constraints[0]), source = schedule.sourceRanges[0];
+    if (range?.start === source.start && range.end === source.end) return range;
+  }
+  if (notes?.length !== 1 || notes[0].attachment !== "administration" ||
       !(notes[0].unresolvedMaximum || notes[0].textualMaximum) || notes[0].frames?.length || !notes[0].text) return;
   return schedule.sourceRanges[0];
 }
