@@ -21050,6 +21050,11 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
   return (head.dose?.attachmentClass === "procedure" || localWithholdingDirective(sign, true)) &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
+/** Owning the final delimiter does not license this scoped Action as a
+ * free adjunct of an unrelated administration. */
+function terminalDelimiterOperand(sign: HpsgSign): boolean {
+  return closedTerminalInstruction(sign) || closedScopedInstruction(sign);
+}
 /** The selected terminal delimiter closes the last authored constituent's source. */
 function closeTerminalSource(
   members: readonly HpsgUtteranceMember[], terminal: HpsgSign, context: HpsgClauseContext
@@ -21899,7 +21904,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       if (!recipient && (!sign.span.start && leadingChoiceOperand(sign) || localSiteProcedure(sign, context)))
         roles |= UtteranceRole.LeadingChoice;
       if (!recipient) {
-        if (closedTerminalInstruction(sign)) roles |= UtteranceRole.Terminal;
+        if (terminalDelimiterOperand(sign)) roles |= UtteranceRole.Terminal;
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
         if (weekdayProcedure(sign) || independentInstructionBody(sign, context) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
         if (frontedMeasuredWarning(sign, context) || indicatedLimit(sign) || closedIndependentScopedAdvice(sign))
@@ -33189,7 +33194,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       frontedCommand: frontedCommandOperand(sign),
       juxtaposition: juxtapositionOperand(sign) ||
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
-      terminalBody: isAdministration || closedTerminalInstruction(sign) || closedLiteralInstructionOperand(sign),
+      terminalBody: isAdministration || terminalDelimiterOperand(sign) || closedLiteralInstructionOperand(sign),
       closedLiteralInstruction: closedLiteralInstructionOperand(sign) ? true : undefined,
       acceptsMarker: acceptedUtteranceLinks(sign, isAdministration, context),
       localAlternateDirective: localTerminalAlternative(sign) ? true : undefined,
@@ -33733,6 +33738,7 @@ export function utterancePhraseRule(
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: closedTerminalInstruction, right: sign => sign.type === "connector-sign" ||
       sign.synsem.cont.eventSyntax?.kind === "positions" },
+    { left: closedScopedInstruction, right: terminalDelimiter },
     { left: sign => independentInstructionBody(sign), right: markedInstructionWarning },
     { left: weekdayProcedure, right: sign => Boolean(eventCalendarTargets(sign)) },
     { left: frontedCalendarWarning, right: administrationDaughter },
@@ -33840,7 +33846,7 @@ export function utterancePhraseRule(
     if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
     const continuation = continuationCourseJoin(left, right, context, acceptMother, this.id);
     if (continuation) return continuation;
-    if ((left.synsem.cont.utterance || administration(left) || closedTerminalInstruction(left)) &&
+    if ((left.synsem.cont.utterance || administration(left) || terminalDelimiterOperand(left)) &&
         right.span.end === context.limit && terminalDelimiter(right)) {
       const value = utterance(left), members = closeTerminalSource(value.members, right, context);
       const selected = members && composeUtteranceDaughters(Object.assign({}, value, { members }), context,

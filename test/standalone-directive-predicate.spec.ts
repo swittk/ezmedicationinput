@@ -99,3 +99,30 @@ it.each([[". ", true], ["; ", false]] as const)(
       ]));
     }
   });
+
+it.each([
+  ["If dizzy call the clinic", "call", "if", "dizzy", "404640003"],
+  ["Unless dizzy wash your hands", "wash", "unless", "dizzy", "404640003"],
+  ["If SBP below 90 notify your doctor", "notify", "if", "SBP below 90", undefined],
+  ["If unexpected wording wardpage the clinic", "wardpage", "if", "unexpected wording", undefined],
+  ["ถ้าเวียนศีรษะโทรหาคลินิก", "call", "if", "เวียนศีรษะ", "404640003"],
+] as const)("a terminal full stop keeps the actual scoped directive: %s", (source, lemma, kind, text, code) => {
+  for (const ending of ["", "."]) {
+    const p = parseSig(source + ending, provider);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const wire of [p.meta.canonical.course!, p.fhirNext, p.fhir, toFhirR5Dosages(p.fhir, p.course)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts ?? []).toHaveLength(0);
+      expect(rows[0].asNeeded).toBeFalsy();
+      const graph = rows[0].syntax?.instructionGraph;
+      expect(graph?.actions).toMatchObject([{ predicate: { lemma } }]);
+      const edge = graph?.relations?.find(relation => relation.kind === kind);
+      expect(edge?.toActionIndex).toBe(0);
+      const leaf = edge?.condition && !("operator" in edge.condition) ? edge.condition : undefined;
+      expect(leaf?.text).toBe(text);
+      expect(leaf?.coding?.code).toBe(code);
+      if (text === "SBP below 90") expect(leaf?.measurement).toMatchObject({ name: "sbp", operation: "lt", value: 90 });
+    }
+  }
+});
