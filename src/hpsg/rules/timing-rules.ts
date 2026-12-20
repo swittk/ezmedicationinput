@@ -2754,6 +2754,11 @@ function measuredPeriodSeries(context: HpsgClauseContext, series: readonly Ordin
             arg.relation !== AdviceRelation.On ||
             !periodClock(context, stage.tokenEnd, next.tokenStart, arg.span.start)))) return;
     const end = next?.tokenStart ?? context.tokens.length;
+    // A connector introducing the next labelled phase is not part of
+    // the current phase's duration or its source range.
+    const separator = next && context.tokens[end - 1];
+    const courseEnd = separator && (ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(separator)) ||
+      LIST_SEPARATORS.has(normalizeTokenLower(separator)) || hardConditionDelimiter(separator)) ? end - 1 : end;
     let durationStart: number | undefined;
     if (independent && !closedPeriodCadence(context, action, stage.tokenEnd, end)) independent = false;
     // A stated course may end within its own labelled week. A
@@ -2762,9 +2767,9 @@ function measuredPeriodSeries(context: HpsgClauseContext, series: readonly Ordin
       const word = normalizeTokenLower(context.tokens[at]);
       if (coordinationConnectorKind(word) === "disjunction") return;
       if (!DURATION_LEAD_TOKENS.has(word)) continue;
-      const bound = durationNominalAt(context.tokens, at, end);
+      const bound = durationNominalAt(context.tokens, at, courseEnd);
       if (!bound) continue;
-      if (stage.unit !== FhirPeriodUnit.Week || bound.span.end !== end ||
+      if (stage.unit !== FhirPeriodUnit.Week || bound.span.end !== courseEnd ||
           !fitsNumberedWeek(bound.synsem.head.schedule)) return;
       durationStart = context.tokens[at].sourceStart;
     }
@@ -2772,7 +2777,7 @@ function measuredPeriodSeries(context: HpsgClauseContext, series: readonly Ordin
     // its complete span to agree with the course inside this week.
     for (const arg of action.frame.args) {
       if (arg.role === AdviceArgumentRole.Duration && (!arg.span ||
-          arg.span.start !== durationStart || arg.span.end !== context.tokens[end - 1].sourceEnd)) return;
+          arg.span.start !== durationStart || arg.span.end !== context.tokens[courseEnd - 1].sourceEnd)) return;
     }
   }
   return independent ? "independent" : "measured";
