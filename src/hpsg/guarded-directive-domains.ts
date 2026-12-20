@@ -4617,20 +4617,30 @@ function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
     (value.signedAlternative === "action" || value.signedAlternative === "peer") || !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
     !value.directiveScope && !value.preparationBinding && value.scopeOwner;
 }
-function signedAlternativeGovernor(value: ScalarUnificationConstraint): boolean {
+function signedAlternativeGovernor(value: ScalarConstraintFields): boolean {
   return value.signedAlternative === "governor" || value.signedAlternative === "closed-action" ||
     !!value.measuredProhibition && !(value.measuredProhibition & ProhibitionSlot.Need) && !!value.signedNegative && value.members === 1 && value.pendingEnd === undefined;
 }
+/** A completed calendar restriction already has an ordinary AND
+ * receiver. Do not nominate the same marker as its signed continuation;
+ * the original OR remains available. */
+function signedMarkerRoles(value: ScalarConstraintFields): number {
+  return signedAlternativeGovernor(value) ? SignedAlternativeMarkerRole |
+    (value.calendarHold !== "direct-target" ? DirectiveMarkerFromLeft : 0) : 0;
+}
+
 function composeSignedAlternative(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
   if (a.kind !== "scalar-unification") return;
-  if (signedAlternativeGovernor(a) && (b.kind === "conjunction-marker" ||
-      b.kind === "scalar-unification" && b.signedAlternative === "connector")) {
-    const mark = selectSchema(a.traits, b.kind === "conjunction-marker"
-      ? SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker : b.traits);
+  const marker = b.kind === "conjunction-marker" || b.kind === "scalar-unification" &&
+    b.signedAlternative === "connector" ? b : undefined;
+  if (marker && (signedMarkerRoles(a) &
+      (marker.kind === "conjunction-marker" ? DirectiveMarkerFromLeft : SignedAlternativeMarkerRole))) {
+    const mark = selectSchema(a.traits, marker.kind === "conjunction-marker"
+      ? SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker : marker.traits);
     if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
     const operand = signedAlternativeScope(scalarConstraint(mark, a.traits | SIGN_TRAIT_BITS.marked,
-      false, false, false, false, a.clause, a.members, a.owned + b.owned, true,
-      a.sourceWidth + b.sourceWidth, false, undefined, undefined, "target", true), "marked");
+      false, false, false, false, a.clause, a.members, a.owned + marker.owned, true,
+      a.sourceWidth + marker.sourceWidth, false, undefined, undefined, "target", true), "marked");
     return a.calendarHold === "direct-target" ? calendarState(operand, "direct-target") : operand;
   }
   if (b.kind !== "scalar-unification") return;
@@ -7773,7 +7783,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return { left: 0, right: DirectiveConjunctLeft };
         if (state.pendingSignedResult) return { left: 32, right: 0 };
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
-        if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole | LocalProcedureActivityRole,
+        if (state.signedAlternative === "governor") return { left: signedMarkerRoles(state) | LocalProcedureActivityRole,
           right: state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0 };
         if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.signedAlternative === "list-connector") return { left: SignedAlternativePeerRole, right: 0 };
@@ -7843,7 +7853,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: signedClock | (guardedCalendarRecipient(state) ? DirectiveConjunctLeft : 0) | (measuredCalendarRecipient(state) ? ScheduledDirectiveRecipient | SequenceMarker : 0) |
             (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
-            (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
+            (state.kind === "scalar-unification" ? signedMarkerRoles(state) : 0) |
             (independentScopeOperand(state) ? DirectiveConjunctLeft : 0) |
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
@@ -7859,7 +7869,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       if (state.kind === "conjunction-marker")
         return { left: RepeatMarker | scalar | DirectiveMarkerFromRight,
-          right: 4 | scalar | DirectiveMarkerFromLeft | LocalSiteCoordinationRole | SignedAlternativeMarkerRole };
+          right: 4 | scalar | DirectiveMarkerFromLeft | LocalSiteCoordinationRole };
       if (state.kind === "prepared-transfer") {
         const repeat = state.scalar?.kind === "scalar-unification" && state.scalar.repeatSlots
           ? repeatRoles(state.scalar, state.scalar.repeatSlots) : undefined;
