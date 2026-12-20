@@ -181,16 +181,18 @@ export function isStrictlyAscending(indices: readonly number[]): boolean {
   let previous = -1;
   for (let index = 0; index < indices.length; index++) {
     const value = indices[index];
-    if (value <= previous) return false;
+    // Consumable positions are nonnegative integers in canonical Set order.
+    if (!Number.isSafeInteger(value) || value <= previous || Object.is(value, -0)) return false;
     previous = value;
   }
   return true;
 }
 
 type Coverage = number[] | JoinedCoverage;
-const orderedIndices = new WeakMap<number[], boolean>();
-function ascending(source: Coverage): boolean {
-  if (!Array.isArray(source)) return source.ascending;
+const orderedIndices = new WeakMap<readonly number[], boolean>();
+export function recordAscendingCoverage(source: readonly number[]): void { orderedIndices.set(source, true); }
+export function ascendingCoverage(source: readonly number[] | JoinedCoverage): boolean {
+  if (source instanceof JoinedCoverage) return source.ascending;
   let known = orderedIndices.get(source);
   if (known === undefined) orderedIndices.set(source, known = isStrictlyAscending(source));
   return known;
@@ -206,7 +208,7 @@ export class JoinedCoverage extends JoinedVector<number> {
     super(left, right);
     const first = Array.isArray(right) ? right[0] : right.first;
     const last = Array.isArray(left) ? left[left.length - 1] : left.last;
-    this.disjoint = ascending(left) && ascending(right) && (!left.length || !right.length || last < first);
+    this.disjoint = ascendingCoverage(left) && ascendingCoverage(right) && (!left.length || !right.length || last < first);
     if (this.disjoint) {
       this.ascending = true;
       this.first = left.length ? Array.isArray(left) ? left[0] : left.first : first;

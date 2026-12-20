@@ -991,14 +991,8 @@ const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> =
   },
   combine(context, owner, daughter) {
     // Admission proved exact coverage of one available slot.
-    const combined = combineSigns(owner, daughter, context.deps,
-      "hpsg.phrase.selected-schedule-daughter");
-    if (!combined) return undefined;
-    // combineSigns allocated these arrays; sort only the new mother, keeping
-    // every selected daughter and caller-owned token array unchanged.
-    combined.tokens.sort((left, right) => left.index - right.index);
-    combined.consumedTokenIndices.sort((left, right) => left - right);
-    return combined;
+    return combineSigns(owner, daughter, context.deps,
+      { id: "hpsg.phrase.selected-schedule-daughter", sourceOrder: "authored" });
   }
 };
 

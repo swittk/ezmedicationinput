@@ -18,7 +18,7 @@ export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./in
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
   routeHistoryMembership, TimingEvidenceIndex, type NativeEvidenceSource } from "./evidence-history";
 import { materialize, phaseArray, foldPhaseRow, canonicalSource, completeCoverage, nativeSourceMeaning, joinedTokens, joinedCoverage, SourceCursor,
-  JoinedVector, JoinedCoverage, motherSources, sourceFirst, sourceLast, type PhaseList, type SourceVector } from "./source-history";
+  JoinedVector, JoinedCoverage, ascendingCoverage, recordAscendingCoverage, motherSources, sourceFirst, sourceLast, type PhaseList, type SourceVector } from "./source-history";
 import { conditionInputToken, conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
 import { weekdayListLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
@@ -9942,8 +9942,6 @@ export function pendingConditionalTarget(
 /** A private representation tag for strictly increasing, immutable native
  * evidence. Only mark arrays we have just constructed, never caller arrays.
  * No pair, count, admission, unification or order decision is retained. */
-const orderedNativeEvidence = new WeakSet<readonly number[]>();
-
 /** A full count certifies that every index contributes once. Write a new
  * array in Set iteration order, canonicalizing signed zero. Check strict
  * source order during the copy; disjoint inputs can still interleave. */
@@ -9960,12 +9958,12 @@ function materializeConsumedTokens(
   for (let side = 0; side < (selected ? 3 : 2); side++) {
     const source = side === 0 ? left : side === 1 ? right : selected!;
     for (const index of source) {
-      if (!Number.isSafeInteger(index) || index <= previous) ordered = false;
+      if (!Number.isSafeInteger(index) || index < 0 || index <= previous) ordered = false;
       result[cursor++] = index === 0 ? 0 : index;
       previous = index;
     }
   }
-  if (ordered && cursor === consumed) orderedNativeEvidence.add(result);
+  if (ordered && cursor === consumed) recordAscendingCoverage(result);
   return result;
 }
 
@@ -9999,14 +9997,14 @@ function nativeConsumedTokenCount(
       leftOrdered = left.ascending; leftFirst = left.first; leftLast = left.last;
     }
   } else {
-    leftOrdered = orderedNativeEvidence.has(left); leftFirst = left[0]; leftLast = left[left.length - 1];
+    leftOrdered = ascendingCoverage(left); leftFirst = left[0]; leftLast = left[left.length - 1];
   }
   if (right instanceof JoinedVector) {
     if (right instanceof JoinedCoverage) {
       rightOrdered = right.ascending; rightFirst = right.first; rightLast = right.last;
     }
   } else {
-    rightOrdered = orderedNativeEvidence.has(right); rightFirst = right[0]; rightLast = right[right.length - 1];
+    rightOrdered = ascendingCoverage(right); rightFirst = right[0]; rightLast = right[right.length - 1];
   }
   if (leftOrdered && rightOrdered && !selected &&
       (!left.length || !right.length || leftLast! < rightFirst! || rightLast! < leftFirst!))
@@ -13717,7 +13715,7 @@ function materializeCombinedSign(
   selectedConstruction: SelectedConstruction,
   prepared: PreparedCombineDaughters,
   finalized: FinalizedCombinedSynsem,
-  score: number, rule: string, traits: HpsgMotherTraits, source?: HpsgMotherSource
+  score: number, rule: string, traits: HpsgMotherTraits, source?: HpsgMotherSource, authoredOrder?: boolean
 ): HpsgSign | undefined {
   const operation = selectedConstruction.construction.operation;
   const { relationView, consumed, relativePoint, scopedGuardEvidence } = finalized;
@@ -13732,14 +13730,28 @@ function materializeCombinedSign(
   if (!fs) {
     return undefined;
   }
-  const tokenIndices = source?.consumedTokenIndices ?? materializeConsumedTokens(left.consumedTokenIndices, right.consumedTokenIndices,
-    prepared.actionAdjunctTokens, consumed);
+  // Multiple SYNSEM selections over the same authored daughters still
+  // own one token pair. Only ordered disjoint support needs no union;
+  // selected/external or interleaved evidence keeps its exact semantics.
+  const leftCoverage = left.consumedTokenIndices, rightCoverage = right.consumedTokenIndices;
+  const ordered = !authoredOrder && !source && !prepared.actionAdjunctTokens && consumed === leftCoverage.length + rightCoverage.length &&
+    ascendingCoverage(leftCoverage) && ascendingCoverage(rightCoverage) &&
+    (!leftCoverage.length || !rightCoverage.length || leftCoverage[leftCoverage.length - 1] < rightCoverage[0]);
+  const tokenIndices = ordered ? materialize(joinedCoverage(leftCoverage, rightCoverage)) :
+    source?.consumedTokenIndices ?? materializeConsumedTokens(leftCoverage, rightCoverage, prepared.actionAdjunctTokens, consumed);
+  const tokens = ordered ? materialize(joinedTokens(left.tokens, right.tokens)) : left.tokens.concat(right.tokens);
+  if (authoredOrder) {
+    // This construction accepts interleaved original sources. Order its
+    // own result before publishing any proof or exposing the arrays.
+    tokens.sort((a, b) => a.index - b.index);
+    tokenIndices.sort((a, b) => a - b);
+  }
   const history = EvidenceHistory.withRules(left, right,
     combinedEvidenceSources(left, right, prepared, finalized, tokenIndices, rule));
   return materializeSelectedSign(selectedConstruction.motherType, {
     start: Math.min(left.span.start, right.span.start),
     end: Math.max(left.span.end, right.span.end)
-  }, left.tokens.concat(right.tokens), synsem, fs, history, score, traits,
+  }, tokens, synsem, fs, history, score, traits,
   tokenIndices, source?.selectedScheduleDaughters);
 }
 
@@ -15471,7 +15483,7 @@ export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
   context: HpsgUnificationContext,
-  rule: string,
+  rule: string | { id: string; sourceOrder: "authored" },
   acceptMother?: HpsgMotherAcceptance,
   completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
@@ -15502,7 +15514,8 @@ export function combineSigns(
   // Reattach the live derivation even on a shared semantic success.
   // Preselection refines SYNSEM only. The FS, evidence and lexical
   // ranges belong to the actual supporting pair.
-  const result = materializeCombinedSign(left, right, selectedConstruction, prepared, finalized, score, rule, traits, source);
+  const result = materializeCombinedSign(left, right, selectedConstruction, prepared, finalized, score,
+    typeof rule === "string" ? rule : rule.id, traits, source, typeof rule !== "string");
   if (result && recordSchedule) temporal?.record(left, right, result);
   return result;
 }

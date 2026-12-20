@@ -297,10 +297,9 @@ function composeSelectedQuantityRoutes(
 ): HpsgSign | undefined {
   let result = quantity;
   for (const route of routes ?? []) {
-    const combined = combineSigns(result, route, context.deps, "hpsg.cx.clinical-quantity-route");
+    const combined = combineSigns(result, route, context.deps,
+      { id: "hpsg.cx.clinical-quantity-route", sourceOrder: "authored" });
     if (!combined) return undefined;
-    combined.tokens.sort((left, right) => left.index - right.index);
-    combined.consumedTokenIndices.sort((left, right) => left - right);
     result = combined;
   }
   return result;
@@ -467,10 +466,9 @@ function activeDoseInCarrierOverTime(
       candidate.synsem.valence.instructions?.some(row => row.frames?.some(frame =>
         frame.args.length > 0 && frame.args.every(argument => argument.role === "manner"))));
     if (!manner) return undefined;
-    const combined = combineSigns(sign, manner, context.deps, "hpsg.cx.clinical-quantity-manner");
+    const combined = combineSigns(sign, manner, context.deps,
+      { id: "hpsg.cx.clinical-quantity-manner", sourceOrder: "authored" });
     if (!combined) return undefined;
-    combined.tokens.sort((left, right) => left.index - right.index);
-    combined.consumedTokenIndices.sort((left, right) => left - right);
     sign = combined;
     index = manner.tokens[manner.tokens.length - 1].index + 1;
   }
