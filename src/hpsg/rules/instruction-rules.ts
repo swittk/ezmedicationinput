@@ -15,9 +15,9 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
-import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, selectedActionDoseArgument, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
-import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem } from "../unification";
+import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem, positiveModalAdvice } from "../unification";
 import { completeWithholdingSign } from "../withholding-source";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { exactSourceTokenIndex } from "../source-ranges";
@@ -2535,8 +2535,13 @@ function instructionStartIsLicensed(
   if (previousLower && WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)) {
     return false;
   }
+  // The registered Action frame also licenses its actual modal prefix.
+  // A subject can precede the known modal spelling; starting at that modal
+  // instead drops its subject and can break a fronted Condition's adjacency.
+  // Its actual selected dose still belongs to the Method/Amount reading.
   if (INSTRUCTION_START_WORDS.has(lower) || implicitInstructionNominalAt(context, start) || frames.some(frame =>
-      frameActionDefinition(frame, context.options)?.adviceClauseHead)) {
+      frameActionDefinition(frame, context.options)?.adviceClauseHead ||
+      positiveModalAdvice(frame) && intrinsicActionDirective(frame)?.explicit && !selectedActionDoseArgument(frame))) {
     return true;
   }
   return Boolean(previous && isMedicationAdministrationMethod(previousLower, context.options));

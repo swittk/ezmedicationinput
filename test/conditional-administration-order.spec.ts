@@ -292,10 +292,20 @@ describe("conditional administration daughter order", () => {
     { source: "Should take every 2 days after breakfast when dizzy.", relation: "when", condition: "dizzy",
       meal: "CM", cadence: "recurrence-interval" },
     { source: "ควรกิน วันละครั้ง พร้อมอาหาร ถ้าคลื่นไส้.", relation: "if", condition: "คลื่นไส้", meal: "C", cadence: "QD" },
+    { source: "You may take before dinner twice daily if nausea.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "BID", modality: AdviceModality.May, wording: "twice daily" },
+    { source: "You should take daily before dinner if nausea.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "QD", wording: "once daily" },
+    { source: "You can take after breakfast every 2 days when dizzy.", relation: "when", condition: "dizzy",
+      meal: "CM", cadence: "recurrence-interval", modality: AdviceModality.Can, wording: "every 2 days" },
+    { source: "If nausea, you may take before dinner twice daily.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "BID", modality: AdviceModality.May, wording: "twice daily" },
     { source: "Should take before dinner twice daily when dizzy.", relation: "when", condition: "dizzy", meal: "CV", cadence: "BID" },
     { source: "Should take after breakfast every 2 days unless nausea.", relation: "unless", condition: "nausea",
       meal: "CM", cadence: "recurrence-interval" },
     { source: "ควรกิน พร้อมอาหาร วันละครั้ง ถ้าคลื่นไส้.", relation: "if", condition: "คลื่นไส้", meal: "C", cadence: "QD" },
+    { source: "อาจกิน ก่อนอาหารเย็น วันละครั้ง ถ้าคลื่นไส้.", relation: "if", condition: "คลื่นไส้",
+      meal: "CV", cadence: "QD", modality: AdviceModality.May },
     { source: "Should take with food daily if nausea or vomiting.", relation: "if", condition: "nausea or vomiting",
       alternatives: ["nausea", "vomiting"], meal: "C", cadence: "QD" },
   ])("keeps independent advice, cadence and condition without generating a dose: $source", fixture => {
@@ -326,6 +336,62 @@ describe("conditional administration daughter order", () => {
       }
       expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
         timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([]);
+    }
+  });
+
+  it.each([false, true])("keeps a provider's subject-led modal and selected Amount (measured: %s)", measured => {
+    const code = "clinictake";
+    const clinictake = { ...getMedicationInstructionAction("take")!, code, aliases: [code],
+      administrationMethod: { system: "urn:clinic", code: "clinic-method" } };
+    const source = "If nausea, you may clinictake" + (measured ? " 1 tablet" : "") + " before dinner twice daily.";
+    const result = parseSig(source, { locale: "en", instructionActionMap: { clinictake } });
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+      const { fhir } = projectCanonicalCourse(course);
+      expect(fhir).toHaveLength(1);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      const action = graph?.actions.find(frame => frame.predicate.lemma === code);
+      expect(action?.modality).toBe(AdviceModality.May);
+      if (measured) {
+        expect(fhir[0]).toMatchObject({ asNeeded: true, asNeededFor: [{ text: "nausea" }],
+          method: { coding: [{ system: "urn:clinic", code: "clinic-method" }] },
+          doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+          timing: { repeat: { frequency: 2, when: ["ACV"] } } });
+      } else {
+        expect(graph?.relations).toContainEqual(expect.objectContaining({
+          kind: "if", condition: expect.objectContaining({ text: "nausea" })
+        }));
+        expect(action?.args).toEqual(expect.arrayContaining(["CV", "BID"].map(normalized =>
+          expect.objectContaining({ role: AdviceArgumentRole.Time, normalized }))));
+        expect(fhir[0].doseAndRate).toBeUndefined();
+        expect(fhir[0].timing).toBeUndefined();
+        expect(fhir[0].asNeeded).not.toBe(true);
+      }
+    }
+  });
+
+  it("does not lend a subject-led advisory condition or cadence to its independent measured successor", () => {
+    const source = "If nausea, you may take before dinner twice daily. Take 1 tablet at 08:00.";
+    const result = parseSig(source);
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+      const { fhir } = projectCanonicalCourse(course);
+      expect(fhir).toHaveLength(2);
+      expect(fhir[0].doseAndRate).toBeUndefined();
+      expect(fhir[0].timing).toBeUndefined();
+      expect(fhir[1]).toMatchObject({
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { timeOfDay: ["08:00:00"] } }
+      });
+      expect(fhir[1].asNeeded).not.toBe(true);
+      const advice = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(advice?.relations).toContainEqual(expect.objectContaining({
+        kind: "if", condition: expect.objectContaining({ text: "nausea" })
+      }));
     }
   });
 
