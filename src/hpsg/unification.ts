@@ -4364,10 +4364,18 @@ export function independentNominalDirective(value: HpsgSynsem, options?: ParseOp
     return durationProcedure(value) === frame && selectedProcedureHead(value, frame) &&
       independentProcedureNominal(frame, options, withTime) ? frame : undefined;
   if (site) return;
-  if (!method && independentProcedureNominal(frame, options, withTime) &&
-      value.valence.instructionDirectives?.some(d => d.frame === frame && !d.dependent && !d.activityForm &&
-        (frame.args.length ? frame.args[frame.args.length - 1].span?.end : d.head.end) === frame.span.end))
-    return frame;
+  if (!method && independentProcedureNominal(frame, options, withTime)) {
+    // Roles can be canonicalized independently of word order. A selected
+    // argument at this source edge closes the frame, whichever role it fills.
+    let closedEdge = false;
+    for (const argument of frame.args) if (argument.span?.end === frame.span.end) {
+      closedEdge = true;
+      break;
+    }
+    for (const directive of value.valence.instructionDirectives ?? [])
+      if (directive.frame === frame && !directive.dependent && !directive.activityForm &&
+          (frame.args.length ? closedEdge : directive.head.end === frame.span.end)) return frame;
+  }
   const row = instructions?.length === 1 ? instructions[0] : undefined;
   const direct = method ? method.headClass === "procedure" && selectedActionOwnsMethod(frame, method) :
     row?.attachment === "independent" && row.frames?.length === 1 &&

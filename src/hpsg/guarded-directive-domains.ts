@@ -96,7 +96,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
   return context.tokens[lo]?.sourceEnd === end && !!intrinsicConditionMarkerAt(context, lo + 1);
 }
 
-import { dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isRepeatTime, repeatCourse } from "./cadence-argument";
+import { dependentRepeatLimit, isCadenceArgument, isIndicatedRepeatEvent, isRepeatOccurrence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { elapsedRepeatHead, selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
@@ -6555,7 +6555,8 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
         argument.span.start >= argument.span.end) return;
     if (argumentShape === "closed-arguments") {
       if (localNominal === action && (ownsProcedureIndication(action, argument) ||
-          isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Object && argument.relation &&
+          isCadenceArgument(argument) || isIndicatedRepeatEvent(argument) ||
+          argument.role === AdviceArgumentRole.Object && argument.relation &&
           !argument.quantity && !argument.medicationReferenceI18n && !argument.administrationSiteReference)) continue;
       // Read local measured and nominal complements, not a reference
       // whose actual antecedent may lie in the other sequence member.
@@ -6932,7 +6933,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scope-predicate" && !b.clinical)
         return composeScopePredicateConstraint(a.localNeed, b);
       const receiver = a.kind === "procedure-sequence" ? b.kind === "scalar-unification" &&
-        b.procedureCadence && a.localNeed || undefined : a;
+        (b.procedureCadence || position) && a.localNeed || undefined : a;
       if ((receiver?.kind === "scalar-unification" || receiver?.kind === "guarded-scalar" && receiver.localProcedureScope) && b.kind === "scalar-unification" &&
           ((receiver.procedureCadence === "owner" || receiver.procedureCadence === "indicated") &&
             (b.procedureCadence === "operand" || b.procedureCadence === "count" ||
@@ -6949,9 +6950,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (receiver.localCalendarSlots ?? 0) | (position || 0));
         if (receiver.kind === "guarded-scalar") return guardedScalarDescriptor(retainLocalProcedureScope(result));
         const seq = a.kind === "procedure-sequence" ? a : receiver.procedureSequence;
-        // A selected calendar position can retain a separate Temporal constraint.
-        // The sparse sequence columns do not carry that independent obligation.
-        const refined = !position && seq && refineLocalSequenceMember(seq, result.type, result.traits, end, context.tokens[end - 1].sourceEnd);
+        // A point clock is discharged into the Action. A selected day can
+        // retain a separate Temporal constraint; that must not project away.
+        const closedTime = !position || position === LocalProcedureCalendar.Clock &&
+          !((receiver.localCalendarSlots ?? 0) & LocalProcedureCalendar.Day);
+        const refined = closedTime && seq && refineLocalSequenceMember(seq, result.type, result.traits, end, context.tokens[end - 1].sourceEnd);
         return refined ? withSequenceMember(result, refined) : result;
       }
       const measureDelimiter = a.kind === "procedure-sequence-marker" ? a :
