@@ -507,3 +507,18 @@ it("shares native positions across compact Thai meal compounds instead of their 
     }
   }
 }, 30000);
+it.each([". Then ", ", then "])("composes a later measured phase without splitting native Event conjunction (%s)", delimiter => {
+  const result = parseSig(distinctPositions.slice(0, -1) + delimiter + "take 2 capsules nightly.");
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(result)) {
+    const { stages } = importCanonicalCourse(wire);
+    expect(stages.map(stage => stage.administrations.map(row => [row.amounts?.[0].quantity.value,
+      row.schedule?.recurrence?.frequency, row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset,
+      row.schedule?.recurrence?.courseLength?.value])))
+      .toEqual([[[1, 1, ["ACM"], 30, 5], [1, 1, ["PCV"], 60, 5]], [[2, 1, ["NIGHT"], undefined, undefined]]]);
+    const due = nextDueDosesDetailed(wire, { ...query, limit: 12,
+      eventClock: { ACM: "08:00", PCV: "20:00", NIGHT: "22:00" } });
+    expect(due.slice(9, 11).map(d => [d.time, d.administration.amounts?.[0].quantity.value]))
+      .toEqual([["2027-01-05T21:00:00+00:00", 1], ["2027-01-06T22:00:00+00:00", 2]]);
+  }
+});

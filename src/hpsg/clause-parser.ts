@@ -13025,7 +13025,9 @@ function closedCalendarCoverage(context: HpsgClauseContext, starts: LexicalBound
 /** Discover authored separators from registered terminal signs. A hard
  * separator is not itself proof that a selected dependent cannot cross. */
 function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalBoundaries,
-  includeTerminal = false, keepClosedDependents = false, includeClosedSequence = false): HpsgSign[] | undefined {
+  includeTerminal = false, keepClosedDependents = false,
+  includeClosedSequence: boolean | ((previous: HpsgSign | undefined, link: HpsgSign) => boolean) = false
+): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
   for (let i = 1; i < stop; i++) {
@@ -13033,6 +13035,16 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
     if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1) continue;
     const sentence = isSentenceBoundaryChar(context.state.input, token.sourceStart);
     const row = starts[i];
+    if (typeof includeClosedSequence === "function") {
+      const sequence = alignedSequenceLink(starts, i);
+      if (sequence && sequence.span.end > i + 1 && sequence.span.end < limit &&
+          !sequence.synsem.cont.instructionRelationMarkers![0].implicit &&
+          includeClosedSequence(marks[marks.length - 1], sequence)) {
+        marks.push(sequence);
+        i = sequence.span.end - 1;
+        continue;
+      }
+    }
     if (!sentence && (!includeClosedSequence || !hardConditionDelimiter(token) ||
         !row?.some(({ sign }) => sign && implicitSequenceDelimiter(sign)))) continue;
     let link: HpsgSign | undefined, dependentEnd: number | undefined;
@@ -14551,7 +14563,17 @@ function witnessedCourseEvent(context: HpsgClauseContext, starts: LexicalBoundar
 /** The same grounded source interface lets the chart rank each local
  * operand once before the original utterance relation folds them. */
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  let cuts = authoredSentenceDelimiters(context, starts, false, true, true);
+  const attachedAnnexes = new Map<HpsgSign, Annex>();
+  let cuts = authoredSentenceDelimiters(context, starts, false, true, (preceding, sequence) => {
+    // An overt delimiter is not by itself a license to split dependent
+    // phases. This product can expose its original marker after the
+    // preceding locally grounded annex, whose actual receipt it owns.
+    if (!preceding || !terminalDelimiter(preceding) || !canPlanNativeUnification(context.deps)) return false;
+    const annex = localAnnex(preceding, preceding.span.end, sequence.span.start);
+    if (!annex) return false;
+    attachedAnnexes.set(preceding, annex);
+    return true;
+  });
   // A separator that actually marks a dependent is internal to the local
   // operand. Retain a boundary whenever any consuming rival could be
   // independent; the ordinary chart still owns competing interpretations.
@@ -14733,7 +14755,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const preceding = i ? scopes[i - 1] : undefined;
     if (!coordinate && canPlanNativeUnification(context.deps) && preceding &&
         !preceding.signed && !preceding.annex && preceding.link && terminalDelimiter(preceding.link)) {
-      const annex = localAnnex(preceding.link, start, end);
+      const selected = attachedAnnexes.get(preceding.link);
+      const annex = selected?.source.span.start === start && selected.source.span.end === end
+        ? selected : localAnnex(preceding.link, start, end);
       if (annex) {
         dependentStarts.add(start);
         scopes.push({ start, end, link: cut, annex, proof: annex.source });
