@@ -1978,8 +1978,8 @@ function measuredProhibition(sign: HpsgSign): boolean {
 /** A delimited measured prohibition is a complete instruction. The
  * Amount belongs to the last signed predicate, including under shared
  * negation. It supplies no administration before the next Method. */
-function frontedMeasuredWarning(sign: HpsgSign): boolean {
-  if (sign.span.start !== 0) return false;
+function frontedMeasuredWarning(sign: HpsgSign, context?: HpsgClauseContext): boolean {
+  if (context && !beginsIndependentDirective(context, sign.span.start)) return false;
   const actions = sign.synsem.valence.instructionActions;
   if (!actions?.length) return false;
   const last = actions[actions.length - 1];
@@ -18079,12 +18079,12 @@ function independentWarningAdvice(sign: HpsgSign): boolean {
 
 /** An independent directive can own a subsequent marked warning.
  * Its own guard has already selected all of its consequents. */
-function independentInstructionBody(sign: HpsgSign, adjunct?: HpsgSign): boolean {
+function independentInstructionBody(sign: HpsgSign, context?: HpsgClauseContext, adjunct?: HpsgSign): boolean {
   if (frontedInstructionHead(sign) || scopedSafetyInstruction(sign) && closed(sign)) return true;
   // A closed prohibition can also head an independent warning sequence.
   // A delimiter that coordinates both signed heads belongs to their
   // existing list construction. A free separator supplies only scope.
-  if (sign.span.start || !independentInstructionHead(sign, true)) return false;
+  if (!frontedMeasuredWarning(sign, context) && (sign.span.start || !independentInstructionHead(sign, true))) return false;
   if (!adjunct) return true;
   const boundary = adjunct.synsem.cont.clinicalAdjunct?.programBoundary;
   return !!boundary?.implicit && !implicitCoordinationDelimiter(connectiveSigns.get(boundary));
@@ -18997,7 +18997,7 @@ function extendCore(
   }
   let value = phrase.synsem.cont.utterance ??
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeStop(adjunct) || headSide === "left" && postposedAuthoredText(adjunct, context)) &&
-      (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, adjunct)) ? utterance(phrase) : undefined);
+      (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, context, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   // An independent instruction may be retained as advice on the previous
   // member. Its following cadence cannot jump backwards over that authored head.
@@ -21149,8 +21149,8 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       if (!recipient) {
         if (closedTerminalInstruction(sign)) roles |= UtteranceRole.Terminal;
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
-        if (weekdayProcedure(sign) || independentInstructionBody(sign) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
-        if (frontedMeasuredWarning(sign)) roles |= UtteranceRole.BeforeIndependent;
+        if (weekdayProcedure(sign) || independentInstructionBody(sign, context) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
+        if (frontedMeasuredWarning(sign, context)) roles |= UtteranceRole.BeforeIndependent;
         if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
         // An open Method may still select an entire meal pattern.
         if (!scopeOperand(sign)) return roles | ports;
@@ -21204,7 +21204,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   } else if (!a.span.start && a.synsem.valence.instructionActions?.length === 1) {
     left |= UtteranceRole.Pending;
   }
-  if (n.administration || weekdayProcedure(a) || independentInstructionBody(a)) left |= UtteranceRole.Following;
+  if (n.administration || weekdayProcedure(a) || n.independentInstructionHost) left |= UtteranceRole.Following;
   if (n.adjunct) {
     if (!n.postposedText) left |= UtteranceRole.BeforePhrase | n.frontedPendingRight;
     if (a.synsem.valence.instructionWithholding?.length) left |= UtteranceRole.Warning;
@@ -25356,7 +25356,8 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody,
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight,
         closedSignedWarning: source.signedAlternative === "closed-action" && source.signedNegative || undefined },
-      nativeRoles: { left: closedDirectivePorts.read(source), right: UtteranceRole.AfterPhrase } };
+      nativeRoles: { left: closedDirectivePorts.read(source) | (source.signedAlternative === "closed-action" &&
+        source.signedNegative && beginsIndependentDirective(context, start) ? UtteranceRole.Following : 0), right: UtteranceRole.AfterPhrase } };
   }
   if (!read || read.kind !== "scalar-modifier" && read.kind !== "scalar-administration" && read.kind !== "scalar-recipient" && read.kind !== "marked-bound-modifier") return null;
   // A clock on a concrete event is not an incomplete weekly position.
@@ -30475,6 +30476,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (left.postposedHold) return { ...read, postposedHold: true, key: read.key + ":postposed-hold" };
     return left.independentAdvice ? { ...read, independentAdvice: true, key: read.key + ":advice" } : read;
   }
+  if (!state.pending && left.stage === "terminal-directive-observation" &&
+      right.stage === "implicit-delimiter" && end === context.limit && !left.outerPending &&
+      !left.leadingGuard && !left.prefix && !left.directiveAlternative) return left;
   if (!state.pending && left.stage === "instruction-text" && right.stage === "terminal-directive-observation")
     return terminalDirectiveBound(left.featureBound + right.featureBound);
   if (!state.pending && left.stage === "detached-amount" &&
@@ -30582,7 +30586,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
           (right.selectedPosition || !left.source.directiveScope && !left.receiving.requiredSite &&
             !left.receiving.withholdingTarget && !left.receiving.unmeasured &&
             left.source.pendingEnd === undefined &&
-            left.receiving.doseRange.end <= context.tokens[split].sourceStart)) || left.source.measuredProhibition) &&
+            left.receiving.doseRange.end <= context.tokens[split].sourceStart)) || left.source.measuredProhibition ||
+        left.source.signedAlternative === "closed-action" && left.source.signedNegative && beginsIndependentDirective(context, start)) &&
       right.stage === "marked-directive-observation" && !state.pending) {
     const receipt = receivedDirective(state, left.source, right);
     const read = left.receiving;
@@ -32069,7 +32074,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined;
     const s = sign.synsem;
     const guarded = !isAdministration && !connective && guardedInstruction(sign);
-    const measuredWarning = frontedMeasuredWarning(sign);
+    const measuredWarning = frontedMeasuredWarning(sign, context);
     // Daughter licensing is independent of whether rank bounds are available.
     const frontedPendingRight = frontedSlots(sign, guarded, context) |
       (measuredWarning ? UtteranceRole.BeforeIndependent : 0);
@@ -32077,6 +32082,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const nativeConstraints: NativeUtteranceConstraints = {
       dependentManner: dependentUtteranceManner(sign, context) ? true : undefined,
       administration: isAdministration, postposedText: postposedText ? true : undefined,
+      independentInstructionHost: !isAdministration && independentInstructionBody(sign, context) ? true : undefined,
       postposedMaterialAdjunct: closedMaterialProcedure(sign, context.options) || undefined,
       durationBoundRate: durationBoundRateOwner(sign)?.span,
       frontedCommand: frontedCommandOperand(sign),
@@ -32269,8 +32275,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return make(undefined, undefined, left.members + right.members);
     const adjunctInput = (leftComposed || ac?.administration && (bc?.conditionedCalendar || bc?.selectedCalendarTarget)) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
-        markedInstructionWarning(b) && (a ? independentInstructionBody(a, b) :
-          !_start && ac?.measuredProhibition || ac?.independentInstructionHost)) &&
+        markedInstructionWarning(b) && (a ? independentInstructionBody(a, context, b) :
+          beginsIndependentDirective(context, _start) && (ac?.measuredProhibition || ac?.closedSignedWarning) || ac?.independentInstructionHost)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b) ||
         bc?.postposedText) ? right :
       a && b && rightAdministration && frontedCalendarWarning(a) ? left : undefined;
@@ -32537,7 +32543,7 @@ export function utterancePhraseRule(
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: closedTerminalInstruction, right: sign => sign.type === "connector-sign" ||
       sign.synsem.cont.eventSyntax?.kind === "positions" },
-    { left: independentInstructionBody, right: markedInstructionWarning },
+    { left: sign => independentInstructionBody(sign), right: markedInstructionWarning },
     { left: weekdayProcedure, right: sign => Boolean(eventCalendarTargets(sign)) },
     { left: frontedCalendarWarning, right: administrationDaughter },
     { left: administrationDaughter, right: sign => closedMaterialProcedure(sign) || sign.type === "utterance-adjunct-phrase" ||
@@ -32704,7 +32710,7 @@ export function utterancePhraseRule(
       return makeMother(left, right, Object.assign({}, body, { pending: connective }), context, this.id, acceptMother);
     }
     const pending = right.synsem.cont.utterance?.pending;
-    if (pending?.kind === "independent" && pending.implicit && frontedMeasuredWarning(left)) {
+    if (pending?.kind === "independent" && pending.implicit && frontedMeasuredWarning(left, context)) {
       const marker = connectiveSigns.get(pending);
       const delimiters = marker?.synsem.cont.instructionRelationMarkers;
       if (delimiters?.length === 1 && marker && marker.span.start === left.span.end) {

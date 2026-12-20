@@ -13134,12 +13134,13 @@ function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundar
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
-  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination") => void
+  allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination") => void,
+  signed?: ReturnType<typeof localSignedSentence>
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
-  let anchored = false, covered = start, witnessed = start, localInstructionStart = end;
+  let anchored = !!signed, covered = start, witnessed = start, localInstructionStart = end;
   let localDay = false, localDayConjunction = false, hasLocalReference = false;
   if (requireIndependentSupport && allowSelectedLocalInstruction && retainPhaseDependencies) {
     scan: for (let i = start; i < end; i++) {
@@ -13224,6 +13225,7 @@ function groundedSentenceRegion(
         const condition = valence.instructionCondition;
         if (condition && (condition.alternative || condition.symptomOnset || condition.antecedent ||
             condition.sourceStart < sourceStart || condition.sourceEnd > sourceEnd)) return false;
+        if (signed && (cont.guard || cont.condition || valence.instructionConditionAntecedents?.length)) return false;
         for (const frame of valence.instructionActions ?? []) {
           if (frame.span.start < sourceStart || frame.span.end > sourceEnd) return false;
           for (const arg of frame.args)
@@ -13254,7 +13256,9 @@ function groundedSentenceRegion(
       // clock/event word spans both lexical branches. This lexical
       // certificate observes no bound choice, so leave the full
       // native obligation visible until its scoped product is proved.
-      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart ||
+      const localSignedLink = !!signed && cont.coordinationMarker?.coordination === "disjunction" &&
+        signed.links.has(cont.coordinationMarker);
+      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink ||
           head.schedule?.eventAlternatives?.length ||
           syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return false;
       let ownedEvent = !syntax;
@@ -13353,7 +13357,8 @@ function groundedSentenceRegion(
           (head.method || head.dose || head.schedule && ownedEvent || witnessedArgument || localDayPredicate ||
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
            connective || cont.coordinationMarker?.implicit || localConjunction ||
-           introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context)))
+           introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context) || localSignedLink ||
+           signed && valence.instructionActions?.[0] && signed.owners.has(selectedActionOrigin(valence.instructionActions[0]))))
         witnessed = Math.max(witnessed, sign.span.end);
     }
   }
@@ -13574,6 +13579,51 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
   return combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
 }
 
+/** Observe the actual registered Action/coordinator incidence at this
+ * independent boundary. It proposes local demand, not an interpretation:
+ * original packed Work must return every signed owner, Amount and link. */
+function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  type Link = NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
+  const members: AdviceFrame[] = [], separators: Link[] = [];
+  const owners = new Set<AdviceFrame>(), links = new Set<Link>();
+  let at = start;
+  for (;;) {
+    let owner: AdviceFrame | undefined;
+    for (const { sign } of starts[at] ?? []) {
+      const directives = sign?.synsem.valence.instructionDirectives;
+      if (!sign || directives?.length !== 1) continue;
+      const d = directives[0], frame = d.frame;
+      if (frame.span.start !== context.tokens[at].sourceStart || frame.modality) continue;
+      if (d.dependent || d.complementRelation || (at === start
+        ? !d.explicit || frame.polarity !== AdvicePolarity.Negate
+        : d.explicit || frame.polarity)) return;
+      const actual = selectedActionOrigin(frame);
+      if (owner && owner !== actual) return;
+      owner = actual;
+    }
+    if (!owner) return;
+    owners.add(owner);
+    members.push(owner);
+    let cursor = at;
+    while (cursor < end && context.tokens[cursor].sourceEnd < owner.span.end) cursor++;
+    if (cursor === end || context.tokens[cursor].sourceEnd !== owner.span.end) return;
+    if (++cursor === end) break;
+    let after: number | undefined, link: Link | undefined;
+    for (const { sign } of starts[cursor] ?? []) {
+      const marker = sign?.synsem.cont.coordinationMarker;
+      if (!sign || marker?.coordination !== "disjunction" || marker.implicit || !marker.sourceRange) continue;
+      if (after !== undefined && (after !== sign.span.end || !equalStructuredValues(link, marker))) return;
+      links.add(marker);
+      link = marker;
+      after = sign.span.end;
+    }
+    if (!link || after === undefined || after >= end) return;
+    separators.push(link);
+    at = after;
+  }
+  if (members.length > 1) return { members, separators, polarity: AdvicePolarity.Negate, owners, links } as const;
+}
+
 /** The same grounded source interface lets the chart rank each local
  * operand once before the original utterance relation folds them. */
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -13581,24 +13631,41 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   if (!cuts) return;
   const ends = new Int32Array(context.limit + 1);
   const scalarEnds = new Map<number, number>();
-  const scopes: { start: number; end: number; link?: HpsgSign }[] = [];
-  let start = 0;
+  const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
+  let start = 0, allMeasured = true, hasSigned = false;
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
   for (let i = 0; i <= cuts.length; i++) {
     const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
+    const signed = localSignedSentence(context, starts, start, end);
     let scalar = false, coordinated = false;
     if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, kind => {
       if (kind === "scalar") scalar = true;
       else coordinated = true;
-    }) || !coordinated && !scalar) return;
+    }, signed)) return;
+    allMeasured &&= coordinated || scalar;
     if (scalar && !coordinated) scalarEnds.set(start, end);
-    scopes.push({ start, end, link: cut });
+    hasSigned ||= !!signed;
+    scopes.push({ start, end, link: cut, signed });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;
   }
+  if (!hasSigned && !allMeasured) return;
   if (terminal) ends[terminal.span.start] = terminal.span.end;
+  const signedScopes = new Map<number, NonNullable<ReturnType<typeof localSignedSentence>>>();
+  const signedOwners = new Set<AdviceFrame>();
+  for (const scope of scopes) if (scope.signed) {
+    signedScopes.set(scope.start, scope.signed);
+    for (const owner of scope.signed.members) signedOwners.add(owner);
+  }
+  const localSigned = (sign: HpsgSign, scope: NonNullable<ReturnType<typeof localSignedSentence>>) => {
+    const { valence, nonlocal } = sign.synsem;
+    const actions = valence.instructionActions, edges = valence.instructionCoordinations;
+    return actions?.length === scope.members.length && !!edges &&
+      edges.length === scope.separators.length && !sign.warnings?.length && !nonlocal?.scopeRequirements?.length &&
+      selectedDirectiveClosure(sign).closed && ownsSignedMembers(actions, edges, scope);
+  };
   let local = true;
   const closed = (sign: HpsgSign) => {
     const utterance = sign.synsem.cont.utterance;
@@ -13630,14 +13697,40 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     unrestricted(start: number, end: number) { return end <= ends[start]; },
     admits(start: number, end: number) { return !local || end <= ends[start]; },
     admitsStaged(start: number, end: number) { return !local || end <= ends[start]; },
-    owns: closed,
+    owns(sign: HpsgSign) {
+      if (!hasSigned) return closed(sign);
+      const value = sign.synsem.cont.utterance;
+      if (!value || value.pending || sign.synsem.nonlocal?.scopeRequirements?.length || sign.warnings?.length)
+        return false;
+      const seen = new Set<AdviceFrame>();
+      for (const recipient of value.members) {
+        for (const action of recipient.synsem.valence.instructionActions ?? []) {
+          const owner = selectedActionOrigin(action);
+          if (!signedOwners.has(owner)) continue;
+          if (action.polarity !== AdvicePolarity.Negate || seen.has(owner)) return false;
+          seen.add(owner);
+        }
+      }
+      return seen.size === signedOwners.size;
+    },
     completeProduct(inventory: LexicalBoundaries, unique: (readings: HpsgSign[]) => HpsgSign | undefined,
       rank: (readings: HpsgSign[], end: number, marker?: HpsgSign, start?: number) => HpsgSign | undefined) {
       const before = local;
       local = false;
       context.writeLiveProperty?.(domain, "local", before, local);
-      const link = (left: HpsgSign, right: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, left, right);
-      const root = completeClosedNativeProduct(scopes, inventory, closed, candidates => {
+      const link = (left: HpsgSign, right: HpsgSign) => {
+        const owners = signedScopes.get(right.span.start);
+        const relation = terminalDelimiter(left) && owners && localSigned(right, owners)
+          ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
+        return registeredNativeDaughter(relation, context, left, right);
+      };
+      const root = completeClosedNativeProduct(scopes, inventory, (sign, scope) => scope.signed
+        ? localSigned(sign, scope.signed) : closed(sign) || hasSigned &&
+          !!sign.synsem.head.dose?.actionBinding && !sign.synsem.head.dose.unresolvedAmount && !sign.synsem.head.dose.defaulted &&
+          !sign.synsem.nonlocal?.scopeRequirements?.length && !sign.warnings?.length &&
+          !sign.synsem.head.schedule?.timingReference && selectedDirectiveClosure(sign).closed, candidates => {
+        if (candidates.length && (signedScopes.has(candidates[0].span.start) ||
+            hasSigned && !candidates[0].synsem.cont.utterance)) return unique(candidates);
         const closed: HpsgSign[] = [];
         const sources = new Map<HpsgSign, HpsgSign>();
         for (const candidate of candidates) {
@@ -13649,7 +13742,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           const completed = completeLocalUtterance(candidate, context);
           if (!completed) continue;
           let reference = false;
-          for (const member of candidate.synsem.cont.utterance!.members)
+          for (const member of candidate.synsem.cont.utterance?.members ?? [])
             if (member.synsem.head.schedule?.timingReference) { reference = true; break; }
           if (completed.synsem.cont.utterance!.members.some(member => member.synsem.head.schedule?.timingReference))
             continue;
@@ -18579,7 +18672,8 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
 }
 
 function ownsSignedMembers(actions: readonly AdviceFrame[],
-  edges: NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>, proof: ClosedActionMembership): boolean {
+  edges: NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>,
+  proof: Pick<ClosedActionMembership, "members" | "separators" | "polarity">): boolean {
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i], left = actions[i], right = actions[i + 1];
     const anchor = proof.separators[i], frame = proof.members[i];
