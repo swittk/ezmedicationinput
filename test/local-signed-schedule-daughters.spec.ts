@@ -56,3 +56,33 @@ it("does not assign the negative instruction's quantity or Time to a later execu
     ]));
   }
 });
+
+it.each([4, 8, 16])("keeps every independent procedure and signed quantity in %i independent sentences", count => {
+  const group = ["Wash the hands after dinner", "Do not take 2 tablets at noon",
+    "Zindle the face after lunch", "Do not give 1 capsule at 08:00"];
+  const p = parseSig(Array.from({ length: count }, (_, i) => group[i % group.length]).join(". "), options);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const format of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(format)));
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(count / 2);
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index], custom = index % 2 !== 0, graph = row.syntax?.instructionGraph;
+      expect(row.method?.text).toBe(custom ? "Zindle" : "Wash");
+      expect(row.schedule?.recurrence?.anchors).toEqual([custom ? "PCD" : "PCV"]);
+      expect(row.amounts ?? []).toHaveLength(0);
+      expect(graph?.opaqueSpans ?? []).toHaveLength(0);
+      expect(graph?.actions).toHaveLength(2);
+      const [positive, negative] = graph!.actions;
+      expect(positive.predicate.lemma).toBe(custom ? "clinic-zindle" : "wash");
+      expect(positive.polarity).toBeUndefined();
+      expect(positive.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "site", normalized: custom ? "face" : "hands" }),
+        expect.objectContaining({ role: "time", normalized: custom ? "CD" : "CV" })]));
+      expect(negative).toMatchObject({ predicate: { lemma: custom ? "give" : "take" }, polarity: "negate",
+        args: expect.arrayContaining([
+          expect.objectContaining({ role: "amount", quantity: { value: custom ? 1 : 2, unit: custom ? "cap" : "tab" } }),
+          expect.objectContaining({ role: "time", normalized: custom ? "08:00:00" : "NOON" })]) });
+    }
+  }
+});

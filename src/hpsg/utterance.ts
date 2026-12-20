@@ -2506,8 +2506,24 @@ function independentClosedWarningBody(left: HpsgSign, right: HpsgSign, context: 
   const link = utteranceLink(left), body = right.synsem.cont.utterance;
   if (link?.kind !== "independent" || !link.implicit || link.condition ||
       body?.pending && connectiveSigns.get(body.pending) !== left) return false;
-  if (context && isSentenceBoundaryChar(context.state.input, link.sourceRange.start) &&
-      (body ? closedSignedSentenceRun(body, context) : signedSentenceOperand(right, context))) return true;
+  if (context && isSentenceBoundaryChar(context.state.input, link.sourceRange.start)) {
+    if (body && !body.pending && !right.synsem.nonlocal?.scopeRequirements?.length && !right.warnings?.length) {
+      // The original Utterance already attached this marked adjunct to its own
+      // earlier member. Its inherited boundary is not an open attachment site
+      // for the preceding sentence; keep the independent Utterance reading.
+      const boundary = right.synsem.cont.clinicalAdjunct?.programBoundary;
+      if (boundary && closed(right)) {
+        for (const adjunct of body.adjuncts ?? []) {
+          if (adjunct.boundaryPending || adjunct.pendingPhaseQualifier ||
+              adjunct.synsem.cont.clinicalAdjunct?.programBoundary !== boundary) continue;
+          if (body.members[adjunct.from].sourceRange.start < boundary.sourceRange.start &&
+              boundary.sourceRange.start === adjunct.sourceRange.start &&
+              adjunct.sourceRange.end <= body.members[adjunct.to].sourceRange.end) return true;
+        }
+      }
+    }
+    if (body ? closedSignedSentenceRun(body, context) : signedSentenceOperand(right, context)) return true;
+  }
   if (!body) return false;
   if (body.links.length || body.members.length !== 1) return false;
   const member = body.members[0], { head, valence, cont } = member.synsem;

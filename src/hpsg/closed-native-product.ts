@@ -1,3 +1,4 @@
+import { equalStructuredValues } from "../stable-structure";
 import { nativeCombinationStrategies } from "./native-combination-registry";
 import type { HpsgSign } from "./signature";
 
@@ -69,7 +70,13 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
       choices.push(sign);
     };
     for (const { sign } of inventory[scope.start] ?? []) {
-      if (sign === scope.proof) seenProof = true;
+      // The forest can materialize the same deduction a second time. Keep its
+      // actual chart witness; a second vote for the identical proof is not
+      // ambiguity. Equal meaning alone is insufficient: distinct evidence,
+      // source ownership, construction or rank must still compete.
+      if (!seenProof && sign && scope.proof && (sign === scope.proof ||
+          sign.span.end === scope.proof.span.end && sign.synsem === scope.proof.synsem &&
+          equalStructuredValues(sign, scope.proof))) seenProof = true;
       consider(sign);
     }
     // Register the actual local deduction alongside every chart alternative.
