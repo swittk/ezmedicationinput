@@ -12,6 +12,46 @@ export interface ClosedNativeScope {
 
 type NativeInventory = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
+type LocalProduct = {
+  localOperandSpans: readonly ClosedNativeScope[];
+  admits(start: number, end: number): boolean;
+  unrestricted(start: number, end: number): boolean;
+  owns(sign: HpsgSign): boolean;
+  completeProduct(inventory: NativeInventory, unique: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | undefined;
+};
+
+/** A certified product can be a daughter of another product. Read its actual
+ * operands once and present its native result to the parent. An unavailable
+ * or ambiguous daughter never licenses an early result. */
+export function factorNativeOperands(scopes: readonly ClosedNativeScope[],
+  inspect: (scope: ClosedNativeScope) => LocalProduct | undefined) {
+  let products: Map<number, LocalProduct> | undefined;
+  for (const scope of scopes) {
+    const child = inspect(scope);
+    if (child) (products ??= new Map()).set(scope.start, child);
+  }
+  if (!products) return;
+  const children = products, owners: (LocalProduct | undefined)[] = [], spans: ClosedNativeScope[] = [];
+  for (const scope of scopes) {
+    const child = children.get(scope.start);
+    if (!child) { spans.push(scope); continue; }
+    for (const member of child.localOperandSpans) spans.push(member);
+    for (let i = scope.start; i < scope.end; i++) owners[i] = child;
+  }
+  return { spans, admits: (start: number, end: number) => owners[start]?.admits(start, end) !== false,
+    unrestricted: (start: number, end: number) => owners[start]?.unrestricted(start, end) !== false,
+    collect(inventory: NativeInventory, unique: (readings: HpsgSign[]) => HpsgSign | undefined) {
+      const rows = inventory.slice();
+      for (const [start, child] of children) {
+        const sign = child.completeProduct(inventory, unique);
+        if (!sign || !child.owns(sign)) return;
+        rows[start] = [...(inventory[start] ?? []), { sign }];
+      }
+      return rows;
+    }
+  };
+}
+
 // Emit two adjacent intervals and their union once per internal edge.
 // The right interval always starts with the member after its own marker.
 export function orderedIntervals(count: number,

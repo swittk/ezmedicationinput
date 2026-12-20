@@ -33,8 +33,9 @@ interface Member {
  * rest of that member. Keep every internal parse and every combination
  * of the closed members in the native chart. */
 export function conditionalDirectives(context: HpsgClauseContext, starts: Daughters,
-  adjacency?: HpsgPhraseRule<HpsgClauseContext>, program?: HpsgPhraseRule<HpsgClauseContext>) {
-  const { limit, tokens } = context;
+  adjacency?: HpsgPhraseRule<HpsgClauseContext>, program?: HpsgPhraseRule<HpsgClauseContext>,
+  scope?: Readonly<{ start: number; end: number }>) {
+  const { tokens } = context, origin = scope?.start ?? 0, limit = scope?.end ?? context.limit;
   if (context.clinicalCache.procedureSpans?.pending?.length) return;
   function directive(start: number) {
     let body = limit;
@@ -96,17 +97,17 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     if (last !== action.span.end) return;
     return { start, body, end, action, predicates, predicateBodyEnd, measuredGuard, crossing, embedded };
   }
-  const first = directive(0);
+  const first = directive(origin);
   if (!first) return;
-  if (starts.some(row => row?.some(x => x.sign?.synsem.cont.clinicalAdjunct?.treatmentPause))) {
+  if (!scope && starts.some(row => row?.some(x => x.sign?.synsem.cont.clinicalAdjunct?.treatmentPause))) {
     const bounded = boundedGuardDomains(context, starts, first, directive);
     if (bounded) return bounded;
   }
   const members: Member[] = [];
   let crossing: number[] | undefined;
-  let start = 0, marker: HpsgSign | undefined, closing: HpsgSign | undefined;
+  let start = origin, marker: HpsgSign | undefined, closing: HpsgSign | undefined;
   while (start < limit) {
-    const head: ReturnType<typeof directive> = start ? directive(start) : first;
+    const head: ReturnType<typeof directive> = start === origin ? first : directive(start);
     if (!head || head.embedded) return;
     const { body, action, predicates, predicateBodyEnd, measuredGuard } = head;
     if (head.crossing) for (const edge of head.crossing) (crossing ??= []).push(edge);
@@ -255,10 +256,10 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     }
   }
   if (members.length < 2) return;
-  const localEnd = new Int32Array(limit), complete = new Uint8Array(limit + 1);
+  const width = limit - origin, localEnd = new Int32Array(width), complete = new Uint8Array(width + 1);
   for (const member of members) {
-    localEnd.fill(member.end, member.marker ? member.start - 1 : member.start, member.end);
-    complete[member.end] = 1;
+    localEnd.fill(member.end, member.start - origin - Number(!!member.marker), member.end - origin);
+    complete[member.end - origin] = 1;
   }
   if (crossing) {
     const edges = new Set<number>();
@@ -270,7 +271,7 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     }
     for (const edge of crossing) if (!edges.has(edge)) return;
   }
-  if (closing) complete[limit] = 1;
+  if (closing) complete[width] = 1;
   function ownsTarget(m: Member, condition: HpsgConditionFeature | HpsgClosedInstructionCondition, action: AdviceFrame): boolean {
     if (condition.sourceStart !== tokens[m.start].sourceStart || condition.sourceEnd !== m.predicateEnd ||
         condition.targetStart !== m.action.span.start || condition.targetEnd !== (m.activity?.end ?? m.action.span.end) ||
@@ -387,30 +388,43 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   let localProduct = !!production && (members.every(member => member.activity || member.measured) ||
     members.every(member => !member.marker));
   const byStart: Array<Member | undefined> = [];
-  const nested = localProduct ? new Int32Array(limit) : undefined;
+  const scopedByEnd = scope && localProduct ? new Map<number, Member>() : undefined;
+  const nested = localProduct ? new Int32Array(width) : undefined;
   for (const member of members) {
-    byStart[member.start] = member;
-    if (member.marker) byStart[member.start - 1] = member;
-    if (member.activity) nested?.fill(member.activity.onset, member.body, member.activity.onset);
+    scopedByEnd?.set(member.end, member);
+    byStart[member.start - origin] = member;
+    if (member.marker) byStart[member.start - origin - 1] = member;
+    if (member.activity) nested?.fill(member.activity.onset, member.body - origin, member.activity.onset - origin);
   }
   // The same incidence that bounds chart visits also establishes where a
   // fronted predicate begins. A suffix indication before a different Action
   // has no such witness. Do not infer direction from neighboring words.
-  context.clinicalCache.frontedDirectiveAt = byStart;
+  if (!scope) context.clinicalCache.frontedDirectiveAt = byStart;
   return {
     admits(start: number, end: number) {
       // A fronted predicate selects this body through its complete
       // witnessed arguments. A partial scope stays deferred until a
       // failed witness reopens the native agenda.
-      if (localProduct && end < localEnd[start]) {
+      const index = start - origin;
+      if (localProduct && end < localEnd[index]) {
         // A selector crossing into the nested Action must first see its
         // complete typed owner, including its local Manner if declared.
-        const onset = nested?.[start] || byStart[start]?.body;
+        const onset = nested?.[index] || byStart[index]?.body;
         if (onset && end > onset) return false;
       }
-      return end <= localEnd[start] || !localProduct && start === 0 && Boolean(complete[end]);
+      return end <= localEnd[index] || !localProduct && start === origin && Boolean(complete[end - origin]);
     },
-    memberEnds: localProduct ? localEnd : undefined,
+    // An exterior selector may cross this chart only if *all* its possible
+    // internal joins have been offered. Whole-member admission alone is not
+    // sufficient: a partial join straddling a declared head stays deferred.
+    unrestricted: scopedByEnd ? (start: number, end: number) => {
+      const member = scopedByEnd.get(localEnd[start - origin]);
+      if (!member || end > member.end) return false;
+      const onset = member.activity?.onset ?? member.body;
+      return end <= member.body || start >= onset || start >= member.body && end <= onset;
+    } : undefined,
+    memberEnds: localProduct && !scope ? localEnd : undefined,
+    localOperandSpans: scope ? members : undefined,
     completeProduct: localProduct ? (inventory: Daughters,
       uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
       localProduct = false;

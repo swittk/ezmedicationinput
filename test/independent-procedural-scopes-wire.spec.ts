@@ -145,3 +145,28 @@ it.each([
     expect(rows[1].asNeeded).toBeFalsy();
   }
 });
+
+it("keeps both sets of guarded actions on opposite sides of a measured sentence", () => {
+  const source = "If flagstone clean skin if sapphire wash hands. Take 2 tablets daily. If flagstone wash hands or if sapphire clean skin";
+  const p = parseSig(source, { symptomMap: {
+    first: { text: "stone", aliases: ["flagstone"], coding: { system: "urn:test:scope", code: "stone" } },
+    second: { text: "gem", aliases: ["sapphire"], coding: { system: "urn:test:scope", code: "gem" } }
+  } });
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(3);
+    for (const i of [0, 2]) {
+      const graph = rows[i].syntax?.instructionGraph;
+      expect(graph?.actions.map(a => source.slice(a.span.start, a.span.end)))
+        .toEqual(i === 0 ? ["clean skin", "wash hands"] : ["wash hands", "clean skin"]);
+      expect(graph?.relations?.map(r => [r.toActionIndex, r.condition?.coding?.code])).toEqual([[0, "stone"], [1, "gem"]]);
+      expect(rows[i].amounts).toBeUndefined();
+    }
+    expect(rows[2].syntax?.instructionGraph?.connectorSpans?.[0]).toMatchObject({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    });
+    expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(rows[1].asNeeded).toBeFalsy();
+  }
+});

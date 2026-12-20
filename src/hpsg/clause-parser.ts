@@ -37,7 +37,7 @@ import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } f
 import { closedMeasuredCondition, measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
-import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
+import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
@@ -14822,14 +14822,20 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     // every incomplete local extension on the way to that operand.
     return (!interior || end <= interior) && (!frontier || end <= frontier || !!choiceBounds.closed[end]);
   }
+  const nested = factorNativeOperands(scopes, scope => {
+    if ((localConditions.get(scope.start)?.firstEnd.size ?? 0) < 2) return;
+    const child = conditionalDirectives(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, scope);
+    if (child && "completeProduct" in child && child.completeProduct && child.localOperandSpans && child.unrestricted)
+      return { ...child, localOperandSpans: child.localOperandSpans, unrestricted: child.unrestricted, completeProduct: child.completeProduct };
+  });
   const domain = {
     acceptsLocalSelectedRequests: true as const,
     memberEnds: ends,
-    localOperandSpans: scopes,
+    localOperandSpans: nested?.spans ?? scopes,
     refinesLocalRoot: refinesLocalTemporalOwner,
-    unrestricted: withinLocalOperand,
-    admits(start: number, end: number) { return !local || withinLocalOperand(start, end); },
-    admitsStaged(start: number, end: number) { return !local || withinLocalOperand(start, end); },
+    unrestricted(start: number, end: number) { return withinLocalOperand(start, end) && (!local || nested?.unrestricted(start, end) !== false); },
+    admits(start: number, end: number) { return !local || withinLocalOperand(start, end) && nested?.admits(start, end) !== false; },
+    admitsStaged(start: number, end: number) { return !local || withinLocalOperand(start, end) && nested?.admits(start, end) !== false; },
     owns(sign: HpsgSign) {
       const value = sign.synsem.cont.utterance;
       if (adjustedPhases.size && (!value || !realizesAdjustmentGround(value, adjustedPhases, localWarnings))) return false;
@@ -14873,6 +14879,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       const before = local;
       local = false;
       context.writeLiveProperty?.(domain, "local", before, local);
+      if (nested) {
+        const rows = nested.collect(inventory, unique);
+        if (!rows) return;
+        inventory = rows;
+      }
       const marked = new Map<HpsgSign, Annex>(), annexCandidates = new Map<HpsgSign, Annex>();
       if (dependentStarts.size) for (let i = 1; i < scopes.length; i++) {
         const scope = scopes[i], annex = scope.annex;
