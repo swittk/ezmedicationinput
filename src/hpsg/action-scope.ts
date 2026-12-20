@@ -20,7 +20,7 @@ import { actionMatchAt } from "../instruction-action-parser";
 import { clinicalDurationAt, TIMED_COUNSEL_OBJECTS, normalizeTokenLower, coordinationConnectorKind, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope, isFollowUpAction } from "./action-directives";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import type { HpsgEventSelection } from "./event-constituents";
+import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
@@ -2614,6 +2614,34 @@ export function procedureAdministrationConjunction(target: HpsgSynsem, frames: r
     !procedure.args.some(argument => argument.role === AdviceArgumentRole.Amount);
 }
 
+function registeredQualitativeMeal({ nominal }: HpsgEventComplement): boolean {
+  return nominal.kind === "qualified-meal" && nominal.argument?.role === AdviceArgumentRole.MealState &&
+    !!nominal.argument.conceptId && !nominal.event && !nominal.modifiedMealState;
+}
+
+function completeAdvicePosition(daughter: HpsgEventComplement): boolean {
+  const { nominal, quantity } = daughter;
+  return !nominal.action && !nominal.actionSynsem && !daughter.unresolved && !daughter.recurring &&
+    !daughter.cadence && !daughter.immediateSource &&
+    (!quantity || quantity.minutes !== undefined && !quantity.bound && !quantity.comparator);
+}
+
+/** A registered qualitative meal and its alternative Event form one
+ * authored instruction. Neither branch supplies a definite anchor. */
+export function qualifiedMealAlternative(event: HpsgEventSelection): boolean {
+  if (event.kind !== "coordination" || event.coordination !== "disjunction" ||
+      event.representation !== "instruction" || event.timing || event.condition || event.initialActivity ||
+      event.instruction?.attachment !== "administration" || event.instruction.coding ||
+      event.instruction.text !== event.sourceText || event.daughters.length < 2) return false;
+  let meal = false;
+  for (const daughter of event.daughters) {
+    if (!completeAdvicePosition(daughter)) return false;
+    if (registeredQualitativeMeal(daughter)) meal = true;
+    else if (!daughter.nominal.event) return false;
+  }
+  return meal;
+}
+
 /** An unresolved Event keeps its actual temporal daughters and governing Action.
  * Only the measured administration that owns that Event depends on its pending
  * Time. A later reference, procedure or negative Action cannot suspend another
@@ -2633,7 +2661,8 @@ export function selectedUnresolvedEventTiming(
         event.instruction?.coding || occurrences.current(event.owner) !== administration) continue;
     const time = event.arguments?.find(argument => argument.role === AdviceArgumentRole.Time ||
       argument.role === AdviceArgumentRole.MealState);
-    if (!time || selectedActionAttachment(administration, dose, method, time) !== "administration") continue;
+    if (!time || selectedActionAttachment(administration, dose, method, time) !== "administration" ||
+        qualifiedMealAlternative(event)) continue;
     // An exact bounded Time can be authored even when the nominal is
     // uncoded. Preserve the cadence for review without inventing an
     // unrestricted executable time for that selected administration.
@@ -2641,10 +2670,7 @@ export function selectedUnresolvedEventTiming(
       // An exact measure on a registered qualitative meal describes
       // the advice itself. It does not require a scheduled meal anchor.
       const only = event.daughters.length === 1 ? event.daughters[0] : undefined;
-      if (only?.nominal.kind === "qualified-meal" && only.nominal.argument?.role === AdviceArgumentRole.MealState &&
-          only.nominal.argument.conceptId && !only.nominal.event && !only.nominal.modifiedMealState &&
-          !only.unresolved && !only.recurring && !only.cadence && !only.immediateSource &&
-          only.quantity?.minutes !== undefined && !only.quantity.bound && !only.quantity.comparator &&
+      if (only?.quantity && registeredQualitativeMeal(only) && completeAdvicePosition(only) &&
           (only.relation === AdviceRelation.Before || only.relation === AdviceRelation.After)) continue;
       for (const daughter of event.daughters) {
         const measure = daughter.quantity;

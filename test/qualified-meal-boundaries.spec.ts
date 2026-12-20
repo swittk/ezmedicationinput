@@ -1016,3 +1016,23 @@ describe("shared Event heads with a measured second alternative", () => {
     }
   });
 });
+
+it("keeps a three-day BID course when the meal and bedtime are alternative instructions", () => {
+  const source = "Take 2 tablets 15 minutes before a light meal or at bedtime BID for 3 days";
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].choice).toBeUndefined();
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    const row = projectCanonicalCourse(course).fhir[0];
+    expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d",
+      boundsDuration: { value: 3, code: "d" } });
+    expect(row.timing?.repeat?.when).toBeUndefined();
+    expect(row.additionalInstruction?.map(item => item.text)).toEqual(["15 minutes before a light meal or at bedtime"]);
+    expect(calculateTotalUnits({ dosage: course, ...timing, durationValue: 3, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 12, unit: "tab" });
+  }
+});
