@@ -1,3 +1,4 @@
+import { getDoseQuantityUnit } from "../maps";
 import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
 import { conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
@@ -2171,16 +2172,17 @@ export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseCo
   return object.span;
 }
 
-/** A dimensional Amount may already contain a Method's authored Duration.
- * The open Method contributes its own head only at that actual typed incidence;
- * the existing Adjacent construction still checks and binds the two meanings. */
-function pendingDimensionalDuration(sign: HpsgSign, context: HpsgClauseContext | undefined,
-  action: AdviceFrame, end: number): boolean {
-  const duration = action.args.length === 1 ? action.args[0] : undefined;
-  const range = duration?.span;
-  if (duration?.role !== AdviceArgumentRole.Duration || !duration.quantity ||
-      duration.relation && duration.relation !== AdviceRelation.For || !range ||
-      range.start < end || range.end !== action.span.end) return false;
+/** A dimensional nominal can discharge the Method's selected Amount (its
+ * numerator) or Duration (its runtime). The selected term can end before
+ * the nominal, as in a rate; Adjacent still owns the actual combination. */
+function pendingDimensionalArgument(sign: HpsgSign, context: HpsgClauseContext | undefined,
+  action: AdviceFrame, end: number, targetDose: AdviceArgument["quantity"]): boolean {
+  const argument = action.args.length === 1 ? action.args[0] : undefined;
+  const range = argument?.span, selected = argument?.quantity;
+  if (!selected || !range || range.start < end || range.end > action.span.end) return false;
+  const amount = argument.role === AdviceArgumentRole.Amount && !argument.relation && selected === targetDose;
+  if (!amount && (targetDose || !sign.synsem.head.method?.durationValence || argument.role !== AdviceArgumentRole.Duration ||
+      argument.relation && argument.relation !== AdviceRelation.For || range.end !== action.span.end)) return false;
   const boundary = sign.span.end, candidates = context?.clinicalCache.quantityLookahead;
   if (!candidates) return false;
   // A rate marker may be included in a nominal published at its numeric
@@ -2190,11 +2192,13 @@ function pendingDimensionalDuration(sign: HpsgSign, context: HpsgClauseContext |
     if (!candidatesAt) continue;
     for (const source of candidatesAt) {
       const quantity = source.synsem.head.dose?.clinicalQuantity;
-      const runtime = quantity?.administrationDuration;
-      if (source.span.start === boundary && source.tokens[0].sourceStart <= range.start &&
-          source.tokens[source.tokens.length - 1].sourceEnd === range.end &&
-          quantity?.status === "resolved" && runtime?.value === duration.quantity.value &&
-          runtime?.unit === duration.quantity.unit) return true;
+      if (quantity?.status !== "resolved" || source.span.start !== boundary ||
+          source.tokens[source.tokens.length - 1].sourceEnd !== action.span.end) continue;
+      const term = amount ? quantity.numerator : quantity.administrationDuration;
+      if (term && "value" in term && term.value === selected.value &&
+          (term.unit === selected.unit || amount && term.unit === getDoseQuantityUnit(selected)) &&
+          (amount ? source.tokens[0].sourceStart === range.start && term.comparator === selected.comparator :
+            source.tokens[0].sourceStart <= range.start)) return true;
     }
   }
   return false;
@@ -2838,8 +2842,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       }
       if ((hold.target.site || groupedRecipient) && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
           !!hold.target.dose, hold.target, context, method.sourceRange)) continue;
-      if (method.durationValence && !head.dose && !hold.target.dose &&
-          (!action.args.length || pendingDimensionalDuration(sign, context, action, end))) continue;
+      if (!head.dose && (method.durationValence && !hold.target.dose && !action.args.length ||
+          pendingDimensionalArgument(sign, context, action, end, hold.target.dose))) continue;
       if (!guarded && context && binding && !binding.preparation && hold.target.dose &&
           selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action)) {
         const compound = compoundEventDemand(context, sign.span.end, action, end);
