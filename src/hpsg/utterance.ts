@@ -24,7 +24,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { inheritsLocalProcedureScope, timedFollowUp, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -31411,6 +31411,14 @@ function closedProcedureScopeReceipt(
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint
 ): GuardedScalarConstraint | ScalarUnificationConstraint | undefined {
+  if (source?.kind === "guarded-scalar" && source.localProcedureScope) {
+    if (source.sequencedDirective === "explicit" && left.stage === "sequence-marker" &&
+        right.stage === "scalar-source" && right.source.localProcedureScope) return source;
+    if (source.type === "procedure-sequence-phrase" && right.stage === "scalar-source" &&
+        right.source.sequencedDirective === "explicit" && right.source.localProcedureScope &&
+        (left.stage === "scalar-source" && independentScopeOperand(left.source) ||
+         left.stage === "independent-source" && left.source.amountFree && !left.source.incoming && !left.source.terminal)) return source;
+  }
   // A terminal procedure can receive the registered marker before
   // its measured sibling arrives. Preserve its original Action port.
   if (source?.kind === "scalar-unification" && source.independentAdvice &&

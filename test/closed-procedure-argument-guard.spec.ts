@@ -45,3 +45,32 @@ it.each(["If pain, rinse the mouth with saline", "Rinse the mouth with saline if
     expect(rows[2].asNeeded).toBeFalsy();
   }
 });
+
+it.each([
+  ["Rinse the mouth with clean water; then rinse the mouth with saline if flagstone. Take 1 tablet daily.", ["rinse", "rinse"], [1], true],
+  ["Wash the face; then clean the skin if dizzy; then rinse the mouth with saline if flagstone.", ["wash", "clean", "rinse"], [1, 2], false],
+  ["Clean the skin if dizzy; then rinse the mouth with saline if flagstone.", ["clean", "rinse"], [0, 1], false]
+] as const)("keeps ordered procedural participants, their original conditions and a separate measured dose: %s",
+(source, verbs, targets, dose) => {
+  const parsed = parseSig(source, { symptomMap: {
+    opaque: { text: "stone", aliases: ["flagstone"], coding: { system: "urn:test:scope", code: "opaque" } }
+  } });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(dose ? 2 : 1);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(a => a.predicate.lemma)).toEqual(verbs);
+    expect(graph.actions[graph.actions.length - 1]?.args.map(a => [a.role, a.text])).toEqual([["site", "the mouth"], ["substance", "saline"]]);
+    const guards = graph.relations!.filter(r => r.kind === "if");
+    expect(guards.map(r => r.toActionIndex)).toEqual(targets);
+    expect(guards[guards.length - 1]?.condition?.coding?.code).toBe("opaque");
+    expect(graph.relations!.filter(r => r.kind === "then").map(r => [r.fromActionIndex, r.toActionIndex, r.text]))
+      .toEqual(verbs.slice(1).map((_, i) => [i, i + 1, "; then"]));
+    if (dose) {
+      expect(rows[1].amounts?.[0]?.quantity?.value).toBe(1);
+      expect(rows[1].asNeeded).toBeFalsy();
+      expect(rows[1].syntax?.instructionGraph?.relations).toBeUndefined();
+    }
+  }
+});

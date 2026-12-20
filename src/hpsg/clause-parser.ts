@@ -14964,6 +14964,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         return undefined;
       };
       const original: HpsgSign[] = [];
+      let contextual: HpsgSign[] | undefined;
       const root = completeClosedNativeProduct(scopes, inventory, (sign, scope) => scope.annex ? annexCandidates.has(sign) : scope.signed
         ? localSigned(sign, scope.signed) : closed(sign, true) || hasSigned && !clockLinks.has(sign.span.start) && !localEvents.has(sign.tokens[0].sourceStart) &&
           !!sign.synsem.head.dose?.actionBinding && !sign.synsem.head.dose.unresolvedAmount && !sign.synsem.head.dose.defaulted &&
@@ -15029,7 +15030,23 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         // composing its surrounding independent sentence links.
         if (owner && !owner.polarity && !owner.modality && !binding?.preparation &&
             dose?.unit && !dose.defaulted && !dose.unresolvedAmount) return "fronted";
-      }, attach));
+      }, attach), coordinate || hasSigned ? undefined : {
+        accepts(choices) {
+          for (const sign of choices) if (!independentInstructionOperand(sign, context)) return false;
+          return true;
+        },
+        publish(roots) { contextual = roots; }
+      });
+      if (contextual) {
+        if (!terminal) return contextual;
+        const roots: HpsgSign[] = [];
+        for (const candidate of contextual) {
+          const finished = link(candidate, terminal);
+          if (!finished) return;
+          roots.push(finished);
+        }
+        return roots;
+      }
       if (coordinate) {
         const phrase = root?.synsem.cont.utterance;
         if (!phrase || phrase.pending || phrase.adjuncts?.length ||

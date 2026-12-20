@@ -87,11 +87,13 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   compatible: (sign: HpsgSign, scope: T, terminal: boolean) => boolean,
   unique: (choices: HpsgSign[]) => HpsgSign | undefined,
   link: (left: HpsgSign, right: HpsgSign, previous?: HpsgSign) => HpsgSign | undefined,
-  reduce: typeof joinIndependentOperands = joinIndependentOperands
+  reduce: typeof joinIndependentOperands = joinIndependentOperands,
+  alternatives?: { accepts(choices: HpsgSign[]): boolean; publish(roots: HpsgSign[]): void }
 ): HpsgSign | undefined {
   if (scopes.length < 2) return;
   const winners: HpsgSign[] = [];
   const terminalTails = new Map<HpsgSign, HpsgSign>();
+  let open: { index: number; choices: HpsgSign[] } | undefined;
   for (let i = 0; i < scopes.length; i++) {
     const scope = scopes[i], terminal = i === scopes.length - 1;
     const choices: HpsgSign[] = [];
@@ -100,7 +102,7 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
     const consider = (sign: HpsgSign | undefined) => {
       if (!sign || sign.span.end !== scope.end || sign.span.start !== scope.start ||
           sign.consumedTokenIndices.length !== scope.end - scope.start || !compatible(sign, scope, terminal)) return;
-      if (terminal && preceding) {
+      if (terminal && preceding && open?.index !== i - 1) {
         // This terminal is the actual rightmost marked operand once
         // its local reading wins. Preserve that deduction for the fold.
         const tail = link(preceding, sign, winners[i - 1]);
@@ -123,17 +125,39 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
     // It has the same compatibility check, marker and ranking as other roots.
     if (scope.proof && !seenProof) consider(scope.proof);
     const best = unique(choices);
-    if (!best) return;
-    winners.push(best);
+    if (terminal && open?.index === i - 1 && choices.length !== 1) return;
+    if (best) winners.push(best);
+    else {
+      // A single unresolved operand with a fixed exterior is a disjoint
+      // set of native proofs, not a Cartesian product. If another operand
+      // also needs a contextual choice, leave both to the normal forest.
+      if (open || !choices.length || !alternatives?.accepts(choices)) return;
+      open = { index: i, choices };
+      // This slot is replaced before each fold; it is never a chosen reading.
+      winners.length++;
+    }
   }
-  return reduce(winners, (left, j, right) => {
-    const marker = scopes[j - 1].link;
-    if (!marker) return;
-    // Normalizing the selected local operand can resolve its own
-    // dependencies. A cached terminal belongs only to that exact Sign.
-    const marked = terminalTails.get(right) ?? link(marker, right);
-    return marked && link(left, marked);
-  });
+  const fold = (members: HpsgSign[]) => {
+    const terminal = members[members.length - 1];
+    const predecessor = members[members.length - 2];
+    return reduce(members, (left, j, right) => {
+      const marker = scopes[j - 1].link;
+      if (!marker) return;
+      // A dependent terminal linker can observe its actual predecessor.
+      const marked = terminalTails.get(right) ?? link(marker, right, open?.index === scopes.length - 2 && right === terminal ? predecessor : undefined);
+      return marked && link(left, marked);
+    });
+  };
+  if (!open) return fold(winners);
+  const roots: HpsgSign[] = [];
+  for (const alternative of open.choices) {
+    const members = winners.slice();
+    members[open.index] = alternative;
+    const root = fold(members);
+    if (!root) return;
+    roots.push(root);
+  }
+  alternatives!.publish(roots);
 }
 
 

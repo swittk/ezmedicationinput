@@ -177,6 +177,33 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
        predicate.targetEnd === sign.tokens[sign.tokens.length - 1].sourceEnd ||
      predicate.targetStart === sign.tokens[offset]?.sourceStart && predicate.targetEnd <= predicate.sourceStart &&
        predicate.sourceEnd === sign.tokens[sign.tokens.length - 1].sourceEnd));
+  // An already composed ordered procedure may have a distinct guard on
+  // each member. Each link and guard must select its actual local Actions;
+  // a pending condition, pooled indication or measured host is not closed.
+  const order = cont.instructionRelations;
+  if (sign.construction?.kind === "procedure-sequence" && frames && order?.length &&
+      order.length + 1 === frames.length && valence.instructionConditionAntecedents?.length &&
+      !head.dose && !head.schedule && !valence.prn && !valence.instructionReferences?.length &&
+      !cont.utterance && !cont.clinicalAdjunct && !valence.instructionCoordinations?.length &&
+      closedOperand(sign) && selectedDirectiveClosure(sign).closed) {
+    const owners = new Set(frames);
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
+      if (!selectedLexicalActionDefinition(frame)?.procedural || frame.polarity || frame.modality ||
+          frame.force !== AdviceForce.Sequence) return false;
+      if (i) {
+        const marker = order[i - 1];
+        if (marker.kind !== AdviceRelation.Then || marker.implicit || marker.from.action !== frames[i - 1] ||
+            marker.to.action !== frame || frames[i - 1].span.end > marker.sourceRange.start ||
+            marker.sourceRange.end > frame.span.start) return false;
+      }
+    }
+    for (const guard of valence.instructionConditionAntecedents) {
+      if (!guard.frames?.length) return false;
+      for (const frame of guard.frames) if (!owners.has(frame)) return false;
+    }
+    return true;
+  }
   if (frames && (frames.length > 1 || scoped)) {
     const links = valence.instructionCoordinations ?? [], directives = valence.instructionDirectives;
     const coordinated = scoped || sign.construction?.operation === "coordinate-actions" ||
