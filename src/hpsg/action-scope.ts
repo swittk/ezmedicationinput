@@ -13,7 +13,7 @@ import { closedCadenceNominalEnd, hasCadenceOrLimit } from "./rules/timing-rules
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { getMedicationInstructionConcept, isMedicationOccurrenceCondition, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isFirstAdministrationReference, isPreparedProductUse } from "../instruction-concept-terminology";
+import { getMedicationInstructionConcept, isMedicationOccurrenceCondition, isMedicationDosageFormConcept, isDirectElapsedRepeat, modalRepeatNominal, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isFirstAdministrationReference, isPreparedProductUse } from "../instruction-concept-terminology";
 import { hasDayOfWeekMeaning, hasEventTimingMeaning, hasTimingAbbreviationMeaning, hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { actionMatchAt } from "../instruction-action-parser";
@@ -749,7 +749,7 @@ export function selectedReviewOnlyFollowUp(
     // a cadence. The first of them closes its optional direct nominal.
     const cadence = modal ? modalRepeatCadence(action) : choice &&
       action.args.find(arg => isCadenceArgument(arg) || isElapsedRepeatReference(arg));
-    if (modal && action.args.length === 1 && (measuredModalRepeat(action) || repeatMedicationReference(action.args[0]))) {
+    if (modalRepeatNominal(action)) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start) return true;
     }

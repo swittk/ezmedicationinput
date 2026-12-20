@@ -113,6 +113,12 @@ export function measuredModalRepeat(frame: AdviceFrame): boolean {
     !!arg.quantity?.unit && modalRepeat(frame);
 }
 
+/** The modal head can select this whole nominal without a following cadence. */
+export function modalRepeatNominal(frame: AdviceFrame): boolean {
+  return frame.args.length === 1 && (measuredModalRepeat(frame) ||
+    modalRepeat(frame) && repeatMedicationReference(frame.args[0]));
+}
+
 /** The Amount and the elapsed complement exhaust this Repeat's
  * valence. A measured Object or another activity stays independent. */
 export function isDirectElapsedRepeat(action: AdviceFrame): boolean {

@@ -10,7 +10,7 @@ import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
 import { closedAdviceAmount, ownsAdviceDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, directRepeatNominal } from "./action-scope";
-import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
+import { modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
@@ -95,7 +95,7 @@ function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: num
   return context.tokens[lo]?.sourceEnd === end && !!intrinsicConditionMarkerAt(context, lo + 1);
 }
 
-import { repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
+import { selectedRepeatObjectMeasure, repeatCadenceNominal, selectedActionEnd, completeIndicationManner, markedRepeatIndication, scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import { activityEventNominalAt, type HpsgClauseContext } from "./rule-context";
@@ -5800,7 +5800,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304, OpenNominal = 8388608, Origin = 16777216, SelectedObject = 33554432, LeadingChoice = 67108864, FollowingChoice = 134217728
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304, OpenNominal = 8388608, Origin = 16777216, SelectedObject = 33554432, LeadingChoice = 67108864, FollowingChoice = 134217728, ModalCadence = 268435456
 }
 
 /** Independent occurrence limits and courses refine an actual cadence.
@@ -5825,8 +5825,8 @@ function repeatState(value: ScalarUnificationConstraint, repeatSlots: number): S
 
 function closedElapsedRepeat(action: AdviceFrame, end: number, context: HpsgClauseContext): boolean {
   const last = action.args[action.args.length - 1];
-  return !!last && action.force === AdviceForce.Sequence &&
-    !action.modality && last.span?.end === end && isElapsedRepeatReference(last) &&
+  return !!last && (action.modality ? modalRepeat(action) : action.force === AdviceForce.Sequence) &&
+    last.span?.end === end && isElapsedRepeatReference(last) &&
     (action.args.length === 1 || action.args.length === 2 && !!action.args[0].span &&
       context.clinicalCache.lexicalAmountEnd?.get(action.args[0].span.start) === action.args[0].span.end);
 }
@@ -5835,8 +5835,16 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   const { head, valence, cont } = sign.synsem;
   const action = valence.instructionActions?.[0];
   if (action?.predicate.semanticClass !== "repeat" || action.polarity || sign.warnings?.length ||
-      valence.instructionActions?.length !== 1 || head.method || head.dose || head.schedule ||
+      valence.instructionActions?.length !== 1 || head.method || head.schedule ||
       action.span.start !== sign.tokens[0]?.sourceStart) return;
+  const adjacent = context.clinicalCache.immediateSuccessors?.has(sign.span.start);
+  const modal = adjacent && modalRepeat(action);
+  const modalNominal = modal && modalRepeatNominal(action);
+  const modalObject = modal && action.args.length === 1 && selectedRepeatObjectMeasure(action);
+  // A provider may bind the modal Amount as its Dose. Only that
+  // same selected argument can remain local to the Repeat here.
+  if (head.dose && (!modalNominal || head.dose.actionBinding?.frame !== action ||
+      head.dose.actionBinding.argument !== action.args[0])) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   // An Amount or nominal Object alone does not resolve whether the
@@ -5871,7 +5879,6 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   // A closed elapsed point can select an occurrence ceiling. The
   // ceiling cannot independently license a cadence or second Amount.
   const elapsed = !valence.prn && closedElapsedRepeat(action, end, context);
-  const adjacent = context.clinicalCache.immediateSuccessors?.has(sign.span.start);
   const span = open && action.args[0].span;
   const measured = span && context.clinicalCache.lexicalAmountEnd?.get(span.start) === span.end;
   // An open Object is not necessarily a count. Only the exact registered
@@ -5883,7 +5890,9 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
   const selectedObject = !!span && !numeric && !measured && span.end === end &&
     action.args[0].role === AdviceArgumentRole.Object && directRepeatNominal(action) === action.args[0];
   return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
-    cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0) |
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head |
+      (modal && !action.args.length || modalObject ? RepeatFields.ModalCadence : 0) |
+      (open && !modalNominal && !modalObject ? RepeatFields.OpenAmount : 0) |
       (numeric || measured ? RepeatFields.ScalarNominal : 0) | (selectedObject ? RepeatFields.SelectedObject : 0) |
       (span && open && !numeric && !measured && action.args[0].role === AdviceArgumentRole.Object
         ? RepeatFields.OpenNominal : 0) |
@@ -6048,7 +6057,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const completeEvent = b.repeatModifier === RepeatFields.Event && !b.members &&
     (b.eventTail === "whole" || b.localProcedureActivity === "open");
   if (a.repeatSlots && (a.repeatSlots & RepeatFields.Antecedent || choice && fields === RepeatFields.Cadence) &&
-      (choice || nominalModifier || a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
+      (choice || nominalModifier || a.repeatSlots & RepeatFields.ModalCadence && (fields === RepeatFields.Cadence ||
+          a.repeatSlots & RepeatFields.Cadence && fields === RepeatFields.Count) ||
+        a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
         a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
       (completeEvent || b.schedule && (b.type === "schedule-sign" ||
