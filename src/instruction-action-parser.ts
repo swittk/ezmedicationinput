@@ -8,7 +8,7 @@ import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
 import { governedActionComplement, isClockTimeArgument } from "./action-complements";
 import type { CanonicalSourceSpan } from "./types";
-import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
+import { coordinateInstructionNominals, selectedMaterialNominal, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import type { MedicationDateListMatch } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme, negatesConditionLead } from "./medication-condition";
 import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, longestResultStateSuffix, sequenceConnectorEnd, isPerDoseMarker, DURATION_COMPLETION_LEADS, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
@@ -7008,6 +7008,11 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
+  const direct = args.length === 1 ? args[0] as PresentationArgument : undefined;
+  if (direct && !direct.span && direct[argumentPresentation]?.kind === "coordinated-nominal" &&
+      direct.text === sourceFor(parts, argumentStart, semanticEnd, input))
+    direct.span = rangeFor(parts, argumentStart, semanticEnd, offset);
+
   // A determiner can refine a selected Object without taking the
   // adjacent interval. Keep that Time on the exact refined daughter.
   if (boundedDose && args.some(arg => arg === boundedDose.object ||
@@ -7285,10 +7290,10 @@ function buildActionFrame(
       if (args.length !== 1) return;
       const argument = args[0], nominal = bound.nominal;
       if (nominal) {
-        if (argument.role !== nominal.role || (nominal.conceptId
-          ? argument.conceptId !== nominal.conceptId || !!argument.quantity || !!argument.relation
-          : !argument.coding?.code)) return;
-        if (nominal.conceptId && !argument.span && argument.text === sourceFor(parts, argumentStart, bound.start, input))
+        if (argument.role !== nominal.role || (nominal.role === AdviceArgumentRole.Substance
+          ? !selectedMaterialNominal(argument) || !!argument.quantity || !!argument.relation ||
+            !!nominal.conceptId && argument.conceptId !== nominal.conceptId : !argument.coding?.code)) return;
+        if (nominal.role === AdviceArgumentRole.Substance && !argument.span && argument.text === sourceFor(parts, argumentStart, bound.start, input))
           argument.span = rangeFor(parts, argumentStart, bound.start, offset);
       } else if (!repeatObject(argument) && !repeatMedicationReference(argument) &&
           !(argument.role === AdviceArgumentRole.Amount && argument.quantity?.unit)) return;
@@ -11185,8 +11190,8 @@ export function instructionActionLexicalCandidates(
         if (nominalHead > argumentStart && completeConcept(nominalHead, end)?.role === AdviceArgumentRole.Substance) break;
         const noun = completeConcept(argumentStart, index) ?? (nominalHead > argumentStart && nominalHead < index
           ? completeConcept(nominalHead, index) : undefined);
-        if (noun?.role === AdviceArgumentRole.Substance) {
-          const longer = registeredArgumentEnd(parts, nominalHead, end, sourceText, options, noun.role);
+        if (!noun || noun.role === AdviceArgumentRole.Substance) {
+          const longer = registeredArgumentEnd(parts, nominalHead, end, sourceText, options, AdviceArgumentRole.Substance);
           if (longer > index) { index = longer - 1; continue; }
           const qualified = cadenceEnd < end &&
             qualifiedRecurrenceTiming(parts, index, end, sourceText, true, false, false, dates, options, nominal);
@@ -11196,7 +11201,7 @@ export function instructionActionLexicalCandidates(
           const args = qualified ? qualified.args : time && isCadenceArgument(time) ? [time] : undefined;
           if (args && extent === end) {
             const complete = buildActionFrame(parts, start, extent, argumentStart, sourceText, 0, 0, options,
-              prefix, undefined, { start: index, args, nominal: { role: noun.role, conceptId: noun.code } }, elapsed, match, routeEndAt);
+              prefix, undefined, { start: index, args, nominal: { role: AdviceArgumentRole.Substance, conceptId: noun?.code } }, elapsed, match, routeEndAt);
             if (complete) { completedValence = complete; break; }
           }
         }

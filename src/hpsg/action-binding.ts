@@ -1,3 +1,4 @@
+import { selectedMaterialNominal } from "./nominal-coordination";
 import { isSelectedProductPurpose, bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
   selectedActionOrigin, type BoundAction } from "../action-origin";
 import { codingSystemWithSnomedDefault } from "../snomed";
@@ -45,8 +46,7 @@ export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame):
   // by that same Action; the receiver need not reimplement their grammar.
   const direct = action.args[0];
   const selected = direct && !direct.relation && !direct.quantity &&
-    (direct.role === AdviceArgumentRole.Material || direct.role === AdviceArgumentRole.Substance) &&
-    (direct.conceptId || direct.coding || direct.codings?.length) &&
+    selectedMaterialNominal(direct) &&
     intrinsicActionDirective(action)?.frame === action && !selectedActionDoseArgument(action);
   let material = false;
   for (const arg of action.args) {
@@ -57,8 +57,7 @@ export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame):
         selectedActionAttachment(action, source.head.dose, source.head.method, arg) === "procedure") continue;
     if (arg.role === AdviceArgumentRole.Time &&
         (argumentEventTiming(arg) || isClockTimeArgument(arg) || isCadenceArgument(arg))) continue;
-    if (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material ||
-        !(arg.conceptId || arg.coding || arg.codings?.length)) return false;
+    if (!selectedMaterialNominal(arg)) return false;
     material = true;
   }
   return material;

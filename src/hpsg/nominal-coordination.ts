@@ -28,9 +28,9 @@ export function coordinateInstructionNominals(
     if (argument.role !== first.role || !(argument.conceptId || argument.coding?.code ||
         argument.role === AdviceArgumentRole.Site && daughter.qualifiedSite)) return undefined;
   }
-  const selectedSite = first.role === AdviceArgumentRole.Site &&
-    daughters.some(({ argument }) => (argument as PresentationArgument)[argumentPresentation]);
-  const i18n = selectedSite ? undefined : composeNominalLabels(daughters);
+  const retainDaughters = first.role === AdviceArgumentRole.Substance || first.role === AdviceArgumentRole.Material ||
+    first.role === AdviceArgumentRole.Site && daughters.some(({ argument }) => (argument as PresentationArgument)[argumentPresentation]);
+  const i18n = retainDaughters ? undefined : composeNominalLabels(daughters);
   const codedNominals = first.role === AdviceArgumentRole.Object &&
     daughters.every(({ argument }) => argument.coding?.code && argument.conceptId === argument.coding.code) ||
     first.role === AdviceArgumentRole.Substance &&
@@ -43,8 +43,15 @@ export function coordinateInstructionNominals(
   }
   const result: PresentationArgument = { role: first.role, text, normalized: i18n?.en ?? text.toLowerCase(), i18n,
     ...(components ? { components } : {}) };
-  if (selectedSite) result[argumentPresentation] = { kind: "coordinated-nominal", daughters };
+  if (retainDaughters) result[argumentPresentation] = { kind: "coordinated-nominal", daughters };
   return result;
+}
+
+/** One registered material, or a composition of selected lexical daughters. */
+export function selectedMaterialNominal(argument: AdviceArgument | undefined): boolean {
+  if (!argument || argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) return false;
+  return !!(argument.conceptId || argument.coding?.code || argument.codings?.length ||
+    (argument as PresentationArgument)[argumentPresentation]?.kind === "coordinated-nominal");
 }
 
 export function composeNominalLabels(daughters: readonly SelectedInstructionNominal[]) {
