@@ -2988,6 +2988,12 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const nextAction = resolveMedicationInstructionAction(nextLower, context.options);
       const selected = !nextAction && next
         ? proceduralFrames(context).find(frame => frame.span.start === next.sourceStart) : undefined;
+      // A sequence marker and its selected measured administration have
+      // separate lexical owners. An independent advice row beginning at the
+      // marker would claim it without carrying the sequence relationship.
+      const measured = next && selectedActionValenceAt(context, next.sourceStart, next.sourceEnd);
+      if (next && measured && measured.frame.span.start === next.sourceStart &&
+          measured.dose?.attachmentClass === "administration" && measured.dose.actionBinding) return [];
       if (nextAction?.procedural || selected && frameActionDefinition(selected, context.options)?.procedural) {
         return [];
       }

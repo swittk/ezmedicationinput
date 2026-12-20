@@ -3298,6 +3298,17 @@ export function coveredDoseComplementEnd(frame: AdviceFrame, amount: AdviceArgum
   if (head && head.end < previousEnd) return previousEnd;
 }
 
+/** The lexical Amount is contained in a larger, single measured noun.
+ * The original nominal construction and its waiting head share this test. */
+export function nominalContainsSelectedAmount(nominal: AdviceArgument, amount: AdviceArgument): boolean {
+  const extent = nominal.span, span = amount.span;
+  return !nominal.relation && !!extent && !!span && !!nominal.quantity && !!amount.quantity &&
+    (nominal.role === AdviceArgumentRole.Object || nominal.role === AdviceArgumentRole.Theme ||
+     nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
+    extent.start <= span.start && span.end <= extent.end && (extent.start < span.start || span.end < extent.end) &&
+    equalStructuredValues(nominal.quantity, amount.quantity);
+}
+
 /** Keep the actual Amount and Method extents on their original measured nominal. */
 export function selectedMeasuredAmountNominal(sign: HpsgSign):
   { extent: TextRange; headEnd: number } | undefined {

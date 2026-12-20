@@ -2,6 +2,7 @@ import { AdviceArgumentRole, type AdviceArgument, type TextRange } from "../../t
 import { hasAdviceArgumentFacts } from "../../advice";
 import { countFrequencyNominalAt } from "./timing-rules";
 import { equalStructuredValues } from "../../stable-structure";
+import { nominalContainsSelectedAmount } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem } from "../signature";
@@ -60,11 +61,7 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
         // A preparation's Theme is the complete measured noun. Its actual
         // quantity daughter may follow a declared noun prefix such as product.
         if (preparationTheme) return argument === amount;
-        return (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-           argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
-          span.start <= amount.span!.start && amount.span!.end <= span.end &&
-          (span.start < amount.span!.start || amount.span!.end < span.end) &&
-          equalStructuredValues(argument.quantity, amount.quantity);
+        return nominalContainsSelectedAmount(argument, amount);
       });
       if (!nominal?.span) return [];
       let firstAmountStart = start;

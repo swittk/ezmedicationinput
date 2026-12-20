@@ -34,6 +34,39 @@ describe("routes around a measured action", () => {
     }
   });
 
+  it.each([["as needed for chest pain", "29857009"], ["if dizzy", "404640003"]])(
+    "keeps the product's single amount, registered route and %s on the same administration", (words, reason) => {
+      const source = "Suck medication 1 tablet by clinic path " + words;
+      const parsed = parseSig(source, { routeMap: { "by clinic path": sublingual } });
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+        const rows = importCanonicalCourse(structuredClone(view)).stages.flatMap(stage => stage.administrations);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].amounts?.map(dose => dose.quantity)).toMatchObject([{ value: 1, unit: "tab" }]);
+        expect(rows[0].route?.coding?.[0].code).toBe(sublingual);
+        expect(rows[0].asNeeded).toBe(true);
+        expect(rows[0].syntax?.prn?.reason?.coding?.code).toBe(reason);
+      }
+    }
+  );
+
+  it("keeps each subsequent measured action separate from the explicit sequence marker", () => {
+    const source = [1, 2, 3, 4].map(value =>
+      "Suck medication " + value + " tablets by clinic path as needed for chest pain").join("; then ");
+    const parsed = parseSig(source, { routeMap: { "by clinic path": sublingual } });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const stages = importCanonicalCourse(structuredClone(view)).stages;
+      expect(stages.map(stage => stage.administrations.length)).toEqual([1, 1, 1, 1]);
+      for (let i = 0; i < stages.length; i++) {
+        const row = stages[i].administrations[0];
+        expect(row.amounts?.[0].quantity).toMatchObject({ value: i + 1, unit: "tab" });
+        expect(row.route?.coding?.[0].code).toBe(sublingual);
+        expect(row.syntax?.prn?.reason?.coding?.code).toBe("29857009");
+      }
+    }
+  });
+
   it("keeps the shared evening dose with either oral morning choice", () => {
     const parsed = parseSig("Take orally 1 tablet at 06:00 or take orally 2 tablets at 07:00 " +
       "and take orally 1 tablet at 18:00.", { locale: "en" });

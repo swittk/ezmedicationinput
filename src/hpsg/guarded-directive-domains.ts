@@ -27,7 +27,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -2883,10 +2883,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         }
       }
       let pending: AdviceFrame["args"][number] | undefined;
+      const selectedAmount = !guarded && !head.dose && hold.target.dose
+        ? selectedActionDoseArgument(action) : undefined;
       let pendingWeekdays = true;
       for (const argument of action.args) {
         const span = argument.span;
         if (!span || span.end <= end || argument === pendingLocalArgument) continue;
+        // The original nominal daughter discharges the product and its
+        // contained Amount together. Do not count them as two requirements.
+        if (selectedAmount && span.start >= end && nominalContainsSelectedAmount(argument, selectedAmount)) continue;
         // A qualified meal state is advice on this measured administration.
         // Its adjunct daughter covers it without occupying a target slot.
         if (!pending && argument.relation !== AdviceRelation.On && isPositiveMealState(argument) && head.dose?.actionBinding &&
@@ -3024,6 +3029,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             !hold.target.when?.length && !hold.target.timeOfDay?.length &&
             !(hold.target.dose && (pendingWeekdays || hold.target.clockWindow || unresolvedWindow))) return;
       } else if (pending.role !== AdviceArgumentRole.Site) {
+        // A positive Method still owns its measured complement before its
+        // daughter arrives. The latent negative target names that same
+        // quantity; it cannot require an additional Time to admit the Method.
+        if (!guarded && pending.role === AdviceArgumentRole.Amount && !pending.relation &&
+            pending.quantity && (pending.quantity === hold.target.dose ||
+            pending === selectedAmount && equalStructuredValues(pending.quantity, hold.target.dose))) continue;
         if (guarded || pending.role !== AdviceArgumentRole.Time || hold.target.dose) return;
         const clock = pending.normalized && hold.target.timeOfDay?.length === 1 &&
           hold.target.timeOfDay[0] === pending.normalized;
