@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
+  AdviceArgumentRole, calculateTotalUnits, EventTiming, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 
 const query = {
@@ -157,3 +157,38 @@ it.each(["on Thursday for 2 doses", "for 2 doses on Thursday"])(
         .toMatchObject({ totalUnits: 7, unit: "tab" });
     }
   });
+
+it.each([
+  ["before breakfast and with lunch and with dinner", ["ACM", "CD", "CV"], [
+    "2026-12-07T08:00:00+07:00", "2026-12-07T12:30:00+07:00", "2026-12-07T18:30:00+07:00"
+  ]],
+  ["at wardbell and at restbell", ["NOON", "HS"], [
+    "2026-12-07T12:00:00+07:00", "2026-12-07T22:00:00+07:00"
+  ]]
+] as const)("retains a complete registered Time list beside a separate measured schedule: %s", (times, anchors, initialDue) => {
+  const parsed = parseSig(
+    "Take 1 tablet " + times + " on Monday for 3 doses. " +
+    "Take 2 tablets 45 minutes before breakfast and with dinner on Thursday for 2 doses.",
+    { instructionConceptMap: {
+      wardbell: { role: AdviceArgumentRole.Time, display: "Ward bell", code: "ward-noon", eventTiming: EventTiming.Noon },
+      restbell: { role: AdviceArgumentRole.Time, display: "Rest bell", code: "ward-rest", eventTiming: EventTiming["Before Sleep"] }
+    } }
+  );
+  const interval = { ...query, config: { eventClock: { ...query.config.eventClock, CD: "12:30", NOON: "12:00", HS: "22:00" } } };
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = JSON.parse(JSON.stringify(wire));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 2, 2]);
+    expect(rows.map(row => row.schedule?.recurrence)).toMatchObject([
+      { anchors, count: 3, dayOfWeek: ["mon"] },
+      { anchors: ["ACM"], offset: 45, dayOfWeek: ["thu"], sharedCount: { count: 2 } },
+      { anchors: ["CV"], dayOfWeek: ["thu"], sharedCount: { count: 2 } }
+    ]);
+    const expected = [...initialDue, "2026-12-10T07:15:00+07:00", "2026-12-10T18:30:00+07:00"];
+    if (anchors.length === 2) expected.push("2026-12-14T12:00:00+07:00");
+    expect(nextDueDoses(dosage, interval)).toEqual(expected);
+    expect(calculateTotalUnits({ dosage, ...interval, durationValue: 28, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 7, unit: "tab" });
+  }
+});

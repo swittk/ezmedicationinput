@@ -13695,36 +13695,46 @@ function selectedLocalConnectives(sign: HpsgSign) {
   };
 }
 
+/** The independently selected Schedule may be lexical or an actual
+ * Calendar governor with its own original Day daughter. */
+function localScheduleDaughters(context: HpsgClauseContext, starts: LexicalBoundaries, at: number, end: number,
+  visit: (sign: HpsgSign) => boolean): boolean {
+  for (const { sign } of starts[at] ?? []) {
+    if (!sign || sign.span.end > end || sign.synsem.head.method || sign.synsem.head.dose ||
+        sign.synsem.valence.instructionActions?.length || sign.warnings?.length ||
+        sign.synsem.nonlocal?.scopeRequirements?.length) continue;
+    if (sign.synsem.head.schedule && visit(sign)) return true;
+    if (!isCalendarGovernor(sign.synsem.cont.eventSyntax)) continue;
+    for (const { sign: day } of starts[sign.span.end] ?? []) {
+      if (!day || day.span.end > end || !day.synsem.head.schedule?.dayOfWeek?.length) continue;
+      const governed = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, day);
+      if (governed && visit(governed)) return true;
+    }
+  }
+  return false;
+}
+
 /** Complete only original closed schedule daughters following this same
  * local native program. Ambiguous local continuations stay in the chart. */
-function completePositionedSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
+function completeLocalSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
   initial: HpsgSign, end: number): HpsgSign | undefined {
   let current = initial;
   const members = initial.synsem.cont.utterance?.members.length;
   while (current.span.end < end) {
     let selected: HpsgSign | undefined, incompatible = false;
-    function receive(candidate: HpsgSign) {
-      if (candidate.span.end <= current.span.end || candidate.span.end > end || !candidate.synsem.head.schedule ||
-          candidate.synsem.head.method || candidate.synsem.head.dose || candidate.synsem.valence.instructionActions?.length ||
-          candidate.warnings?.length || candidate.synsem.nonlocal?.scopeRequirements?.length) return;
-      const value = registeredNativeDaughter(UTTERANCE_RULE, context, current, candidate);
-      if (!value || value.synsem.cont.utterance?.members.length !== members || value.synsem.cont.utterance?.pending) return;
-      if (selected && (selected.span.end !== value.span.end || !equalStructuredValues(selected.synsem, value.synsem)))
+    const relation = members === undefined ? UNIFY_ADJACENT : UTTERANCE_RULE;
+    localScheduleDaughters(context, starts, current.span.end, end, candidate => {
+      const value = registeredNativeDaughter(relation, context, current, candidate);
+      if (!value || value.span.end <= current.span.end || value.synsem.cont.utterance?.members.length !== members ||
+          value.synsem.cont.utterance?.pending) return false;
+      if (selected && (selected.span.end !== value.span.end || !equalStructuredValues(selected.synsem, value.synsem))) {
         incompatible = true;
-      else if (!selected || selected.score < value.score) selected = value;
-    }
-    for (const { sign } of starts[current.span.end] ?? []) {
-      if (!sign || sign.span.end > end) continue;
-      receive(sign);
-      if (isCalendarGovernor(sign.synsem.cont.eventSyntax)) {
-        for (const { sign: day } of starts[sign.span.end] ?? []) {
-          if (!day || day.span.end > end || !day.synsem.head.schedule?.dayOfWeek?.length) continue;
-          const governed = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, day);
-          if (governed) receive(governed);
-        }
+        return true;
       }
-      if (incompatible) return;
-    }
+      if (!selected || selected.score < value.score) selected = value;
+      return false;
+    });
+    if (incompatible) return;
     if (!selected) return;
     current = selected;
   }
@@ -14189,6 +14199,7 @@ function groundedSentenceRegion(
           marker?.coordination === "conjunction" && !marker.implicit && i === witnessed) {
         const binding = eventOwner.synsem.head.dose?.actionBinding;
         let paired: HpsgSign | undefined;
+        let grouped: HpsgSign | undefined, attemptedEventGroup = false;
         for (const { sign: operand } of starts[sign.span.end] ?? []) {
           if (!operand || operand.span.end > end || operand.synsem.head.dose || operand.synsem.head.method ||
               operand.synsem.valence.instructionActions?.length) continue;
@@ -14197,15 +14208,32 @@ function groundedSentenceRegion(
             if (event.representation === "schedule") { scheduled = true; break; }
           if (!scheduled) continue;
           const pending = registeredNativeDaughter(UTTERANCE_RULE, context, sign, operand);
-          const selected = pending && registeredNativeDaughter(UTTERANCE_RULE, context, eventOwner, pending);
+          let selected = pending && registeredNativeDaughter(UTTERANCE_RULE, context, eventOwner, pending);
+          if (!selected && locallyMeasured) {
+            // Unshifted arguments may already be one real Event, not two
+            // utterance members. Receive the whole original constituent
+            // on the same measured Method before the independent Schedule.
+            if (!attemptedEventGroup) {
+              attemptedEventGroup = true;
+              const group = closedEventCoordination(scalarEventAt, context, starts, locallyMeasured.span.end,
+                end, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction", false,
+                after => localScheduleDaughters(context, starts, after, end, () => true));
+              if (group && group.span.end >= operand.span.end)
+                grouped = registeredNativeDaughter(UNIFY_ADJACENT, context, locallyMeasured, group);
+            }
+            if (grouped && grouped.span.end >= operand.span.end) selected = grouped;
+          }
           if (!binding || !selected) continue;
           const result = selected.synsem.cont.utterance;
-          if (!result || result.pending || result.members.length !== 2) continue;
-          let sameOwner = true;
-          for (const member of result.members)
-            if (member.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
-                !member.synsem.cont.eventSelections?.length) { sameOwner = false; break; }
-          if (!sameOwner) continue;
+          if (result) {
+            if (result.pending || result.members.length !== 2) continue;
+            let sameOwner = true;
+            for (const member of result.members)
+              if (member.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+                  !member.synsem.cont.eventSelections?.length) { sameOwner = false; break; }
+            if (!sameOwner) continue;
+          } else if (selected.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+              !selected.synsem.cont.eventSelections?.length) continue;
           if (paired && (paired.span.end !== selected.span.end || !equalStructuredValues(paired.synsem, selected.synsem))) return false;
           paired = selected;
         }
@@ -14213,7 +14241,7 @@ function groundedSentenceRegion(
           localConjunction = true;
           witnessed = Math.max(witnessed, paired.span.end);
           observeLocalProduct?.("scalar");
-          const closed = completePositionedSchedule(context, starts, paired, end);
+          const closed = completeLocalSchedule(context, starts, paired, end);
           if (closed) {
             witnessed = end;
             complete.publish(closed);
