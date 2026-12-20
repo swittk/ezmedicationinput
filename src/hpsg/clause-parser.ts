@@ -150,7 +150,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { displacedEventConflict,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
-  sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
+  independentWarningAdvice, sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
@@ -13283,6 +13283,10 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
     const scalar = !lexical.synsem.head.dose ? scalarScopeConstraint(lexical, context.options, context) : undefined;
     const timeIdentity = scalar?.kind === "scalar-unification" &&
       scalar.pendingProcedureAdjunctEnd === action.span.end && scalar.localTimeIdentity;
+    const siteRecipient = (site: HpsgSign): boolean => {
+      const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, site);
+      return !closed || !closedProcedure(context, closed) || !selectedDirectiveClosure(closed).closed || remember(closed);
+    };
     for (const { sign: argument } of starts[lexical.span.end] ?? []) {
       if (!argument || argument.span.end > end) continue;
       const temporal = scalar?.kind === "scalar-unification" && scalar.bareModalAdvice &&
@@ -13307,18 +13311,27 @@ function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalB
         }
         continue;
       }
-      const site = !!argument.synsem.valence.site?.coding;
-      const time = !site && timeIdentity && !argument.warnings?.length &&
+      const syntax = argument.synsem.cont.eventSyntax;
+      if (syntax?.kind === "modifier" && syntax.article && argument.span.end < end) {
+        for (const { sign: noun } of starts[argument.span.end] ?? []) {
+          if (!noun?.synsem.valence.site?.coding || noun.span.end > end) continue;
+          const site = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, argument, noun);
+          if (site?.synsem.valence.site?.coding && !siteRecipient(site)) return;
+        }
+      }
+      if (argument.synsem.valence.site?.coding) {
+        if (!siteRecipient(argument)) return;
+        continue;
+      }
+      const time = timeIdentity && !argument.warnings?.length &&
         argument.tokens[argument.tokens.length - 1].sourceEnd === action.span.end &&
         scalarUnificationConstraint(argument, context)?.localTimeIdentity === timeIdentity;
-      if (!site && !time) continue;
+      if (!time) continue;
       const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, argument);
       if (!closed || !selectedDirectiveClosure(closed).closed) continue;
-      if (time) {
-        const frame = closed.synsem.valence.instructionActions?.[0];
-        if (!frame || closed.synsem.valence.instructionActions?.length !== 1 ||
-            selectedActionOrigin(frame) !== selectedActionOrigin(action) || frame.span.end !== action.span.end) continue;
-      } else if (!closedProcedure(context, closed)) continue;
+      const frame = closed.synsem.valence.instructionActions?.[0];
+      if (!frame || closed.synsem.valence.instructionActions?.length !== 1 ||
+          selectedActionOrigin(frame) !== selectedActionOrigin(action) || frame.span.end !== action.span.end) continue;
       if (!remember(closed)) return;
     }
   }
@@ -14220,6 +14233,50 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
     }
   }
   return result;
+}
+
+/** A closed procedure can link to another closed directive even when neither
+ * supplies a medication. Offer the original marked procedure sequence; its
+ * other syntax and any competing attachments remain ordinary chart readings. */
+function offerClosedProcedureSequence(context: HpsgClauseContext, starts: LexicalBoundaries,
+  offer: (sign: HpsgSign) => void) {
+  const { limit } = context;
+  const marks: HpsgSign[] = [], leaves: HpsgSign[] = [], owners: AdviceFrame[] = [];
+  let from = 0, last: HpsgSign | undefined;
+  while (from < limit) {
+    let selected: HpsgSign | undefined;
+    for (const { sign } of starts[from] ?? []) {
+      if (!sign || sign.synsem.head.dose || sign.synsem.head.schedule ||
+          sign.span.end !== limit && !alignedSequenceLink(starts, sign.span.end) ||
+          !(sourceClosedProcedure(sign, context) || independentWarningAdvice(sign))) continue;
+      if (selected && (selected.span.end !== sign.span.end || !equalSynsemMeaning(selected.synsem, sign.synsem))) return;
+      selected = sign;
+    }
+    selected ??= closedLocalProcedurePrefix(context, starts, from, limit);
+    if (!selected || selected.span.end <= from || selected.consumedTokenIndices.length !== selected.span.end - from) return;
+    leaves.push(selected);
+    owners.push(selected.synsem.valence.instructionActions![0]);
+    if (selected.span.end === limit) break;
+    const edge = alignedSequenceLink(starts, selected.span.end);
+    if (!edge) return;
+    if (edge.span.end === limit) last = edge;
+    else marks.push(edge);
+    from = edge.span.end;
+  }
+  if (leaves.length < 2 || leaves.length !== marks.length + 1) return;
+  let root = joinIndependentOperands(leaves, (left, index, right) => {
+    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, marks[index - 1], right);
+    return marked && registeredNativeDaughter(UNIFY_ADJACENT, context, left, marked);
+  });
+  if (!root || root.span.start !== 0 || root.span.end !== (last?.span.start ?? limit) ||
+      root.consumedTokenIndices.length !== root.span.end || !selectedDirectiveClosure(root).closed) return;
+  const frames = root.synsem.valence.instructionActions;
+  if (!frames || frames.length !== owners.length) return;
+  for (let i = 0; i < frames.length; i++) if (frames[i] !== owners[i] &&
+      (selectedActionOrigin(frames[i]) !== selectedActionOrigin(owners[i]) ||
+       !equalStructuredValues(frames[i].args, owners[i].args))) return;
+  if (last) root = registeredNativeDaughter(UTTERANCE_RULE, context, root, last);
+  if (root) offer(root);
 }
 
 /** Only a proved independent interval separates two measured operands.
@@ -16442,6 +16499,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      offerClosedProcedureSequence(context, starts, offer);
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
       if (mixedDirective) return mixedDirective;
       const paired = calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);

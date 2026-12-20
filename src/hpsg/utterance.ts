@@ -18475,7 +18475,7 @@ function independentInstructionHead(sign: HpsgSign, warning: boolean): boolean {
   return false;
 }
 
-function independentWarningAdvice(sign: HpsgSign): boolean {
+export function independentWarningAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   const actions = valence.instructionActions, rows = valence.instructions;
   if (actions?.length !== 1 || head.dose || head.method?.headClass === "administration" ||
