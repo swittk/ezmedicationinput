@@ -26485,7 +26485,7 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
           !valence.instructionCondition && !valence.instructionConditionAntecedents?.length &&
           !cont.scopeClosed && independentSafetyAdvice(action))
         return { ...bound, independentAdvice: true, key: bound.key + ":advice" };
-      return context && closedFrontedProcedure(sign, context)
+      return ownedProcedure || context && closedFrontedProcedure(sign, context)
         ? { ...bound, positiveProcedure: true, key: bound.key + ":procedure" } : bound;
     }
 }
