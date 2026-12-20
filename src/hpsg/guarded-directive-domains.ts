@@ -5107,21 +5107,32 @@ function independentPositiveConjunct(term: ScalarUnificationConstraint): boolean
       (term.directiveCoordination === "ancillary" || term.directiveCoordination === "coordinated"));
 }
 
-function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
+/** An overt alternative can mark a complete prohibition whose own
+ * postposed condition is already bound to its single measured target. */
+function guardedMeasuredAlternative(value: IndependentActionInput): value is GuardedScalarConstraint {
+  return value.kind === "guarded-scalar" && value.type === "conditional-instruction-phrase" &&
+    value.directiveScope === "postposed" && !!value.signedNegative && value.scopeOwner && value.members === 1 &&
+    value.measuredProhibition === ProhibitionSlot.Head && !value.directiveCoordination && !value.preparationBinding &&
+    !value.schedule && !value.prn && !value.cycle && value.pendingStart === undefined && value.pendingEnd === undefined;
+}
+
+function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput):
+  ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const markerFirst = actionOperator(a), markerLast = actionOperator(b);
   const first = a.kind === "scalar-unification" ? a : undefined;
   const second = b.kind === "scalar-unification" ? b : undefined;
   if (markerFirst || markerLast) {
-    const source = markerFirst ? second : first;
+    const guarded = markerFirst === "disjunction" && guardedMeasuredAlternative(b) ? b : undefined;
+    const source = guarded ?? (markerFirst ? second : first);
     if (!source || source.directiveCoordination && source.directiveCoordination !== "ancillary" &&
         source.directiveCoordination !== "coordinated" ||
-        !signedConjunct(source) && source.directiveCoordination !== "ancillary" &&
+        !guarded && !signedConjunct(source) && source.directiveCoordination !== "ancillary" &&
         !source.ownsProcedureActivities && (markerFirst || source.localProcedureActivity !== "bound") &&
         !(source.directiveCoordination === "coordinated" && source.independentAdvice && !source.directiveScope)) return;
     const marker = markerFirst ? a : b;
     const operator = markerFirst ?? markerLast;
     if (marker.kind !== "conjunction-marker" && marker.kind !== "predicate-boundary" && marker.kind !== "scalar-unification") return;
-    if (operator === "disjunction" && !independentPositiveConjunct(source)) return;
+    if (operator === "disjunction" && source.kind === "scalar-unification" && !independentPositiveConjunct(source)) return;
     const connector = marker.kind === "scalar-unification" ? marker.traits : SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker;
     const schema = selectSchema(markerFirst ? connector : source.traits, markerFirst ? source.traits : connector);
     if (schema?.construction.kind !== "head-marker" ||
@@ -5130,6 +5141,9 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       source.schedule, false, false, source.clause, source.members, source.owned + marker.owned,
       source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
       source.directiveScope, source.signedNegative);
+    if (source.kind === "guarded-scalar")
+      return guardedScalarDescriptor(withDirectiveCoordination({ ...result, measuredProhibition: source.measuredProhibition },
+        "marked-target", operator));
     const marked = withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary", operator);
     const scoped = retainRegisteredFollowUp(withPositionedWithhold(marked, !!source.positionedWithholdTarget), !!source.followUp);
     const advice = retainDeclaredSafetyScope(retainIndependentAdvice(scoped, !!source.independentAdvice), !!source.declaredSafetyScope);
@@ -8175,7 +8189,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: signedClock | (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+          right: signedClock | (guardedMeasuredAlternative(state) ? DirectiveMarkerFromRight : 0) |
+            (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" || state.kind === "scalar-unification" && openMeasuredEvent(state)
