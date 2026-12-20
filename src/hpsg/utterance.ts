@@ -304,7 +304,7 @@ export function sourceClosedProcedure(sign: HpsgSign, context: HpsgClauseContext
 function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext): boolean {
   // A saturated phrase can still be part of a larger open sentence. Its
   // first token must be at an actual registered independent boundary.
-  if (!beginsIndependentDirective(context, sign.span.start)) return false;
+  if (sign.span.start && !independentDirectiveStarts.get(context)?.has(sign.span.start)) return false;
   if (sign.synsem.valence.instructionConditionAntecedents?.length) {
     // A prohibited administration or a guarded preparation stays with its
     // recipient, even when another closed procedure precedes it.
@@ -318,7 +318,7 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
   // The next predicate selects its own consequent, not this nominal. Without
   // that owner the ordinary procedure-sequence construction can still relate
   // both Actions; a complete local frame alone cannot cut that relation.
-  return independentDirectiveStarts.get(context)?.get(sign.span.end + 1) === true && sourceClosedProcedure(sign, context);
+  return independentDirectiveStarts.get(context)?.get(sign.span.end + 1)?.predicate === true && sourceClosedProcedure(sign, context);
 }
 
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
@@ -21055,7 +21055,8 @@ function postposedTextCandidate(sign: HpsgSign): boolean {
     !!separatedInstructionText(sign);
 }
 const closedAuthoredSource = new WeakMap<HpsgClauseContext, WeakSet<HpsgSign>>();
-const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, boolean>>();
+type DirectiveBoundary = { sentence: boolean; predicate: boolean };
+const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, DirectiveBoundary>>();
 /** A single original separator can carry a registered independent Then even
  * when it is a scope delimiter rather than sentence-ending punctuation. */
 export function implicitSequenceDelimiter(sign: HpsgSign): boolean {
@@ -21064,7 +21065,10 @@ export function implicitSequenceDelimiter(sign: HpsgSign): boolean {
     edges[0].kind === AdviceRelation.Then && !!edges[0].implicit;
 }
 export function beginsIndependentDirective(context: HpsgClauseContext, start: number): boolean {
-  return start === 0 || independentDirectiveStarts.get(context)?.has(start) === true;
+  // An independent sequence port is not a hard sentence break. Its own
+  // receiving construction can use it without promoting every reading
+  // after that separator into a standalone sentence.
+  return start === 0 || independentDirectiveStarts.get(context)?.get(start)?.sentence === true;
 }
 
 /** A raw row has no declared dependencies of its own. That does not prove
@@ -21074,7 +21078,7 @@ export function certifyAuthoredText(
   context: HpsgClauseContext, starts: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]
 ): void {
   let sawCandidate = false;
-  let independent: Map<number, boolean> | undefined;
+  let independent: Map<number, DirectiveBoundary> | undefined;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     const sentence = isSentenceBoundaryChar(token.original, 0);
@@ -21091,7 +21095,7 @@ export function certifyAuthoredText(
             predicate = true;
             break;
           }
-          independent.set(sign.span.end, predicate);
+          independent.set(sign.span.end, { sentence, predicate });
         }
       }
     }
