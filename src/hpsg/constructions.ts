@@ -1494,7 +1494,7 @@ function guardMeasurementNominal(
 /** A finite head and its own Amount before another guard are an administration
  * operand. Keep the actual selected tokens for both leading and sequenced heads. */
 function finiteGuardAdministration(
-  context: GuardConstituentContext, members: Token[], start: number, markerIndex: number, markerEnd: number,
+  context: Pick<GuardConstituentContext, "options">, members: Token[], start: number, markerIndex: number, markerEnd: number,
   markerStart = members[markerIndex]?.sourceStart
 ): NonNullable<HpsgGuardFeature["nominalComplements"]>[number] | undefined {
   if (start >= markerIndex || markerStart === undefined) return undefined;
@@ -2878,6 +2878,15 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
           }
         }
         if (boundary > start) ends.add(context.tokens[boundary - 1].sourceEnd);
+        // A finite independent measured Action is not an unresolved
+        // predicate alternative. Keep longer independently typed
+        // predicates; only opaque readings need this ownership boundary.
+        if (coordinated && !directive && consequent.start === cursor && boundary > start + 1) {
+          const maximum = context.tokens[context.limit - 1].sourceEnd;
+          const peer = finiteGuardAdministration(context, context.tokens, cursor, context.limit, maximum, maximum);
+          const amount = peer?.category === "finite-administration" ? peer.amount.tokens : undefined;
+          if (amount?.length) measuredConsequentEnd ??= amount[amount.length - 1].sourceEnd;
+        }
         // A declared imperative, or a bare finite Action after a complete
         // punctuated coordinator, starts its own consequent. Keep the shorter
         // predicate and independent Action daughters; do not turn that Action

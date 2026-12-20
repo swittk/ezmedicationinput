@@ -43,18 +43,23 @@ function civilInterval(sign: HpsgSign): boolean {
       !!s.valence.temporal?.durations?.some(d => d.kind === "relative-interval" && d.relation === AdviceRelation.After));
 }
 
+function phaseConnector(starts: Lexicon, sign: HpsgSign): "parallel" | "sequence" | undefined {
+  if (sign.type !== "connector-sign" || openScope(sign)) return;
+  const { coordinationMarker: marker, instructionRelationMarkers: relation } = sign.synsem.cont;
+  if (marker?.coordination === "conjunction" && !marker.implicit && !relation?.length) return "parallel";
+  if (relation?.length !== 1 || relation[0].kind !== AdviceRelation.Then) return;
+  if (!relation[0].implicit && !marker) return "sequence";
+  if (!relation[0].implicit || !marker?.implicit || marker.coordination !== "conjunction") return;
+  for (const { sign: right } of starts[sign.span.end] ?? [])
+    if (right && civilInterval(right)) return "sequence";
+}
+
 function explicitLinks(context: HpsgClauseContext, starts: Lexicon, parallel: boolean, from: number): HpsgSign[] | undefined {
   const { limit } = context;
-  const links: HpsgSign[] = [];
+  const links: HpsgSign[] = [], kind = parallel ? "parallel" : "sequence";
   for (let start = from + 1; start < limit - 1; start++) {
     for (const { sign } of starts[start] ?? []) {
-      const relation = sign?.synsem.cont.instructionRelationMarkers;
-      if (sign?.type !== "connector-sign" || openScope(sign)) continue;
-      const marker = sign.synsem.cont.coordinationMarker;
-      if (parallel ? marker?.coordination !== "conjunction" || marker.implicit || relation?.length :
-          relation?.length !== 1 || relation[0].kind !== AdviceRelation.Then ||
-          (relation[0].implicit || marker) && !(relation[0].implicit && marker?.implicit &&
-            marker.coordination === "conjunction" && starts[sign.span.end]?.some(d => d.sign && civilInterval(d.sign)))) continue;
+      if (!sign || phaseConnector(starts, sign) !== kind) continue;
       const previous = links[links.length - 1];
       if (previous && start < previous.span.end) {
         // A Then and its separator-prefixed spelling license the same
@@ -604,23 +609,78 @@ function conflictingTarget(starts: Lexicon, parts: PhaseExtent[], limit: number)
  * a joint maximum in each independent interval also permits a direct product. */
 export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon,
   utterance?: Production, adjacent?: Production, scopeStart = 0) {
+  let conjunction = !!context.clinicalCache.explicitConjunction, sequence = !!context.clinicalCache.explicitPhaseSequence;
+  if ((conjunction || sequence) && (scopeStart || context.limit < context.tokens.length)) {
+    conjunction = sequence = false;
+    // Derive local flags from the same registered connectors consumed by
+    // the phase graph. A coordinator outside this operand cannot choose
+    // its phase topology, including when it belongs to a local predicate.
+    for (let at = scopeStart + 1; at < context.limit - 1 && !(conjunction && sequence); at++) {
+      for (const { sign } of starts[at] ?? []) {
+        if (!sign || sign.span.end >= context.limit) continue;
+        const kind = phaseConnector(starts, sign);
+        conjunction ||= kind === "parallel";
+        sequence ||= kind === "sequence";
+      }
+    }
+  }
   // Explicit coordination can occur inside one Method's selected Time
   // or between independent measured instructions. Try the former only
   // through the same exact signed-product proof as an ordinary phase.
-  if (utterance && adjacent && !context.clinicalCache.explicitPhaseSequence &&
-      context.clinicalCache.explicitConjunction) {
-    const local = measuredPhaseProduct(context, starts, utterance, adjacent, scopeStart, true);
+  if (utterance && adjacent && !sequence && conjunction) {
+    const local = measuredPhaseProduct(context, starts, utterance, adjacent, scopeStart, true, conjunction, !!sequence);
     if (local?.product) return local;
   }
-  return measuredPhaseProduct(context, starts, utterance, adjacent, scopeStart, false);
+  return measuredPhaseProduct(context, starts, utterance, adjacent, scopeStart, false, !!conjunction, !!sequence);
+}
+
+/** Complete a previously measured recipient with an overt condition.
+ * Test every actual complete suffix at the one declared indication site
+ * through the native receiving relations. An opaque lexical alias alone
+ * cannot contradict a completed recipient, while two different admitted
+ * meanings keep their ordinary chart competition. */
+export function closedMeasuredIndication(context: HpsgClauseContext, starts: Lexicon, adjacent: Production,
+  utterance: Production, start: number): HpsgSign | undefined {
+  const end = context.limit;
+  let at: number | undefined;
+  for (let i = start + 1; i < end; i++) {
+    for (const { sign } of starts[i] ?? []) {
+      const condition = sign?.synsem.valence.instructionCondition;
+      if (!sign || !condition) continue;
+      // A longer original condition is still awaiting its own decision.
+      if (sign.span.end > end) return;
+      if (!condition.prnReading || sign.span.end !== end) continue;
+      if (at !== undefined && at !== i) return;
+      at = i;
+    }
+  }
+  if (at === undefined) return;
+  const prefix = measuredPhaseDomains({ ...context, limit: at }, starts, utterance, adjacent, start)?.product;
+  if (!prefix || prefix.span.start !== start || prefix.span.end !== at ||
+      !prefix.synsem.head.dose?.actionBinding || prefix.synsem.cont.utterance ||
+      prefix.synsem.valence.instructionConditionAntecedents?.length ||
+      prefix.synsem.valence.prn || prefix.synsem.nonlocal?.scopeRequirements?.length) return;
+  let selected: HpsgSign | undefined, ownsNeed = false;
+  const native = [orderedRightOperands(adjacent, context, "port"), orderedRightOperands(utterance, context, "port")];
+  for (const receive of native) for (const { sign } of receive(prefix, starts[at])) {
+    if (sign.span.end !== end) continue;
+    const complete = receive.combine(prefix, sign);
+    if (!complete || complete.span.end !== end || complete.consumedTokenIndices.length !== end - start ||
+        complete.warnings?.length || complete.synsem.nonlocal?.scopeRequirements?.length) continue;
+    if (selected && !equalStructuredValues(selected.synsem, complete.synsem)) return;
+    if (!selected || complete.score > selected.score) selected = complete;
+    if (sign.synsem.valence.instructionCondition?.prnReading && ownsSealedIndication(sign, complete.synsem))
+      ownsNeed = true;
+  }
+  return ownsNeed ? selected : undefined;
 }
 
 function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
-  utterance: Production | undefined, adjacent: Production | undefined, scopeStart: number, localSelection: boolean) {
+  utterance: Production | undefined, adjacent: Production | undefined, scopeStart: number, localSelection: boolean, conjunction: boolean, sequence: boolean) {
   // An implicit Then alone cannot own a phase. The following
   // signed interval must close on its own measured recipient and
   // survive the actual sequence rule before narrowing the domain.
-  let continuation = context.clinicalCache.explicitPhaseSequence;
+  let continuation = sequence;
   for (let at = scopeStart; !continuation && at < context.limit; at++)
     for (const { sign } of starts[at] ?? [])
       if (sign && sign.span.end <= context.limit && sign.synsem.head.schedule?.relativeAdministrationInterval && civilInterval(sign)) {
@@ -630,7 +690,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   // A complete single recipient is the zero-link case of the same
   // ordered product. It still has to own every original typed daughter.
   if (localSelection && continuation) return;
-  const single = !continuation && (localSelection || !context.clinicalCache.explicitConjunction);
+  const single = !continuation && (localSelection || !conjunction);
   if (single && (!utterance || !adjacent || !starts[scopeStart]?.some(({ sign }) =>
       sign?.synsem.head.method?.headClass === "administration"))) return;
   const parallel = !single && !continuation;
@@ -913,7 +973,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           part.onset || part.amounts || part.modifier || part.allowance || part.alternatives || part.need) return;
     }
     if (!part && !parallel && links[i]) part = guardedModifier(start, end);
-    if (!part && !parallel && !i && context.clinicalCache.explicitConjunction) {
+    if (!part && !parallel && !i && conjunction) {
       opening = openingPositions(end);
       if (opening) part = { ...opening.positions[0], end, bounds: [opening.bound] };
     }

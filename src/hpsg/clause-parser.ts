@@ -34,7 +34,7 @@ import { dependentRepeatLimit, isCadenceArgument } from "./cadence-argument";
 import { equalSynsemMeaning, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
 import { memberSigns, selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
-import { measuredPhaseDomains } from "./measured-phase-sequence";
+import { closedMeasuredIndication, measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
@@ -15092,20 +15092,36 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
   first: number, limit: number, minimumLinks: number) {
   const { tokens } = context;
   if (!starts[first]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration")) return;
-  const marks: HpsgSign[] = [], nominalLinks: (HpsgSign | undefined)[] = [];
+  const marks: HpsgSign[] = [], nominalLinks: (HpsgSign | undefined)[] = [], internal: HpsgSign[] = [];
   for (let at = first + 1; at < limit; at++) {
     const row = starts[at];
     if (!row) continue;
     let mark: HpsgSign | undefined;
     for (const { sign } of row) {
       const marker = sign?.synsem.cont.coordinationMarker;
-      if (!marker && !sign?.synsem.cont.instructionRelationMarkers?.length) continue;
-      if (mark || !sign || sign.type !== "connector-sign" || marker?.coordination !== "disjunction" ||
+      if (!marker) {
+        if (sign?.synsem.cont.instructionRelationMarkers?.length) internal.push(sign);
+        continue;
+      }
+      if (mark || !sign || sign.type !== "connector-sign" ||
           marker.implicit || sign.synsem.cont.instructionRelationMarkers?.length ||
           sign.synsem.valence.instructionCondition) return;
       mark = sign;
     }
     if (!mark) continue;
+    let rightHead = false;
+    for (const { sign } of starts[mark.span.end] ?? []) {
+      if (sign?.synsem.head.method?.headClass !== "administration") continue;
+      rightHead = true;
+      break;
+    }
+    // A marker inside a condition is not an edge between measured
+    // branches. The original selected predicate must later own it.
+    if (!rightHead) {
+      internal.push(mark);
+      continue;
+    }
+    if (mark.synsem.cont.coordinationMarker?.coordination !== "disjunction") return;
     let nominal: HpsgSign | undefined;
     for (const { sign } of row) {
       if (sign === mark) continue;
@@ -15121,24 +15137,61 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
 
   const owners = new Set<AdviceFrame>(), stops = [first], operands: HpsgSign[] = [];
   const branches: ChoiceDoseSource[] = [];
-  let start = first, prior: HpsgSign | undefined, earlier: HpsgSign | undefined, priorPair: HpsgSign | undefined;
+  let start = first, at = 0, prior: HpsgSign | undefined, earlier: HpsgSign | undefined, priorPair: HpsgSign | undefined;
   const join = (left: HpsgSign, edge: HpsgSign, right: HpsgSign) => joinMeasuredChoice(context, left, edge, right);
   for (let i = 0; i <= marks.length; i++) {
     const end = marks[i]?.span.start ?? limit;
-    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true)) return;
-    // This is the original ranked single-recipient production, not a new
-    // recognizer. It rejects competing local needs and unlike rooted terms.
-    const local = measuredPhaseDomains({ ...context, limit: end }, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start);
-    const term = local?.product, b = term?.synsem.head.dose?.actionBinding;
+    if (end <= start) return;
+    const bounded = { ...context, limit: end };
+    const local = groundedSentenceRegion(context, starts, start, end, true, true, true, true)
+      ? measuredPhaseDomains(bounded, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start) : undefined;
+    if (local?.openLocalNeeds) return;
+    const term = local?.product ?? closedMeasuredIndication(bounded, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start);
+    const b = term?.synsem.head.dose?.actionBinding;
     const owner = b && selectedActionOrigin(b.administration ?? b.frame);
     const indication = term?.synsem.valence.prn?.sourceRange;
     const finalSource = tokens[end - 1].sourceEnd;
-    if (!term || local?.openLocalNeeds || term.span.start !== start || term.span.end !== end ||
+    if (!term || term.span.start !== start || term.span.end !== end ||
         term.consumedTokenIndices.length !== end - start || term.warnings?.length || !owner || owners.has(owner) ||
         owner.polarity || owner.modality || b?.preparation || !b?.argument.span ||
         owner.span.start !== tokens[start].sourceStart || owner.span.end !== finalSource &&
           (indication?.end !== finalSource || indication.start < owner.span.end) ||
         term.synsem.cont.utterance || term.synsem.nonlocal?.scopeRequirements?.length) return;
+    // A lexical relation may be the prefix of this selected indication.
+    // It must be demonstrably consumed by the actual native antecedent;
+    // any independent linker retains its own external scope.
+    let predicateConnectors: Map<number, { end: number; operator: "any" | "all" }> | undefined;
+    for (; at < internal.length && internal[at].span.start < end; at++) {
+      const input = internal[at];
+      if (input.span.start < start || input.span.end > end) return;
+      const coordinate = input.synsem.cont.coordinationMarker;
+      if (coordinate) {
+        if (!predicateConnectors) {
+          const selected = new Map<number, { end: number; operator: "any" | "all" }>();
+          for (const condition of term.synsem.valence.instructionConditionAntecedents ?? []) {
+            if (condition.predicate && condition.prnReading)
+              visitConditionSyntax(condition.predicate, range => {
+                if (range.operator) selected.set(range.start, { end: range.end, operator: range.operator });
+              });
+          }
+          predicateConnectors = selected;
+        }
+        const range = coordinate.sourceRange, selected = range && predicateConnectors.get(range.start);
+        if (!range || !selected || selected.end !== range.end ||
+            selected.operator !== (coordinate.coordination === "conjunction" ? "all" : "any")) return;
+      }
+      for (const marker of input.synsem.cont.instructionRelationMarkers ?? []) {
+        let received = false;
+        for (const condition of term.synsem.valence.instructionConditionAntecedents ?? []) {
+          if (condition.relation === marker.kind && condition.sourceStart === marker.sourceRange.start &&
+              condition.sourceEnd >= marker.sourceRange.end && condition.prnReading) {
+            received = true;
+            break;
+          }
+        }
+        if (!received) return;
+      }
+    }
     // Give the original Event linker its own right-daughter check. A
     // lexical OR alias alone cannot nominate a nominal choice, and an
     // actually licensed nominal remains in ordinary chart competition.

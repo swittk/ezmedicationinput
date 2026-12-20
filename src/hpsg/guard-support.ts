@@ -59,13 +59,14 @@ function coverage(edge: Edge): Token[] {
 
 // A closed Boolean predicate owns its registered coordinators and attached
 // conditional markers, not every lexical alternative in its printed extent.
-type GuardSyntax = TextRange & { marker?: true };
+type GuardSyntax = TextRange & { marker?: true; operator?: "any" | "all" };
 type GuardSyntaxTree = GuardSyntax | { left: GuardSyntaxTree; right: GuardSyntaxTree };
 const guardSyntaxSources = new WeakMap<HpsgSign["fs"] | CanonicalInstructionCondition, GuardSyntaxTree>();
 function syntaxSupport(sign: HpsgSign): GuardSyntaxTree | undefined {
-  if (sign.type === "guard-operator-sign" && sign.synsem.cont.guard?.operator === "any") {
+  const operator = sign.synsem.cont.guard?.operator;
+  if (sign.type === "guard-operator-sign" && (operator === "any" || operator === "all")) {
     const tokens = sign.tokens;
-    if (tokens.length) return { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+    if (tokens.length) return { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd, operator };
   }
   return guardSyntaxSources.get(sign.fs);
 }
