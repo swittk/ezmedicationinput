@@ -4878,7 +4878,7 @@ function composeScalarConstraintFields(
       localProcedureAnchor: left.localProcedureAnchor };
     // The original finite directive has now received its own Site and Activity.
     // It can be coordinated as an Action without reinterpreting its Activity as another step.
-    if (timedProcedure && left.directiveCoordination === "ancillary")
+    if (timedProcedure && !left.localProcedureScope && left.directiveCoordination === "ancillary")
       return retainIndependentAdvice(withDirectiveCoordination({ ...bound, ownsProcedureActivities: true }, "ancillary"), true);
     return ownsProcedureActivities ? { ...bound, ownsProcedureActivities: true } : bound;
   }
