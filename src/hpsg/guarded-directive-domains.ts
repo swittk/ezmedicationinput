@@ -5079,6 +5079,12 @@ function composeScalarConstraintFields(
   if (!owner?.signedNegative && boundedRecurrenceBody(result) && (left.boundedRecurrence ||
       left.schedule && right.courseQualifier && selected.construction.headSide === "left"))
     result = boundedRecurrenceSource(result);
+  // A cadence that takes its own course remains one Time operand.
+  // The unifier retains both source daughters. Record the discharged
+  // course slot so another bound cannot grow a new recurrence reading.
+  if (!members && left.procedureCadence === "operand" && right.courseQualifier &&
+      !((left.localCalendarSlots ?? 0) & LocalProcedureCalendar.Course) && operation === "unify")
+    result = procedureCadenceState(result, "operand", LocalProcedureCalendar.Course);
   if (activityDay || selectedDay || left.activityDay === "selected") return activityDaySource(result, "selected");
   // A composed Schedule retains each independent temporal feature. Its
   // derived clause type must not hide the count and cadence from a consumer.
@@ -5449,7 +5455,7 @@ function withSequenceMember(value: ScalarUnificationConstraint, sequence: Proced
   return { ...value, procedureSequence: sequence, key: value.key + port, countFreeKey: value.countFreeKey + port };
 }
 
-const enum LocalProcedureCalendar { Day = 1, Clock = 2 }
+const enum LocalProcedureCalendar { Day = 1, Clock = 2, Course = 4 }
 function localCalendarOperand(value: ScalarUnificationConstraint): LocalProcedureCalendar | 0 {
   return value.calendarDay === "governed" ? LocalProcedureCalendar.Day :
     value.displacedClock === "point" && value.positionedTime ? LocalProcedureCalendar.Clock : 0;
