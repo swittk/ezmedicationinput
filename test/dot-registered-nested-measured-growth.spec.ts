@@ -17,7 +17,7 @@ vi.mock("../src/hpsg/constraint-forest", async importOriginal => {
     return forest;
   } };
 });
-it("keeps independent native Event dependencies local across increasing sentence counts", () => {
+it.each(["amount", "site"] as const)("keeps native Event dependencies selected by %s local as sentences increase", selected => {
   const unrelated: NonNullable<ParseOptions["instructionActionMap"]> = {};
   for (let i = 0; i < 128; i++) {
     const id = "unrelated-measured-activity-" + i;
@@ -27,8 +27,11 @@ it("keeps independent native Event dependencies local across increasing sentence
   const measurements: number[][] = [];
   for (const width of [2, 4, 8]) {
     const clauses: string[] = [];
-    for (let i = 0; i < width; i++) clauses.push("Wash hands before applying " + (i + 1) +
-      " g to skin apply " + (i + 2) + " g to skin at 20:00.");
+    for (let i = 0; i < width; i++) {
+      const target = selected === "amount" ? "skin" : i % 2 ? "right knee" : "left knee";
+      clauses.push("Wash hands before applying " + (selected === "amount" ? (i + 1) + " g " : "") +
+        "to " + target + " apply " + (i + 2) + " g to " + target + " at 20:00.");
+    }
     const source = clauses.join(" ");
     for (const options of [undefined, { instructionActionMap: unrelated }]) {
       observations.length = 0;
@@ -40,8 +43,15 @@ it("keeps independent native Event dependencies local across increasing sentence
         const row = members[i], graph = row.syntax?.instructionGraph;
         expect(row.amounts?.[0]?.quantity).toMatchObject({ value: i + 2, unit: "g" });
         expect(graph?.actions.map(a => a.predicate.lemma)).toEqual(["wash", "apply"]);
+        const target = selected === "amount" ? "skin" : i % 2 ? "right knee" : "left knee";
+        expect(row.target?.text).toBe(target);
+        if (selected === "site") {
+          expect(graph?.actions[0]?.args).toContainEqual(expect.objectContaining({
+            role: "activity", text: "applying to " + target
+          }));
+        }
         expect(graph?.actions[1]?.args).toContainEqual(expect.objectContaining({
-          role: "amount", quantity: { value: i + 1, unit: "g" }
+          role: "amount", quantity: { value: selected === "amount" ? i + 1 : i + 2, unit: "g" }
         }));
         expect(graph?.relations).toContainEqual(expect.objectContaining({
           kind: "before", fromActionIndex: 0, toActionIndex: 1

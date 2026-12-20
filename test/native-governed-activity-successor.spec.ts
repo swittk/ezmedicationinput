@@ -50,3 +50,29 @@ it("keeps a different nested site's Action independent of the measured recipient
     expect(graph!.relations).toContainEqual(expect.objectContaining({ kind: "before", fromActionIndex: 0, toActionIndex: 1 }));
   }
 });
+
+it("keeps different registered Actions, their own recipients and the independent middle dose in all wires", () => {
+  const source = "Wash hands before applying to left knee apply 1 g to left knee at 15:00. " +
+    "Take 2 tablets at 10:00. Wipe down hands after instilling into left eye instill 2 drops into left eye at 20:00.";
+  const p = parseSig(source, custom);
+  expect(p.meta.leftoverText).toBeUndefined();
+  for (const wire of [p.meta.canonical.course!, fresh(p.fhir), fresh(p.fhirNext), fresh(toFhirR5Dosages(p.fhir, p.course))]) {
+    const course = importCanonicalCourse(wire);
+    expect(course.instruction).toBe(source);
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts[0]?.quantity.value, row.amounts[0]?.quantity.unit, row.target?.text]))
+      .toEqual([[1, "g", "left knee"], [2, "tab", undefined], [2, "drop", "left eye"]]);
+    for (const [index, owner, nested, target, relation] of [
+      [0, "wash", "apply", "applying to left knee", AdviceRelation.Before],
+      [2, "decontaminate", "instill", "instilling into left eye", AdviceRelation.After]
+    ] as const) {
+      const graph = rows[index].syntax?.instructionGraph;
+      expect(graph?.actions.map(frame => frame.predicate.lemma)).toEqual([owner, nested]);
+      expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({ role: "activity", text: target }));
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: relation, fromActionIndex: 0, toActionIndex: 1 }));
+    }
+    expect(nextDueDoses(wire, { ...dates, limit: 3 })).toEqual([
+      "2027-01-01T10:00:00+00:00", "2027-01-01T15:00:00+00:00", "2027-01-01T20:00:00+00:00"
+    ]);
+  }
+});
