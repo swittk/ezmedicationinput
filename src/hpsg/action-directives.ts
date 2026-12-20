@@ -1039,20 +1039,16 @@ function scopeDirectiveSynsem(
     }
   }
   const origRows = synsem.valence.instructions;
-  let scopedRows: HpsgSynsem["valence"]["instructions"];
-  if (!selected) scopedRows = shareActions ? origRows : origRows?.slice();
-  else if (origRows) {
-    scopedRows = new Array(origRows.length);
+  let scopedRows = shareActions ? origRows : origRows?.slice();
+  let changedRows = false;
+  if (selected && origRows) {
     for (let i = 0; i < origRows.length; i++) {
       const row = origRows[i];
       const rowFrames = row.frames;
       if (rowFrames?.length === 1 && row.attachment === "administration" && !row.coding) {
         const local = rowFrames[0];
         const owner = selected.get(selectedActionOrigin(local));
-        if (owner && retainedDirectiveEventRow(synsem, row, local, owner, occurrences)) {
-          scopedRows[i] = row;
-          continue;
-        }
+        if (owner && retainedDirectiveEventRow(synsem, row, local, owner, occurrences)) continue;
       }
       let anyDiff = false;
       if (rowFrames) {
@@ -1060,9 +1056,12 @@ function scopeDirectiveSynsem(
           if (replaceSelectedAction(selected, rowFrames[j]) !== rowFrames[j]) { anyDiff = true; break; }
         }
       }
-      if (!anyDiff || !rowFrames) {
-        scopedRows[i] = row;
-        continue;
+      if (!anyDiff || !rowFrames) continue;
+      if (!changedRows) {
+        changedRows = true;
+        // A retained native prefix shares its actual rows. Allocate the
+        // array only when this original scope operation changes a row.
+        if (scopedRows === origRows) scopedRows = origRows.slice();
       }
       const frames = new Array<AdviceFrame>(rowFrames.length);
       for (let j = 0; j < rowFrames.length; j++) {
@@ -1092,9 +1091,9 @@ function scopeDirectiveSynsem(
       }
       if (dropCoding) {
         const { wordingIntent, ...retained } = row;
-        scopedRows[i] = { ...retained, frames, coding: undefined, i18n: undefined,
+        scopedRows![i] = { ...retained, frames, coding: undefined, i18n: undefined,
           ...(frames.length === 1 ? { wordingIntent: "selected-advice-or-source" as const } : {}) };
-      } else scopedRows[i] = { ...row, frames };
+      } else scopedRows![i] = { ...row, frames };
     }
   }
   const head = scopeDirectiveHead(synsem.head, selected, localDirectiveHead, negativeMethod);
@@ -1105,21 +1104,15 @@ function scopeDirectiveSynsem(
     instructions: scopedRows
   });
   let replacements: Map<CanonicalAdditionalInstructionExpr, CanonicalAdditionalInstructionExpr> | undefined;
-  if (selected && origRows && scopedRows && origRows !== scopedRows) {
-    let changed = false;
+  if (changedRows && origRows && scopedRows) {
+    const observed = new Set<CanonicalAdditionalInstructionExpr>();
+    // Preserve the first actual occurrence if a row was already shared
+    // more than once in the incoming instruction column.
     for (let i = 0; i < origRows.length; i++) {
-      if (origRows[i] !== scopedRows[i]) { changed = true; break; }
-    }
-    if (changed) {
-      const observed = new Set<CanonicalAdditionalInstructionExpr>();
-      for (let i = 0; i < origRows.length; i++) {
-        const original = origRows[i], scoped = scopedRows[i];
-        if (observed.has(original)) continue;
-        observed.add(original);
-        if (original !== scoped) (replacements ??= new Map()).set(original, scoped);
-      }
-    } else if (shareActions) {
-      valence.instructions = origRows;
+      const original = origRows[i], scoped = scopedRows[i];
+      if (observed.has(original)) continue;
+      observed.add(original);
+      if (original !== scoped) (replacements ??= new Map()).set(original, scoped);
     }
   }
   const manners = synsem.valence.instructionManners;
