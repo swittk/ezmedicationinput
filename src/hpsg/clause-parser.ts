@@ -13608,9 +13608,27 @@ function selectedLocalConnectives(sign: HpsgSign) {
     const at = witness.tokenIndices[0];
     if (!chosen.has(at)) chosen.set(at, { kind: witness.coordination, tokens: witness.tokenIndices });
   }
+  // Event composition keeps the typed operator and the bounds of its
+  // selected daughters. Its overt connective occupies their original
+  // gap even when the selected Event, rather than a lexical connector
+  // node, supplies the provenance.
+  const binding = sign.synsem.head.dose?.actionBinding;
+  const owner = binding && selectedActionOrigin(binding.administration ?? binding.frame);
+  let eventLinks: Set<string> | undefined;
+  if (owner) for (const event of sign.synsem.cont.eventSelections ?? []) {
+    if (event.representation !== "schedule" || !event.owner || selectedActionOrigin(event.owner) !== owner ||
+        !event.coordination) continue;
+    const { daughters } = event;
+    for (let i = 1; i < daughters.length; i++) {
+      const daughter = daughters[i], start = daughters[i - 1].end;
+      if (!daughter.connector || start >= daughter.start) continue;
+      (eventLinks ??= new Set()).add(start + ":" + daughter.start + ":" + event.coordination);
+    }
+  }
   return (lexical: HpsgSign) => {
     const marker = lexical.synsem.cont.coordinationMarker;
     if (!marker || marker.implicit) return false;
+    if (eventLinks?.has(lexical.span.start + ":" + lexical.span.end + ":" + marker.coordination)) return true;
     const original = chosen.get(lexical.tokens[0].index);
     if (original?.kind !== marker.coordination || original.tokens.length !== lexical.tokens.length) return false;
     for (let i = 0; i < original.tokens.length; i++)

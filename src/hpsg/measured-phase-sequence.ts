@@ -2482,8 +2482,8 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
     }
     return true;
   }
-  function hasIndependentlyBoundCalendar(part: PhaseExtent): boolean {
-    if (!part.timings.some(calendarPosition)) return false;
+  function hasIndependentlyBoundTime(part: PhaseExtent): boolean {
+    if (!closedTemporalGroup(part) && !part.timings.some(calendarPosition)) return false;
     const plan = partners(EVENT_CONSTITUENT_PHRASE_RULE);
     function immediate(sign: HpsgSign): boolean {
       const syntax = sign.synsem.cont.eventSyntax;
@@ -2526,7 +2526,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
   }
   if (single && (!pointOnly && !localNeed || localChoice || counted || parts[0].modifier || parts[0].onset ||
       parts[0].openNeed || parts[0].terminalGuard || !unambiguousTemporalRoles(parts[0]) ||
-      (localSelection ? !hasIndependentlyBoundCalendar(parts[0]) : !closedTemporalGroup(parts[0])))) return;
+      (localSelection ? !hasIndependentlyBoundTime(parts[0]) : !closedTemporalGroup(parts[0])))) return;
   const conflict = dependent ? conflictingTarget(starts, parts, context.limit) : undefined;
   // An explicit Then keeps its original boundary. Continuation Time
   // resolves on the complete ordered links, so it need not copy every
