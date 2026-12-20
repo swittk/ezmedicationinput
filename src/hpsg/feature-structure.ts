@@ -862,6 +862,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem | NativeSelectedSource): Hpsg
     site: site ? Object.assign({}, site, { actionOwner: undefined, nominalRange: undefined, destination: undefined }) : undefined
   });
   const contCopy = Object.assign({}, inputContent, {
+    coordinationMarker: native && "procedure" in native ? native.incoming : inputContent.coordinationMarker,
     clauseKind: procedure ? procedure.clause : coordinate ? coordinate.clause : inputContent.clauseKind,
     utterance: undefined, condition: undefined, scopedAdministrations: undefined,
     guard: inputContent.guard ? Object.assign(withoutGuardNominals(inputContent.guard), { nominalComplements: undefined }) : undefined,

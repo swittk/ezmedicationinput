@@ -7674,7 +7674,7 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
       // A constructed Action coordinate has no Utterance or measured head.
       // It can carry only its original incoming coordination capacity here.
       if (!first) return false;
-      const marker = "procedure" in meaning ? undefined : meaning.incoming;
+      const marker = meaning.incoming;
       const capacity = marker?.coordination === "disjunction" ? ScopeRole.Alternative :
         marker?.coordination === "conjunction" && !marker.implicit ? ScopeRole.Conjunction : 0;
       return after === first + 1 && !!(capacity & requiredScope[first]);
@@ -16932,7 +16932,9 @@ function join(
       successor = changedMember(successor, { ...synsem,
         valence: site?.attachmentClass === "procedure"
           ? { ...synsem.valence, site: { ...site, attachmentClass: undefined } } : synsem.valence,
-        cont: consumed ? { ...synsem.cont, instructionRelationMarkers: undefined } : synsem.cont });
+        cont: consumed ? { ...synsem.cont, instructionRelationMarkers: undefined,
+          coordinationMarker: closedScopeMarker(synsem.cont.coordinationMarker, selectedRelation) ? undefined :
+            synsem.cont.coordinationMarker } : synsem.cont });
   }
   const priorCourse = predecessor.synsem.head.schedule;
   // An explicit sequence into a positive, independently timed procedure must

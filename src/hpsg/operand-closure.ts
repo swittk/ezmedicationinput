@@ -63,8 +63,8 @@ export function closedOperand(sign: HpsgSign | NativeUnificationSource, lateralC
   if ("producing" in s) {
     // The retained independent family has no open directive, condition or
     // dose valence; its actual incoming and terminal links remain observable.
-    const incoming = "procedure" in s ? undefined : s.incoming;
-    if (incoming || s.terminal?.some(link => link.kind === AdviceRelation.Then)) return false;
+    if (!closedScopeMarker(s.incoming, selectedRelation) ||
+        s.terminal?.some(link => link.kind === AdviceRelation.Then && link !== selectedRelation)) return false;
   } else if (!closedValence(s, lateralComplement, doseOwner, selectedRelation)) return false;
   // A selected recipient can begin with a complete anatomical noun.
   // The head's own Site slot remains open until the daughter includes

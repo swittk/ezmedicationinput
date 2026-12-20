@@ -5668,10 +5668,10 @@ function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputCo
 }
 
 /** The declared serial program or owner-closed Site program leaves only
- * its overt Then open. Neither supplies the next measured Action's dose. */
+ * the original boundary open. The right member supplies its own measured dose. */
 function procedureBeforeAdministration(value: ProcedureSequenceInputConstraint | undefined) {
   if (value?.kind === "procedure-sequence" && value.markerSide === "trailing" && value.marker &&
-      value.marker.relation === AdviceRelation.Then && !value.marker.implicit && (value.siteMembers || value.serial) &&
+      value.marker.relation === AdviceRelation.Then && (value.siteMembers || value.serial) &&
       value.method.kind === "absent-method" && !value.events && !value.rows &&
       value.sourceEnd <= value.marker.sourceStart) return value.marker;
 }
@@ -7102,8 +7102,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const marker = procedureBeforeAdministration(leftSequence);
       if (leftSequence?.kind === "procedure-sequence" && marker &&
           marker.sourceEnd <= context.tokens[_split].sourceStart && independentMeasuredRecipient(b)) {
-        const original = selectSchema(leftSequence.traits, b.traits, undefined, undefined, false);
-        if (original?.construction.kind === "procedure-sequence" && original.construction.operation === "unify") {
+        const coordination = marker.coordinates;
+        const original = selectSchema(leftSequence.traits | (coordination ? SIGN_TRAIT_BITS["marked-action"] : 0),
+          b.traits, undefined, undefined, false);
+        if (original && (coordination ? original.construction.operation === "coordinate-actions" :
+            original.construction.kind === "procedure-sequence" && original.construction.operation === "unify")) {
           const traits = leftSequence.ownerClosedSite ? b.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement : b.traits;
           const value = scalarConstraint(original, traits,
             b.route, b.schedule, b.prn, b.cycle, b.clause, leftSequence.members + b.members,

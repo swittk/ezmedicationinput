@@ -108,7 +108,7 @@ function scalarSlots(sign: HpsgSign | NativeUnificationSource): boolean {
   const meaning = nativeSourceMeaning(sign);
   const head = "procedure" in meaning ? meaning.procedure.head : meaning.head;
   const site = "valence" in meaning ? meaning.valence.site : "procedure" in meaning ? undefined : meaning.site;
-  const marker = "valence" in meaning ? meaning.cont.coordinationMarker : "procedure" in meaning ? undefined : meaning.incoming;
+  const marker = "valence" in meaning ? meaning.cont.coordinationMarker : meaning.incoming;
   const temporal = "valence" in meaning ? meaning.valence.temporal : undefined;
   return !head?.route && !site && !marker && !temporal?.clocks?.length && !head?.schedule?.timeOfDay?.length;
 }

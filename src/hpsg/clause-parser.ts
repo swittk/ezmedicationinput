@@ -12568,7 +12568,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
   }
   function crosses(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean {
     const a = nativeSourceMeaning(left);
-    const leftMarker = "valence" in a ? a.cont.coordinationMarker : "procedure" in a ? undefined : a.incoming;
+    const leftMarker = "valence" in a ? a.cont.coordinationMarker : a.incoming;
     const rightEvents = nativeProcedureEvents(right)?.length;
       for (const edge of eventsAt[left.span.start] ?? []) {
         // The selected Event and its marker can acquire the next Method
@@ -14165,7 +14165,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const leftHead = nativeProcedureHead(leftMeaning);
       const leftEvents = nativeProcedureEvents(left)?.length;
       const leftMarker = "valence" in leftMeaning ? leftMeaning.cont.coordinationMarker :
-        "procedure" in leftMeaning ? undefined : leftMeaning.incoming;
+        leftMeaning.incoming;
       const rightSite = nativeProcedureSite(right);
       if (!owners) {
         if (!activities || !lo && !activities.compound) return true;
@@ -14443,8 +14443,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const l = nativeSourceMeaning(left), r = nativeSourceMeaning(right);
       const lv = "valence" in l ? l.valence : undefined, rv = "valence" in r ? r.valence : undefined;
       const leftHead = nativeProcedureHead(l), rightHead = nativeProcedureHead(r);
-      const marker = "valence" in l ? l.cont.coordinationMarker : "procedure" in l ? undefined : l.incoming;
-      const incoming = "valence" in r ? r.cont.coordinationMarker : "procedure" in r ? undefined : r.incoming;
+      const marker = "valence" in l ? l.cont.coordinationMarker : l.incoming;
+      const incoming = "valence" in r ? r.cont.coordinationMarker : r.incoming;
       const actions = nativeProcedureActions(right);
       const firstAction = nativeProcedureFirstAction(right);
       if (membership.directiveBody && marker && !marker.implicit && marker.sourceRange) {
@@ -15612,9 +15612,9 @@ function independentGuardedTarget(left: HpsgSign | NativeUnificationSource,
     const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
     if (from && to && independentlyGuardedConjunct(scopes, occurrences, edge.sourceRange, from, to)) return true;
   }
-  // The closed Procedure producer retains temporal terminals, never a
-  // coordination marker. Its incoming coordination may still be on b.
-  const leftMarker = "valence" in a ? a.cont.coordinationMarker : "procedure" in a ? undefined : a.incoming;
+  // Either daughter can own this coordination; it is the same selected
+  // occurrence whether retained in a sparse source or an ordinary SYNSEM.
+  const leftMarker = "valence" in a ? a.cont.coordinationMarker : a.incoming;
   const marker = leftMarker ?? b.cont.coordinationMarker;
   if (!marker || marker.implicit || !marker.sourceRange ||
       leftMarker && b.cont.coordinationMarker) return false;
@@ -17339,11 +17339,11 @@ function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries, 
     const leftActions = "procedure" in a ? a.procedure.actions :
       "producing" in a ? a.actions : a.valence.instructionActions;
     const leftMarkers = "producing" in a ? a.terminal : a.cont.instructionRelationMarkers;
-    // Sparse procedure leaves and joins carry no Site or coordination
-    // marker; their actual Before/After terminal remains in leftMarkers.
+    // The original temporal terminal and any coordination reading of its
+    // occurrence remain separate from the exterior Site observation.
     const leftSite = "procedure" in a ? undefined : "producing" in a ? a.site : a.valence.site;
     const rightSite = "procedure" in b ? undefined : "producing" in b ? b.site : b.valence.site;
-    const rightMarker = "procedure" in b ? undefined : "producing" in b ? b.incoming : b.cont.coordinationMarker;
+    const rightMarker = "producing" in b ? b.incoming : b.cont.coordinationMarker;
     const leftWarnings = "synsem" in left ? left.warnings : left.traits.warnings;
     if (paired && interior && left.span.start >= end && left.span.start < boundary &&
         right.span.end > boundary && coveredEntry(left, right, interior, accept?.observeLive)) return false;
@@ -17606,8 +17606,8 @@ function pendingLocalArgument(context: HpsgClauseContext,
   const a = nativeSourceMeaning(left), b = nativeSourceMeaning(right);
   const rightActions = nativeProcedureActions(right);
   if (!rightActions?.length) return false;
-  const leftMarker = "valence" in a ? a.cont.coordinationMarker : "procedure" in a ? undefined : a.incoming;
-  const rightMarker = "valence" in b ? b.cont.coordinationMarker : "procedure" in b ? undefined : b.incoming;
+  const leftMarker = "valence" in a ? a.cont.coordinationMarker : a.incoming;
+  const rightMarker = "valence" in b ? b.cont.coordinationMarker : b.incoming;
   const leftActions = nativeProcedureActions(left);
   if (leftActions?.length === 1) {
     const marker = leftMarker ?? rightMarker;
@@ -18599,7 +18599,7 @@ function retainedSitePrefix(sign: HpsgSign | NativeUnificationSource, next: Hpsg
         method.sourceRanges || method.actionOwner || !selectedActionOwnsMethod(site.actionOwner!, method)) ||
       route && (route.code !== site.routeHint || !route.sourceRange || route.productFormKey || route.sourceRanges)) return false;
   const marker = "valence" in nextMeaning ? nextMeaning.cont.coordinationMarker :
-    "procedure" in nextMeaning ? undefined : nextMeaning.incoming;
+    nextMeaning.incoming;
   const separator = proof.separators[actions.length - 1];
   if (!marker?.sourceRange || marker.implicit || !separator?.sourceRange ||
       marker.sourceRange.start !== separator.sourceRange.start || marker.sourceRange.end !== separator.sourceRange.end ||
@@ -18675,8 +18675,8 @@ function redundantSignedRightTransport(left: NativeProcedureOperand, right: Nati
   const leftHead = nativeProcedureHead(l), rightHead = nativeProcedureHead(r);
   const ls = "valence" in l ? l : undefined, rs = "valence" in r ? r : undefined;
   const leftActions = nativeProcedureActions(left), rightActions = nativeProcedureActions(right);
-  const marker = "valence" in r ? r.cont.coordinationMarker : "procedure" in r ? undefined : r.incoming;
-  const incoming = "valence" in l ? l.cont.coordinationMarker : "procedure" in l ? undefined : l.incoming;
+  const marker = "valence" in r ? r.cont.coordinationMarker : r.incoming;
+  const incoming = "valence" in l ? l.cont.coordinationMarker : l.incoming;
   if (!marker?.sourceRange || marker.implicit || incoming ||
       !leftActions?.length || rightActions?.length !== 1 ||
       leftHead?.dose || rightHead?.dose || leftHead?.schedule || rightHead?.schedule ||
@@ -19642,7 +19642,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         const events = "procedure" in meaning ? meaning.procedure.events : meaning.events;
         const site = "procedure" in meaning ? undefined : meaning.site;
         const firstAction = "procedure" in meaning ? meaning.procedure.firstAction : meaning.firstAction;
-        const incoming = "procedure" in meaning ? undefined : meaning.incoming;
+        const incoming = meaning.incoming;
         // Preserve actual Method identity across publication. Distinct merged
         // sources remain distinct even when their scalar fields are equal.
         const method = procedure ? procedureMethodSourceIdentity(procedure.method)

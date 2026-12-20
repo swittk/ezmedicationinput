@@ -1527,14 +1527,14 @@ function equalProcedureSource(a: NativeProcedureSequenceSource, b: ActualNativeM
   let events: PhaseList<HpsgEventSelection> | undefined;
   if (isProcedureMeaning(b)) {
     const other = b.procedure;
-    if (source.clause !== other.clause || !equalAdminTechnique(source.path, other.path) ||
+    if (!equalCoordMarker(a.incoming, b.incoming) || source.clause !== other.clause || !equalAdminTechnique(source.path, other.path) ||
         !equalSiteFeature(source.site, other.site)) return false;
     actions = other.actions; directives = other.directives;
     instructions = other.instructions; events = other.events;
   } else {
     if (b.head.route !== undefined || b.head.dose !== undefined || b.head.schedule !== undefined) return false;
     if ("producing" in b) {
-      if (!equalSiteFeature(source.site, b.site) ||
+      if (a.incoming || !equalSiteFeature(source.site, b.site) ||
           !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path }, {
             clauseKind: b.clause, administrationTechnique: b.path
           })) return false;
@@ -1542,7 +1542,7 @@ function equalProcedureSource(a: NativeProcedureSequenceSource, b: ActualNativeM
       instructions = b.instructions; events = b.events;
     } else {
       if (!equalNonlocal({}, b.nonlocal) || !equalValenceLocal(source.site ? { site: source.site } : sourceEventValence, b.valence) ||
-          !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path }, b.cont)) return false;
+          !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path, coordinationMarker: a.incoming }, b.cont)) return false;
       actions = b.valence.instructionActions; directives = b.valence.instructionDirectives;
       coordinations = b.valence.instructionCoordinations;
       instructions = b.valence.instructions; events = b.cont.eventSelections;
@@ -2874,6 +2874,7 @@ export class NativeRelationAdmissionHash {
     const procedure = native && "procedure" in native ? native.procedure : undefined;
     const coordinate = native && !("procedure" in native) ? native : undefined;
     const value: HpsgSynsem["cont"] = native ? {} : source as HpsgSynsem["cont"];
+    const marker = native && "procedure" in native ? native.incoming : value.coordinationMarker;
     const events = procedure ? procedure.events : coordinate ? coordinate.events : value.eventSelections;
     const clause = procedure ? procedure.clause : coordinate ? coordinate.clause : value.clauseKind;
     const technique = procedure ? procedure.path : coordinate ? coordinate.path : value.administrationTechnique;
@@ -2888,7 +2889,7 @@ export class NativeRelationAdmissionHash {
     if (value.guard !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[7] ^ hashStructuredValue(value.guard, this.values), 0x01000193)) >>> 0; count++; }
     if (value.scopedAdministrations !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[8] ^ hashStructuredValue(value.scopedAdministrations, this.values), 0x01000193)) >>> 0; count++; }
     if (value.scopeClosed !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[9] ^ hashBool(value.scopeClosed), 0x01000193)) >>> 0; count++; }
-    if (value.coordinationMarker !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[10] ^ this.hashCoordMarker(value.coordinationMarker), 0x01000193)) >>> 0; count++; }
+    if (marker !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[10] ^ this.hashCoordMarker(marker), 0x01000193)) >>> 0; count++; }
     if (technique !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[11] ^ this.hashAdminTechnique(technique), 0x01000193)) >>> 0; count++; }
     if (value.siteRelativeMarker !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[12] ^ hashStructuredValue(value.siteRelativeMarker, this.values), 0x01000193)) >>> 0; count++; }
     if (value.sitePredicate !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[13] ^ hashStructuredValue(value.sitePredicate, this.values), 0x01000193)) >>> 0; count++; }

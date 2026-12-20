@@ -14276,6 +14276,7 @@ export interface NativeProcedureSequenceSource extends NativePayloadSource {
   readonly kind: "procedure-sequence";
   readonly producing: ProcedureSequenceConstraint;
   readonly procedure: ProcedureSequenceSource;
+  readonly incoming: HpsgSynsem["cont"]["coordinationMarker"];
   readonly terminal: HpsgSynsem["cont"]["instructionRelationMarkers"];
   readonly selected: () => HpsgSynsem;
 }
@@ -14373,8 +14374,9 @@ function publishProcedureSequence(columns: MaterializedProcedureSequence): HpsgS
 
 function procedureSequenceSynsem(source: NativeProcedureSequenceSource): HpsgSynsem {
   const body = materializeProcedureSequenceSource(source.procedure, publishProcedureSequence);
-  return source.terminal?.length
+  const marked = source.terminal?.length
     ? withSelectedInstructionRelations(body, body.cont.instructionRelations ?? [], source.terminal) : body;
+  return source.incoming ? { ...marked, cont: { ...marked.cont, coordinationMarker: source.incoming } } : marked;
 }
 
 export type ProcedureSequenceOperand = NativeProcedureSequenceSource | NativeMarkerSource |
@@ -14436,7 +14438,7 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
       });
       return {
         kind: "procedure-sequence", producing, nativeSign: sign, sign, procedure,
-        terminal: sign.synsem.cont.instructionRelationMarkers, selected: () => sign.synsem,
+        terminal: sign.synsem.cont.instructionRelationMarkers, incoming: sign.synsem.cont.coordinationMarker, selected: () => sign.synsem,
         type: sign.type, span: sign.span, tokens: sign.tokens,
         firstToken: sign.tokens[0], lastToken: sign.tokens[sign.tokens.length - 1],
         coverage: sign.consumedTokenIndices, fs: sign.fs, history: evidenceHistory(sign), score: sign.score,
@@ -14454,13 +14456,15 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
           selection.motherType !== producing.type ||
           selection.construction.kind !== "head-marker" && selection.construction.kind !== "procedure-sequence")
         throw new TypeError("Native procedure source did not select the original ordered construction");
-      let procedure: ProcedureSequenceSource, terminal: NativeProcedureSequenceSource["terminal"];
+      let procedure: ProcedureSequenceSource, terminal: NativeProcedureSequenceSource["terminal"],
+        incoming: NativeProcedureSequenceSource["incoming"];
       const leftMarker = "kind" in a && a.kind === "procedure-sequence-marker";
       const rightMarker = "kind" in b && b.kind === "procedure-sequence-marker";
       if (leftMarker || rightMarker) {
         const marker = leftMarker ? left : right;
         if (marker.kind !== "marker") throw new TypeError("A procedure marker lost its actual lexical source");
         terminal = marker.semantic.cont.instructionRelationMarkers;
+        incoming = marker.semantic.cont.coordinationMarker;
         if (terminal?.length !== 1) throw new TypeError("Declared procedure marker lost its actual boundary");
         procedure = body(marker === left ? right : left);
       } else {
@@ -14485,7 +14489,7 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
         selection.construction.headSide, selected);
       if (!fs) throw new TypeError("Native procedure sequence did not unify its original typed graph");
       source = {
-        kind: "procedure-sequence", producing, procedure, terminal, selected,
+        kind: "procedure-sequence", producing, procedure, terminal, incoming, selected,
         type: selection.motherType, span: { start, end }, tokens, coverage,
         firstToken: left.firstToken, lastToken: right.lastToken,
         fs, history, score: left.score + right.score + 1, traits, selection
