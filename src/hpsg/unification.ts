@@ -2354,6 +2354,13 @@ function mergeSchedule(
   return result;
 }
 
+/** A selected schedule subsumes an authored contribution when the native
+ * schedule equation can add that same contribution without changing it. */
+export function retainsScheduleContribution(selected: HpsgScheduleFeature, authored: HpsgScheduleFeature): boolean {
+  return (!authored.attachmentClass || authored.attachmentClass === selected.attachmentClass) &&
+    equalStructuredValues(selected, mergeSchedule(selected, authored));
+}
+
 function sameCondition(left: HpsgConditionFeature | undefined, right: HpsgConditionFeature | undefined): boolean {
   if (left === right) return true;
   if (!left || !right) return false;

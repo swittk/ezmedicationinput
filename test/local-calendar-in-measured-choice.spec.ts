@@ -22,7 +22,22 @@ const cases = [
   { text: "Take 1 tablet at 20:00 on Mondays and Wednesdays or redose 2 tablets at 21:00",
     days: [["mon", "wed"], []], custom: true },
   { text: "รับประทาน 1 เม็ดเวลา 20:00 หรือรับประทาน 2 เม็ดเวลา 21:00 วันอังคาร และ วันพฤหัสบดี",
-    days: [[], ["tue", "thu"]], thai: true }
+    days: [[], ["tue", "thu"]], thai: true },
+  { text: "Take 1 tablet at 20:00 Mondays and Wednesdays or take 2 tablets at 21:00", days: [["mon", "wed"], []] },
+  { text: "Take 1 tablet at 20:00 Mondays and Wednesdays or take 2 tablets at 21:00 Tuesdays and Thursdays",
+    days: [["mon", "wed"], ["tue", "thu"]] },
+  { text: "Take 1 tablet at 20:00 Mondays and Wednesdays or take 2 tablets at 21:00 on Fridays",
+    days: [["mon", "wed"], ["fri"]] },
+  { text: "Take 1 tablet at 20:00 Mondays and Wednesdays or take 2 tablets at 21:00 unless dizzy",
+    days: [["mon", "wed"], []], except: true },
+  { text: "รับประทาน 1 เม็ดเวลา 20:00 วันจันทร์ และ วันพุธ หรือรับประทาน 2 เม็ดเวลา 21:00",
+    days: [["mon", "wed"], []], thai: true },
+  { text: "รับประทาน 1 เม็ดเวลา 20:00 วันจันทร์และวันพุธ หรือรับประทาน 2 เม็ดเวลา 21:00",
+    days: [["mon", "wed"], []], thai: true },
+  { text: "รับประทาน 1 เม็ดเวลา 20:00 วันจันทร์ และ วันพุธ หรือรับประทาน 2 เม็ดเวลา 21:00 วันอังคาร และ วันพฤหัสบดี",
+    days: [["mon", "wed"], ["tue", "thu"]], thai: true },
+  { text: "รับประทาน 1 เม็ดเวลา 20:00 วันจันทร์และวันพุธ หรือรับประทาน 2 เม็ดเวลา 21:00 เว้นแต่เวียนศีรษะ",
+    days: [["mon", "wed"], []], thai: true, except: true }
 ];
 
 it.each(cases)("keeps a complete local calendar inside its own alternative: $text", config => {
@@ -39,7 +54,7 @@ it.each(cases)("keeps a complete local calendar inside its own alternative: $tex
     expect(rows.map(row => row.schedule?.recurrence?.clocks))
       .toEqual([["19:00:00"], ["20:00:00"], ["21:00:00"], ["12:00:00"]]);
     expect(rows.map(row => row.schedule?.recurrence?.dayOfWeek ?? [])).toEqual([[], ...config.days, []]);
-    expect(rows.map(row => row.predicate?.kind)).toEqual([undefined, undefined, config.guarded ? "state" : undefined, undefined]);
+    expect(rows.map(row => row.predicate?.kind)).toEqual([undefined, undefined, config.except ? "not" : config.guarded ? "state" : undefined, undefined]);
     expect(rows[0].choice).toBeUndefined();
     expect(rows[0].syntax?.instructionGraph?.actions).toBeFalsy();
     expect(rows[3].choice).toBeUndefined();
@@ -54,8 +69,9 @@ it.each(cases)("keeps a complete local calendar inside its own alternative: $tex
         action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])).toEqual([
         ["crush", "negate", ["08:00:00"]], ["chew", "negate", ["08:00:00"]]
       ]);
-      const day = config.days[i - 1][0] === "tue" ? "2027-01-05" : monday;
-      const due = nextDueDoses(wire, { from, orderedAt: from, timeZone: "UTC", limit: 9,
+      const weekday = config.days[i - 1][0];
+      const day = weekday === "tue" ? "2027-01-05" : weekday === "fri" ? "2027-01-08" : monday;
+      const due = nextDueDoses(wire, { from, orderedAt: from, timeZone: "UTC", limit: 13,
         alternativeChoices: { [group]: row.choice!.branchId }, evaluateCondition: () => true });
       expect(due.find(time => time.slice(11, 19) === clock)).toBe(day + "T" + clock + "+00:00");
       expect(due.some(time => time.slice(11, 19) === rows[3 - i].schedule?.recurrence?.clocks?.[0])).toBe(false);

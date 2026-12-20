@@ -2,7 +2,7 @@ import { selectedActionOrigin } from "../action-origin";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
-import { fillLateralSite } from "./unification";
+import { fillLateralSite, retainsScheduleContribution } from "./unification";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead } from "./action-scope";
@@ -21,7 +21,7 @@ import { equalStructuredValues, hashStructuredValue } from "../stable-structure"
 import { AdviceForce, AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalClinicalAdjuncts } from "../types";
 import type { HpsgClauseContext, PendingActivity } from "./rule-context";
 import type { CanonicalChoice } from "../canonical/course";
-import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 type NativeClinicalDaughter = HpsgSign | NativeUnificationSource;
@@ -152,7 +152,9 @@ function realizes(context: HpsgClauseContext, reading: HpsgSynsem, actual: HpsgS
         !exclusion.localRanges.every(r => held.localRanges.some(v => v.start === r.start && v.end === r.end))) return false;
   }
   const selected = head?.schedule;
-  return !schedule || !!selected && Object.keys(schedule).every(key =>
+  if (!schedule) return true;
+  if (!selected) return false;
+  if (Object.keys(schedule).every(key =>
     activity && key === "attachmentClass" || schedule[key as keyof typeof schedule] === undefined ||
     (jointField === "dayOfWeek" && key === "dayOfWeek" ? (!!synsem && realizesWeekdays(schedule, synsem)) :
       timePosition !== undefined && key === "timeOfDay" ?
@@ -161,7 +163,47 @@ function realizes(context: HpsgClauseContext, reading: HpsgSynsem, actual: HpsgS
       selected.timeOfDay && selected.timeOfDay.indexOf(t) >= 0) :
       key === "sourceRanges" ? schedule.sourceRanges!.every(r =>
       selected.sourceRanges?.some(source => r.start === source.start && r.end === source.end)) :
-      equalStructuredValues(selected[key as keyof typeof schedule], schedule[key as keyof typeof schedule])));
+      equalStructuredValues(selected[key as keyof typeof schedule], schedule[key as keyof typeof schedule])))) return true;
+  // An authored constraint can be one selected daughter of the finished
+  // Schedule rather than its entire field value. Only the original scoped
+  // source and Action can prove that other selected daughters extended it.
+  // The same native equation verifies that it still contributes actively.
+  const authored = reading.valence.temporal?.constraints;
+  if (!owner || timePosition !== undefined || !authored?.length || !temporal?.constraints?.length) return false;
+  const matches = (actual: HpsgScheduleConstraintDaughter, expected: HpsgScheduleConstraintDaughter) =>
+    !!actual.owner && selectedActionOrigin(actual.owner) === owner && !!actual.selectedScope &&
+    (!expected.selectedScope || expected.selectedScope === actual.selectedScope) &&
+    actual.sourceRange.start === expected.sourceRange.start && actual.sourceRange.end === expected.sourceRange.end &&
+    actual.occurrenceScope === expected.occurrenceScope &&
+    (!expected.argument || equalStructuredValues(actual.argument, expected.argument)) &&
+    equalStructuredValues(actual.value, expected.value);
+  const constraints = temporal.constraints;
+  if (authored.length === 1) {
+    for (const actual of constraints)
+      if (matches(actual, authored[0])) return retainsScheduleContribution(selected, schedule);
+    return false;
+  }
+  // Index only a compound authored constraint. A distinct same-source
+  // value must not satisfy this receipt, even if its fingerprint collides.
+  const key = (c: HpsgScheduleConstraintDaughter) =>
+    c.sourceRange.start + ":" + c.sourceRange.end + ":" + hashStructuredValue(c.value);
+  const bySource = new Map<string, HpsgScheduleConstraintDaughter[]>();
+  for (const actual of constraints) {
+    if (!actual.owner || selectedActionOrigin(actual.owner) !== owner) continue;
+    const slot = key(actual), row = bySource.get(slot);
+    if (row) row.push(actual);
+    else bySource.set(slot, [actual]);
+  }
+  for (const expected of authored) {
+    let retained = false;
+    for (const actual of bySource.get(key(expected)) ?? []) {
+      if (!matches(actual, expected)) continue;
+      retained = true;
+      break;
+    }
+    if (!retained) return false;
+  }
+  return retainsScheduleContribution(selected, schedule);
 }
 
 export { realizes as realizesClinicalDaughter, realizesAmount as realizesClinicalAmount };
