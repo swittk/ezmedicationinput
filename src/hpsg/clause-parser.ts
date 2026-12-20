@@ -147,7 +147,7 @@ import {
   completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  certifyAuthoredText, postposedAuthoredText,
+  beginsIndependentDirective, certifyAuthoredText, postposedAuthoredText,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -13584,6 +13584,9 @@ function groundedProcedureProducts(context: HpsgClauseContext, starts: LexicalBo
  * independent boundary. It proposes local demand, not an interpretation:
  * original packed Work must return every signed owner, Amount and link. */
 function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+  // A sequence delimiter alone does not establish an independent signed
+  // host. Use the same boundary as the original directive receiver.
+  if (!beginsIndependentDirective(context, start)) return;
   type Link = NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
   const members: AdviceFrame[] = [], separators: Link[] = [];
   const owners = new Set<AdviceFrame>(), links = new Set<Link>();

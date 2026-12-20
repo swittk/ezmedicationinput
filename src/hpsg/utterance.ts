@@ -20669,7 +20669,7 @@ function postposedTextCandidate(sign: HpsgSign): boolean {
 }
 const closedAuthoredSource = new WeakMap<HpsgClauseContext, WeakSet<HpsgSign>>();
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Set<number>>();
-function beginsIndependentDirective(context: HpsgClauseContext, start: number): boolean {
+export function beginsIndependentDirective(context: HpsgClauseContext, start: number): boolean {
   return start === 0 || independentDirectiveStarts.get(context)?.has(start) === true;
 }
 
