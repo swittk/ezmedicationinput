@@ -27184,6 +27184,18 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   }
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
+  if (sign.type === "instruction-sign" && action.args.length === 1 && action.force === AdviceForce.Sequence &&
+      action.predicate.semanticClass === "administration" && !action.polarity && !action.modality &&
+      action.span.start === sign.tokens[0].sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      valence.temporal?.eventAnchors?.length === 1 && cont.eventSelections?.length === 1) {
+    const anchor = valence.temporal.eventAnchors[0], event = cont.eventSelections[0], time = action.args[0];
+    if (anchor.owner === action && anchor.lexicalArgument === time && event.owner === action &&
+        event.representation === "instruction" && event.kind === "complement" && event.end === sign.span.end &&
+        time.relation === AdviceRelation.In && argumentEventTiming(time) === anchor.event &&
+        valence.instructions?.length === 1 && valence.instructions[0].frames?.[0] === action &&
+        valence.instructions[0].attachment === "independent" && selectedDirectiveClosure(sign).closed)
+      return terminalDirectiveBound(2 * sign.tokens.length + 4);
+  }
   // A closed warning selects its occurrence through its original calendar
   // target; the preceding weekday or delimiter does not own this restriction.
   if (cont.clinicalAdjunct?.conditionTarget && valence.instructionWithholding?.length &&

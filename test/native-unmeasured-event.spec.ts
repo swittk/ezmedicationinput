@@ -17,3 +17,20 @@ it.each([
     expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["AC"], [field]: value });
   }
 });
+
+it.each([
+  ["Use in the morning", ["MORN"]],
+  ["Use in the afternoon", ["AFT"]],
+  ["Use in the morning. Use in the evening.", ["MORN", "EVE"]]
+] as const)("keeps each unmeasured Method's own day part in %s", (source, events) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual(events.map(event => [event]));
+    for (const row of rows) {
+      expect(row.method?.text).toBe("Use");
+      expect(row.amounts ?? []).toEqual([]);
+    }
+  }
+});

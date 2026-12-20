@@ -3341,7 +3341,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             }
           }
         }
-        if (!clock && !unresolvedWindow && (!hold.target.when?.length ||
+        // A day part can be one member of a broader withholding target.
+        // Only the original positive Method's selected Time is discharged.
+        const dayPart = pending.relation === AdviceRelation.In && endOfTime === action.span.end &&
+          method.headClass === "administration" && !head.schedule && !pending.quantity &&
+          argumentEventTiming(pending);
+        const selectedDayPart = dayPart && hold.target.when && hold.target.when.indexOf(dayPart) >= 0 &&
+          !pendingMethodPredicate(context, endOfTime);
+        if (!clock && !selectedDayPart && !unresolvedWindow && (!hold.target.when?.length ||
             (pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After) ||
             !hasAuthoredEventMeasure(context, sign.span.end, pending) &&
               !hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when, receivesAuthoredNeed))) return;
