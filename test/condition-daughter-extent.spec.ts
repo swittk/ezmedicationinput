@@ -55,3 +55,52 @@ describe("the selected procedural condition ends before the consequent", () => {
     }
   });
 });
+
+describe("a marker with several lexical readings still selects one real consequent", () => {
+  it.each(["Observe for dizziness daily", "Check blood pressure for 3 days", "Take 1 tablet daily"])(
+    "preserves %s before a separate conditional command, without requiring an unspoken comma", before => {
+      const input = before + ". If dizzy contact your doctor. Take 2 tablets twice daily.";
+      const p = parseSig(input);
+      expect(p.meta.leftoverText).toBeFalsy();
+      for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+        const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(s => s.administrations);
+        expect(rows).toHaveLength(3);
+        for (const row of rows) expect(row.asNeeded).toBeFalsy();
+        const [prior, contact, next] = rows;
+        if (before === "Take 1 tablet daily") {
+          expect(prior.amounts?.[0].quantity?.value).toBe(1);
+          expect(prior.schedule?.recurrence?.frequency).toBe(1);
+        } else {
+          const graph = prior.syntax?.instructionGraph;
+          expect(graph?.actions.map(a => a.predicate.lemma)).toEqual([before === "Observe for dizziness daily" ? "observe" : "check"]);
+          expect(graph?.relations?.length ?? 0).toBe(0);
+          expect(prior.amounts).toBeUndefined();
+        }
+        expect(contact.syntax?.instructionGraph).toMatchObject({ actions: [{ predicate: { lemma: "contact" } }],
+          relations: [{ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } }] });
+        expect(next.amounts?.[0].quantity?.value).toBe(2);
+        expect(next.schedule?.recurrence?.frequency).toBe(2);
+        expect(next.predicate).toBeUndefined();
+      }
+    }
+  );
+});
+
+it("preserves the registered compound nominal and both independent recipients", () => {
+  const input = "Take 1 capsule. If light or shade call the clinic. If tired contact your doctor.";
+  const p = parseSig(input, { symptomMap: {
+    "light or shade": { text: "Contrast", coding: { system: "urn:provider:finding", code: "contrast" } }
+  } });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(3);
+    expect(rows[0].amounts?.[0].quantity?.value).toBe(1);
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[1].syntax?.instructionGraph).toMatchObject({ actions: [{ predicate: { lemma: "call" } }],
+      relations: [{ kind: "if", toActionIndex: 0, condition: { text: "light or shade",
+        coding: { system: "urn:provider:finding", code: "contrast" } } }] });
+    expect(rows[2].syntax?.instructionGraph).toMatchObject({ actions: [{ predicate: { lemma: "contact" } }],
+      relations: [{ kind: "if", toActionIndex: 0, condition: { text: "tired" } }] });
+  }
+});

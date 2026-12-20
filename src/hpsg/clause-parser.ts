@@ -13271,7 +13271,7 @@ function groundedSentenceRegion(
   proveSplitHead: boolean, requireIndependentSupport: boolean,
   allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination" | "measured-event" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>, event?: LocalMeasuredEventWitness) => void,
   signed?: ReturnType<typeof localSignedSentence>,
-  observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => boolean,
+  observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => void,
   adjustment?: LocalAdjustmentGround
 ): boolean {
   const { tokens } = context;
@@ -13448,7 +13448,7 @@ function groundedSentenceRegion(
       if (observeCondition && condition && i <= witnessed && scopePredicateConstraint(sign)?.localPredicate &&
           condition.sourceStart === tokens[i].sourceStart && condition.sourceEnd === tokens[sign.span.end - 1].sourceEnd) {
         const selected = condition.predicate?.span;
-        if (!observeCondition(selected?.start ?? condition.sourceStart, selected?.end ?? condition.sourceEnd, condition.sourceStart, condition.predicate)) return false;
+        observeCondition(selected?.start ?? condition.sourceStart, selected?.end ?? condition.sourceEnd, condition.sourceStart, condition.predicate);
         // The outer proof has already published every connective below its
         // own marked daughters. Do not walk overlapping suffix proofs again.
         if (condition.predicate && "operator" in condition.predicate &&
@@ -13970,8 +13970,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const ends = new Int32Array(context.limit + 1);
   const clockLinks = new Map<number, Map<number, NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>>>();
   const scalarEnds = new Map<number, number>();
-  type ConditionWitness = { end: number; predicate?: CanonicalInstructionCondition };
-  type ConditionClaims = { starts: Map<number, Map<number, ConditionWitness>>; markers: Map<number, ConditionWitness[]>; count: number };
+  // A lexical marker needs one selected predicate. The several licensed
+  // extents or readings from that same marker are alternatives, not extra
+  // antecedents requiring separate consequents.
+  type ConditionWitness = { marker: number; predicate?: CanonicalInstructionCondition };
+  type ConditionClaims = { starts: Map<number, Map<number, ConditionWitness[]>>; firstEnd: Map<number, number> };
   const localConditions = new Map<number, ConditionClaims>();
   const localEvents = new Map<number, { end: number; witness: LocalMeasuredEventWitness }>();
   const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
@@ -14006,18 +14009,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
     }, signed, (from, to, marker, predicate) => {
       let claims = localConditions.get(start);
-      if (!claims) localConditions.set(start, claims = { starts: new Map(), markers: new Map(), count: 0 });
+      if (!claims) localConditions.set(start, claims = { starts: new Map(), firstEnd: new Map() });
       let ends = claims.starts.get(from);
       if (!ends) claims.starts.set(from, ends = new Map());
-      const previous = ends.get(to);
-      if (previous) return equalStructuredValues(previous.predicate, predicate);
-      const witness = { end: to, predicate };
-      ends.set(to, witness);
-      let heads = claims.markers.get(marker);
-      if (!heads) claims.markers.set(marker, heads = []);
-      heads.push(witness);
-      claims.count++;
-      return true;
+      let readings = ends.get(to);
+      if (!readings) ends.set(to, readings = []);
+      for (const reading of readings)
+        if (reading.marker === marker && equalStructuredValues(reading.predicate, predicate)) return;
+      readings.push({ marker, predicate });
+      if (to < (claims.firstEnd.get(marker) ?? Infinity)) claims.firstEnd.set(marker, to);
     }, adjustment)) return;
     if (differentEvent) return;
     if (measured) localEvents.set(context.tokens[start].sourceStart, { end: context.tokens[end - 1].sourceEnd, witness: measured });
@@ -14072,7 +14072,16 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const signedCadenceRun = signedScopes.size === scopes.length && scopes.some(scope =>
     scope.signed?.localCadence && scope.signed.members.length > 1);
   function closesLocalConditions(sign: HpsgSign, claims: ConditionClaims, from: number, to: number): boolean {
-    const received = new Set<ConditionWitness>();
+    const received = new Set<number>();
+    function receive(predicate: CanonicalInstructionCondition | undefined, start: number, end: number, marker?: number) {
+      let found = false;
+      for (const reading of claims.starts.get(start)?.get(end) ?? []) {
+        if (marker !== undefined && reading.marker !== marker || !equalStructuredValues(reading.predicate, predicate)) continue;
+        received.add(reading.marker);
+        found = true;
+      }
+      return found;
+    }
     function accept(synsem: HpsgSynsem) {
       for (const condition of synsem.valence.instructionConditionAntecedents ?? []) {
         const prn = synsem.valence.prn;
@@ -14082,17 +14091,13 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         if (!condition.frames?.length && !receivesIndication || condition.targetStart < from || condition.targetEnd > to) continue;
         const root = condition.predicate;
         const range = root?.span;
-        const witness = claims.starts.get(range?.start ?? condition.sourceStart)?.get(range?.end ?? condition.sourceEnd);
-        if (!witness || !equalStructuredValues(witness.predicate, root)) continue;
-        received.add(witness);
-        if (!root || !("operator" in root) || received.size === claims.count) continue;
-        // The original registered marker/predicate product owns that exact
-        // nested marker. Its local alternatives do not demand an independent
-        // consequent, unless they reach beyond the selected outer predicate.
+        if (!receive(root, range?.start ?? condition.sourceStart, range?.end ?? condition.sourceEnd, condition.sourceStart)) continue;
+        if (!root || !("operator" in root) || received.size === claims.firstEnd.size) continue;
+        // Only an original nested marker actually attached inside the
+        // selected predicate licenses another local obligation.
         if (range) visitConditionSyntax(root, syntax => {
-          if (!syntax.marker) return;
-          for (const child of claims.markers.get(syntax.start) ?? [])
-            if (child.end <= range.end) received.add(child);
+          if (syntax.marker && (claims.firstEnd.get(syntax.start) ?? Infinity) <= range.end)
+            received.add(syntax.start);
         });
         // Shorter lexical predicates may be actual operands of this selected
         // compound, not separately owed consequents. Identical source alone
@@ -14103,15 +14108,14 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           if ("operator" in current) for (const child of current.operands) {
             if ("operator" in child) pending.push(child);
             const source = child.span;
-            const claim = source && claims.starts.get(source.start)?.get(source.end);
-            if (claim && equalStructuredValues(claim.predicate, child)) received.add(claim);
+            if (source) receive(child, source.start, source.end);
           }
         }
       }
     }
     accept(sign.synsem);
     for (const member of sign.synsem.cont.utterance?.members ?? []) accept(member.synsem);
-    return received.size === claims.count;
+    return received.size === claims.firstEnd.size;
   }
   const ownsMeasuredEvent = (s: HpsgSynsem, witness: LocalMeasuredEventWitness) => {
     const frames = s.valence.instructionActions, head = s.head;
