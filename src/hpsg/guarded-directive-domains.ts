@@ -1950,7 +1950,7 @@ export function scalarAuthoredEvent(synsem: HpsgSynsem, context: HpsgClauseConte
 
 /** Match the concrete registered governor and original argument at this cut.
  * The measured Action remains open until that same Event is consumed. */
-function hasSelectedNominalEvent(context: HpsgClauseContext, at: number, argument: AdviceArgument): boolean {
+function hasSelectedNominalEvent(context: HpsgClauseContext, at: number, argument: AdviceArgument, ownerEnd: number): boolean {
   const words = context.clinicalCache.eventDaughters?.words;
   if (!argument.conceptId || !argument.relation || !words) return false;
   for (const head of words[at] ?? []) {
@@ -1966,7 +1966,7 @@ function hasSelectedNominalEvent(context: HpsgClauseContext, at: number, argumen
       if (!result) continue;
       if (selection === argument && scalarSelectedNominalEvent(result.synsem, context)) return true;
       const args = result.synsem.cont.eventSelections?.[0]?.timing?.arguments;
-      if (args?.length === 1 && argument.role === AdviceArgumentRole.Time && args[0].normalized === argument.normalized) {
+      if (argument.span?.end === ownerEnd && args?.length === 1 && argument.role === AdviceArgumentRole.Time && args[0].normalized === argument.normalized) {
         const demand = timeArgumentIdentity([argument], 0);
         if (demand && demand === timeArgumentIdentity(args, 0)) return true;
       }
@@ -3082,7 +3082,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         }
         if (!pending && !guarded && context && binding && !binding.preparation && hold.target.dose &&
             binding.argument.span?.end === end && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(action) &&
-            hasSelectedNominalEvent(context, sign.span.end, argument)) continue;
+            hasSelectedNominalEvent(context, sign.span.end, argument, action.span.end)) continue;
         if (!pendingRegisteredWeekday(argument, context)) pendingWeekdays = false;
         pending = argument;
         pendingIndex = i;

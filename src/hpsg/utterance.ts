@@ -20709,7 +20709,8 @@ export function closedScopedInstruction(sign: HpsgSign): boolean {
  * bindings intact. It does not introduce an administration or a link. */
 function closedTerminalInstruction(sign: HpsgSign): boolean {
   if (terminalInstruction(sign) || closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign) ||
-      closedLocalSiteQualifier(sign) || closedScopedInstruction(sign)) return true;
+      closedLocalSiteQualifier(sign) || closedIndependentScopedAdvice(sign) ||
+      sign.synsem.cont.clinicalAdjunct?.withholding && closedScopedInstruction(sign)) return true;
   const { head, valence } = sign.synsem;
   if (sign.type === "procedure-sequence-phrase" && sign.construction?.kind === "procedure-sequence" &&
       !head.method && !head.dose && !head.schedule && valence.instructionActions?.length &&
