@@ -2014,23 +2014,36 @@ function standaloneStep(sign: HpsgSign): boolean {
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
-/** Handling, care and intake verbs. Taking a dose and stopping a course keep
- * their own receivers. */
-function handlingPredicate(action: AdviceFrame): boolean {
-  const semantic = action.predicate.semanticClass!;
-  return (semantic === "prepare" || FOLLOWING_STEP_CLASSES.has(semantic)) &&
+/** Modal advice that stays on its own Action. A permission covers handling,
+ * care and intake verbs, or taking the same medicine around meals. A negated
+ * one may name anything but stopping the course. Neither supplies an Amount
+ * or a calendar. */
+function standaloneModalPredicate(action: AdviceFrame): boolean {
+  const semantic = action.predicate.semanticClass;
+  if (!action.modality || !semantic || semantic === "stop") return false;
+  if (!action.polarity && semantic === "administration") {
+    let meal = false;
+    for (const arg of action.args) {
+      if (arg.role === AdviceArgumentRole.Object && !arg.quantity) continue;
+      const event = arg.relation && argumentEventTiming(arg);
+      if (event !== EventTiming.Meal && event !== EventTiming["Before Meal"] && event !== EventTiming["After Meal"]) return false;
+      meal = true;
+    }
+    return meal;
+  }
+  return (!!action.polarity || semantic === "prepare" || FOLLOWING_STEP_CLASSES.has(semantic)) &&
     !action.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time);
 }
 
-/** A closed permission or recommendation about handling the medicine, such
- * as "you may crush the tablet". It never supplies an Amount or a calendar. */
+/** A closed permission or recommendation about the medicine, such as
+ * "you may crush the tablet". */
 function standaloneHandlingAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || head.dose || head.method?.headClass === "administration" || head.schedule ||
       valence.prn || valence.instructionWithholding?.length || cont.condition || cont.guard ||
       cont.clinicalAdjunct || cont.utterance) return false;
   const owner = actions[0];
-  return !!owner.modality && !owner.polarity && handlingPredicate(owner) &&
+  return standaloneModalPredicate(owner) &&
     owner.span.start === sign.tokens[0].sourceStart &&
     owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
@@ -2248,7 +2261,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     standaloneStep(right) && (implicit ||
     right.synsem.valence.instructionActions![0].predicate.semanticClass !== "cleanse");
   const ownWarning = standaloneWarning(right) || ownStep;
-  if (!implicit && !ownWarning && !overtAdjunctOperand(right)) return;
+  const modalAdvice = standaloneHandlingAdvice(right);
+  if (!implicit && !ownWarning && !modalAdvice && !overtAdjunctOperand(right)) return;
   // An alternative marker can first take its punctuation while still
   // waiting for the antecedent. In particular, withholding advice has no
   // administration head with which to build a pending utterance.
@@ -2268,10 +2282,10 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // adjunct across an overt conjunction, including after terminal
   // closure. Its own cadence cannot license a medication member.
   const localSafety = implicit
-    ? scopedSafetyInstruction(right) || ownStep || standaloneHandlingAdvice(right) ||
+    ? scopedSafetyInstruction(right) || ownStep || modalAdvice ||
         negative && (sharedProhibition(right) || independentInstructionHead(right, true)) ||
         independentWarningAdvice(right)
-    : coordination && (ownWarning || negative && sharedProhibition(right) &&
+    : coordination && (ownWarning || modalAdvice || negative && sharedProhibition(right) &&
         right.synsem.valence.instructionActions?.some(frame => frame.args.some(isCadenceArgument)));
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
@@ -25979,9 +25993,9 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   // A closing care step or warning keeps its own Action too. Without this observation a
   // scheduled recipient cannot reach the terminal delimiter after it.
   const step = owners?.length === 1 ? owners[0] : undefined;
-  if (step && (step.modality ? handlingPredicate(step) : independentSafetyAdvice(step) ||
+  if (step && (step.modality ? standaloneModalPredicate(step) : independentSafetyAdvice(step) ||
         FOLLOWING_STEP_CLASSES.has(step.predicate.semanticClass!) && step.force === AdviceForce.Sequence) &&
-      !step.polarity && !valence.prn && !valence.instructionWithholding?.length &&
+      (step.modality || !step.polarity) && !valence.prn && !valence.instructionWithholding?.length &&
       !cont.condition && !cont.guard &&
       !(selected && (selected.condition || selected.conditionTarget || selected.withholding || selected.unresolved)) &&
       step.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {

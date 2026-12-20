@@ -162,7 +162,11 @@ describe("handling advice after a verbless regimen keeps the dose", () => {
     ["1 tab bid, you may crush the tablet", "crush", "may"],
     ["1 tab bid. You may crush the tablet.", "crush", "may"],
     ["1 tab bid, you should shake well", "shake", "should"],
-    ["1 tab bid, may crush tablet", "crush", "may"]
+    ["1 tab bid, may crush tablet", "crush", "may"],
+    ["1 tab bid, you should not drive", "drive", "should"],
+    ["1 tab bid, you may not crush the tablet", "crush", "may"],
+    ["1 tab bid, you may take it with food", "take", "may"],
+    ["1 tab bid, you should not take it with milk", "take", "should"]
   ])("%s", (input, lemma, modality) => {
     const result = parseSig(input);
     expect(result.items).toHaveLength(1);
