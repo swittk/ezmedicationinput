@@ -4441,39 +4441,57 @@ export function independentNominalDirective(value: HpsgSynsem, options?: ParseOp
 /** The actual selected Time or bound extends this occurrence. Retain
  * both the predicate daughter and the scope's reference to its target. */
 function extendActionCondition(
-  target: HpsgSynsem, guard: HpsgClosedInstructionCondition, frame: AdviceFrame
+  target: HpsgSynsem, guard: HpsgClosedInstructionCondition, frame: AdviceFrame, fullText = frame.sourceText
 ): HpsgSynsem {
   const scope = target.cont.scopedAdministrations?.[0];
   const complete = { ...guard, targetEnd: frame.span.end, frames: [frame] };
   const predicate = selectedConditionPredicateSign(guard);
   if (predicate) CONDITION_PREDICATE_SIGNS.set(complete, predicate);
   if (!scope) return { ...target, valence: { ...target.valence, instructionConditionAntecedents: [complete] } };
-  const condition = { ...scope.condition, targetEnd: frame.span.end, fullText: frame.sourceText, frames: [frame] };
+  const condition = { ...scope.condition, targetEnd: frame.span.end, fullText, frames: [frame] };
   return { ...target, valence: { ...target.valence, instructionConditionAntecedents: [complete] },
     cont: { ...target.cont, scopedAdministrations: [{ ...scope, condition }] } };
 }
 
-/** A closed, positive modal Action with no medication Amount or
- * Method owns its one adjoining cadence as advice. */
-export function selectedScopedAdviceCadence(value: HpsgSynsem): TextRange | undefined {
+/** Read the Action and exact Cadence already selected by this daughter.
+ * The same typed source proof drives native scope ingress and ownership. */
+export function selectedAdviceCadenceSource(value: HpsgSynsem) {
   const { head, valence, cont } = value, schedule = head.schedule;
-  if (!schedule || !cont.scopeClosed || head.dose || head.method || head.route || valence.prn ||
+  if (!schedule || head.dose || head.method || head.route || valence.prn ||
       cont.utterance || cont.clinicalAdjunct?.withholding) return;
-  const actions = valence.instructionActions, guards = valence.instructionConditionAntecedents;
-  const recurrences = valence.temporal?.recurrenceRanges, sources = schedule.sourceRanges;
-  if (actions?.length !== 1 || guards?.length !== 1 || recurrences?.length !== 1 || sources?.length !== 1 ||
-      !valence.temporal?.independentCadence) return;
-  const action = actions[0], guard = guards[0], range = recurrences[0], source = sources[0];
+  const actions = valence.instructionActions, temporal = valence.temporal;
+  const recurrences = temporal?.recurrenceRanges, sources = schedule.sourceRanges;
+  if (actions?.length !== 1 || recurrences?.length !== 1 || sources?.length !== 1 ||
+      !temporal?.independentCadence) return;
+  const action = actions[0], range = recurrences[0], source = sources[0];
   if (!action.modality || action.polarity || action.force !== AdviceForce.Instruction ||
-      guard.alternative || guard.sourceEnd > guard.targetStart || guard.targetStart > action.span.start ||
-      guard.frames.length !== 1 || selectedActionOrigin(guard.frames[0]) !== selectedActionOrigin(action) ||
-      !selectedConditionPredicateSign(guard) || source.start !== range.start || source.end !== range.end) return;
+      source.start !== range.start || source.end !== range.end) return;
   for (const key in schedule) {
     if (schedule[key as keyof HpsgScheduleFeature] === undefined || key === "sourceRanges" ||
         key === "attachmentClass" || key === "frequency" || key === "frequencyMax" ||
         key === "period" || key === "periodMax" || key === "periodUnit" || key === "timingCode") continue;
     return;
   }
+  return { action, schedule, range };
+}
+
+/** A discovered Condition can select this daughter in either direction.
+ * This does not choose the predicate; the registered scope does that. */
+export function selectedScopedAdviceCadence(value: HpsgSynsem, owner = value): TextRange | undefined {
+  const { head, valence, cont } = value;
+  if (!cont.scopeClosed || head.dose || head.method || head.route || valence.prn ||
+      cont.utterance || cont.clinicalAdjunct?.withholding || (cont.scopedAdministrations?.length ?? 0) > 1) return;
+  const actions = valence.instructionActions, guards = valence.instructionConditionAntecedents;
+  if (actions?.length !== 1 || guards?.length !== 1) return;
+  const cadence = selectedAdviceCadenceSource(owner);
+  if (!cadence) return;
+  const { schedule, range } = cadence, action = actions[0], guard = guards[0];
+  const preposed = guard.sourceEnd <= guard.targetStart;
+  const postposed = guard.targetEnd <= guard.sourceStart && guard.targetEnd === range.end;
+  if (guard.alternative || !preposed && !postposed || guard.targetStart > action.span.start ||
+      guard.frames.length !== 1 || selectedActionOrigin(guard.frames[0]) !== selectedActionOrigin(action) ||
+      selectedActionOrigin(cadence.action) !== selectedActionOrigin(action) ||
+      !selectedConditionPredicateSign(guard)) return;
   if (schedule.attachmentClass === "procedure") {
     for (const arg of action.args)
       if (arg.role === AdviceArgumentRole.Time && arg.span?.start === range.start && arg.span.end === range.end) return range;
@@ -4481,15 +4499,22 @@ export function selectedScopedAdviceCadence(value: HpsgSynsem): TextRange | unde
     return range;
 }
 
-function selectScopedAdviceCadence(value: HpsgSynsem, source: (start: number, end: number) => string): HpsgSynsem {
-  const range = selectedScopedAdviceCadence(value);
-  if (!range || value.head.schedule!.attachmentClass === "procedure") return value;
+function selectScopedAdviceCadence(
+  value: HpsgSynsem, source: (start: number, end: number) => string, owner = value
+): HpsgSynsem {
+  const range = selectedScopedAdviceCadence(value, owner);
+  if (!range || owner.head.schedule!.attachmentClass === "procedure") return value;
   const action = value.valence.instructionActions![0], guard = value.valence.instructionConditionAntecedents![0];
-  const time = selectedCadenceTimeArgument(value, range, action.args, source(range.start, range.end));
+  const time = selectedCadenceTimeArgument(owner, range, action.args, source(range.start, range.end));
   const frame = selectLocalActionAdjuncts(action, [time], range.end, source, undefined);
   const selected = publishSelectedActionOccurrences(value, undefined, [frame]);
-  return extendActionCondition({ ...selected, head: { ...selected.head,
-    schedule: { ...value.head.schedule!, attachmentClass: "procedure" } } }, guard, frame);
+  const schedule: HpsgScheduleFeature = { ...owner.head.schedule!, attachmentClass: "procedure" };
+  const scope = selected.cont.scopedAdministrations?.[0];
+  const local = owner !== value && scope && scope.head.schedule === owner.head.schedule
+    ? { ...selected, cont: { ...selected.cont, scopedAdministrations: [{ ...scope, head: { ...scope.head, schedule } }] },
+      valence: { ...selected.valence, temporal: owner.valence.temporal } } : selected;
+  return extendActionCondition({ ...local, head: { ...local.head, schedule } }, guard, frame,
+    guard.sourceStart >= frame.span.end ? source(frame.span.start, guard.sourceEnd) : undefined);
 }
 
 function selectedGuardedAdjunct(target: HpsgSynsem): HpsgSynsem {
@@ -12621,9 +12646,12 @@ export function finalizeCombinedSynsem(
       (right.type === "route-sign" || right.type === "schedule-sign" || right.type === "site-sign" ||
        right.synsem.cont.eventSelections?.length))
     synsem = completeGuardedAdministrationTarget(left, right, synsem);
-  if (synsem.head.schedule && synsem.cont.scopeClosed && context.sourceText &&
-      (operation === "scope" || operation === "unify" && right.type === "schedule-sign"))
-    synsem = selectScopedAdviceCadence(synsem, context.sourceText);
+  if (synsem.cont.scopeClosed && context.sourceText) {
+    if (operation === "scope" && (target.synsem.head.schedule || synsem.head.schedule))
+      synsem = selectScopedAdviceCadence(synsem, context.sourceText, target.synsem.head.schedule ? target.synsem : synsem);
+    else if (operation === "unify" && right.type === "schedule-sign" && synsem.head.schedule)
+      synsem = selectScopedAdviceCadence(synsem, context.sourceText);
+  }
   if (operation === "unify" && synsem.head.dose?.actionBinding?.preparation === "amount" &&
       synsem.valence.temporal?.clocks?.length)
     synsem = completePreparedMaterialClock(left, right, synsem, context.sourceText);

@@ -204,6 +204,10 @@ describe("conditional administration daughter order", () => {
     { source: "If nausea, should take with food daily; take 1 tablet daily.", adviceIndex: 0, cadence: "QD", meal: "C" },
     { source: "Take 1 tablet daily. If nausea, should take with food daily.", adviceIndex: 1, cadence: "QD", meal: "C" },
     { source: "If nausea, should take with food daily. Take 1 tablet daily.", adviceIndex: 0, cadence: "QD", meal: "C" },
+    { source: "Take 1 tablet daily; should take with food daily if nausea.", adviceIndex: 1, cadence: "QD", meal: "C" },
+    { source: "Should take with food daily if nausea; take 1 tablet daily.", adviceIndex: 0, cadence: "QD", meal: "C" },
+    { source: "Take 1 tablet daily. Should clinicguide with food daily if nausea.", adviceIndex: 1,
+      cadence: "QD", meal: "C", action: "clinicguide" },
     { source: "Take 1 tablet daily; if nausea, should take with food", adviceIndex: 1, meal: "C" },
     { source: "If nausea, should take with food. Take 1 tablet daily.", adviceIndex: 0, meal: "C" },
     { source: "Take 1 tablet daily. If nausea, should take before dinner twice daily.", adviceIndex: 1, cadence: "BID", meal: "CV" },
@@ -251,8 +255,17 @@ describe("conditional administration daughter order", () => {
     }
   });
 
-  it("uses the same closed cadence on standalone scoped advice without generating a dose", () => {
-    const result = parseSig("If nausea, should take with food daily.");
+  it.each([
+    { source: "If nausea, should take with food daily.", relation: "if", condition: "nausea", meal: "C", cadence: "QD" },
+    { source: "Should take with food daily if nausea.", relation: "if", condition: "nausea", meal: "C", cadence: "QD" },
+    { source: "Should take before dinner twice daily when dizzy.", relation: "when", condition: "dizzy", meal: "CV", cadence: "BID" },
+    { source: "Should take after breakfast every 2 days unless nausea.", relation: "unless", condition: "nausea",
+      meal: "CM", cadence: "recurrence-interval" },
+    { source: "ควรกิน พร้อมอาหาร วันละครั้ง ถ้าคลื่นไส้.", relation: "if", condition: "คลื่นไส้", meal: "C", cadence: "QD" },
+    { source: "Should take with food daily if nausea or vomiting.", relation: "if", condition: "nausea or vomiting",
+      alternatives: ["nausea", "vomiting"], meal: "C", cadence: "QD" },
+  ])("keeps independent advice, cadence and condition without generating a dose: $source", fixture => {
+    const result = parseSig(fixture.source);
     expect(result.meta.leftoverText).toBeFalsy();
     for (const form of [result.meta.canonical.course!, result.fhir, result.fhirNext,
       toFhirR5Dosages(result.fhir, result.course)]) {
@@ -261,10 +274,17 @@ describe("conditional administration daughter order", () => {
       expect(fhir).toHaveLength(1);
       expect(fhir[0].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
       expect(fhir[0].timing).toBeUndefined();
+      expect(fhir[0].asNeeded).not.toBe(true);
       const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
-      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if" }));
+      expect(graph?.relations).toContainEqual(expect.objectContaining({
+        kind: fixture.relation, condition: expect.objectContaining({ text: fixture.condition,
+          ...(fixture.alternatives ? { operator: "any",
+            operands: fixture.alternatives.map(text => expect.objectContaining({ text })) } : {}) })
+      }));
       const action = graph?.actions.find(frame => frame.predicate.lemma === "take");
-      expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "QD" }));
+      expect(action?.modality).toBe(AdviceModality.Should);
+      expect(action?.args).toEqual(expect.arrayContaining([fixture.meal, fixture.cadence].map(normalized =>
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized }))));
       expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
         timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([]);
     }

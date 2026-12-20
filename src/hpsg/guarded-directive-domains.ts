@@ -33,7 +33,7 @@ import { closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalConta
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, selectedAdviceCadenceSource, type NativeUnificationSource } from "./unification";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
@@ -1527,6 +1527,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly measuredRelativeActivity?: true;
   readonly localProcedureScopeTarget?: true;
+  /** The already bound cadence refines a target to its left. */
+  readonly postposedLocalProcedureScopeTarget?: true;
   readonly warningPredicateTarget?: true;
   readonly localMeasuredAdviceTarget?: true;
   /** One selected unsigned peer may discharge its own Time, then receive the shared directive. */
@@ -5770,16 +5772,24 @@ function selectedLocalActivityOperand(sign: HpsgSign, context: HpsgClauseContext
     { mode: "operand", role: argument.role, owner: owner.span, argument: event.source });
 }
 
-function localProcedureRecipient(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
-  const key = value.key + "|closed-procedure-scope-target";
-  return { ...value, localProcedureScopeTarget: true, key, countFreeKey: key };
+function localProcedureRecipient(value: ScalarUnificationConstraint, postposed = false): ScalarUnificationConstraint {
+  const key = value.key + (postposed ? "|postposed-procedure-scope-target" : "|closed-procedure-scope-target");
+  return postposed ? { ...value, postposedLocalProcedureScopeTarget: true, key, countFreeKey: key } :
+    { ...value, localProcedureScopeTarget: true, key, countFreeKey: key };
 }
 
 /** The independent Action already proves ownership of its selected Events.
  * A condition can select that same complete Action with its whole arguments;
  * there is no requirement that its complement be a bare nominal. */
 function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
-  if (!context || !unmeasuredProcedureRecipient(sign, context)) return;
+  if (!context) return;
+  const { head, cont, valence } = sign.synsem;
+  const cadence = !cont.scopeClosed && !cont.coordinationMarker && !valence.instructionCondition &&
+    head.schedule && selectedAdviceCadenceSource(sign.synsem);
+  const adviceCadence = cadence && cadence.range.start >= cadence.action.span.end &&
+    cadence.action.span.start === sign.tokens[0].sourceStart &&
+    cadence.range.end === sign.tokens[sign.tokens.length - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
+  if (!adviceCadence && !unmeasuredProcedureRecipient(sign, context)) return;
   // Offer the predicate recipient only at an actual condition boundary.
   // An unguarded Action keeps its original coordination and Activity ports.
   const { start, end } = sign.span;
@@ -5794,11 +5804,10 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
       if (!conditionalDirectiveBoundaryAt(context, boundary)) return;
     }
   }
-  const { head, cont } = sign.synsem;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
-  return localProcedureRecipient(scalarConstraint(sign.type, signTraits(sign), !!head.route, false, false,
-    false, cont.clauseKind, 1, owned, false, sign.tokens.length, false));
+  return localProcedureRecipient(scalarConstraint(sign.type, signTraits(sign), !!head.route, !!adviceCadence, false,
+    false, cont.clauseKind, 1, owned, false, sign.tokens.length, false), !!adviceCadence);
 }
 
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
@@ -6101,10 +6110,11 @@ export function composeScopePredicateConstraint(
       predicate.leadingDelimiter && (leftPredicate || !target.unmeasuredLimit && (!target.members || !(target.traits & SIGN_TRAIT_BITS.dose)) ||
         target.directiveScope || target.signedNegative)) return;
   const roles = scalarScopeReceivingRoles(target);
+  const postposedProcedure = !leftPredicate && target.kind === "scalar-unification" && target.postposedLocalProcedureScopeTarget;
   // The preparation does not acquire generalized guard scope. Only the
   // following nonclinical indication can qualify its closed recipient.
   if (target.unmeasuredLimit && !predicate.conditionalIndication) return;
-  if (!roles.scopeTarget && !(roles.timedNeedTarget && predicate.explicitNeed) &&
+  if (!roles.scopeTarget && !postposedProcedure && !(roles.timedNeedTarget && predicate.explicitNeed) &&
       !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
       !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
   const directive = target.directiveScope === "target";
@@ -6117,7 +6127,7 @@ export function composeScopePredicateConstraint(
   // The original scope selects the closed positive Action(s). It does not
   // turn their occurrence predicate into a medication-level PRN.
   const frontedProcedure = fronted && target.kind === "scalar-unification" && independentPositiveConjunct(target);
-  const procedure = frontedProcedure || localProcedureScopeTarget(target) || measuredAdvice;
+  const procedure = frontedProcedure || localProcedureScopeTarget(target) || postposedProcedure || measuredAdvice;
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
@@ -6267,6 +6277,13 @@ export function composeScalarScopeConstraint(
   const result = left.kind === "guarded-scalar" || right.kind === "guarded-scalar"
     ? composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed)
     : composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd, independentlyLicensed);
+  // Cadence refines the same closed Action. A following predicate meets
+  // that refined target; a preceding predicate already reaches the
+  // Action before its cadence joins, so it needs no second derivation.
+  if (result?.kind === "scalar-unification" && result.schedule && !left.schedule &&
+      localProcedureScopeTarget(left) && !(left.traits & SIGN_TRAIT_BITS.dose) &&
+      right.procedureCadence === "operand" && !right.localCalendarSlots)
+    return localProcedureRecipient(result, true);
   if (result && direct && right.courseResult)
     return retainCourseResult(result, right.courseResult, true);
   return result && right.courseResult && left.kind === "scalar-unification" &&
@@ -7651,7 +7668,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
             (independentScopeOperand(state) ? DirectiveConjunctLeft : 0) |
-            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
+            (activityGovernor ? GovernedActivityRole : 0) |
+            (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: signedClock | (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequenceAdvice(state) ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :

@@ -20726,8 +20726,10 @@ function closedAlternativeStop(sign: HpsgSign): boolean {
 /** The selected Cadence belongs to this positive, undosed Action. */
 function ownsAdviceCadence(sign: HpsgSign): boolean {
   const range = selectedScopedAdviceCadence(sign.synsem);
-  return !!range && range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
-    sign.synsem.valence.instructionConditionAntecedents![0].sourceStart === sign.tokens[0].sourceStart;
+  if (!range) return false;
+  const guard = sign.synsem.valence.instructionConditionAntecedents![0];
+  return Math.min(guard.sourceStart, guard.targetStart) === sign.tokens[0].sourceStart &&
+    Math.max(guard.sourceEnd, guard.targetEnd, range.end) <= sign.tokens[sign.tokens.length - 1].sourceEnd;
 }
 function closedIndependentScopedAdvice(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
