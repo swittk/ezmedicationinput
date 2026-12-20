@@ -30685,7 +30685,9 @@ function closedProcedureScopeReceipt(
       (source.procedureCadence === "indicated" && right.source.procedureCadence === "manner" ||
        source.procedureCadence === "bound" && (right.source.procedureCadence === "count" || right.source.procedureCadence === "operand"))) return source;
   if (source?.kind === "guarded-scalar" && source.localProcedureScope &&
-      left.stage === "scope-predicate" && left.source.marked && right.stage === "terminal-directive-observation") return source;
+      (left.stage === "scope-predicate" && left.source.marked && right.stage === "terminal-directive-observation" ||
+       source.procedureCadence && left.stage === "terminal-directive-observation" && right.stage === "scope-predicate" &&
+         !right.source.clinical && !right.source.marked)) return source;
 }
 
 /** A selected procedure followed by a measured Action, or selecting a
@@ -30708,7 +30710,8 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
       left.stage === "scalar-source" && right.stage === "scalar-source" &&
       (left.source.precedingProcedure && !right.source.members ||
         left.source.localSiteCoordination === "marked-successor" && !!(right.source.traits & SIGN_TRAIT_BITS.dose) ||
-        left.source.directiveCoordination === "marked-ancillary" && left.source.localProcedureActivity === "bound" &&
+        (left.source.directiveCoordination === "marked-ancillary" && left.source.localProcedureActivity === "bound" ||
+          left.source.localProcedureScope && left.source.outgoingScopedProcedureLink) &&
           !!(right.source.traits & SIGN_TRAIT_BITS["administration-head"]))) return source;
   if (source?.kind === "scalar-unification" && source.precedingProcedure &&
       left.stage === "procedure-program-observation" && left.source.markerSide === "trailing" &&
