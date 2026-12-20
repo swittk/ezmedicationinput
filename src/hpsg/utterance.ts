@@ -31693,7 +31693,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     }
   }
   const ownsClosedUndosedMethod = (read: ScalarAdministrationReceivingRead | undefined) =>
-    !!read?.unmeasured && !read.guarded && !read.doseRange && !read.requiredSite && !read.requiredTime &&
+    !!read?.unmeasured && !read.doseRange && !read.requiredSite && !read.requiredTime &&
+    (!read.guarded || read.dimensions === ScalarModifierDimension.Time && !!read.ownedEventRange &&
+      !read.incoming && !read.outgoing) &&
     !!read.directiveClosed && !!(read.unmeasuredObject || read.ownedEventRange ||
       read.selectedSiteRange && !read.incoming && !read.outgoing && (!read.dimensions ||
         read.dimensions === ScalarModifierDimension.ActivityTime && !!read.activityRange &&
