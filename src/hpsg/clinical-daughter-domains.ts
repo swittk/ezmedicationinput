@@ -3,7 +3,7 @@ import { registeredNativeDaughter } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
 import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
-import { withholdingBounds } from "./guarded-directive-domains";
+import { indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
 import { displacedTime } from "./calendar-position-domains";
@@ -2302,7 +2302,9 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
     // even without a Time. Its delimiter need not join two Amounts.
     const guard = sign.synsem.valence.instructionCondition;
     if (previous && (previous.time || guarded) && i >= previous.end && !method &&
-        (guard?.clinicalGuard || guarded && guard?.prnReading?.conditional)) break argumentsLoop;
+        (guard?.clinicalGuard || guard?.prnReading?.conditional &&
+          (guarded || starts[sign.span.end]?.some(({ sign: boundary }) =>
+            boundary && indicationSelectsConsequent(context, boundary))))) break argumentsLoop;
     if (dose?.unit) {
       const amount = previous?.daughters[0];
       if (amount && i > amount.span.start && amount.span.end === sign.span.end &&

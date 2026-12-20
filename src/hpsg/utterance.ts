@@ -84,7 +84,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../event-alternatives";
 import { remainingDosePositions, selectHpsgClauseDefaults } from "./defaults";
 import { singleClockTargetDomain, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, timingCodeFrequency, dailyEventCountConflict, namedDailyEventCount } from "../timing-summary";
-import { terminalClockStop, coordinationConnectorKind, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES, clockOperandEndsAt, CLOCK_LEAD_TOKENS, isPerDoseMarker } from "./lexical-classes";
+import { guardConsequentPrefixAt, terminalClockStop, coordinationConnectorKind, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES, clockOperandEndsAt, CLOCK_LEAD_TOKENS, isPerDoseMarker } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -6845,7 +6845,15 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
       !binding || binding.preparation || binding.administration || !binding.argument.quantity ||
       valence.instructionActions?.length !== 1 || head.method?.headClass !== "administration") return false;
   const action = valence.instructionActions[0];
-  const local = introducers?.get(selectedActionOrigin(action));
+  let local = introducers?.get(selectedActionOrigin(action));
+  if (!local && guard.targetStart < action.span.start && guard.sourceEnd <= guard.targetStart) {
+    const head = exactSourceTokenIndex(sign.tokens, "starts", action.span.start);
+    if (head > 0) {
+      const prefix = guardConsequentPrefixAt(sign.tokens, head, guard.sourceEnd);
+      if (prefix.explicitConsequent && prefix.start < head)
+        local = { start: sign.tokens[prefix.start].sourceStart, end: sign.tokens[head - 1].sourceEnd };
+    }
+  }
   return guard.frames[0] === action && binding.frame === action && !action.polarity && !action.modality &&
     action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
     (guard.targetStart === action.span.start || !!local && local.start === guard.targetStart &&
@@ -7177,8 +7185,12 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
         (i >= group || rival.choice.groupId !== b.members[group].choice?.groupId)) return false;
     if (i && (!grouped || i === group)) {
       const l = a.links[i - 1], r = b.links[i - 1];
-      if (!l?.implicit || !r?.implicit || l.kind !== r.kind || l.condition || r.condition ||
-          l.kind !== "coordination" && l.kind !== "independent") return false;
+      // The delimiter of a fronted condition can instead be read as
+      // implicit coordination after a displaced postfix predicate.
+      if (!l?.implicit || !r?.implicit || l.condition || r.condition ||
+          l.kind !== "coordination" && l.kind !== "independent" ||
+          r.kind !== "coordination" && r.kind !== "independent" ||
+          l.kind !== r.kind && !(l.kind === "independent" && r.kind === "coordination")) return false;
     }
     const command = memberSigns.get(item), competing = memberSigns.get(rival);
     if (!command || command.synsem !== item.synsem || !competing) return false;
@@ -7736,6 +7748,12 @@ function indicatedBareAmountRange(source: TextRange | undefined, amount: TextRan
 function indicatedBareAmount(sign: HpsgSign): boolean {
   const selected = indicatedBareAmountSource(sign);
   return indicatedBareAmountRange(selected, doseSource(sign), sourceRange(sign), !!selected);
+}
+
+function frontedMeasurementOperand(sign: HpsgSign): true | undefined {
+  if (sign.synsem.cont.clinicalAdjunct?.condition?.kind !== "measurement") return;
+  const amount = doseSource(sign);
+  return amount && frontedMeasuredCommand(sign, amount) ? true : undefined;
 }
 
 /** The same lexical licenses admit a possible juxtaposition in
@@ -21028,7 +21046,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   if (n.terminalBody) left |= UtteranceRole.Terminal;
   if (n.administration) {
     left |= UtteranceRole.Pending | UtteranceRole.TreatmentIndex;
-    if (n.juxtaposition || n.durationBoundRate) left |= UtteranceRole.Juxtaposition;
+    if (n.juxtaposition || n.durationBoundRate || n.frontedMeasurement) left |= UtteranceRole.Juxtaposition;
   } else if (!a.span.start && a.synsem.valence.instructionActions?.length === 1) {
     left |= UtteranceRole.Pending;
   }
@@ -21043,6 +21061,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
+  readonly frontedMeasurement?: true;
   /** Original Method and dimensional Rate closed with their own run time. */
   readonly durationBoundRate?: TextRange;
   readonly dependentManner?: true;
@@ -23109,6 +23128,7 @@ interface MarkedBoundModifierRead {
 interface ScalarScopeReceivingRead {
   readonly kind: "scope-predicate";
   readonly key: string;
+  readonly measurement?: true;
   readonly uncodedState?: TextRange;
   readonly indicationRange?: TextRange;
   readonly standaloneNeed?: true;
@@ -23171,9 +23191,10 @@ function scalarScopeReceivingRead(sign: HpsgSign): ScalarScopeReceivingRead {
   const predicate = condition.predicate;
   const uncodedState = condition.clinicalCondition?.kind === "state" && predicate && !("operator" in predicate) &&
     !predicate.coding && !predicate.conceptId && predicate.span;
-  return { kind: "scope-predicate", indicationRange, standaloneNeed, uncodedState: uncodedState || undefined,
+  const measurement = condition.clinicalCondition?.kind === "measurement" && condition.clinicalGuard ? true : undefined;
+  return { kind: "scope-predicate", measurement, indicationRange, standaloneNeed, uncodedState: uncodedState || undefined,
     key: "scope-indication:" + indicationRange?.start + ":" + indicationRange?.end +
-      (standaloneNeed ? ":need" : "") + (uncodedState ? ":uncoded-state:" + uncodedState.start + ":" + uncodedState.end : "") };
+      (measurement ? ":measurement" : "") + (standaloneNeed ? ":need" : "") + (uncodedState ? ":uncoded-state:" + uncodedState.start + ":" + uncodedState.end : "") };
 }
 
 /** This Action has selected its own Amount and a complete preceding
@@ -23221,6 +23242,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
   const key = [read.dimensions, Number(read.timed), Number(read.hasClock), Number(!!read.unmeasured), read.doseRange?.start,
     read.doseRange?.end, Number(read.indicationEligible), Number(read.guarded),
     read.indicationRange?.start, read.indicationRange?.end, read.left, right, Number(juxtaposition)].join("|") +
+    (read.constraints.frontedMeasurement ? "|fronted-measurement" : "") +
     (read.independentPhaseOrigin ? "|phase-origin" : "") +
     (read.clinicalQuantity ? "|clinical-quantity" : "") +
     (read.constraints.durationBoundRate ? "|rate-owner:" + read.constraints.durationBoundRate.start + ":" + read.constraints.durationBoundRate.end : "") +
@@ -24219,7 +24241,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // This condition guards the actual measured source. It does not add a
     // PRN licence or change which observations its cadence can inherit.
     if (source.measuredClinicalScope) {
-      const body = scalarAdministrationReceiving(context, { ...scopeTarget, guarded: true, localPrnOnly: undefined }, start, end);
+      const fronted = left === predicate && predicate.measurement && scopeTarget.bound && scopeTarget.directiveClosed &&
+        scopeTarget.doseRange && !scopeTarget.guarded && !scopedMarker && !scopeTarget.incoming && !scopeTarget.outgoing;
+      const body = scalarAdministrationReceiving(context, { ...scopeTarget, guarded: true,
+        constraints: fronted ? { ...scopeTarget.constraints, frontedMeasurement: true } : scopeTarget.constraints,
+        localPrnOnly: undefined }, start, end);
       // Predicate closure does not consume the body's outgoing link.
       return scopedMarker ? markedBoundModifier(body, scopedMarker.marker, start) : body;
     }
@@ -26223,6 +26249,8 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
       (source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
           (source.calendarHold === "attached" || source.calendarHold === "direct-attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
+            source.kind === "guarded-scalar" && source.members === 1 && !!(source.traits & SIGN_TRAIT_BITS.dose) &&
+              (source.measuredClinicalScope || source.prn) ||
             source.kind === "scalar-unification" && source.members === 1 &&
             (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
@@ -27167,7 +27195,7 @@ function signedGovernorUsesAlternativeScope(context: HpsgClauseContext, start: n
 /** Both projection and materialization carry the same selected member.
  * An unmeasured conjunction can still select a series without a scalar
  * body (undefined). Only false declines the marker. */
-function selectedMeasuredMember(context: HpsgClauseContext, start: number, split: number,
+function selectedMeasuredMember(context: HpsgClauseContext, start: number, split: number, end: number,
   marker: UtteranceTimeMarkerCurrent | UtteranceTimeMarkerQuery,
   body: UtteranceCurrent | UtteranceCurrentConstraint): UtterancePendingScalarsCurrent["measured"] | false {
   if (marker.stage === "conjunction-marker")
@@ -27176,11 +27204,10 @@ function selectedMeasuredMember(context: HpsgClauseContext, start: number, split
   const read = body.receiving;
   if (read?.kind !== "scalar-administration") return false;
   if (read.bound) {
-    const preposedIndication = !!read.guarded && !!body.source.prn && !body.source.measuredClinicalScope &&
-      !!read.boundPrn && !!read.doseRange && read.boundPrn.end <= read.doseRange.start;
     if (body.source.members !== 1 || body.source.directiveScope || body.source.signedNegative ||
         body.source.preparationBinding || !read.doseRange || read.incoming || read.outgoing ||
-        read.guarded && !preposedIndication) return false;
+        read.guarded && !ownsPreposedMeasuredIndication(read, context.tokens[split].sourceStart,
+          context.tokens[end - 1].sourceEnd)) return false;
   } else {
     // An independently timed Amount can await its Method on the original
     // coordination. A Site requires its own recipient binding, which
@@ -31037,7 +31064,7 @@ export function utteranceCurrentQuery(
               retainsScalarMemberMarker(active, right.marker)) return right;
           if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") &&
               retainsPendingTimeMarker(active, left.receiving?.marker)) {
-            const measured = selectedMeasuredMember(context, start, split, left, right);
+            const measured = selectedMeasuredMember(context, start, split, end, left, right);
             if (measured !== false)
               return pendingScalarsQuery(left, true, undefined, pendingMeasuredMemberQuery(measured));
           }
@@ -31307,7 +31334,7 @@ export function utteranceCurrentQuery(
               retainsScalarMemberMarker(active, right.marker)) return right;
           if ((left.stage === "conjunction-marker" || left.stage === "alternative-marker") &&
               retainsPendingTimeMarker(active, left.receiving.marker)) {
-            const measured = selectedMeasuredMember(context, start, split, left, right);
+            const measured = selectedMeasuredMember(context, start, split, end, left, right);
             if (measured !== false)
               return { stage: "pending-scalars", marker: left, hasAmountSource: true, measured };
           }
@@ -31694,6 +31721,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       administration: isAdministration, postposedText: postposedText ? true : undefined,
       postposedMaterialAdjunct: closedMaterialProcedure(sign, context.options) || undefined,
       durationBoundRate: durationBoundRateOwner(sign)?.span,
+      frontedMeasurement: frontedMeasurementOperand(sign),
       juxtaposition: juxtapositionOperand(sign) ||
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
       terminalBody: isAdministration || closedTerminalInstruction(sign) || closedLiteralInstructionOperand(sign),
@@ -31865,6 +31893,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (context.clinicalCache.explicitConjunction && proceduralOperand(b) ||
           context.clinicalCache.displacedEventGaps?.has(b.span.start) && eventFragment(b))) &&
         (ac?.durationBoundRate && bc?.durationBoundRate && ac.durationBoundRate.end <= bc.durationBoundRate.start ||
+          ac?.frontedMeasurement && bc?.frontedMeasurement ||
           (!ac || ac.juxtaposition) && (!bc || bc.juxtaposition) ||
           a && b && (frontedTreatmentIndex(b) || b.synsem.valence.temporal?.periodHeader)) &&
         (a && b ? juxtaposed(a, b, context) : true))

@@ -2510,7 +2510,7 @@ export class ActionArgumentIndex {
 /** A lexical argument may wait for its governor. At a selected terminal
  * slot only a single matching origin permits that argument. A contested
  * slot excludes every competing reading, including its first witness. */
-function selectedArgumentHeads(actions: readonly AdviceFrame[]) {
+export function selectedArgumentHeads(actions: readonly AdviceFrame[]) {
   let heads: Map<number, AdviceFrame | null> | undefined;
   return (frame: AdviceFrame) => {
     const origin = selectedActionOrigin(frame);
