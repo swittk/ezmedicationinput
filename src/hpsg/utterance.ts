@@ -17901,11 +17901,22 @@ export function coursePositionOwner(sign: HpsgSign): AdviceFrame | undefined {
     return courseContinuationDuration(frame, true) ? frame : undefined;
 }
 
+/** A registered soft delimiter belongs to the selected Event, not to
+ * a new regimen phase. Its original marked scope and token stay intact. */
+export function markedCourseEventOperand(sign: HpsgSign): boolean {
+  const marker = sign.construction, events = sign.synsem.cont.eventSelections;
+  return sign.type === "utterance-adjunct-phrase" && marker?.kind === "head-marker" &&
+    marker.operation === "scope" && marker.headSide === "right" && marker.leftType === "connector-sign" &&
+    sign.tokens[0]?.original === "," && events?.length === 1 && events[0].start === sign.span.start + 1 &&
+    events[0].end === sign.span.end && !events[0].owner;
+}
+
 export function selectedCourseEventDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
   const frame = coursePositionOwner(left), events = right.synsem.cont.eventSelections;
-  if (!frame || events?.length !== 1 || events[0].owner ||
-      events[0].start !== right.span.start || events[0].end !== right.span.end ||
-      !positionedCourse(frame, events[0], right) || !courseHeadIsExposed(context, frame)) return false;
+  if (!frame || events?.length !== 1 || events[0].owner || events[0].end !== right.span.end) return false;
+  if (events[0].start !== right.span.start &&
+      (!intrinsicActionDirective(selectedActionOrigin(frame))?.pendingEvent || !markedCourseEventOperand(right))) return false;
+  if (!positionedCourse(frame, events[0], right) || !courseHeadIsExposed(context, frame)) return false;
   if (!intrinsicConditionMarkerAt(context, right.span.end)) return true;
   // A complete actual predicate must be available to receive the locally
   // composed Course. Do not lift bare Time out of an unfinished guard.

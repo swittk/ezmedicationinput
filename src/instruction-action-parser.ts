@@ -7255,9 +7255,10 @@ function buildActionFrame(
         // A displaced Event begins before its relation. Keep the already
         // selected Duration and reserve the suffix for the native Event
         // rule instead of treating the offset as another Course duration.
-        // The condition, if present, remains outside this Event and
-        // selects the completed Course through the ordinary Scope rule.
-        if (bound || tail.start !== afterDuration || tail.start >= semanticEnd)
+        // The condition remains outside the Event; a registered soft
+        // delimiter can be selected by the right time constituent.
+        const softDelimiter = tail.start === afterDuration + 1 && parts[afterDuration]?.original === ",";
+        if (bound || tail.start !== afterDuration && !softDelimiter || tail.start >= semanticEnd)
           return undefined;
         const measure = eventOffsetQuantityAt({ tokens: parts, options, limit: tail.endExclusive }, tail.start);
         const governor = measure?.next ?? tail.start;
@@ -7277,7 +7278,7 @@ function buildActionFrame(
           } else args[write++] = argument;
         }
         args.length = write;
-        semanticEnd = tail.start;
+        semanticEnd = afterDuration;
       }
     }
   }

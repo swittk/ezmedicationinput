@@ -140,6 +140,7 @@ export type { HpsgAttachmentClass, ActionValenceSelection } from "./action-valen
 interface ActionValenceState {
   selection: InstructionValenceSelection & Pick<InstructionCandidates, "governedElapsedNominals"> & {
     hasDurationNominal: boolean;
+    hasMarkedCourseReceiver: boolean;
   };
   registered: boolean;
   byHeadEnd?: Map<number, ActionValenceSelection[]>;
@@ -214,8 +215,17 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
   const cached = ACTION_VALENCE_CACHE.get(context.state);
   if (cached) return cached;
   const { frames, governedElapsedNominals } = getInstructionActionCandidates(context);
-  let hasDurationNominal = false;
+  let hasDurationNominal = false, hasMarkedCourseReceiver = false;
   const actions = frames.map((frame): ActionValenceSelection => {
+    const pendingEvent = intrinsicActionDirective(frame)?.pendingEvent;
+    if (!hasMarkedCourseReceiver && pendingEvent) {
+      // Between these two declared sources lies only the lexical delimiter.
+      // This selects which indexed port to build, not a grammatical reading.
+      for (let i = frame.span.end; i < pendingEvent.start; i++) if (context.state.input[i] === ",") {
+        hasMarkedCourseReceiver = true;
+        break;
+      }
+    }
     const definition = frameActionDefinition(frame, context.options);
     const attachment = lexicalActionAttachment(frame, definition);
     const { attachmentClass } = attachment;
@@ -234,7 +244,7 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
       dose: actionDoseValence(frame, definition) };
   });
   const state: ActionValenceState = { registered: false,
-    selection: { actions, opaque: [], governedElapsedNominals, hasDurationNominal } };
+    selection: { actions, opaque: [], governedElapsedNominals, hasDurationNominal, hasMarkedCourseReceiver } };
   ACTION_VALENCE_CACHE.set(context.state, state);
   return state;
 }

@@ -114,9 +114,11 @@ it("does not multiply native chart work for a genuinely wide Course choice", () 
 }, 30000);
 
 const displaced = "Take 1 tablet daily. Continue for 5 days 30 minutes before breakfast or 1 hour after dinner.";
+const markedDisplaced = displaced.replace("5 days ", "5 days, ");
 
 it.each([
   [displaced, undefined],
+  [markedDisplaced, undefined],
   ["รับประทาน 1 เม็ดทุกวัน. กินต่อเนื่อง 5 วัน 30 นาทีก่อนอาหารเช้าหรือ 1 ชั่วโมงหลังอาหารเย็น", undefined],
   ["Take 1 tablet daily. Persist this medication for 5 days 30 minutes before wardbell or 1 hour after restbell.", {
     instructionActionMap: { persist: { code: "continue-treatment", display: "Continue treatment",
@@ -217,7 +219,8 @@ it("binds wide original displaced Events without repeating independent combinati
   }
 }, 30000);
 
-it("does not seal measured Event leaves when a reachable provider reads the original measure", () => {
+it.each([displaced, markedDisplaced])(
+  "does not seal measured Event leaves when a reachable provider reads the original measure: %s", source => {
   const original = chart.parseHpsgChart, seen = new Set<number>();
   const spy = vi.spyOn(chart, "parseHpsgChart").mockImplementation((ctx, grammar, options, closure, ranks) =>
     original(ctx, { ...grammar, phraseRules: [...grammar.phraseRules, {
@@ -230,7 +233,7 @@ it("does not seal measured Event leaves when a reachable provider reads the orig
       }
     }] }, options, closure, ranks));
   try {
-    const result = parseSig(displaced);
+    const result = parseSig(source);
     const rows = importCanonicalCourse(result.meta.canonical.course!).stages.flatMap(s => s.administrations);
     expect(result.meta.leftoverText).toBeFalsy();
     expect(seen.has(30)).toBe(true);
@@ -239,8 +242,9 @@ it("does not seal measured Event leaves when a reachable provider reads the orig
   } finally { spy.mockRestore(); }
 });
 
-it("keeps a resolved displaced Event under its authored conditional Course, not the standing dose", () => {
-  const result = parseSig(displaced.slice(0, -1) + " if dizzy.");
+it.each([displaced, markedDisplaced])(
+  "keeps a resolved displaced Event under its authored conditional Course, not the standing dose: %s", source => {
+  const result = parseSig(source.slice(0, -1) + " if dizzy.");
   expect(result.meta.leftoverText).toBeFalsy();
   for (const wire of wires(result)) {
     const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
@@ -257,5 +261,18 @@ it("keeps a resolved displaced Event under its authored conditional Course, not 
     ]));
     expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } }]);
     expect(formatSig(wire, "long", { locale: "en" })).toContain("30 minutes before breakfast or 1 hour after dinner if dizzy");
+  }
+});
+
+it.each([", then ", ". "])("does not borrow the later explicit recipient across %j", delimiter => {
+  const result = parseSig("Take 1 tablet daily. Continue for 5 days" + delimiter +
+    "take 2 capsules daily 30 minutes before breakfast or 1 hour after dinner.");
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(result)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.courseLength?.value,
+      row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset])).toEqual([
+      [1, 5, undefined, undefined], [2, undefined, ["ACM"], 30], [2, undefined, ["PCV"], 60]
+    ]);
   }
 });
