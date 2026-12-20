@@ -1036,3 +1036,22 @@ it("keeps a three-day BID course when the meal and bedtime are alternative instr
       .toMatchObject({ totalUnits: 12, unit: "tab" });
   }
 });
+
+it.each([
+  ["take", [2, 2]],
+  ["take 1 tablet", [2, 1, 1]]
+] as const)("preserves separate authored amounts across a repeated meal qualifier starting with %s", (method, doses) => {
+  const parsed = parseSig(`Take 2 tablets BID; ${method} 30 minutes before or 1 hour after meals`);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual(doses);
+    expect(members[0].schedule?.recurrence?.frequency).toBe(2);
+    expect(members.slice(-2).map(member => member.schedule?.recurrence)).toMatchObject([
+      { anchors: ["AC"], offset: 30 }, { anchors: ["PC"], offset: 60 }
+    ]);
+    if (doses.length === 2) expect(members[1].schedule?.recurrence?.frequency).toBe(2);
+    else expect(members[0].choice).toBeUndefined();
+  }
+});

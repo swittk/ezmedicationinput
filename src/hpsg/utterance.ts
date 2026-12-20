@@ -23642,6 +23642,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.requiredCourse ? "|open-course:" + read.requiredCourse.start + ":" + read.requiredCourse.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
+    (read.unmeasured && read.eventChoiceRange ? "|selected-choice:" + read.eventChoiceRange.start + ":" + read.eventChoiceRange.end : "") +
     (!read.bound && read.clockRange
       ? "|clock:" + read.clockRange.start + ":" + read.clockRange.end : "") +
     positionCadenceKey(positionCadenceSource(read)) +
@@ -24806,6 +24807,22 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           requiredSite: undefined }, start, end);
       if (openTime) {
         const times = modifier?.timeFrontier;
+        const choice = times?.eventChoice;
+        if (choice && modifier?.eventChoice && modifier.eventFragment && !modifier.hasClock &&
+            modifier.dimensions === ScalarModifierDimension.Time && !nextLink && left === prior &&
+            !prior.dimensions && !prior.requiredCourse && !site && !prior.unmeasuredObject &&
+            source.positionedTime && source.pendingEnd === undefined &&
+            choice.start === context.tokens[split].sourceStart && choice.start <= openTime.start &&
+            choice.end === openTime.end && choice.end === context.tokens[end - 1].sourceEnd) {
+          // A repeated Method can select the final Time inside one complete
+          // Event choice. Only the actual delimiter can submit this daughter
+          // to fuseRepeatedQualifierMembers, which still checks both owners.
+          const acceptsMarker = UtteranceRole.ImplicitIndependent;
+          return scalarAdministrationReceiving(context, { ...prior, requiredTime: undefined,
+            directiveClosed: true, dimensions: modifier.dimensions, eventChoiceRange: choice, left: 0, right: acceptsMarker,
+            constraints: { administration: false, juxtaposition: false, terminalBody: false,
+              adjunct: false, terminal: false, acceptsMarker, frontedPendingRight: 0 } }, start, end);
+        }
         const time = modifier?.immediateRange ?? times?.clock ?? times?.event ?? times?.authoredTime ??
           times?.unresolvedClock ?? modifier?.selectedCadenceRange;
         if (!time || time.start !== openTime.start || time.end !== openTime.end) {
@@ -29037,6 +29054,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | UtterancePositionedTail | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.pending?.kind === "independent" && state.pending.implicit && !state.pending.condition &&
+      state.members === 1 && left.stage === "implicit-then-marker" &&
+      equalStructuredValues(state.pending, left.pending) && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-administration" && right.receiving.unmeasured &&
+      right.receiving.eventChoiceRange?.end === context.tokens[end - 1].sourceEnd &&
+      state.pending.sourceRange.end <= right.receiving.eventChoiceRange.start) {
+    const bound = terminalDirectiveBound(right.source.features);
+    return { ...bound, outerPending: state.pending, selectedAdministration: right.receiving,
+      key: bound.key + ":event-qualifier:" + state.pending.sourceRange.start + ":" + right.receiving.key };
+  }
   if (!state.pending && right.stage === "shared-event-positions") {
     const amount = scalarAmountRead(left);
     // Each offset selects the same measured head through its own original
