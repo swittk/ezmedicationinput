@@ -2402,7 +2402,11 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
   const overlappingTail = rawSite && site && site.start < timeStart && site.end === timeEnd &&
     timeEnd === action.span.end;
   if (!site || timeEnd >= 0 && site.end > timeStart && timeEnd > site.start && !overlappingTail ||
-      !bound && (!amount || amount.end > timeStart || amount.end > site.start && site.end > amount.start)) return false;
+      !bound && expectsAmount && (!amount || amount.end > timeStart || amount.end > site.start && site.end > amount.start)) return false;
+  // An unmeasured Method can select this same typed anatomical phrase inside
+  // a governed Activity; its bare lexical Site alone cannot close the Method.
+  const unmeasured = !bound && !expectsAmount;
+  if (unmeasured && (rawSite || action.args.length !== 1 || site.end >= action.span.end)) return false;
   const argumentEnd = Math.max(site.end, timeEnd, amount?.end ?? -1);
   if (argumentEnd === action.span.end) return true;
   // The lexical Action's covering extent may include its elapsed start
@@ -2414,13 +2418,13 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
   // A qualified recipient ends at its own locative daughter, not at the
   // selected nominal's coding. Retain the actual lexical port; the native
   // locate-site equation must still combine both source-owned Sites.
-  if (timeEnd < 0 && (registeredElapsedStartEndAt(context, at) === action.span.end ||
+  if (!unmeasured && timeEnd < 0 && (registeredElapsedStartEndAt(context, at) === action.span.end ||
       expectsAmount && affirmative() && boundedRecipientTimingSuffix(context, at, action.span.end))) return true;
-  if (site.end === argumentEnd && timeEnd < 0 && expectsAmount && affirmative()) {
+  if (site.end === argumentEnd && timeEnd < 0 && affirmative()) {
     for (const location of selectedAnchoredSites(context, at)) {
       if (!(signTraits(location) & SIGN_TRAIT_BITS["site-location"])) continue;
       const last = location.synsem.valence.site?.range?.end;
-      if (last === action.span.end || last !== undefined && last < action.span.end &&
+      if (last === action.span.end || !unmeasured && last !== undefined && last < action.span.end &&
           (boundedRecipientTimingSuffix(context, location.span.end, action.span.end) ||
            completePendingWeekdaySuffix(context, last, action.span.end))) return true;
     }

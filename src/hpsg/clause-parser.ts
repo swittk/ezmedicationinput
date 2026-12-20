@@ -61,7 +61,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { occurrenceCountLabels } from "../locale-realization";
 import { DURATION_LEAD_TOKENS, OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
-import { selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
+import { selectsCompleteSite, selectedRelativeClockChoice, publishSelectedActionOccurrences, refineSelectedAction, typedMeasuredSiteArgument, selectedMeasuredAmountNominal, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
 import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -13373,7 +13373,30 @@ function localAdministrationEventWitness(context: HpsgClauseContext, starts: Lex
       for (const { sign: argument } of starts[complete.span.end] ?? []) {
         if (!argument || argument.span.end <= complete.span.end || argument.span.end > end ||
             context.tokens[argument.span.end - 1].sourceEnd > action.span.end) continue;
-        const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, complete, argument);
+        let joined = registeredNativeDaughter(UNIFY_ADJACENT, context, complete, argument);
+        // The selected daughter can be a qualified anatomical phrase.
+        // Compare both original bracketings of this one argument rather
+        // than demanding that the Method consume every lexeme first.
+        const head = argument.synsem.valence.site;
+        if (head?.range && head.range.end < action.span.end && argument.span.end < end &&
+            !argument.synsem.valence.instructionActions?.length && action.args.length === 1 &&
+            action.args[0].role === AdviceArgumentRole.Site && action.args[0].span?.end === head.range.end) {
+          let full: HpsgSign | undefined;
+          for (const { sign: loc } of starts[argument.span.end] ?? []) {
+            if (!loc || loc.span.end > end ||
+                context.tokens[loc.span.end - 1].sourceEnd !== action.span.end) continue;
+            const qualified = registeredNativeDaughter(UNIFY_ADJACENT, context, argument, loc);
+            if (!qualified?.synsem.valence.site || !selectsCompleteSite(action, qualified.synsem.valence.site)) continue;
+            const right = registeredNativeDaughter(UNIFY_ADJACENT, context, complete, qualified);
+            if (!right || !right.synsem.valence.site?.actionOwner ||
+                selectedActionOrigin(right.synsem.valence.site.actionOwner) !== owner) continue;
+            const other = joined && registeredNativeDaughter(UNIFY_ADJACENT, context, joined, loc);
+            if (other && !equalStructuredValues(right.synsem, other.synsem) ||
+                full && !equalStructuredValues(full.synsem, right.synsem)) return;
+            full = right;
+          }
+          if (full) joined = full;
+        }
         if (!joined || joined.synsem.valence.instructionActions?.length !== 1 ||
             selectedActionOrigin(joined.synsem.valence.instructionActions[0]) !== owner) continue;
         if (next && (next.span.end !== joined.span.end || !equalStructuredValues(next.synsem, joined.synsem))) return;

@@ -10,7 +10,7 @@ export type ArgumentPresentation = {
   base: AdviceArgument;
   sourceLocale: string;
   restriction: BodySiteRestriction;
-} | { kind: "spatial-site"; relation: BodySiteSpatialRelation; targetLabels?: Record<string, string>; targetWording?: NominalSiteWording }
+} | { kind: "spatial-site"; base?: AdviceArgument; relation: BodySiteSpatialRelation; targetLabels?: Record<string, string>; targetWording?: NominalSiteWording }
   | { kind: "nominal-site"; wording: NominalSiteWording; englishObjectWording?: BodySiteObjectWording }
   | { kind: "english-object"; parts: BodySiteObjectWording }
   | { kind: "object-determiner"; determiner: InstructionObjectDeterminer;

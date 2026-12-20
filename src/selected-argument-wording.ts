@@ -1,4 +1,4 @@
-import { getBodySiteRelationDefinition } from "./relation-terminology";
+import { getBodySiteRelationDefinition, localizeAdviceRelation, relationHasSemanticClass, resolveActionRelationSurface } from "./relation-terminology";
 import { selectedSpatialRelation } from "./body-site-spatial-wording";
 import { selectedNominalSiteLabels, type NominalSiteWording } from "./body-site-nominal-wording";
 import { withMedicationSourceI18n } from "./locale-detection";
@@ -82,6 +82,8 @@ export function selectedArgumentPresenter() {
     } else if (site.kind === "spatial-site") {
       const relation = selectedSpatialRelation(site.relation), labels: Record<string, string> = {};
       const realizations = getBodySiteRelationDefinition(relation.relationText)?.realization;
+      const base = site.base && argument(site.base);
+      const governor = base && !realizations ? resolveActionRelationSurface(relation.relationText) : undefined;
       const nominal = site.targetWording && selectedNominalSiteLabels(site.targetWording);
       for (const adapter of registeredInstructionActionLocaleAdapters()) {
         if (!relation.targetText) continue;
@@ -92,13 +94,17 @@ export function selectedArgumentPresenter() {
           adapter.bodySiteTranslation?.(site.relation.targetText ?? relation.targetText, relation.targetCoding?.code));
         if (!target) continue;
         const lexical = localizedConfig(realizations, adapter.locale);
-        const wording = adapter.bodySiteSpatialText?.(relation.relationText, target, "locative") ??
+        const prefix = relationHasSemanticClass(governor, "locative") ? localizeAdviceRelation(governor, adapter.locale) : undefined;
+        const wording = prefix ? joinLocalizedTokens(adapter.locale, [prefix, target]) : adapter.bodySiteSpatialText?.(relation.relationText, target, "locative") ??
           (lexical?.strategy === "prefix" ? joinLocalizedTokens(adapter.locale, [lexical.surface, target])
             : lexical?.strategy === "suffix" ? joinLocalizedTokens(adapter.locale, [target, lexical.surface]) : undefined);
-        if (wording) labels[adapter.locale] = wording;
+        if (wording) {
+          const head = base && localizedValue(base.i18n, adapter.locale);
+          if (!base || head) labels[adapter.locale] = head ? joinLocalizedTokens(adapter.locale, [head, wording]) : wording;
+        }
       }
       let components = rest.components;
-      if (relation.targetText && components?.[0].role === "head" && components[0].text !== relation.targetText)
+      if (!base && relation.targetText && components?.[0].role === "head" && components[0].text !== relation.targetText)
         components = [{ ...components[0], text: relation.targetText }, ...components.slice(1)];
       result = { ...rest, components, i18n: withMedicationSourceI18n(value.text, labels) };
     } else if (site.kind === "nominal-site") {

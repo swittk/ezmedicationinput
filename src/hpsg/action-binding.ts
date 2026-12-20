@@ -1,3 +1,4 @@
+import { argumentPresentation, type PresentationArgument } from "./argument-presentation";
 import { measuredParticipantRole } from "../action-complements";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { isSelectedProductPurpose, bindings, preserveSelectedActionOrigin, selectedActionDescendsFrom,
@@ -398,6 +399,15 @@ export function selectsCompleteSite(frame: AdviceFrame, site: HpsgSiteFeature): 
       arg.span.start > site.range.start) return false;
   const targets = site.coordination?.targets;
   const restrictions = targets?.length ? targets[targets.length - 1].restrictions : site.restrictions;
+  // The original spatial production retains its coded head's own range.
+  // The lexical Action selects this head, while its extent includes the
+  // independently registered landmark. Neither becomes a second command.
+  const head = site.lookupRequest?.range;
+  if (site.spatialRelation && head && !restrictions?.length && !targets?.length &&
+      site.lookupRequest?.spatialRelation === site.spatialRelation &&
+      arg.role === AdviceArgumentRole.Site && arg.coding?.code && arg.coding.code === site.coding?.code &&
+      arg.coding.system === site.coding.system && arg.span.start === head.start && arg.span.end === head.end &&
+      site.range.start === head.start && site.range.end === frame.span.end) return true;
   const end = restrictions?.length ? restrictions[restrictions.length - 1].range?.end : site.range.end;
   return arg.span.end === end && (arg.role === AdviceArgumentRole.Site ||
     arg.role === AdviceArgumentRole.Object && arg.span.start === site.range.start &&
@@ -2674,6 +2684,19 @@ export function bindSelectedLocativeArgument(
     if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
         owner.force === AdviceForce.Caution || owner.modality || !selectedActionOwnsMethod(owner, method) ||
         intrinsicActionDirective(owner)?.directObjectRole === AdviceArgumentRole.Object) continue;
+    const location = site.spatialRelation, arg = owner.args[0];
+    if (location?.targetCoding?.code && location.targetText && arg?.span && arg.span.end < range.end &&
+        selectsCompleteSite(owner, site)) {
+      const text = sourceText(range.start, range.end);
+      const target: PresentationArgument = { ...arg, text, normalized: text.toLowerCase(), span: range,
+        components: [{ role: "head", text: arg.text, coding: arg.coding },
+          { role: "qualifier", text: location.relationText, coding: location.relationCoding },
+          { role: "qualifier", text: location.targetText, coding: location.targetCoding }],
+        [argumentPresentation]: { kind: "spatial-site", base: arg, relation: location, targetLabels: location.targetCoding.i18n } };
+      const selected = actions.slice();
+      selected[index] = preserveSelectedActionOrigin(owner, { ...owner, args: [target] });
+      return selected;
+    }
     for (const object of owner.args) {
       const span = object.span;
       if (object.role !== AdviceArgumentRole.Object || !span || span.end !== range.end ||
