@@ -11,7 +11,7 @@ vi.mock("../src/hpsg/closed-native-product", async load => {
       return native.completeClosedNativeProduct(scopes, inventory, compatible, unique, (...args) => {
         joins++;
         return link(...args);
-      }, reduce, { accepts: alternatives.accepts, publish(roots) {
+      }, reduce, { ...alternatives, publish(roots) {
         calls.push({ scopes: scopes.length, roots: roots.length, joins });
         alternatives.publish(roots);
       } });
@@ -38,4 +38,13 @@ it("does not rebuild fixed sentence intervals for each unresolved local reading"
   // other reading can affect only one interval per level of the ordered tree.
   // Include a terminal marker check per choice.
   expect(joins).toBeLessThanOrEqual(2 * (scopes - 1) + 2 * (roots - 1) * Math.ceil(Math.log2(scopes)) + roots);
+});
+
+it("keeps both original regimens when an independent signed instruction receives their common local scope", () => {
+  const course = parseSig("Take 6 tablets at 06:00. At 08:00, do not crush or chew. " +
+    "Take 1 tablet at 20:00 and take 2 tablets at 21:00 or take 3 tablets at 22:00. Take 7 tablets at noon.");
+  expect(course.meta.leftoverText).toBeUndefined();
+  // This registered shared fold must expose both true clinical readings
+  // before normal final ranking, not pick an arbitrary association to seal.
+  expect(calls.find(item => item.scopes === 4 && item.roots === 2)).toBeDefined();
 });

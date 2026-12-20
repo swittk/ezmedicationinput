@@ -90,7 +90,12 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   unique: (choices: HpsgSign[]) => HpsgSign | undefined,
   link: (left: HpsgSign, right: HpsgSign, previous?: HpsgSign) => HpsgSign | undefined,
   reduce: typeof joinIndependentOperands = joinIndependentOperands,
-  alternatives?: { accepts(choices: HpsgSign[]): boolean; publish(roots: HpsgSign[]): void }
+  alternatives?: {
+    accepts(choices: HpsgSign[]): boolean;
+    /** Classifies an adjacent dependency from its actual local right operand. */
+    readonly dependency?: (after: number, right: HpsgSign) => string | undefined;
+    publish(roots: HpsgSign[]): void;
+  }
 ): HpsgSign | undefined {
   if (scopes.length < 2) return;
   const winners: HpsgSign[] = [];
@@ -142,7 +147,8 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
       // A single unresolved operand with a fixed exterior is a disjoint
       // set of native proofs, not a Cartesian product. If another operand
       // also needs a contextual choice, leave both to the normal forest.
-      if (open || reduce !== joinIndependentOperands || !choices.length || !alternatives?.accepts(choices)) return;
+      if (open || !choices.length || !alternatives?.accepts(choices) ||
+          reduce !== joinIndependentOperands && !alternatives.dependency) return;
       open = { index: i, choices };
       // This slot is replaced before each fold; it is never a chosen reading.
       winners.length++;
@@ -162,7 +168,20 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   // Keep every complete root in its original local order for the ranker.
   const source = open.choices, roots = source.slice();
   let varying = open.index;
-  if (!orderedIntervals(scopes.length, (i, j) => {
+  const dependency = alternatives!.dependency;
+  let kinds: (string | undefined)[] | undefined;
+  if (dependency) {
+    kinds = [];
+    for (let i = 0; i + 1 < scopes.length; i++) {
+      if (i + 1 !== open.index) { kinds.push(dependency(i, winners[i + 1])); continue; }
+      // Every genuine rival must give the same original exterior plan.
+      // Neither equivalent source bounds nor tied scores establish this.
+      const kind = dependency(i, source[0]);
+      for (let j = 1; j < source.length; j++) if (dependency(i, source[j]) !== kind) return;
+      kinds.push(kind);
+    }
+  }
+  const visit = (i: number, j: number) => {
     if (i !== varying && j !== varying) {
       const fixed = attach(winners[i], j, winners[j]);
       if (!fixed) return false;
@@ -177,7 +196,8 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
     }
     varying = i;
     return true;
-  })) return;
+  };
+  if (!(kinds ? linkedIntervals(scopes.length, after => kinds[after], visit) : orderedIntervals(scopes.length, visit))) return;
   alternatives!.publish(roots);
 }
 
@@ -188,28 +208,33 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
 export function joinLinkedOperands(operands: HpsgSign[],
   scopedKind: (after: number) => string | undefined,
   attach: (left: HpsgSign, firstRight: number, right: HpsgSign) => HpsgSign | undefined): HpsgSign | undefined {
-  const groups: HpsgSign[] = [], offsets: number[] = [];
+  const values = operands.slice();
+  if (!linkedIntervals(values.length, scopedKind, (i, j) => {
+    const sign = attach(values[i], j, values[j]);
+    if (!sign) return false;
+    values[i] = sign;
+    return true;
+  })) return;
+  return values[0];
+}
+
+function linkedIntervals(count: number, scopedKind: (after: number) => string | undefined,
+  visit: (first: number, split: number) => boolean): boolean {
+  const groups: number[] = [];
   let first = 0, firstKind: string | undefined, mixed = false;
-  for (let i = 0; i < operands.length; i++) {
-    const kind = i + 1 < operands.length ? scopedKind(i) : undefined;
+  for (let i = 0; i < count; i++) {
+    const kind = i + 1 < count ? scopedKind(i) : undefined;
     if (kind !== undefined) {
       if (i === first) firstKind = kind;
       else if (kind !== firstKind) mixed = true;
       continue;
     }
-    let group: HpsgSign | undefined = operands[first];
-    if (i !== first) {
-      if (mixed) {
-        for (let j = first + 1; group && j <= i; j++) group = attach(group, j, operands[j]);
-      } else {
-        group = joinIndependentOperands(operands.slice(first, i + 1), (a, j, b) => attach(a, first + j, b));
-      }
-    }
-    if (!group) return;
-    groups.push(group);
-    offsets.push(first);
+    if (mixed) {
+      for (let j = first + 1; j <= i; j++) if (!visit(first, j)) return false;
+    } else if (i !== first && !orderedIntervals(i - first + 1, (a, j) => visit(first + a, first + j))) return false;
+    groups.push(first);
     first = i + 1;
     mixed = false;
   }
-  return joinIndependentOperands(groups, (a, j, b) => attach(a, offsets[j], b));
+  return orderedIntervals(groups.length, (a, j) => visit(groups[a], groups[j]));
 }
