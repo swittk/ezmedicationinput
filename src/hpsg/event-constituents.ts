@@ -33,7 +33,7 @@ import {
 } from "../event-timing-expression";
 import {
   argumentFromConceptDefinition, medicationInstructionConceptSpanLimit,
-  resolveMedicationInstructionConcept, medicationInstructionConceptCodings, registeredConceptSurfaceState
+  configuredInstructionConcept, resolveMedicationInstructionConcept, medicationInstructionConceptCodings, registeredConceptSurfaceState
 } from "../instruction-concept-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
@@ -246,15 +246,24 @@ function nominalArgument(context: HpsgClauseContext, start: number, end: number)
   words.set(position, argument);
   return argument;
 }
-function callerSelectedNominal(context: HpsgClauseContext, start: number, end: number): boolean {
-  if (!context.options?.instructionConceptMap) return false;
+function callerSelectedNominal(context: HpsgClauseContext, start: number, end: number) {
+  const options = context.options;
+  if (!options?.instructionConceptMap) return;
   const text = source(context, start, end);
-  const direct = resolveMedicationInstructionConcept(text, context.options);
-  if (direct && direct !== resolveMedicationInstructionConcept(text)) return true;
-  const canonical = context.tokens.slice(start, end).map(normalizeTokenLower).join(" ");
-  if (canonical === text) return false;
-  const selected = resolveMedicationInstructionConcept(canonical, context.options);
-  return !!selected && selected !== resolveMedicationInstructionConcept(canonical);
+  const direct = configuredInstructionConcept(text, options);
+  if (direct) return direct;
+  let canonical = normalizeTokenLower(context.tokens[start]);
+  for (let i = start + 1; i < end; i++) canonical += " " + normalizeTokenLower(context.tokens[i]);
+  return canonical === text ? undefined : configuredInstructionConcept(canonical, options);
+}
+
+/** A lexical shortcut for an Event cannot assert an executable anchor the
+ * configured nominal does not declare. Its original typed reading remains
+ * available, including a named Time with no scheduling interpretation. */
+export function licensesStockEvent(context: HpsgClauseContext, start: number, end: number, timing: EventTiming): boolean {
+  if (!context.options?.instructionConceptMap) return true;
+  const declared = callerSelectedNominal(context, start, end);
+  return !declared || declared.role === AdviceArgumentRole.Time && declared.eventTiming === timing;
 }
 
 function nominalSpecificity(context: HpsgClauseContext, start: number, end: number, fallback: number): number {
@@ -402,7 +411,7 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     const argument = nominalArgument(context, start, start + event.length);
     localTime = event.timing === EventTiming.Immediate && preposedProcedureTime(context, start, argument?.conceptId);
     if (!localTime && meal && start + event.length < meal.end) meal.qualifiedEventHead = true;
-    if (!localTime)
+    if (!localTime && licensesStockEvent(context, start, start + event.length, event.timing))
       result.push({ start, end: start + event.length, kind: "event", event, lead, argument, specificity: 2 });
   }
   // The action's lexical material daughter may contain registered quantity
@@ -856,6 +865,13 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
         ...localTimes];
     const argument = daughter.nominal.argument!;
     const relation = daughter.relation as AdviceRelation | undefined ?? daughter.nominalRelation ?? daughter.argumentRelation ?? argument.relation;
+    // A clinician can name a position without declaring an executable clock.
+    // Its actual governor and registered nominal remain one local authored
+    // Time; the unifier can retain it without inventing a schedule.
+    if (nominal.kind === "event" && !nominal.event && argument.role === AdviceArgumentRole.Time &&
+        argument.conceptId && (relation || daughter.recurring) && !daughter.quantity) {
+      return [{ ...argument, relation, text: selection.sourceText, span: selection.source, authoredPhrase: true }];
+    }
     const span = sourceRange(context, daughter.nominal.start, daughter.nominal.end);
     if (argument.relation === relation &&
         argument.span?.start === span.start && argument.span.end === span.end) return [argument];

@@ -79,3 +79,32 @@ it("does not invent an executable event for a provider Time without a declared t
     expect(rows[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
   }
 });
+
+const namedPosition = {
+  instructionConceptMap: {
+    "check-in": { role: AdviceArgumentRole.Time, code: "CHECK_IN", display: "Check-in", aliases: ["intake bell"] },
+    morning: { role: AdviceArgumentRole.Time, code: "WARD_ROUNDS", display: "Ward rounds" }
+  }
+};
+
+it.each([
+  ["at check-in", "CHECK_IN"], ["at intake bell", "CHECK_IN"], ["before intake bell", "CHECK_IN"],
+  ["after check-in", "CHECK_IN"], ["every intake bell", "CHECK_IN"],
+  ["at morning", "WARD_ROUNDS"], ["every morning", "WARD_ROUNDS"], ["before morning", "WARD_ROUNDS"]
+])("retains the authored Time %s without inventing a clock or losing the independent dose", (phrase, code) => {
+  const parsed = parseSig("Take 1 tablet " + phrase + ". Take 2 tablets at noon.", namedPosition);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 2]);
+    expect(rows[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+    expect(rows[0].additionalInstructions?.map(value => value.text)).toEqual([phrase]);
+    expect(rows[0].syntax?.additionalInstructions?.[0]?.frames?.[0]?.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Time, text: phrase, conceptId: code, coding: expect.objectContaining({ code })
+    }));
+    expect(rows[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+    expect(rows[1].additionalInstructions?.length ?? 0).toBe(0);
+    expect(nextDueDoses(wire, { ...interval, eventClock: { NOON: "11:30", MORN: "07:30" } }))
+      .toEqual(["2027-01-04T11:30:00+00:00"]);
+  }
+});

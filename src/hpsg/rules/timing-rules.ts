@@ -12,7 +12,7 @@ import type { ActionValenceSelection } from "../action-valence";
 import { framesStartingAt, prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
 import { fitsNumberedWeek, lexicalCompanionTime } from "../schedule-recurrence";
 import { stockLetterClass } from "../../unicode-patterns";
-import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
+import { licensesStockEvent, eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
   eventOffsetQuantityAt, isEventOffsetQualifiedLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
 export { relatedEventTimingExpression, eventOffsetQuantityAt } from "../event-lexicon";
@@ -1572,7 +1572,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ];
     }
     const when = EVENT_TIMING_TOKENS[lower];
-    if (when) {
+    if (when && licensesStockEvent(context, start, start + 1, when)) {
       if (isEndBoundDaypartAt(context.tokens, start)) return [];
       // The registered negative Activity determiner selects the meal
       // nominal; it is not the positive temporal governor. Its authored

@@ -1972,6 +1972,14 @@ function hasSelectedNominalEvent(context: HpsgClauseContext, at: number, argumen
       const result = lexicalEventComplement(context, head, noun);
       if (!result) continue;
       if (selection === argument && scalarSelectedNominalEvent(result.synsem, context)) return true;
+      // A registered, non-executable Time is still a genuine complement.
+      // Match the selected nominal's source and governor, not a Clock that
+      // the provider did not declare.
+      const authored = scalarAuthoredEventTime(result.synsem);
+      if (authored && argument.role === AdviceArgumentRole.Time && argument.span &&
+          argument.span.start === context.tokens[noun.span.start].sourceStart &&
+          argument.span.end === context.tokens[noun.span.end - 1].sourceEnd &&
+          argument.relation === authored.arguments![0].relation) return true;
       const args = result.synsem.cont.eventSelections?.[0]?.timing?.arguments;
       if (argument.span?.end === ownerEnd && args?.length === 1 && argument.role === AdviceArgumentRole.Time && args[0].normalized === argument.normalized) {
         const demand = timeArgumentIdentity([argument], 0);

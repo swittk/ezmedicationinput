@@ -456,7 +456,7 @@ export function registeredConceptSurfaceState(surface: string, options?: ParseOp
   return ordered[conceptSurfaceLowerBound(ordered, prefix)]?.startsWith(prefix) ? 1 : 0;
 }
 
-function customDefinitionForSurface(
+export function configuredInstructionConcept(
   surface: string,
   options?: ParseOptions
 ): MedicationInstructionConceptDefinition | undefined {
@@ -473,7 +473,7 @@ export function resolveMedicationInstructionConcept(
   surface: string,
   options?: ParseOptions
 ): MedicationInstructionConceptDefinition | undefined {
-  const custom = customDefinitionForSurface(surface, options);
+  const custom = configuredInstructionConcept(surface, options);
   if (custom) return custom;
   const definition = DEFAULT_BY_ALIAS.get(normalizeConceptSurface(surface));
   return definition;
