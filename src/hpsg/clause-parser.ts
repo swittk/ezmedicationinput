@@ -1,4 +1,5 @@
-import { associativeArgumentFrontiers, witnessedPositionArgument, witnessedSiteArgument, witnessedSelectedEventArgument } from "./associative-operand-domains";
+import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
+  witnessedSiteArgument, witnessedSelectedEventArgument } from "./associative-operand-domains";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -139,7 +140,7 @@ import { relationHasSemanticClass, resolveActionRelationSurface, resolveActionRe
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
-import { containingRanges } from "./source-ranges";
+import { containingRanges, exactSourceTokenIndex } from "./source-ranges";
 import { emptyNegativeWithholding, WithholdingSources } from "./withholding-source";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
@@ -14239,6 +14240,8 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
   return single();
 }
 
+const closedCourseEventArguments = new WeakMap<HpsgClauseContext, readonly HpsgSign[]>();
+
 /** The same grounded source interface lets the chart rank each local
  * operand once before the original utterance relation folds them. */
 function groundedSentenceProductDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -14306,7 +14309,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   type AnnexObservation =
     | { readonly kind: "course"; readonly duration: TextRange }
     | { readonly kind: "guarded-advice"; readonly predicate: CanonicalInstructionCondition; readonly owner: AdviceFrame };
-  type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly observation: AnnexObservation };
+  type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly observation: AnnexObservation;
+    readonly eventArgument?: HpsgSign };
   type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
     annex?: Annex; signed?: NonNullable<ReturnType<typeof localSignedSentence>> };
   const scopes: Scope[] = [];
@@ -14333,26 +14337,44 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   }
   function localAnnex(marker: HpsgSign, start: number, end: number): Annex | undefined {
     let found: Annex | undefined;
-    function admit(sign: HpsgSign): boolean {
+    function admit(sign: HpsgSign, eventArgument?: HpsgSign): boolean {
       const proof = detachedAnnex(marker, sign);
       if (!proof || found && !equalStructuredValues(found.source.synsem, proof.source.synsem)) return false;
-      found ??= proof;
+      if (!found || eventArgument && !found.eventArgument) found = { ...proof, eventArgument };
       return true;
     }
-    function complete(sign: HpsgSign): boolean {
-      if (sign.span.end === end) return admit(sign);
+    function complete(sign: HpsgSign, eventArgument?: HpsgSign): boolean {
+      if (sign.span.end === end) return admit(sign, eventArgument);
       for (const { sign: predicate } of starts[sign.span.end] ?? []) {
         if (!predicate || predicate.span.end !== end || !selectedCourseConditionDaughters(context, sign, predicate)) continue;
         const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, predicate);
-        if (closed && !admit(closed)) return false;
+        if (closed && !admit(closed, eventArgument)) return false;
       }
       return true;
     }
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end > end) continue;
       if (!complete(sign)) return;
-      if (sign.span.end === end || !coursePositionOwner(sign)) continue;
+      if (sign.span.end === end) continue;
+      const owner = coursePositionOwner(sign);
+      if (!owner) continue;
       const after = sign.span.end;
+      // The Action nominates the extent, not the result. The Event rule
+      // proves its actual grouped daughters, and the original receiver
+      // must still bind that entire group to this Course.
+      let lastTime = -1;
+      for (const argument of owner.args)
+        if (argument.role === AdviceArgumentRole.Time && argument.span && argument.span.end > lastTime)
+          lastTime = argument.span.end;
+      const timeEnd = lastTime < 0 ? -1 : exactSourceTokenIndex(context.tokens, "ends", lastTime) + 1;
+      if (after < timeEnd && timeEnd <= end) {
+        const group = closedEventCoordination(context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "disjunction") ??
+          closedEventCoordination(context, starts, after, timeEnd, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction");
+        if (group && selectedCourseEventDaughters(context, sign, group)) {
+          const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, group);
+          if (closed && !complete(closed, group)) return;
+        }
+      }
       for (const { sign: position } of starts[after] ?? []) {
         if (!position || position.span.end > end) continue;
         if (selectedCourseEventDaughters(context, sign, position)) {
@@ -14907,6 +14929,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       return root && terminal ? link(root, terminal) : root;
     }
   };
+  const shared: HpsgSign[] = [];
+  for (const scope of scopes) if (scope.annex?.eventArgument) shared.push(scope.annex.eventArgument);
+  if (shared.length) closedCourseEventArguments.set(context, shared);
   return domain;
 }
 
@@ -15169,6 +15194,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
       if (grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1) {
         context.clinicalCache.governedMarkerRelation = governedMarkerRelation(context, starts);
+        const courseArguments = closedCourseEventArguments.get(context);
+        const sharedCourse = courseArguments && closedArgumentConstituents(courseArguments, context.limit, starts);
+        if (sharedCourse) return sharedCourse;
         const selected = witnessedSelectedEventArgument(context, starts, EVENT_CONSTITUENT_PHRASE_RULE);
         if (selected) return selected;
       }
