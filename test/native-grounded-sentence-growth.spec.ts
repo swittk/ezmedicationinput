@@ -319,3 +319,54 @@ it("retains each local indication once without crossing the following independen
   for (let j = 0; j < samples[0].length; ++j)
     expect(samples[2][j] - samples[1][j]).toBeLessThanOrEqual(2 * (samples[1][j] - samples[0][j]) + 1);
 }, 30_000);
+
+it("keeps fronted predicates with their own procedure across independently measured sentences", () => {
+  const actions: NonNullable<ParseOptions["instructionActionMap"]> = { inspect: {
+    code: "inspect", display: "Inspect", semanticClass: "observe", procedural: true,
+    realizer: "object-duration", argumentParser: "object-duration"
+  } };
+  const baseCounts: number[][] = [];
+  for (const expanded of [false, true]) {
+    if (expanded) for (let i = 0; i < 64; ++i) {
+      const name = "unrelated-procedure-" + i;
+      actions[name] = { ...actions.inspect, code: name };
+    }
+    const counts: number[][] = [];
+    for (const n of [2, 4, 8]) {
+      const pairs: string[] = [];
+      for (let i = 0; i < n; ++i) pairs.push("If dizzy, inspect blood pressure daily. Take " + (i + 1) + " tablets twice daily");
+      observations.length = 0;
+      const result = parseSig(pairs.join(". "), { instructionActionMap: actions });
+      expect(result.meta.leftoverText).toBeUndefined();
+      let visits = 0, combinations = 0;
+      for (const s of observations) { visits += s.inputIncidenceVisits; combinations += s.constructivePairs; }
+      counts.push([visits, combinations]);
+      for (const wire of [result.meta.canonical.course!, toFhirR5Dosages(result.fhir, result.course), result.fhirNext]) {
+        const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(s => s.administrations);
+        const meds = rows.filter(row => row.amounts?.length);
+        const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+        expect(meds.map(row => row.amounts![0].quantity?.value)).toEqual(Array.from({length: n}, (_, i) => i + 1));
+        expect(graphs).toHaveLength(n);
+        for (const row of meds) {
+          expect(row.schedule?.recurrence?.frequency).toBe(2);
+          expect(row.predicate).toBeUndefined();
+          expect(row.asNeeded).toBeFalsy();
+        }
+        for (const graph of graphs) {
+          expect(graph.actions).toHaveLength(1);
+          expect(graph.actions[0].predicate.semanticClass).toBe("observe");
+          expect(graph.actions[0].args.map(a => a.text)).toEqual(["blood pressure", "daily"]);
+          expect(graph.relations).toContainEqual(expect.objectContaining({
+            kind: "if", toActionIndex: 0, condition: expect.objectContaining({text: "dizzy"})
+          }));
+        }
+      }
+    }
+    if (expanded) expect(counts).toEqual(baseCounts);
+    else baseCounts.push(...counts);
+    for (let col = 0; col < 2; ++col) {
+      expect(counts[0][col]).toBeGreaterThan(0);
+      expect(counts[2][col] - counts[1][col]).toBeLessThanOrEqual(2 * (counts[1][col] - counts[0][col]) + 2);
+    }
+  }
+}, 30000);

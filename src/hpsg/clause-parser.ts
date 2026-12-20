@@ -145,7 +145,7 @@ import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame,
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
   completeLocalUtterance, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
-  closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
+  sourceClosedProcedure, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, certifyAuthoredText, postposedAuthoredText,
 } from "./utterance";
@@ -13128,12 +13128,6 @@ function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundar
   }
 }
 
-function sourceClosedProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  const frame = independentNominalDirective(sign.synsem, context.options, true);
-  return !!frame?.args.length && frame.span.start === context.tokens[sign.span.start].sourceStart &&
-    frame.span.end === context.tokens[sign.span.end - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
-}
-
 /** Certify exact local source incidence without assuming any surrounding
  * section is closed. The caller decides which exterior dependencies can
  * remain on the current native boundary. */
@@ -13212,7 +13206,12 @@ function groundedSentenceRegion(
     ? localMeasuredNominal(context, starts, start, end) : undefined;
   if (!anchored && !measuredNominal && observeLocalProduct) {
     for (const { sign } of starts[start] ?? []) {
-      if (sign && sign.span.end <= end && sourceClosedProcedure(sign, context)) { anchored = true; break; }
+      if (!sign || sign.span.end > end) continue;
+      if (sourceClosedProcedure(sign, context) ||
+          observeCondition && sign.synsem.valence.instructionCondition?.predicate?.span && scopePredicateConstraint(sign)?.localPredicate) {
+        anchored = true;
+        break;
+      }
     }
   }
   if (!anchored && !measuredNominal) return false;
@@ -13290,7 +13289,8 @@ function groundedSentenceRegion(
       const condition = valence.instructionCondition;
       if (observeCondition && condition && i <= witnessed && scopePredicateConstraint(sign)?.localPredicate &&
           condition.sourceStart === tokens[i].sourceStart && condition.sourceEnd === tokens[sign.span.end - 1].sourceEnd) {
-        if (!observeCondition(condition.sourceStart, condition.sourceEnd)) return false;
+        const selected = condition.predicate?.span;
+        if (!observeCondition(selected?.start ?? condition.sourceStart, selected?.end ?? condition.sourceEnd)) return false;
         witnessed = Math.max(witnessed, sign.span.end);
       }
       const syntax = cont.eventSyntax;
@@ -13850,9 +13850,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const received = new Set<number>();
     function accept(synsem: HpsgSynsem) {
       for (const condition of synsem.valence.instructionConditionAntecedents ?? []) {
-        if (ranges.get(condition.sourceStart) !== condition.sourceEnd || !condition.frames?.length ||
+        const selected = condition.predicate?.span, start = selected?.start ?? condition.sourceStart;
+        if (ranges.get(start) !== (selected?.end ?? condition.sourceEnd) || !condition.frames?.length ||
             condition.targetStart < from || condition.targetEnd > to) continue;
-        received.add(condition.sourceStart);
+        received.add(start);
       }
     }
     accept(sign.synsem);
@@ -13870,6 +13871,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!utterance) {
       const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
       const frames = valence.instructionActions;
+      if (!head.dose && frames?.length === 1) {
+        if (ranges && independentNominalDirective(sign.synsem, context.options, true)?.args.length)
+          return selectedDirectiveClosure(sign).closed;
+        if (!ranges && sourceClosedProcedure(sign, context)) return true;
+      }
       if (!frames?.length || head.method?.headClass !== "administration") return false;
       const owner = binding?.administration ?? binding?.frame;
       const measuredDose = !!owner && !binding?.preparation && !!head.dose?.unit &&

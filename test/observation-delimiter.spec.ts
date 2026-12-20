@@ -131,3 +131,20 @@ it("keeps the Thai local need with the observation rather than the following dai
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(16);
   }
 });
+
+it("keeps a guarded contact and an observation course from becoming a prescription", () => {
+  for (const wire of views("Observe for dizziness for 3 days. If fever returns, call the clinic.")) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.some(row => row.asNeeded || row.schedule?.recurrence?.courseLength || row.amounts?.length)).toBe(false);
+    const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+    const actions = graphs.flatMap(g => g.actions);
+    expect(actions.map(a => a.predicate.semanticClass)).toEqual(["observe", "contact"]);
+    expect(actions[0].args.map(a => a.text)).toEqual(["dizziness", "for 3 days"]);
+    expect(actions[1].args.map(a => a.text)).toEqual(["the clinic"]);
+    const contact = graphs.find(g => g.actions.includes(actions[1]))!;
+    expect(contact.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: contact.actions.indexOf(actions[1]), condition: expect.objectContaining({ text: "fever returns" })
+    }));
+    expect(nextDueDoses(wire, query)).toEqual([]);
+  }
+});

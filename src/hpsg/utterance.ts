@@ -68,7 +68,7 @@ import { buildDurationScheduleFeature } from "./timing-lexicon";
 import { elapsedDurationInUnit, occurrenceWindowOwns, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { frontedHoldWeekday, signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { frontedHoldWeekday, signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, dailyCountFromPositions, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, independentNominalDirective, independentProcedureNominal, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { actionValencesEndingAtSource, coveringActionValences, framesStartingAt, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOwnsMethod, lexicalMethodAmountOwner } from "./action-binding";
@@ -288,10 +288,23 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
   const definition = frameActionDefinition(action, context.options);
   return !!definition?.procedural && (definition.acceptsAmount === false || definition.definesDose === false);
 }
+/** An independently selected predicate owns the whole source extent.
+ * Headless Time or Course alone cannot act as the procedure. */
+export function sourceClosedProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  const frame = independentNominalDirective(sign.synsem, context.options, true);
+  return !!frame?.args.length && frame.span.start === context.tokens[sign.span.start].sourceStart &&
+    frame.span.end === context.tokens[sign.span.end - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
+}
+
+function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  return sign.synsem.valence.instructionConditionAntecedents?.length
+    ? guardedInstruction(sign) : sourceClosedProcedure(sign, context);
+}
+
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
   if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit &&
-      (indicatedLimit(sign) || isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
+      (independentDirectiveSentence(sign, context) || indicatedLimit(sign) || isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
   // A methodless procedure inside a temporal complement is the
   // governor's Activity, not an independent head of the next sequence.
   const prior = !sign.synsem.head.method && sign.span.start > 0
@@ -538,7 +551,7 @@ function closedMaterialProcedure(sign: HpsgSign): boolean {
     valence.instructionDirectives[0].activityForm !== "nonfinite" && closedIndependentProcedure(sign);
 }
 function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context) ||
+  if (independentDirectiveSentence(sign, context) || indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context) ||
       closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context) || signedSentenceOperand(sign, context)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
@@ -16843,7 +16856,7 @@ function join(
   const localTimedAdvice = !condition && connective.kind === "independent" && connective.implicit &&
     closedLocalProcedureBody(procedureOperand, context);
   const independentAction = !condition && connective.kind === "independent" && connective.implicit &&
-    scheduledNominalAction(procedureOperand);
+    (scheduledNominalAction(procedureOperand) || independentDirectiveSentence(procedureOperand, context));
   const closedProcedure = independentAction || !connective.condition &&
     (connective.kind === "independent" && connective.implicit &&
       closedIndependentProcedure(procedureOperand) ||
@@ -20712,6 +20725,9 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
   if (cadence || schedule && cycleDefinition(sign) || completeAffirmedPreparation(sign) ||
       terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign) || closedFrontedProcedure(sign, context))
     slots |= UtteranceRole.BeforeIndependent;
+  // A saturated predicate belongs to its original procedural consequent.
+  // A new sentence cannot inherit that predicate as a medication indication.
+  if (independentDirectiveSentence(sign, context)) slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
   if (completedSequenceWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;
   if (frontedPendingCalendar(sign))
