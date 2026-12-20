@@ -30806,6 +30806,11 @@ function closedProcedureScopeReceipt(
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint
 ): GuardedScalarConstraint | ScalarUnificationConstraint | undefined {
+  // A terminal procedure can receive the registered marker before
+  // its measured sibling arrives. Preserve its original Action port.
+  if (source?.kind === "scalar-unification" && source.independentAdvice &&
+      source.directiveCoordination === "marked-ancillary" && left.stage === "terminal-directive-observation" &&
+      (right.stage === "conjunction-marker" || right.stage === "implicit-delimiter")) return source;
   // A local Need or Time received by the original member is not a
   // dosage-level frequency or PRN.
   if (source?.kind === "scalar-unification" && source.independentAdvice &&

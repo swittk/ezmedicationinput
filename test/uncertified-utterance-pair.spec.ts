@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSig } from "../src/index";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src/index";
 
 describe("uncertified utterance pairs do not abort the parse", () => {
   it.each([
@@ -26,9 +26,24 @@ describe("uncertified utterance pairs do not abort the parse", () => {
   });
 
   it("keeps the dose when the preceding procedure stays unparsed", () => {
-    const [item] = parseSig("Shake well and take 1 tablet daily.").items;
+    const [item] = parseSig("Shake vigorously and take 1 tablet daily.").items;
     expect(item.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
-    expect(item.meta.leftoverText).toContain("Shake well");
+    expect(item.meta.leftoverText).toContain("Shake vigorously");
+  });
+
+  it("retains the selected manner before the measured daily tablet", () => {
+    const parsed = parseSig("Shake well and take 1 tablet daily.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    expect(parsed.items[0].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const rows = importCanonicalCourse(structuredClone(view)).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(rows[0].syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma: "shake" }, args: [{ role: "manner", normalized: "thoroughly" }]
+      }]);
+    }
   });
 });
 

@@ -3168,7 +3168,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const site = !!selectedSite, boundary = context?.tokens[sign.span.start - 1]?.sourceEnd;
     const priorComplement = !site && !measuredNominal && boundary !== undefined &&
       (selectedDoseObjectEnd(frame, amount) ?? coveredDoseComplementEnd(frame, amount, boundary)) === boundary;
-    if (measuredNominal ? boundary === undefined || measuredNominal.headEnd > boundary :
+    // A measured nominal can follow its own intervening flow. A Site
+    // already selects the Amount through the Site-bearing head instead.
+    if (measuredNominal ? boundary === undefined || measuredNominal.headEnd > boundary ||
+        site && measuredNominal.headEnd !== boundary :
         site || priorComplement ? frame.span.end < span.end : frame.span.end !== boundary) return;
     const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 0, owned, false, sign.tokens.length, false);
@@ -5374,11 +5377,16 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
       return procedureCadenceState(scalar, "manner");
     // Both the original source and its current query consume the same
     // recurrence operand, including when it also licenses a procedure.
-    if (!scalar.members && scalar.schedule && sign.type === "schedule-sign" &&
+    if (!scalar.members && scalar.schedule &&
+        (sign.type === "schedule-sign" || sign.type === "clause-sign" && !scalar.prn && !scalar.route) &&
         !sign.synsem.cont.eventSelections?.length && !sign.synsem.cont.instructionRelationMarkers?.length &&
         !sign.synsem.cont.coordinationMarker && !sign.synsem.cont.clinicalAdjunct &&
-        !sign.synsem.valence.temporal?.constraints?.length && procedureRecurrence(sign.synsem))
-      return procedureCadenceState(scalar, "operand");
+        !sign.synsem.valence.temporal?.constraints?.length) {
+      const durations = sign.synsem.valence.temporal?.durations;
+      const course = durations?.length === 1 && durations[0].kind === "duration" ? durations[0].sourceRange : undefined;
+      if ((course || sign.type === "schedule-sign") && procedureRecurrence(sign.synsem, course))
+        return procedureCadenceState(scalar, "operand", course ? LocalProcedureCalendar.Course : 0);
+    }
     // A Method with its entire authored complement is both a scalar
     // constituent and a permitted signed peer. Classification order must
     // not erase the second port when the first one also succeeds.
@@ -5418,9 +5426,7 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
       onlyProcedureFields(sign.synsem.valence, ["instructionActions", "instructionDirectives", "temporal"]) &&
       selectedDirectiveClosure(sign).closed) {
     const frame = independentNominalDirective(sign.synsem, options, true);
-    // A Manner alone does not supply the nominal or measured Duration.
-    if (frame?.args.some(arg => arg.role === AdviceArgumentRole.Object ||
-        arg.role === AdviceArgumentRole.Duration && arg.quantity) && sign.synsem.valence.instructionDirectives?.length === 1 &&
+    if (frame?.args.length && sign.synsem.valence.instructionDirectives?.length === 1 &&
         frame.span.start === sign.tokens[0].sourceStart && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
       // A sequence with its own nominal already has an original receiving equation.
       // Do not replace it with a different scalar identity.
