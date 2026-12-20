@@ -13934,8 +13934,7 @@ function groundedSentenceRegion(
       // clock/event word spans both lexical branches. This lexical
       // certificate observes no bound choice, so leave the full
       // native obligation visible until its scoped product is proved.
-      const localSignedLink = !!signed && cont.coordinationMarker?.coordination === "disjunction" &&
-        signed.links.has(cont.coordinationMarker);
+      const localSignedLink = !!signed && !!cont.coordinationMarker && signed.links.has(cont.coordinationMarker);
       const choiceRange = cont.coordinationMarker?.sourceRange;
       const localPredicateLink = !!choiceRange && predicateChoices?.get(choiceRange.start) === choiceRange.end;
       const selectedLocalLink = witnessedLocal && !!choiceRange && complete.receives(sign);
@@ -14538,14 +14537,17 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       if (!sign || directives?.length !== 1) continue;
       const d = directives[0], frame = d.frame;
       if (frame.span.start !== context.tokens[at].sourceStart || frame.modality) continue;
-      if (d.dependent || d.complementRelation) return;
+      if (d.complementRelation) return;
       if (at === first) {
-        if (!d.explicit || frame.polarity !== AdvicePolarity.Negate) return;
+        if (d.dependent || !d.explicit || frame.polarity !== AdvicePolarity.Negate) return;
       } else if (d.explicit || frame.polarity) {
         // A new authored negation starts its own scope. Use its native
         // peer incidence rather than assuming every list member inherits.
         const peer = scalarScopeConstraint(sign, context.options, context);
         if (peer?.kind !== "scalar-unification" || peer.signedAlternative !== "explicit-peer" || !peer.signedNegative) return;
+      } else if (d.dependent) {
+        const peer = scalarScopeConstraint(sign, context.options, context);
+        if (peer?.kind !== "scalar-unification" || peer.signedAlternative !== "peer" && peer.signedAlternative !== "action") return;
       }
       const actual = selectedActionOrigin(frame);
       if (owner && owner !== actual) return;
@@ -14561,7 +14563,10 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     let after: number | undefined, link: Link | undefined;
     for (const { sign } of starts[cursor] ?? []) {
       const marker = sign?.synsem.cont.coordinationMarker;
-      if (!sign || marker?.coordination !== "disjunction" || marker.implicit || !marker.sourceRange) continue;
+      if (!sign || !marker || marker.implicit || !marker.sourceRange ||
+          marker.coordination !== "disjunction" && !(marker.coordination === "conjunction" &&
+            sign.span.end < end && starts[sign.span.end]?.some(({ sign: candidate }) =>
+              candidate?.synsem.valence.instructionDirectives?.[0]?.dependent))) continue;
       if (after !== undefined && (after !== sign.span.end || !equalStructuredValues(link, marker))) return;
       links.add(marker);
       link = marker;
@@ -14586,6 +14591,45 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       ...(pointHead ? { frontedTime: true as const, frontedSource: pointHead.source } : undefined) } as const;
   }
   return single();
+}
+
+/** A registered dependent Action cannot witness lexical coverage alone.
+ * Its original, immediately selected coordinator and owning directive can.
+ * This certifies source presence, without choosing or hiding any reading. */
+function coverNativeDependentActions(context: HpsgClauseContext, starts: LexicalBoundaries, covered: Uint8Array): void {
+  if (covered.indexOf(0) < 0) return;
+  const possible: number[] = [];
+  for (let at = 0; at < covered.length; at++) if (!covered[at] &&
+      starts[at]?.some(({ sign }) => sign?.synsem.valence.instructionDirectives?.[0]?.dependent)) possible.push(at);
+  if (!possible.length) return;
+  const ends: Array<HpsgSign[] | undefined> = [];
+  for (const row of starts) for (const { sign } of row ?? []) {
+    const marker = sign?.synsem.cont.coordinationMarker, directive = sign?.synsem.valence.instructionDirectives?.[0];
+    if (sign && (marker && !marker.implicit && marker.sourceRange || directive?.explicit && !directive.dependent))
+      (ends[sign.span.end] ??= []).push(sign);
+  }
+  const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
+  for (const at of possible) {
+    if (covered[at]) continue;
+    owner: for (const marker of ends[at] ?? []) {
+      if (marker.type !== "connector-sign" || !marker.synsem.cont.coordinationMarker) continue;
+      for (const owner of ends[marker.span.start] ?? []) {
+        const marked = plan.combine(owner, marker);
+        if (!marked) continue;
+        for (const { sign } of starts[at] ?? []) {
+          const original = sign?.synsem.valence.instructionDirectives?.[0];
+          if (!sign || !original?.dependent) continue;
+          const body = plan.combine(marked, sign);
+          const edge = body?.synsem.valence.instructionCoordinations?.find(value =>
+            !value.implicit && selectedActionOrigin(value.right) === selectedActionOrigin(original.frame));
+          if (!body || !edge || hasOpenInstructionDirective(body.synsem) ||
+              body.consumedTokenIndices.length !== body.span.end - body.span.start) continue;
+          for (const index of sign.consumedTokenIndices) covered[index] = 1;
+          break owner;
+        }
+      }
+    }
+  }
 }
 
 const closedCourseEventArguments = new WeakMap<HpsgClauseContext, readonly HpsgSign[]>();
@@ -16841,6 +16885,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const proof = coordination?.membership ?? region;
     if (proof?.polarity)
       publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
+    coverNativeDependentActions(context, starts, coverage);
     // A measured Event's unit can be invisible as an independent lexical
     // sign. Only its actual original Action/Event mother covers that source.
     for (const row of starts) for (const { sign } of row ?? []) {
@@ -16954,9 +16999,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const actions = sign?.synsem.valence.instructionActions;
         const directive = sign?.synsem.valence.instructionDirectives?.[0];
         const frame = actions?.length === 1 ? actions[0] : undefined;
-        if (sign && frame && directive?.frame === frame && !directive.dependent && !directive.complementRelation &&
+        if (sign && frame && directive?.frame === frame && !directive.complementRelation &&
             frame.span.start === sign.tokens[0].sourceStart &&
-            (directive.explicit ? frame.polarity === AdvicePolarity.Negate && frame.force === AdviceForce.Warning :
+            (directive.explicit ? !directive.dependent && frame.polarity === AdvicePolarity.Negate && frame.force === AdviceForce.Warning :
               signedIncoming?.has(start) && !frame.polarity && !frame.modality)) {
           if (!sourceEnds) {
             sourceEnds = new Map();
@@ -16967,7 +17012,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
         if (sign?.type === "connector-sign" && signedEnds?.has(start)) {
           const marker = sign.synsem.cont.coordinationMarker;
-          if (marker?.coordination === "disjunction" && !marker.implicit && marker.sourceRange)
+          if (marker && !marker.implicit && marker.sourceRange && (marker.coordination === "disjunction" ||
+              marker.coordination === "conjunction" && starting(sign.span.end)?.some(({ sign: successor }) =>
+                successor?.synsem.valence.instructionDirectives?.[0]?.dependent)))
             (signedIncoming ??= new Set()).add(sign.span.end);
         }
         if (sign?.synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate)) {

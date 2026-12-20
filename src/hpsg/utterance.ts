@@ -2623,7 +2623,7 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
   let previous = source.start;
   for (let i = 0; i < actions.length; i++) {
     const action = actions[i], directive = directives[i], link = links[i - 1];
-    if (directive.frame !== action || directive.dependent || directive.complementRelation ||
+    if (directive.frame !== action || directive.dependent && !link || directive.complementRelation ||
         action.polarity !== AdvicePolarity.Negate || action.modality || action.span.start < previous) return false;
     if (link) {
       // The selected Action edge already owns the actual operator. Its
@@ -2631,7 +2631,7 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
       // an independent explicit negation. Both can close this sentence.
       if (directive.unresolvedCoordinationTail || !!directive.explicit === (action.polaritySource === "shared") ||
           link.implicit || (link.coordination !== "disjunction" &&
-            (!directive.explicit || link.coordination !== "conjunction")) ||
+            (!directive.explicit && !directive.dependent || link.coordination !== "conjunction")) ||
           members?.current(link.left) !== actions[i - 1] || members.current(link.right) !== action ||
           link.sourceRange.start < previous || action.span.start < link.sourceRange.end) return false;
     } else if (!directive.explicit || i &&
