@@ -2055,6 +2055,12 @@ function overtAdjunctOperand(sign: HpsgSign): boolean {
  * keep their own receivers. */
 const FOLLOWING_STEP_CLASSES = new Set(["ingest", "manipulate", "cleanse", "wait", "position", "course-completion", "apply", "administration_pattern"]);
 
+function followingStep(owner: AdviceFrame): boolean {
+  return FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) ||
+    owner.predicate.semanticClass === "prepare" && owner.args.length > 0 &&
+      owner.args.every(arg => arg.role === AdviceArgumentRole.Manner);
+}
+
 /** One complete affirmative step that is not itself an administration. */
 function standaloneStep(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
@@ -2064,10 +2070,7 @@ function standaloneStep(sign: HpsgSign): boolean {
       cont.utterance) return false;
   const owner = actions[0];
   return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
-    (FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) ||
-      // A preparation whose manner closes it ("shake well") is as complete.
-      owner.predicate.semanticClass === "prepare" && owner.args.length > 0 &&
-        owner.args.every(arg => arg.role === AdviceArgumentRole.Manner)) &&
+    followingStep(owner) &&
     // A bare beverage keeps its own material construction.
     (owner.predicate.semanticClass !== "ingest" || boundedMaterialActivity(sign) ||
       owner.args.some(arg => arg.role === AdviceArgumentRole.Manner)) &&
@@ -23628,6 +23631,8 @@ function awaitingSignedCoordinator(input: HpsgActiveConstraint): boolean {
 
 function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
+  if (scalar.kind === "scalar-unification" && scalar.scheduledWithAdvice)
+    return measuredAdministrationObservation(scalar, "foreign-scheduled-advice:");
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
     const marker = selectedSuccessorTime(scalar) ? 8 : followingRepeatChoice(scalar) ? 2 : 0;
@@ -27063,7 +27068,7 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   // scheduled recipient cannot reach the terminal delimiter after it.
   const step = owners?.length === 1 ? owners[0] : undefined;
   if (step && (step.modality ? standaloneModalPredicate(step) : independentSafetyAdvice(step) ||
-        FOLLOWING_STEP_CLASSES.has(step.predicate.semanticClass!) && step.force === AdviceForce.Sequence) &&
+        followingStep(step) && step.force === AdviceForce.Sequence) &&
       (step.modality || !step.polarity) && !valence.prn && !valence.instructionWithholding?.length &&
       !cont.condition && !cont.guard &&
       !(selected && (selected.condition || selected.conditionTarget || selected.withholding || selected.unresolved)) &&
