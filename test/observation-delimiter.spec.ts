@@ -138,7 +138,7 @@ it("keeps a guarded contact and an observation course from becoming a prescripti
     expect(rows.some(row => row.asNeeded || row.schedule?.recurrence?.courseLength || row.amounts?.length)).toBe(false);
     const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
     const actions = graphs.flatMap(g => g.actions);
-    expect(actions.map(a => a.predicate.semanticClass)).toEqual(["observe", "contact"]);
+    expect(actions.map(a => a.predicate.semanticClass)).toEqual(["observe", "communicate"]);
     expect(actions[0].args.map(a => a.text)).toEqual(["dizziness", "for 3 days"]);
     expect(actions[1].args.map(a => a.text)).toEqual(["the clinic"]);
     const contact = graphs.find(g => g.actions.includes(actions[1]))!;
