@@ -2324,7 +2324,8 @@ function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.In
         directive.dependent || directive.complementRelation) return false;
   }
   return action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-    ((slot === AdjunctSlot.Independent || slot === AdjunctSlot.ImplicitSequence && !measuredObjectDuration(action)) &&
+    ((slot === AdjunctSlot.Independent || slot === AdjunctSlot.ImplicitSequence && context &&
+       localAdjunctStarts.get(context)?.has(sign.span.start) && !measuredObjectDuration(action)) &&
       isFollowUpAction(action) || selectedMaterialAdvice(sign.synsem, action, context?.options)) &&
     action.span.start === sign.tokens[offset]?.sourceStart &&
     action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
@@ -2368,7 +2369,7 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
-  const localSequence = slot === AdjunctSlot.ImplicitSequence;
+  const localSequence = slot === AdjunctSlot.ImplicitSequence && !!localAdjunctStarts.get(context)?.has(right.span.start);
   const scoped = implicit && adjacent && right.type !== "utterance-adjunct-phrase" && scopedAdviceAttachment(right, context, localSequence);
   if (implicit && adjacent && right.type !== "utterance-adjunct-phrase" &&
       (scoped === "independent" || scoped === "recipient" && (localSequence || slot === AdjunctSlot.Independent) || localMannerAdvice(right)))
@@ -21543,16 +21544,24 @@ export function certifyAuthoredText(
   let sawCandidate = false;
   let independent: Map<number, DirectiveBoundary> | undefined, local: Set<number> | undefined;
   let previousStart = 0;
+  let coordinatedAmount = false;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     const sentence = isSentenceBoundaryChar(token.original, 0);
     const hard = sentence || hardConditionDelimiter(token);
     for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
-      // A projected guarded daughter is offered to MARKED only where the
-      // same original connector can receive it, not at a hard sentence.
-      if (sign.type === "connector-sign" && adjunctSlot(sign) === AdjunctSlot.ImplicitSequence)
-        (local ??= new Set()).add(sign.span.end);
+      // Only an overt conjunction selecting another Amount opens the
+      // local slot for advice after an elided administration. A complete
+      // sentence retains its own independent follow-up construction.
+      if (sign.type === "connector-sign") {
+        const slot = adjunctSlot(sign);
+        if (slot === AdjunctSlot.ImplicitSequence && coordinatedAmount)
+          (local ??= new Set()).add(sign.span.end);
+        if (slot === AdjunctSlot.Conjunction)
+          coordinatedAmount = !!starts[sign.span.end]?.some(next => next.sign?.type === "dose-sign");
+        else if (slot) coordinatedAmount = false;
+      }
       if (!hard) continue;
       if (sentence && !sawCandidate && postposedTextCandidate(sign)) sawCandidate = true;
       if (sign.span.end === i + 1 && utteranceLink(sign)?.kind === "independent" &&
