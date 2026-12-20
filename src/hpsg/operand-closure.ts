@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../action-origin";
 import { argumentContainsAmountOccurrence } from "../instruction-graph-ownership";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { normalizeTokenLower } from "./lexical-classes";
@@ -163,6 +164,23 @@ export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
   return offset === sign.tokens.length && end === sign.tokens[offset - 1]?.sourceEnd;
 }
 
+/** A procedure can own its final Activity through an explicit relation to
+ * a separate Action. The governor's lexical span need not include that Action. */
+export function independentNestedProcedureEvent(s: HpsgSynsem) {
+  const { valence, head, cont } = s;
+  const actions = valence.instructionActions, events = cont.eventSelections, links = cont.instructionRelations;
+  if (actions?.length !== 1 || events?.length !== 1 || links?.length !== 1 || head.dose || head.schedule ||
+      valence.instructionReferences?.length || s.nonlocal?.scopeRequirements?.length) return;
+  const frame = actions[0], event = events[0], link = links[0], daughter = event.daughters[0];
+  const nested = daughter?.nominal.action;
+  if (event.kind !== "complement" || event.daughters.length !== 1 || event.condition || event.timing ||
+      event.owner !== frame || frame.span.end > event.source.start || !nested || !daughter.nominal.actionSynsem ||
+      nested.span.end !== event.source.end || !link.from.action || !link.to.action || link.kind !== daughter.relation ||
+      selectedActionOrigin(link.from.action) !== selectedActionOrigin(frame) ||
+      selectedActionOrigin(link.to.action) !== selectedActionOrigin(nested)) return;
+  return event;
+}
+
 /** Check the original Event/Action owners; a local procedure remains
  * independent across an authored delimiter, not a medication or scope donor. */
 export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgClauseContext, offset = 0): boolean {
@@ -262,8 +280,10 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
       !cont.eventSelections?.length || !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
   const frame = frames[0];
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
-      frame.span.start !== sign.tokens[offset]?.sourceStart ||
-      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+      frame.span.start !== sign.tokens[offset]?.sourceStart) return false;
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (frame.span.end !== end) return !sign.warnings?.length &&
+    sign.consumedTokenIndices.length === sign.span.end - sign.span.start && independentNestedProcedureEvent(sign.synsem)?.source.end === end;
   let activity = false, material = false, amountClosed = false;
   const arguments_ = new Set(frame.args);
   for (const event of cont.eventSelections) {

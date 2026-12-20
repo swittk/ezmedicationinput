@@ -76,3 +76,32 @@ it("keeps different registered Actions, their own recipients and the independent
     ]);
   }
 });
+
+it.each([
+  ["Wash hands before applying to left knee. Apply 1 g to right knee at 15:00.",
+    "wash", "apply", "left knee", "right knee", AdviceRelation.Before, 1, "g", false, undefined],
+  ["Instill 2 drops into right eye at 15:00. Wipe down hands after instilling into left eye.",
+    "decontaminate", "instill", "left eye", "right eye", AdviceRelation.After, 2, "drop", true, custom],
+  ["ล้างมือก่อนหยอดตาขวา. หยอดตาซ้าย 2 หยด",
+    "wash", "instill", "ตาขวา", "left eye", AdviceRelation.Before, 2, "drop", false, { locale: "th" }]
+] as const)("keeps the nested procedure distinct across its authored boundary: %s",
+  (source, governor, nested, nestedSite, target, relation, value, unit, measuredFirst, options) => {
+    const p = parseSig(source, options);
+    expect(p.meta.leftoverText).toBeUndefined();
+    for (const wire of [p.meta.canonical.course!, fresh(p.fhir), fresh(p.fhirNext), fresh(toFhirR5Dosages(p.fhir, p.course))]) {
+      const course = importCanonicalCourse(wire);
+      expect(course.instruction).toBe(source);
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2);
+      const procedure = rows[measuredFirst ? 1 : 0], primary = rows[measuredFirst ? 0 : 1];
+      expect(procedure.amounts ?? []).toHaveLength(0);
+      expect(procedure.schedule).toBeUndefined();
+      expect(primary.target?.text).toBe(target);
+      expect(primary.amounts.map(a => a.quantity)).toMatchObject([{ value, unit }]);
+      const graph = procedure.syntax?.instructionGraph;
+      expect(graph?.actions.map(a => a.predicate.lemma)).toEqual([governor, nested]);
+      expect(graph?.actions[1].args).toContainEqual(expect.objectContaining({ role: "site", text: nestedSite }));
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: relation, fromActionIndex: 0, toActionIndex: 1 }));
+      expect(nextDueDoses(wire, dates)).toEqual(options && "locale" in options ? [] : ["2027-01-01T15:00:00+00:00"]);
+    }
+  });

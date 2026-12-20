@@ -39,6 +39,7 @@ import { closedMeasuredCondition, measuredPhaseDomains } from "./measured-phase-
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, selectedActivityDuration, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
+import { independentNestedProcedureEvent } from "./operand-closure";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage, anchoredSiteCoverage } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
@@ -14829,7 +14830,14 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if ("identity" in witness) return retainsSelectedTime(s, witness);
     const frames = s.valence.instructionActions, head = s.head;
     const binding = head.dose?.actionBinding, owner = binding?.administration ?? binding?.frame;
-    if (!frames?.length || !owner || binding?.preparation || owner.polarity || owner.modality ||
+    if (!owner) {
+      const event = independentNestedProcedureEvent(s);
+      if (!event || witness.measured || event.source.start !== witness.sourceStart) return false;
+      const daughter = event.daughters[0];
+      return daughter.relation === witness.relation && !daughter.nominal.actionSynsem!.head.dose &&
+        selectedActionOrigin(event.owner!) === witness.governor && selectedActionOrigin(daughter.nominal.action!) === witness.nested;
+    }
+    if (!frames?.length || binding?.preparation || owner.polarity || owner.modality ||
         !head.method || !selectedActionOwnsMethod(owner, head.method)) return false;
     const primary = selectedActionOrigin(owner);
     if (primary === witness.governor) return false;
@@ -14998,7 +15006,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (member.synsem.nonlocal?.scopeRequirements?.length ||
           member.choice && !coordinate && !timeChoice && (localScope || !timeChoices.size)) return false;
       const dose = member.synsem.head.dose;
-      if (required && "identity" in required.witness || dose?.unit && !dose.defaulted && !dose.unresolvedAmount) continue;
+      if (required && ("identity" in required.witness || !dose) || dose?.unit && !dose.defaulted && !dose.unresolvedAmount) continue;
       if (!member.synsem.valence.instructionReferences?.length &&
           independentNominalDirective(member.synsem, context.options, true)?.args.length) continue;
       const original = memberSigns.get(member), claims = original && localConditions.get(original.span.start);
