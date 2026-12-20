@@ -1,10 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, formatSig, toDosageDetails, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, importCanonicalCourse, nextDueDoses, parseSig as parseClinical, formatSig, toDosageDetails, toFhirR5Dosages } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 
 const SNOMED = "http://snomed.info/sct";
 const EXTERNAL_GENITALIA = "362207005";
 const VULVA = "45292006";
+const SPATIAL_CODE = {
+  around: "355648006", outside: "261074009", inside: "260521003", under: "351726001", near: "C48927"
+} as const;
+
+/** A cleansing instruction owns its own anatomy; it isn't a drug dose.
+ * Test it after serialization as well as in the in-memory course. */
+function proceduralSites(text: string) {
+  const parsed = parseClinical(text);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const from = "2026-12-21T00:00:00Z";
+  const sites = [];
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const fresh = structuredClone(wire);
+    const rows = importCanonicalCourse(fresh).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.amounts ?? []).toEqual([]);
+    expect(row.route).toBeUndefined();
+    expect(row.target).toBeUndefined();
+    expect(nextDueDoses(fresh, { from, orderedAt: from, timeZone: "UTC", limit: 2 })).toEqual([]);
+    const actions = row.syntax?.instructionGraph?.actions;
+    expect(actions).toHaveLength(1);
+    expect(actions![0].predicate.lemma).toBe("wash");
+    expect(actions![0].args).toHaveLength(1);
+    const [site] = actions![0].args;
+    expect(site.role).toBe(AdviceArgumentRole.Site);
+    sites.push(site);
+  }
+  return sites;
+}
 
 describe("body-site preposition grammar", () => {
   it.each([
@@ -131,15 +162,11 @@ describe("body-site preposition grammar", () => {
     "wash external genitalia",
     "wash genitals"
   ])("treats neutral target marker in %s as the coded site itself", (source) => {
-    const parsed = parseSig(source);
-    expect(parsed.fhir.site?.coding?.[0]).toMatchObject({
-      system: SNOMED,
-      code: EXTERNAL_GENITALIA,
-      display: "Entire external genitalia"
-    });
-    expect(parsed.meta.canonical.clauses[0]?.site?.spatialRelation).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[0]?.route?.code).toBe("6064005");
-    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const target of proceduralSites(source)) {
+      expect(target.coding).toMatchObject({ system: SNOMED, code: EXTERNAL_GENITALIA,
+        display: "Entire external genitalia" });
+      expect(target.components).toBeUndefined();
+    }
   });
 
   it.each([
@@ -152,28 +179,21 @@ describe("body-site preposition grammar", () => {
     ["wash adjacent to external genital area", "near"],
     ["wash surrounding external genital area", "around"]
   ] as const)("preserves spatial relation in %s", (source, relation) => {
-    const parsed = parseSig(source);
-    const spatial = parsed.meta.canonical.clauses[0]?.site?.spatialRelation;
-    expect(spatial).toMatchObject({
-      relationText: relation,
-      targetCoding: {
-        system: SNOMED,
-        code: EXTERNAL_GENITALIA
-      }
-    });
-    expect(parsed.longText.split(/\.\s*/u).filter(Boolean)).toHaveLength(1);
-    expect(parsed.meta.leftoverText).toBeUndefined();
+    expect(parseSig(source).longText.split(/\.\s*/u).filter(Boolean)).toHaveLength(1);
+    for (const target of proceduralSites(source)) {
+      const head = target.components?.find(part => part.role === "head");
+      const area = target.components?.find(part => part.role === "qualifier");
+      expect(head?.coding).toMatchObject({ system: SNOMED, code: EXTERNAL_GENITALIA });
+      expect(area?.text).toBe(relation);
+      expect(area?.coding).toMatchObject({ code: SPATIAL_CODE[relation],
+        system: relation === "near" ? "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl" : SNOMED });
+    }
   });
 
   it("codes vulva specifically rather than broadening it to all external genitalia", () => {
     for (const source of ["wash vulva", "wash vulvar area", "wash vulval region"]) {
-      const parsed = parseSig(source);
-      expect(parsed.fhir.site?.coding?.[0]).toMatchObject({
-        system: SNOMED,
-        code: VULVA,
-        display: "Vulval structure"
-      });
-      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const target of proceduralSites(source))
+        expect(target.coding).toMatchObject({ system: SNOMED, code: VULVA, display: "Vulval structure" });
     }
   });
 
