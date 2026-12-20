@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceModality, AdviceRelation, calculateTotalUnits, evaluateMedicationCondition, formatSig,
+  AdviceArgumentRole, AdviceModality, AdviceRelation, calculateTotalUnits, evaluateMedicationCondition, formatSig,
   getMedicationInstructionAction,
   importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
@@ -199,24 +199,74 @@ describe("conditional administration daughter order", () => {
     }
   });
 
-  it("does not borrow the standing dose for a later undosed counseling directive", () => {
-    const source = "Take 1 tablet daily; if nausea, should take with food daily";
-    const parsed = parseSig(source);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const row = projectCanonicalCourse(course).fhir[0];
-      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-      expect(row.timing?.repeat?.when).toBeUndefined();
-      expect(row.asNeeded).not.toBe(true);
-      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.relations)
-        .toContainEqual(expect.objectContaining({ kind: "if" }));
-      expect(nextDueDoses(input, {
-        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
-        frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }
-      })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
-      expect(JSON.stringify(input)).toBe(before);
+  it.each([
+    { source: "Take 1 tablet daily; if nausea, should take with food daily", adviceIndex: 1, cadence: "QD", meal: "C" },
+    { source: "If nausea, should take with food daily; take 1 tablet daily.", adviceIndex: 0, cadence: "QD", meal: "C" },
+    { source: "Take 1 tablet daily. If nausea, should take with food daily.", adviceIndex: 1, cadence: "QD", meal: "C" },
+    { source: "If nausea, should take with food daily. Take 1 tablet daily.", adviceIndex: 0, cadence: "QD", meal: "C" },
+    { source: "Take 1 tablet daily; if nausea, should take with food", adviceIndex: 1, meal: "C" },
+    { source: "If nausea, should take with food. Take 1 tablet daily.", adviceIndex: 0, meal: "C" },
+    { source: "Take 1 tablet daily. If nausea, should take before dinner twice daily.", adviceIndex: 1, cadence: "BID", meal: "CV" },
+    { source: "Take 1 tablet daily. If nausea, should take after breakfast every 2 days.", adviceIndex: 1,
+      cadence: "recurrence-interval", meal: "CM" },
+    { source: "Take 1 tablet daily. If nausea, should clinicguide with food daily.", adviceIndex: 1,
+      cadence: "QD", meal: "C", action: "clinicguide" },
+    { source: "กินวันละ 1 เม็ด. ถ้าคลื่นไส้ ควรกิน พร้อมอาหาร วันละครั้ง.", adviceIndex: 1,
+      cadence: "QD", meal: "C", locale: "th" },
+  ])("keeps an independent scoped instruction out of the standing dose schedule: $source", fixture => {
+    const provider = { ...getMedicationInstructionAction("take")!, code: "clinicguide", aliases: ["clinicguide"] };
+    const result = parseSig(fixture.source, {
+      locale: fixture.locale ?? "en",
+      ...(fixture.action ? { instructionActionMap: { clinicguide: provider } } : {})
+    });
+    expect(result.meta.leftoverText).toBeFalsy();
+    const options = {
+      orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }
+    };
+    for (const form of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course)]) {
+      const input = JSON.parse(JSON.stringify(form)), saved = JSON.stringify(input);
+      const course = importCanonicalCourse(input), { fhir } = projectCanonicalCourse(course);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const measuredIndex = 1 - fixture.adviceIndex;
+      expect(fhir).toHaveLength(2);
+      const measured = fhir[measuredIndex], advice = members[fixture.adviceIndex];
+      expect(measured.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(measured.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(measured.timing?.repeat?.when).toBeUndefined();
+      expect(measured.asNeeded).not.toBe(true);
+      expect(members[measuredIndex].syntax?.instructionGraph?.relations?.some(edge => edge.kind === "if")).not.toBe(true);
+      expect(advice.amounts).toBeUndefined();
+      expect(fhir[fixture.adviceIndex].timing).toBeUndefined();
+      const graph = advice.syntax?.instructionGraph;
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if" }));
+      const action = graph?.actions.find(frame => frame.predicate.lemma === (fixture.action ?? "take"));
+      expect(action?.modality).toBe(AdviceModality.Should);
+      expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: fixture.meal }));
+      if (fixture.cadence)
+        expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: fixture.cadence }));
+      expect(nextDueDoses(input, options)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("uses the same closed cadence on standalone scoped advice without generating a dose", () => {
+    const result = parseSig("If nausea, should take with food daily.");
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const form of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course)]) {
+      const input = JSON.parse(JSON.stringify(form)), course = importCanonicalCourse(input);
+      const { fhir } = projectCanonicalCourse(course);
+      expect(fhir).toHaveLength(1);
+      expect(fhir[0].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+      expect(fhir[0].timing).toBeUndefined();
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if" }));
+      const action = graph?.actions.find(frame => frame.predicate.lemma === "take");
+      expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "QD" }));
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([]);
     }
   });
 

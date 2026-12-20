@@ -51,7 +51,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { fillLateralSite, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { fillLateralSite, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -324,7 +324,8 @@ function independentDirectiveSentence(sign: HpsgSign, context: HpsgClauseContext
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
   if (closedLiteralInstructionOperand(sign) || link.kind === "independent" && link.implicit &&
-      (independentDirectiveSentence(sign, context) || indicatedLimit(sign) || isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
+      (independentDirectiveSentence(sign, context) || closedIndependentScopedAdvice(sign) || indicatedLimit(sign) ||
+       isSentenceBoundaryChar(context.state.input, link.sourceRange.start) && signedSentenceOperand(sign, context))) return true;
   // A methodless procedure inside a temporal complement is the
   // governor's Activity, not an independent head of the next sequence.
   const prior = !sign.synsem.head.method && sign.span.start > 0
@@ -576,7 +577,8 @@ export function independentInstructionOperand(sign: HpsgSign, context: HpsgClaus
   const body = terminalInstructionBodies.get(sign);
   if (body?.synsem === sign.synsem) sign = body;
   if (independentDirectiveSentence(sign, context) || indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context) ||
-      closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context) || signedSentenceOperand(sign, context)) return true;
+      closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context) ||
+      closedIndependentScopedAdvice(sign) || signedSentenceOperand(sign, context)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
   const action = valence.instructionActions?.[0], range = method?.sourceRange;
@@ -2675,7 +2677,7 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
   // condition alone does not detach advice from its medication.
   const link = utteranceLink(left);
   if (link?.kind === "independent" && link.implicit && !link.condition &&
-      independentDirectiveSentence(right, context)) return false;
+      (closedIndependentScopedAdvice(right) || independentDirectiveSentence(right, context))) return false;
   // A complete local Day+Time is also a potential coordinated position.
   // Its earlier measured recipient decides whether it coalesces. Keep
   // the ordinary adjunct reading live, but do not discard the clause.
@@ -16983,8 +16985,10 @@ function join(
       !b.members[0].choice && (b.members[0].synsem.valence.instructionCoordinations?.length ||
         groundedSignedObject(b.members[0].synsem, context)) &&
       closedSignedSentenceMember(b.members[0].synsem, b.members[0].sourceRange, context));
+  const independentSource = connective.implicit && connective.kind === "independent" && !condition;
+  const independentAdvice = independentSource && closedIndependentScopedAdvice(memberSigns.get(successor)!);
   const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) &&
-    !timedLocalProcedure && !independentLimit && !independentWarning &&
+    !timedLocalProcedure && !independentLimit && !independentWarning && !independentAdvice &&
     !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative
@@ -20671,12 +20675,27 @@ function closedAlternativeStop(sign: HpsgSign): boolean {
     !!valence.instructionConditionAntecedents[0].antecedent && closed(sign);
 }
 
+/** The selected Cadence belongs to this positive, undosed Action. */
+function ownsAdviceCadence(sign: HpsgSign): boolean {
+  const range = selectedScopedAdviceCadence(sign.synsem);
+  return !!range && range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    sign.synsem.valence.instructionConditionAntecedents![0].sourceStart === sign.tokens[0].sourceStart;
+}
+function closedIndependentScopedAdvice(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const actions = valence.instructionActions, action = actions?.[0];
+  return actions?.length === 1 && !!action?.modality && !action.polarity &&
+    action.force === AdviceForce.Instruction && !head.dose && !head.method &&
+    !cont.clinicalAdjunct?.withholding && closedScopedInstruction(sign);
+}
+
 /** A bound advice scope keeps its actual action occurrences after the
  * terminal delimiter is attached. It has no medical administration or open obligation. */
 export function closedScopedInstruction(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, withholding = cont.clinicalAdjunct?.withholding;
   const actions = valence.instructionActions, scopes = valence.instructionConditionAntecedents;
-  if (head.dose || !cont.scopeClosed || !withholding && (head.method || head.schedule || valence.prn) ||
+  if (head.dose || !cont.scopeClosed || !withholding && (head.method || valence.prn ||
+      head.schedule && !ownsAdviceCadence(sign)) ||
       scopes?.length !== 1 || !actions?.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   if (withholding && actions.length === 1) return true;
   const scope = scopes[0], selected = selectedActionOccurrences(actions);
@@ -21537,7 +21556,8 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
         if (closedTerminalInstruction(sign)) roles |= UtteranceRole.Terminal;
         if (closedLiteralInstructionOperand(sign)) roles |= UtteranceRole.Pending | UtteranceRole.Terminal;
         if (weekdayProcedure(sign) || independentInstructionBody(sign, context) || closedLocalSiteQualifier(sign)) roles |= UtteranceRole.Following;
-        if (frontedMeasuredWarning(sign, context) || indicatedLimit(sign)) roles |= UtteranceRole.BeforeIndependent;
+        if (frontedMeasuredWarning(sign, context) || indicatedLimit(sign) || closedIndependentScopedAdvice(sign))
+          roles |= UtteranceRole.BeforeIndependent;
         if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
         // An open Method may still select an entire meal pattern.
         if (!scopeOperand(sign)) return roles | ports;
@@ -32776,7 +32796,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const measuredWarning = frontedMeasuredWarning(sign, context);
     // Daughter licensing is independent of whether rank bounds are available.
     const frontedPendingRight = frontedSlots(sign, guarded, context) |
-      (measuredWarning ? UtteranceRole.BeforeIndependent : 0);
+      (measuredWarning || closedIndependentScopedAdvice(sign) ? UtteranceRole.BeforeIndependent : 0);
     const postposedText = postposedAuthoredText(sign, context);
     const nativeConstraints: NativeUtteranceConstraints = {
       detachedCourse: selectedDetachedCourse(sign, context),

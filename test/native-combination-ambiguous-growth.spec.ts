@@ -482,3 +482,32 @@ it("folds separate typed Need and Time owners without exchanging indications", (
     }
   }
 });
+
+it("does not cross-multiply independent measured instructions and closed modal advice", () => {
+  const sourceFor = (n: number) => Array.from({ length: n }, (_, i) =>
+    "Take " + (i + 1) + " tablets daily. If nausea, should take with food daily.").join(" ");
+  const run = (n: number, options?: ParseOptions) => {
+    const observed = observeStrategyWork(() => parseSig(sourceFor(n), options));
+    expect(observed.result.meta.leftoverText).toBeFalsy();
+    const { fhir } = projectCanonicalCourse(importCanonicalCourse(observed.result.meta.canonical.course!));
+    expect(fhir).toHaveLength(2 * n);
+    for (let i = 0; i < n; i++) {
+      expect(fhir[i * 2].doseAndRate?.[0]?.doseQuantity?.value).toBe(i + 1);
+      expect(fhir[i * 2].timing?.repeat?.frequency).toBe(1);
+      expect(fhir[i * 2 + 1].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+      expect(fhir[i * 2 + 1].timing).toBeUndefined();
+    }
+    return observed;
+  };
+  const pair = run(2), four = run(4), eight = run(8);
+  expect(Math.abs(eight.totalAttempted - four.totalAttempted * 2)).toBeLessThanOrEqual(4);
+  expect(Math.abs(four.totalAttempted - pair.totalAttempted * 2)).toBeLessThanOrEqual(4);
+  const original = getMedicationInstructionAction("take")!, unused: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const name = "unreferencedclinicoperation" + i;
+    unused[name] = { ...original, code: name, aliases: [name] };
+  }
+  const extended = run(4, { instructionActionMap: unused });
+  expect(extended.attempted).toEqual(four.attempted);
+  expect(extended.retained).toEqual(four.retained);
+}, 30000);
