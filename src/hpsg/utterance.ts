@@ -22931,7 +22931,8 @@ function awaitingSignedCoordinator(input: HpsgActiveConstraint): boolean {
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   return (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") &&
     (scalar.signedAlternative === "action" || scalar.signedAlternative === "peer") &&
-    !!scalar.localAdjunctSlots && !scalar.scopeOwner && !scalar.directiveScope;
+    !!(scalar.localAdjunctSlots || scalar.courseResult && !scalar.directCourseResult) &&
+    !scalar.scopeOwner && !scalar.directiveScope;
 }
 
 function projectIndependentActions(context: HpsgClauseContext, input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {

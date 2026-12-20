@@ -1587,6 +1587,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly procedurePeriod?: "open" | "bound";
   readonly repeatSlots?: number;
   readonly courseResult?: TextRange;
+  readonly pendingSignedResult?: TextRange;
   readonly directCourseResult?: true;
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
@@ -3536,6 +3537,10 @@ export function directCourseResultRange(sign: HpsgSign): TextRange | undefined {
       valence.instructions?.length === 1 && onlyProcedureFields(cont, ["clauseKind"])) return { start, end };
 }
 
+function courseResultArgument(argument: AdviceArgument): argument is AdviceArgument & { span: TextRange } {
+  return argument.role === AdviceArgumentRole.Result && argument.relation === AdviceRelation.Until && !!argument.span;
+}
+
 function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
   if (sign.type !== "instruction-sign") return;
   const range = directCourseResultRange(sign);
@@ -3553,8 +3558,7 @@ function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | u
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
   let selected = false;
   for (const arg of action.args)
-    if (arg.role === AdviceArgumentRole.Result && arg.relation === AdviceRelation.Until &&
-        arg.span?.start === start && arg.span.end === end) {
+    if (courseResultArgument(arg) && arg.span.start === start && arg.span.end === end) {
       if (selected) return;
       selected = true;
     }
@@ -4352,6 +4356,19 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
     onlyProcedureFields(pending.target, []) && pending.targetSource?.length === 1 &&
     pending.targetSource[0].start === frame.span.start && pending.targetSource[0].end === frame.span.end;
   const frames = valence.instructionActions, heads = valence.instructionDirectives;
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  // The lexical Action can end before its own registered Result. Only
+  // that actual outstanding argument allows an open peer; it cannot
+  // inherit polarity before the ordinary Result complement closes it.
+  let pendingResult: TextRange | undefined;
+  if (frame.span.end > end && frames?.length === 1 && heads?.length === 1) {
+    for (const argument of frame.args) {
+      const range = argument.span;
+      if (!range || range.end <= end) continue;
+      if (pendingResult || range.start < end || range.end !== frame.span.end || !courseResultArgument(argument)) return;
+      pendingResult = range;
+    }
+  }
   if (frames?.length !== 1 || heads?.length !== 1 || heads[0].explicit || heads[0].dependent ||
       heads[0].complementRelation || heads[0].frame !== frames[0] || !acceptsInheritedNegation(frames[0]) ||
       !onlyProcedureFields(head, localPreparation ? ["method", "route", "dose"] : ["method", "route"]) ||
@@ -4360,21 +4377,23 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
         ? ["instructionActions", "instructionDirectives", "instructions", "instructionWithholding"]
         : ["instructionActions", "instructionDirectives", "instructions"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
-      !selectedDirectiveClosure(sign).closed) return;
+      !pendingResult && !selectedDirectiveClosure(sign).closed) return;
   const owned = scalarSourceOwned(sign), selectedFrame = frames[0];
-  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const { tail, certified } = admission;
   if (owned === undefined || selectedFrame.span.start !== sign.tokens[0].sourceStart ||
-      selectedFrame.span.end !== end && (!certified || !tail ||
+      selectedFrame.span.end !== end && !pendingResult && (!certified || !tail ||
         !equalStructuredValues(selectedOpaqueActionEnd(valence, heads[0], end), tail))) return;
   const base = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false);
   // The same registered verb property used by sharedWarningRoute.
-  return signedAlternativeScope(withSignedRoute(base, frameActionDefinition(frame, context?.options)?.verbRouteHint), admission.role);
+  const selected = signedAlternativeScope(withSignedRoute(base, frameActionDefinition(frame, context?.options)?.verbRouteHint), admission.role);
+  if (!pendingResult) return selected;
+  const key = selected.key + "|pending-signed-result:" + pendingResult.start + ":" + pendingResult.end;
+  return { ...selected, key, countFreeKey: key, pendingSignedResult: pendingResult };
 }
 
 function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
-  return value.signedAlternative === "action" || value.signedAlternative === "peer" || !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
+  return !value.pendingSignedResult && (value.signedAlternative === "action" || value.signedAlternative === "peer") || !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
     !value.directiveScope && !value.preparationBinding && value.scopeOwner;
 }
 function signedAlternativeGovernor(value: ScalarUnificationConstraint): boolean {
@@ -4801,6 +4820,19 @@ function awaitingSelectedAmount(source: ScalarUnificationConstraint, amount?: Te
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number, independentlyLicensed = false
 ): ScalarUnificationConstraint | undefined {
+  // The existing scalar operation still unifies the two actual Actions:
+  // distinct occurrence origins cannot fill this typed source interval.
+  if (left.pendingSignedResult) {
+    const offered = right.courseResult, demand = left.pendingSignedResult, role = left.signedAlternative;
+    if (!role || !offered || right.directCourseResult || right.members || right.pendingSignedResult ||
+        offered.start !== demand.start || offered.end !== demand.end || sourceEnd !== demand.end) return;
+    const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (schema?.construction.operation !== "unify") return;
+    const result = scalarConstraint(schema, left.traits, left.route, left.schedule, left.prn, left.cycle,
+      left.clause, 1, left.owned + right.owned, left.scopeOwner, left.sourceWidth + right.sourceWidth, false);
+    return retainCourseResult(signedAlternativeScope(withSignedRoute(result, left.signedRouteCode), role), demand);
+  }
+  if (right.pendingSignedResult) return;
   if (right.eventTail === "required" || left.eventTail === "required" &&
       (left.pendingEnd !== sourceEnd || right.eventTail !== "whole")) return;
   // An authored elapsed point and an earlier Immediate are different
@@ -5595,7 +5627,13 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
     // A selected measured manipulation may initially expose the same
     // numeric port as an administration. The signed list can receive its
     // original Action without reclassifying it as an executable dose.
-    if (scalar.signedAlternative || scalar.expectsOwnAmount || scalar.pendingEnd !== undefined || scalar.members !== 1) return scalar;
+    if (scalar.signedAlternative || scalar.expectsOwnAmount || scalar.members !== 1) return scalar;
+    if (scalar.pendingEnd !== undefined) {
+      // An actual signed peer owns its declared result even when its
+      // Method also offers a route. The open Method is not another dose.
+      const peer = selectedProhibitionPeer(sign, context);
+      return peer?.pendingSignedResult ? peer : scalar;
+    }
     // A native scalar can also be the explicit signed coordinator's
     // original governor. Preserve its actual scalar roles and owner.
     const governor = raw?.polarity === AdvicePolarity.Negate ? explicitProhibitionSource(sign, context, scalar) : undefined;
@@ -7244,6 +7282,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
               (!state.indicationCoordination ? DirectiveMarkerFromRight : 0) : 0) };
       }
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
+        if (state.pendingSignedResult) return { left: 32, right: 0 };
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
         if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole | LocalProcedureActivityRole,
           right: state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0 };
