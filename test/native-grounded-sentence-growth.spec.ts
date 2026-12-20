@@ -413,3 +413,40 @@ it("preserves every selected Boolean operand and the independent dose as the ant
     }
   }
 }, 30000);
+
+it("does not rebracket closed timed procedures with independent medication appointments", () => {
+  let previous: number[] | undefined;
+  for (const width of [2, 4, 8]) {
+    observations.length = 0;
+    const clauses: string[] = [];
+    for (let i = 0; i < width; i++)
+      clauses.push(i % 2 ? "Take 2 tablets at noon" : "Wash the hands after dinner");
+    const p = parseSig(clauses.join(". "));
+    for (const wire of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(width);
+      for (let i = 0; i < width; i++) {
+        expect(rows[i].schedule?.recurrence?.anchors).toEqual([i % 2 ? "NOON" : "PCV"]);
+        if (i % 2) {
+          expect(rows[i].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+          expect(rows[i].target).toBeUndefined();
+        } else {
+          expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "wash" },
+            args: [{ role: "site", normalized: "hands" }, { role: "time", relation: "after", normalized: "CV" }] }]);
+          expect(rows[i].amounts ?? []).toHaveLength(0);
+        }
+      }
+    }
+    const counts = [0, 0, 0];
+    for (const stats of observations) {
+      counts[0] += stats.edges;
+      counts[1] += stats.constructivePairs;
+      counts[2] += stats.requestActivationReads;
+    }
+    for (let i = 0; i < counts.length; i++) {
+      expect(counts[i]).toBeGreaterThan(0);
+      if (previous) expect(counts[i]).toBeLessThanOrEqual(previous[i] * 2 + 2);
+    }
+    previous = counts;
+  }
+}, 30_000);

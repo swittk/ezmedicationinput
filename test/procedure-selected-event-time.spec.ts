@@ -66,3 +66,17 @@ it.each([
     for (const row of rows) expect(row.syntax?.instructionGraph?.opaqueSpans ?? []).toHaveLength(0);
   }
 });
+
+it("keeps a punctuated explicit choice as two alternative appointments, not two independent commands", () => {
+  for (const rows of readings("Wash the hands after dinner, or take 2 tablets at noon")) {
+    expect(rows).toHaveLength(2);
+    const [care, medicine] = rows;
+    expect(care.choice?.groupId).toBeTruthy();
+    expect(medicine.choice?.groupId).toBe(care.choice!.groupId);
+    expect(care.choice?.branchId).not.toBe(medicine.choice?.branchId);
+    expect(care.schedule?.recurrence?.anchors).toEqual(["PCV"]);
+    expect(care.amounts ?? []).toHaveLength(0);
+    expect(medicine.schedule?.recurrence?.anchors).toEqual(["NOON"]);
+    expect(medicine.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+  }
+});

@@ -3773,7 +3773,7 @@ function withSiteCoordinator(value: ScalarUnificationConstraint, siteCoordinator
 
 /** Match ordered selected Time arguments, not displayed text. A Clock's supplied
  * values or a registered Event's original arguments witness the same valence. */
-function timeArgumentIdentity(args: readonly AdviceArgument[], start: number,
+export function timeArgumentIdentity(args: readonly AdviceArgument[], start: number,
   values?: readonly string[]): string | undefined {
   if (args.length <= start || values && values.length !== args.length - start) return;
   let identity = "";
