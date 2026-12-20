@@ -6158,6 +6158,11 @@ function siteRouteConflict(recipient: HpsgSynsem, donor: HpsgSynsem): boolean {
   return true;
 }
 
+/** The Route that this donor can supply to an explicitly routed recipient.
+ * Only a pair of selected rates can use a Method default instead. */
+export function administrationRoutePort(source: HpsgSynsem, pairedRates = false, method?: HpsgSynsem["head"]["method"]) {
+  return source.head.route?.code ?? (pairedRates ? method?.defaultRoute ?? RouteCode["Intravenous route"] : undefined);
+}
 /** An elliptical head remains licensed as its actual complements compose. */
 function administrationHeadCompatible(
   target: HpsgSynsem, source: HpsgSynsem,
@@ -6167,9 +6172,8 @@ function administrationHeadCompatible(
   // An explicit route must agree with the donor. When its route is
   // omitted, only a selected method default or the independent IV rate
   // head licenses that method on a new, explicitly routed rate.
-  const routeCompatible = !target.head.route || (source.head.route
-    ? source.head.route.code === target.head.route.code : sourceRate && targetRate &&
-      target.head.route.code === (method?.defaultRoute ?? RouteCode["Intravenous route"]));
+  const routeCompatible = !target.head.route ||
+    target.head.route.code === administrationRoutePort(source, sourceRate && targetRate, method);
   // Sequence licenses ordering, not argument sharing. The same selected
   // Method/Amount constraint used by the native mother owns head ellipsis.
   return routeCompatible && !siteRouteConflict(target, source) && (!targetRate || sourceRate) &&

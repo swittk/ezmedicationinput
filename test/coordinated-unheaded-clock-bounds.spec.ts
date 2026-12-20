@@ -146,3 +146,28 @@ it.each(["and", "or"])("a later explicitly routed Action does not govern the ear
     } else expect(rows.some(r => r.choice)).toBe(false);
   }
 });
+
+it.each(["and", "or"])("does not donate an incompatible Method to a separately routed dose: %s", link => {
+  const parts = [
+    "Apply 1 g to right knee 30 minutes before 08:30", "apply 1 g to skin 1 hour after 10:30",
+    "take 2 tablets by mouth 10 minutes before 07:00", "2 drops in study eye 5 minutes before 10:15"
+  ];
+  const parsed = parseSig(parts.join(" " + link + " ") + ".", { siteCodeMap: {
+    "study eye": { text: "study eye", coding: { system: "urn:clinic:sites", code: "study-eye",
+      display: "Study eye" }, routeHint: "54485002" }
+  } });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(form))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.method?.text, row.amounts?.[0]?.quantity.value, row.route?.coding?.[0]?.code])).toEqual([
+      ["Apply", 1, "6064005"], ["Apply", 1, "6064005"], ["Take", 2, "26643006"], [undefined, 2, "54485002"]
+    ]);
+    expect(rows[3].target?.coding?.[0]?.code).toBe("study-eye");
+    expect(rows[3].additionalInstructions?.map(r => r.text)).toEqual(["5 minutes before 10:15"]);
+    expect(rows[3].schedule?.recurrence?.clocks).toBeUndefined();
+    if (link === "or") {
+      expect(new Set(rows.map(row => row.choice?.groupId)).size).toBe(1);
+      expect(new Set(rows.map(row => row.choice?.branchId)).size).toBe(4);
+    } else expect(rows.every(row => !row.choice)).toBe(true);
+  }
+});

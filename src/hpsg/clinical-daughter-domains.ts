@@ -12,13 +12,13 @@ import { orderedRightOperands } from "./selected-operands";
 import { joinIndependentOperands } from "./closed-native-product";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, measuredClockOf, EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
+import { administrationRoutePort, anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
 import { uniqueIndependentMaximum, type HpsgChartProvisional } from "./chart";
 import { selectedMeasuredAmountNominal, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { AdviceForce, AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalClinicalAdjuncts } from "../types";
+import { AdviceForce, AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalClinicalAdjuncts, type RouteCode } from "../types";
 import type { HpsgClauseContext, PendingActivity } from "./rule-context";
 import type { CanonicalChoice } from "../canonical/course";
 import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSynsem } from "./signature";
@@ -3727,6 +3727,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const methodRoute = !!methodRange && !!routeRange && methodRange.start === routeRange.start &&
       methodRange.end === routeRange.end;
     const owners = new Set<AdviceFrame>();
+    let donorRoutes: Set<RouteCode> | undefined;
     for (let i = 0; i < signs.length; i++) {
       const sign = signs[i], { head, valence, cont } = sign.synsem, source = sources[i];
       if (sign.span.start !== source.start || sign.span.end !== source.end ||
@@ -3756,6 +3757,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             selectedActionOrigin(owner) !== source.owner || owners.has(source.owner) ||
             head.method?.headClass !== "administration" || head.method.procedureHead) return false;
         owners.add(source.owner);
+        const route = administrationRoutePort(sign.synsem);
+        if (route !== undefined) (donorRoutes ??= new Set()).add(route);
       } else {
         if (owner || source.owner || head.method || dose.actionBinding || dose.clinicalQuantity) return false;
         if (valence.site) {
@@ -3771,7 +3774,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         } else if (head.route || source.daughters.length !== 2) return false;
         // Only preceding Actions can donate a missing Method. A later
         // fully owned Action is not another reading of this Amount.
-        if (bare && owners.size !== 1) return false;
+        // This non-rate Amount already has its own unit and, when supplied,
+        // its own selected Route. If no previous head can fill that Route
+        // port, their different Methods are not alternative donors.
+        if (bare && owners.size !== 1 && (!head.route || donorRoutes?.has(head.route.code))) return false;
       }
       // Every original local Action/Amount pair above was checked by
       // its binding. A Route stated by that same operand is not an
