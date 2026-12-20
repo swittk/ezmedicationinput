@@ -14487,6 +14487,65 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
   if (root) offer(root);
 }
 
+/** An Immediate closes its measured head. A second overt administration
+ * with its own elapsed point can take a local guard on either side. */
+function guardedElapsedSuccessor(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const opening = starts[0]?.[0]?.sign;
+  if (opening?.type !== "method-sign") return;
+  const amount = starts[opening.span.end]?.[0]?.sign;
+  if (!amount?.synsem.head.dose) return;
+  const now = sole(starts[amount.span.end], sign => sign.type === "schedule-sign" &&
+    sign.synsem.head.schedule?.when?.[0] === EventTiming.Immediate);
+  if (!now || now.span.end >= context.limit) return;
+  const terminal = sole(starts[context.limit - 1], sign => sign.span.end === context.limit && terminalDelimiter(sign));
+  const end = terminal?.span.start ?? context.limit;
+  const measured = (at: number) => {
+    const head = starts[at]?.[0]?.sign;
+    const action = head?.synsem.valence.instructionActions?.[0];
+    if (!head || action?.predicate.semanticClass !== "administration") return;
+    const dose = selectedMeasure(starts, at, action);
+    if (dose) return { head, dose };
+  };
+  const first = measured(0);
+  if (!first) return;
+  const guard = (sign: HpsgSign) => sign.type === "prn-sign" && !!sign.synsem.valence.prn?.enabled ||
+    sign.type === "medication-guard-phrase" && !!sign.synsem.valence.instructionCondition?.predicate;
+  const start = now.span.end;
+  let at = start;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || !guard(sign) || starts[sign.span.end]?.[0]?.sign?.type !== "method-sign") continue;
+    if (at !== start && at !== sign.span.end) return;
+    at = sign.span.end;
+  }
+  const second = measured(at);
+  if (!second) return;
+  const point = sole(starts[second.dose.span.end], sign => sign.type === "schedule-sign" &&
+    !!sign.synsem.valence.relativeInterval && sign.synsem.head.schedule?.administrationOffsetMinutes !== undefined);
+  if (!point || (at !== start ? point.span.end !== end : point.span.end >= end)) return;
+  const following = registeredNativeDaughter(UNIFY_ADJACENT, context, second.head, second.dose);
+  const timed = following && registeredNativeDaughter(UNIFY_ADJACENT, context, following, point);
+  if (!timed) return;
+  let next: HpsgSign | undefined;
+  const fronted = at !== start;
+  for (const { sign } of starts[fronted ? start : point.span.end] ?? []) {
+    if (!sign || sign.span.end !== (fronted ? at : end) || !guard(sign)) continue;
+    const selected = fronted ? registeredNativeDaughter(UNIFY_ADJACENT, context, sign, timed) :
+      registeredNativeDaughter(UNIFY_ADJACENT, context, timed, sign);
+    if (!selected) continue;
+    if (next) return;
+    next = selected;
+  }
+  if (!next) return;
+  const initial = registeredNativeDaughter(UNIFY_ADJACENT, context, first.head, first.dose);
+  const prior = initial && registeredNativeDaughter(UNIFY_ADJACENT, context, initial, now);
+  const root = prior && registeredNativeDaughter(UTTERANCE_RULE, context, prior, next);
+  const members = root?.synsem.cont.utterance?.members;
+  if (root && members?.length === 2 && members[0].synsem.head.dose === first.dose.synsem.head.dose &&
+      members[1].synsem.head.dose === second.dose.synsem.head.dose &&
+      members[1].synsem.valence.relativeInterval === point.synsem.valence.relativeInterval)
+    return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
+}
+
 /** The actual authored sequence daughters, including a separator-prefixed
  * spelling as one link. Discovering one nominates, but never seals, a cut. */
 function explicitPhaseLinks(context: HpsgClauseContext, starts: LexicalBoundaries, end: number,
@@ -17318,6 +17377,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // One fully witnessed calendar position per clause participates in the
     // original coordination before provisional partial Time spans compete.
     if (native && !partial && canPlanNativeUnification(context.deps)) {
+      const pair = guardedElapsedSuccessor(context, starts);
+      if (pair) return pair;
       offerClosedProcedureSequence(context, starts, offer);
       const mixedDirective = closedMixedDirectiveSequence(context, starts);
       if (mixedDirective) return mixedDirective;

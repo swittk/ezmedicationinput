@@ -101,11 +101,13 @@ describe("a separate measured directive after an immediate dose", () => {
   it.each([
     "Take 1 tablet now PRN take 2 tablets after 6 hours",
     "Take 1 tablet now if needed take 2 tablets in 6 hours",
+    "Take 1 tablet now if needed take 2 tablets in 6 hours.",
     "Take 1 tablet now as needed take 2 tablets after 6 hours",
     "Take 1 tablet now if pain persists take 2 tablets after 6 hours",
     "Take 1 tablet now, take 2 tablets after 6 hours PRN",
     "Take 1 tablet now and take 2 tablets after 6 hours if needed",
     "Take 1 tablet now take 2 tablets after 6 hours PRN",
+    "Take 1 tablet now take 2 tablets after 6 hours PRN.",
     "กิน 1 เม็ดทันที ถ้าจำเป็นให้กิน 2 เม็ดหลัง 6 ชั่วโมง",
     "กิน 1 เม็ดทันที ถ้ายังปวดให้กิน 2 เม็ดหลัง 6 ชั่วโมง"
   ])("keeps the guard and delay on the second dose in %s", source => {
