@@ -21182,6 +21182,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 
 interface NativeUtteranceConstraints {
   readonly frontedCommand?: true;
+  readonly closedSignedWarning?: true;
   /** Original Method and dimensional Rate closed with their own run time. */
   readonly durationBoundRate?: TextRange;
   readonly dependentManner?: true;
@@ -25318,7 +25319,8 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody,
-        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight },
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight,
+        closedSignedWarning: source.signedAlternative === "closed-action" && source.signedNegative || undefined },
       nativeRoles: { left: closedDirectivePorts.read(source), right: UtteranceRole.AfterPhrase } };
   }
   if (!read || read.kind !== "scalar-modifier" && read.kind !== "scalar-administration" && read.kind !== "scalar-recipient" && read.kind !== "marked-bound-modifier") return null;
@@ -32478,6 +32480,19 @@ export function utterancePhraseRule(
           transfer.pendingEnd !== undefined && transfer.pendingEnd > context.tokens[end - 1].sourceEnd)
         return undefined;
       if (producer === rule.restricted) {
+        const following = inputs?.rightCurrent as UtteranceCurrentConstraint | undefined;
+        if (inputs && inputs.leftCurrent === undefined &&
+            (inputs.left as UtteranceConstraint).nativeConstraints?.closedSignedWarning &&
+            following?.stage === "pending-scalars" && following.hasAmountSource && following.measured &&
+            following.marker.stage === "implicit-then-marker" && following.marker.pending.kind === "independent") {
+          const actual = following.measured.body, receiving = actual.receiving;
+          // The succeeding Action has not reached the end of its own
+          // selected valence. It can close on the original source, but
+          // this combined partial reading is not a separate Utterance.
+          if (receiving?.kind === "scalar-administration" && receiving.bound && !receiving.directiveClosed &&
+              actual.source.pendingEnd !== undefined && actual.source.pendingEnd === receiving.openDirectiveEnd &&
+              actual.source.pendingEnd > context.tokens[end - 1].sourceEnd) return undefined;
+        }
         // Only an explicit premise for this original support can prove that
         // the ordinary interface carries no current-query obligation.
         // A required but unproved current interface is null, not absent.

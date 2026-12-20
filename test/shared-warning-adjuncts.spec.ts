@@ -289,3 +289,23 @@ it("retains the independent affirmative medicine with the same Route, Event and 
     expect(row.syntax?.prn?.reason?.coding?.code).toBe("22253000");
   }
 });
+
+it.each([
+  ["Do not crush or take by mouth at bedtime PRN pain", "by mouth", "PRN pain"],
+  ["Do not chew or take via clinic route before breakfast PRN flare", "via clinic route", "PRN flare"]
+])("keeps the next complete measured recipient independent from %s", (warning, route, indication) => {
+  const text = warning + ". Take 2 mL every morning";
+  for (const { row, input, actions } of views(text, {
+    routeMap: { "clinic route": RouteCode["Oral route"] },
+    prnReasonMap: { flare: { text: "flare", coding: { system: "urn:clinic", code: "flare" } } }
+  })) {
+    expect(actions.map(a => a.polarity)).toEqual(["negate", "negate"]);
+    expect(actions[1].args[0]).toMatchObject({ role: "object", text: route });
+    expect(actions[1].args[actions[1].args.length - 1]).toMatchObject({ role: "manner", text: indication });
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["MORN"]);
+    expect(row.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(nextDueDoses(input, query)).toHaveLength(4);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});
