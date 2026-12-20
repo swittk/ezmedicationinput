@@ -78,6 +78,8 @@ export function measuredClockOf(sign: HpsgSign | undefined) {
 
 export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {
+  /** The Event expression itself supplies the position without a configured noun. */
+  lexicalPosition?: true;
   /** The noun is a MealState, but the complete modified phrase has no registered meaning. */
   modifiedMealState?: true;
   /** The selected meal qualifies a shorter lexical Event at the same head. */
@@ -276,10 +278,14 @@ function callerSelectedNominal(context: HpsgClauseContext, start: number, end: n
 /** A lexical shortcut for an Event cannot assert an executable anchor the
  * configured nominal does not declare. Its original typed reading remains
  * available, including a named Time with no scheduling interpretation. */
-export function licensesStockEvent(context: HpsgClauseContext, start: number, end: number, timing: EventTiming): boolean {
-  if (!context.options?.instructionConceptMap) return true;
+function eventPositionSource(context: HpsgClauseContext, start: number, end: number, timing: EventTiming) {
   const declared = callerSelectedNominal(context, start, end);
-  return !declared || declared.role === AdviceArgumentRole.Time && declared.eventTiming === timing;
+  if (!declared) return "lexical";
+  if (declared.role === AdviceArgumentRole.Time && declared.eventTiming === timing) return "configured";
+}
+
+export function licensesStockEvent(context: HpsgClauseContext, start: number, end: number, timing: EventTiming): boolean {
+  return !!eventPositionSource(context, start, end, timing);
 }
 
 function nominalSpecificity(context: HpsgClauseContext, start: number, end: number, fallback: number): number {
@@ -427,8 +433,12 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     const argument = nominalArgument(context, start, start + event.length);
     localTime = event.timing === EventTiming.Immediate && preposedProcedureTime(context, start, argument?.conceptId);
     if (!localTime && meal && start + event.length < meal.end) meal.qualifiedEventHead = true;
-    if (!localTime && licensesStockEvent(context, start, start + event.length, event.timing))
-      result.push({ start, end: start + event.length, kind: "event", event, lead, argument, specificity: 2 });
+    if (!localTime) {
+      const position = eventPositionSource(context, start, start + event.length, event.timing);
+      if (position)
+        result.push({ start, end: start + event.length, kind: "event", event, lead, argument,
+          lexicalPosition: position === "lexical" ? true : undefined, specificity: 2 });
+    }
   }
   // The action's lexical material daughter may contain registered quantity
   // and temperature modifiers. A complete governed unknown object also keeps

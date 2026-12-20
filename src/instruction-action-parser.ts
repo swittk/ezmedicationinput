@@ -140,6 +140,7 @@ import {
   isClinicalContact,
   medicationInstructionConceptSpanLimit, normalizeConceptSurface, longestDeclaredResultSuffix,
   registeredConceptSurfaceState,
+  configuredInstructionConcept,
   resolveMedicationInstructionConcept,
   modalRepeat, isElapsedRepeatReference,
   repeatObject, repeatMedicationReference, isMedicationDosageFormConcept,
@@ -2889,19 +2890,20 @@ function recurringPositionAt(parts: Lexeme[], start: number, end: number, input:
     const stop = registeredArgumentEnd(parts, start, end, input, options, undefined, start, true);
     if (stop > start) {
       const text = sourceFor(parts, start, stop, input);
-      const definition = resolveMedicationInstructionConcept(text, options) ??
-        resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, stop), options);
-      if (definition?.role !== AdviceArgumentRole.Time || !definition.eventTiming) return;
-      return { length: stop - start, timing: definition.eventTiming, definition,
-        labels: recurringNominalLabels({ en: definition.display, ...definition.i18n }) };
+      const definition = configuredInstructionConcept(text, options) ??
+        configuredInstructionConcept(canonicalTokenRange(parts, start, stop), options);
+      if (definition) {
+        if (definition.role !== AdviceArgumentRole.Time || !definition.eventTiming) return;
+        return { length: stop - start, timing: definition.eventTiming, definition,
+          labels: recurringNominalLabels({ en: definition.display, ...definition.i18n }) };
+      }
     }
   }
   const event = eventTimingExpressionAt(parts, start);
   if (!event || start + event.length > end) return;
-  const text = sourceFor(parts, start, start + event.length, input);
-  const known = resolveMedicationInstructionConcept(text) ??
-    resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, start + event.length));
-  return { length: event.length, timing: event.timing, definition: known?.role === AdviceArgumentRole.Time ? known : undefined,
+  // The stock recurring phrase names an EventTiming. A coding for the
+  // embedded daypart alone does not describe the quantified phrase.
+  return { length: event.length, timing: event.timing, definition: undefined,
     labels: recurringEventLabels(event.timing) };
 }
 

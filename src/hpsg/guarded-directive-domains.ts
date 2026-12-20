@@ -3970,7 +3970,8 @@ export function selectedEventTimeIdentity(event: HpsgEventSelection): string | u
   const daughter = event.daughters.length === 1 && event.daughters[0];
   const anchor = daughter && daughter.recurring && event.timing.arguments.length === 1 &&
     event.timing.schedule.when?.length === 1 && event.timing.schedule.when[0];
-  return anchor ? recurringTimeIdentity(event.source, anchor, daughter.nominal.argument) : timeArgumentIdentity(event.timing.arguments, 0);
+  return anchor ? recurringTimeIdentity(event.source, anchor,
+    daughter.nominal.lexicalPosition ? undefined : daughter.nominal.argument) : timeArgumentIdentity(event.timing.arguments, 0);
 }
 
 function recurringTimeIdentity(span: TextRange, anchor: EventTiming, noun?: AdviceArgument): string {
