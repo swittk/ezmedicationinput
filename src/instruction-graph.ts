@@ -4376,7 +4376,11 @@ function repeatedGuardedPatientRanges(
   const primaryIndex = graph.primaryOwnership?.administrationActionIndex;
   const primary = primaryIndex === undefined ? undefined : graph.actions[primaryIndex];
   let through = 0, from = source.length;
-  if (primary?.authoredOccurrenceId && graph.primaryAdministrationSpan) {
+  // A standalone, completely represented action graph is also a recipient.
+  // Its owned source spans travel with it even when FHIR has no clause span.
+  const closedStandalone = !graph.primaryAdministrationSpan && graph.sourceProjectionVerified !== false &&
+    graph.coverage?.complete && !graph.opaqueSpans?.length && selected.size > 0;
+  if (primary?.authoredOccurrenceId && graph.primaryAdministrationSpan || closedStandalone) {
     for (const action of graph.actions) {
       if (!action.authoredOccurrenceId) return undefined;
       from = Math.min(from, action.span.start);

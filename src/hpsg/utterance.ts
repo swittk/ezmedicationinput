@@ -15978,16 +15978,18 @@ function guardedInstruction(sign: HpsgSign, independent = false): boolean {
   const { head, valence, cont } = sign.synsem, guards = valence.instructionConditionAntecedents;
   const actions = valence.instructionActions;
   if (head.dose || cont.utterance || !cont.scopeClosed || !guards?.length ||
-      guards.length > 1 && !independent || !actions?.length ||
-      guards[0].sourceStart !== sign.tokens[0].sourceStart ||
-      guards[guards.length - 1].targetEnd !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+      guards.length > 1 && !independent || !actions?.length) return false;
   const occurrences = selectedActionOccurrences(actions);
-  let index = 0, previousEnd = guards[0].sourceStart;
+  let index = 0, previousEnd = sign.tokens[0].sourceStart;
   for (const guard of guards) {
-    if (!guard.frames.length || guard.alternative || guard.sourceStart < previousEnd ||
-        guard.sourceEnd > guard.targetStart || guard.targetStart !== actions[index]?.span.start ||
-        !selectedConditionPredicateSign(guard)) return false;
-    previousEnd = guard.targetEnd;
+    // Independent scope follows the registered recipient, not the order in
+    // which the predicate and that recipient were written.
+    const fronted = guard.sourceEnd <= guard.targetStart;
+    if (!fronted && (!independent || guard.targetEnd > guard.sourceStart)) return false;
+    const start = fronted ? guard.sourceStart : guard.targetStart;
+    if (!guard.frames.length || guard.alternative || (index ? start < previousEnd : start !== previousEnd) ||
+        guard.targetStart !== actions[index]?.span.start || !selectedConditionPredicateSign(guard)) return false;
+    previousEnd = fronted ? guard.targetEnd : guard.sourceEnd;
     for (const frame of guard.frames) {
       const action = actions[index++];
       if (!action || action.span.start < guard.targetStart || action.span.end > guard.targetEnd) return false;
@@ -16008,7 +16010,8 @@ function guardedInstruction(sign: HpsgSign, independent = false): boolean {
   }
   // A run of adjacent independent clauses is closed only when each
   // original guard consumes precisely its own ordered Action operands.
-  return index === actions.length && closed(sign) && selectedDirectiveClosure(sign).closed;
+  return index === actions.length && previousEnd === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
 function separatelyGuarded(left: HpsgSign, body: HpsgUtterance): boolean {
