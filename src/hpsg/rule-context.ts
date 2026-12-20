@@ -149,6 +149,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     procedureIndication?: true;
     /** A sequence connector was proposed. The phase grammar checks its admitted sign. */
     explicitPhaseSequence?: true;
+    /** Source ends immediately preceding a lexical overt Then daughter. */
+    beforeOvertSequence?: Set<number>;
     explicitConjunction?: true;
     /** Actual distributive Site daughters indexed by the adjacent Amount position. */
     distributionSites?: Map<number, HpsgSign[]>;

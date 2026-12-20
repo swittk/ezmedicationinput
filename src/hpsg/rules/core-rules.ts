@@ -2819,6 +2819,8 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     })] : [];
     const sequenceRelation = sequenceTokens && getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
     if (sequence || sequenceRelation) context.clinicalCache.explicitPhaseSequence = true;
+    if (start && (ordinary && sequence && relation === AdviceRelation.Then || sequenceRelation === AdviceRelation.Then))
+      (context.clinicalCache.beforeOvertSequence ??= new Set()).add(context.tokens[start - 1].sourceEnd);
     if (ordinary && coordination === "conjunction" && !synsem.cont.coordinationMarker?.implicit)
       context.clinicalCache.explicitConjunction = true;
     if (sequenceTokens && sequenceRelation) {

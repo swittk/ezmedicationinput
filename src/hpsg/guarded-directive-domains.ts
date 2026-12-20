@@ -4072,7 +4072,10 @@ function selectedProcedureSiteConstraint(sign: HpsgSign, context?: HpsgClauseCon
     if (pendingAdjunct !== action.span.end) return;
   } else if (range.end !== action.span.end) return;
   if (!site) {
-    if (method && !pendingTime && !material) return;
+    // An untimed procedure before overt Then still needs its ordered
+    // successor. Closing it as a standalone Method would let the preceding
+    // administration consume the procedure as an ordinary adjunct.
+    if (method && !pendingTime && (!material || context?.clinicalCache.beforeOvertSequence?.has(material.end))) return;
     if (sign.type !== "instruction-sign" && !method || high !== directive.head.end || range.start < high ||
         range.end <= high || directive.head.start !== action.span.start) return;
     let value = procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), !!sign.synsem.head.route, false, false, false,

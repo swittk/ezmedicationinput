@@ -31898,7 +31898,12 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
   if ((source?.kind === "scalar-unification" || source?.kind === "guarded-scalar") && source.type === "head-marker-phrase" &&
       source.sequencedDirective === "trailing" && right.stage === "sequence-marker" &&
       (left.stage === "terminal-directive-observation" ||
-       left.stage === "scalar-source" && procedureSequenceHead(left.source))) return source;
+       left.stage === "scalar-source" && procedureSequenceHead(left.source) ||
+       // The producer already selected the procedural head and overt Then.
+       // Its closed Site + Material can project the same single Action
+       // as an independent member before the sequence marker is attached.
+       left.stage === "independent-source" && left.source.members === 1 &&
+         left.source.amountFree && !left.source.incoming && !left.source.terminal)) return source;
   if (source?.kind === "scalar-unification" && source.precedingProcedure &&
       left.stage === "scalar-source" && left.source.sequencedDirective === "trailing" &&
       right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose) return source;
