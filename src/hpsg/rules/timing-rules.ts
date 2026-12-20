@@ -4019,7 +4019,10 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (stop.kind === LexKind.Separator && !choiceRun &&
         lastTime && lastTime.end === consumed[consumed.length - 2]?.sourceEnd &&
         terminalClockStop(consumed, { start: consumed[0].sourceStart, end: stop.sourceEnd }) &&
-        (following ? framesStartingAt(context, following.sourceStart).length :
+        // An affirmative administration already starts its own measured
+        // position. Its predecessor retains the full Clock suffix.
+        (following ? framesStartingAt(context, following.sourceStart).some(frame =>
+          frame.predicate.semanticClass !== "administration" || frame.polarity === AdvicePolarity.Negate) :
           selectedActionValenceAt(context, lastTime.start, lastTime.end)?.attachmentClass === "procedure"))
       (prefixes ??= []).push(clockListSign(consumed.slice(0, -1), timeOfDay, clockArguments, clockConnectors));
     if (maximal.synsem.head.schedule?.eventAlternatives) {

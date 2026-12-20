@@ -5405,7 +5405,10 @@ function bindEvent(
     ? [{ rule: "hpsg.cx.action.material-complement", lexicalCategory: "instruction" as const,
         spans: [{ ...frame.span, text: frame.sourceText }] }]
     : undefined;
+  // A dependent Method keeps its Event-local frame. Only a finite
+  // command can share the independent lexical row across both proofs.
   const sharedMaterial = evidence && row?.wordingIntent === "selected-action-or-source" &&
+    intrinsicActionDirective(frame)?.activityForm !== "nonfinite" &&
     !hasRegisteredReferenceWording(false);
   if (selectedOperand && (sharedMaterial || row?.text && ownerInstruction?.text &&
       row.text.toLowerCase() === ownerInstruction.text.toLowerCase())) {

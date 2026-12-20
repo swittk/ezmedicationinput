@@ -2028,6 +2028,18 @@ interface MarkedAdjunctSelection {
   affirmativeWarning?: boolean;
   safetyInstruction?: boolean;
 }
+function followsWarningPredicate(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+  const conditions = context.clinicalCache.conditionLookahead;
+  if (!conditions || !frame.span.start) return false;
+  for (const alternatives of conditions.values()) for (const sign of alternatives) {
+    if (!sign.synsem.valence.instructionCondition?.predicate) continue;
+    const after = context.tokens[sign.span.end];
+    if (after && (after.sourceStart === frame.span.start || isPunctuation(normalizeTokenLower(after)) &&
+        context.tokens[sign.span.end + 1]?.sourceStart === frame.span.start)) return true;
+  }
+  return false;
+}
+
 function sequenceAdvice(selected: MarkedAdjunctSelection): boolean {
   return !!(selected.standaloneAdvice || selected.safetyInstruction);
 }
@@ -2059,7 +2071,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign,
       right.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate &&
       actionValencesEndingAtSource(context, context.tokens[left.span.start - 1].sourceEnd)
         .some(({ frame }) => frame.polarity === AdvicePolarity.Negate &&
-          frame.predicate.semanticClass !== "administration")) return;
+          frame.predicate.semanticClass !== "administration" && followsWarningPredicate(context, frame))) return;
   if (selected.closingStep && context && (!oneAmount(context.clinicalCache.lexicalAmountEnd) ||
       context.tokens.slice(right.span.end, context.limit).some(token => !/^[.;,!]$/.test(token.original)))) return;
   // Nor can a several-Amount regimen receive a sequenced affirmative warning.
