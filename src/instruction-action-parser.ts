@@ -33,7 +33,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { maximumRangeAt, calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, authoredOccurrenceMaximumAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -9190,9 +9190,15 @@ export function instructionActionLexicalCandidates(
       // arguments; adjacency to its Amount is not required.
       if (calendarAmount?.unit && end >= calendarAmount.end) {
         const date = dates?.get(parts[end].sourceStart);
-        // A range after a governed Activity can also look like a date
-        // bound. Only a dated event closes across intervening arguments.
-        if (date?.explicitLead && (end === calendarAmount.end || date.relation === "event")) break;
+        if (date?.explicitLead) {
+          // A complete quantity range can overlap a short numeric date
+          // after a governed Activity. Intervening arguments alone never
+          // disqualify a stated calendar start or end.
+          if (end === calendarAmount.end || !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[end]))) break;
+          const context = { tokens: parts, options, limit: parts.length };
+          const maximum = maximumCountLeadAt(context, end);
+          if (!maximum || !maximumRangeAt(context, maximum)) break;
+        }
       }
       // A recognized date owns its internal punctuation, including
       // the periods of a dotted month abbreviation.

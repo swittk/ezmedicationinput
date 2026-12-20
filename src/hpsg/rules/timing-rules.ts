@@ -2181,7 +2181,7 @@ export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 /** A Maximum over a range has no single executable ceiling. Its
  * occurrence or medication nominal and optional period remain one
  * source-backed constituent. A dimensional flow rate keeps its own head. */
-function maximumRangeAt<T extends QuantityLexicalContext>(
+export function maximumRangeAt<T extends QuantityLexicalContext>(
   context: T, head: NonNullable<ReturnType<typeof maximumCountLeadAt>>,
   opaque?: (context: T, index: number) => boolean
 ) {
