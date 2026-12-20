@@ -4511,6 +4511,31 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
     pending.targetSource[0].start === frame.span.start && pending.targetSource[0].end === frame.span.end;
   const frames = valence.instructionActions, heads = valence.instructionDirectives;
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  // The selected Event is an argument of this very Action, not another
+  // directive or medication schedule. Its receipt remains part of the
+  // original sign when that closed Action receives inherited polarity.
+  const events = cont.eventSelections;
+  let locallySelected = false;
+  if (events?.length && heads?.length === 1) {
+    let argumentsByOwner: Set<AdviceArgument> | undefined;
+    locallySelected = true;
+    for (const event of events) {
+      const args = event.arguments;
+      if (event.representation !== "instruction" || event.owner !== frame || !args?.length ||
+          event.administration || event.timing || event.condition || event.initialActivity ||
+          event.source.start < heads[0].head.end || event.source.end > end) {
+        locallySelected = false;
+        break;
+      }
+      if (args.length === 1 && events.length === 1) {
+        locallySelected = frame.args.indexOf(args[0]) >= 0;
+      } else {
+        const selected = argumentsByOwner ??= new Set(frame.args);
+        for (const arg of args) if (!selected.has(arg)) { locallySelected = false; break; }
+        if (!locallySelected) break;
+      }
+    }
+  }
   // The lexical Action can end before its own registered Result. Only
   // that actual outstanding argument allows an open peer; it cannot
   // inherit polarity before the ordinary Result complement closes it.
@@ -4530,7 +4555,8 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
         "instructionAmounts", "temporal"] : dormant
         ? ["instructionActions", "instructionDirectives", "instructions", "instructionWithholding"]
         : ["instructionActions", "instructionDirectives", "instructions"]) ||
-      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      !onlyProcedureFields(cont, locallySelected ? ["clauseKind", "eventSelections"] : ["clauseKind"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, []) ||
       !pendingResult && !selectedDirectiveClosure(sign).closed) return;
   const owned = scalarSourceOwned(sign), selectedFrame = frames[0];
   const { tail, certified } = admission;
@@ -4547,7 +4573,8 @@ function selectedProhibitionPeer(sign: HpsgSign, context?: HpsgClauseContext): S
 }
 
 function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
-  return !value.pendingSignedResult && (value.signedAlternative === "action" || value.signedAlternative === "peer") || !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
+  return !value.pendingSignedResult && value.selectedProcedureSite !== "pending" &&
+    (value.signedAlternative === "action" || value.signedAlternative === "peer") || !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
     !value.directiveScope && !value.preparationBinding && value.scopeOwner;
 }
 function signedAlternativeGovernor(value: ScalarUnificationConstraint): boolean {
@@ -5223,7 +5250,9 @@ function composeScalarConstraintFields(
     const value = procedureSiteScalar(scalarConstraint(schema, traits, left.route || right.route, false, false, false, left.clause,
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
     const typed = !left.route && right.siteSuppliesRoute && schema.motherType === "clause-sign" ? withSiteSuppliedRoute(value) : value;
-    return procedureAdjunctExtent(left.localTimeIdentity ? withLocalTimeIdentity(typed, left.localTimeIdentity) : typed, left.pendingProcedureAdjunctEnd);
+    const closed = procedureAdjunctExtent(left.localTimeIdentity ? withLocalTimeIdentity(typed, left.localTimeIdentity) : typed, left.pendingProcedureAdjunctEnd);
+    return left.signedAlternative && closed.pendingProcedureAdjunctEnd === undefined
+      ? signedAlternativeScope(withSignedRoute(closed, left.signedRouteCode), left.signedAlternative) : closed;
   }
   if (left.calendarHold === "open" || left.calendarHold === "targeted" || left.calendarHold === "marked") {
 
@@ -5916,7 +5945,15 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
       // An actual signed peer owns its declared result even when its
       // Method also offers a route. The open Method is not another dose.
       const peer = selectedProhibitionPeer(sign, context);
-      return peer?.pendingSignedResult ? peer : scalar;
+      if (peer?.pendingSignedResult) return peer;
+      // An outstanding typed Site stays local to this same signed
+      // participant. It gains the coordination port only after binding.
+      if (scalar.selectedProcedureSite === "pending" && raw && acceptsInheritedNegation(raw)) {
+        const sitePeer = signedPeerAdmission(sign, raw, context);
+        if (sitePeer) return signedAlternativeScope(withSignedRoute(scalar,
+          frameActionDefinition(raw, context?.options)?.verbRouteHint), sitePeer.role);
+      }
+      return scalar;
     }
     // A native scalar can also be the explicit signed coordinator's
     // original governor. Preserve its actual scalar roles and owner.
@@ -8239,17 +8276,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return markAncillaryPeer(a, b);
       // A preparation source may retain a second, independently
       // certified signed port. The original transfer remains available.
-      const signed = composeSignedAlternative(
-        a.kind === "prepared-transfer" && a.scalar ? a.scalar : a,
-        b.kind === "prepared-transfer" && b.scalar ? b.scalar : b);
+      const signedLeft = a.kind === "prepared-transfer" && a.scalar ? a.scalar : a;
+      const signedRight = b.kind === "prepared-transfer" && b.scalar ? b.scalar : b;
+      const signed = composeSignedAlternative(signedLeft, signedRight);
       if (signed) return signed;
-      // An open signed operand cannot discharge an alternative boundary
-      // by pairing with that marker alone. Its original signed governor
-      // supplies the polarity and closes the participant before another
-      // list item can be added.
-      if (a.kind === "scalar-unification" && b.kind === "scalar-unification" &&
-          (a.signedAlternative === "connector" && (b.signedAlternative === "action" || b.signedAlternative === "peer") ||
-           b.signedAlternative === "connector" && (a.signedAlternative === "action" || a.signedAlternative === "peer"))) return;
+      // A marker, even when carried by the preceding Action's Site, cannot
+      // discharge the signed peer. Its actual Directive supplies polarity
+      // through the registered coordination above.
+      if (signedLeft.kind === "scalar-unification" && signedRight.kind === "scalar-unification" &&
+          ((signedLeft.signedAlternative === "connector" || signedLeft.siteCoordinator && !signedLeft.members) &&
+            (signedRight.signedAlternative === "action" || signedRight.signedAlternative === "peer") ||
+           signedRight.signedAlternative === "connector" && (signedLeft.signedAlternative === "action" || signedLeft.signedAlternative === "peer"))) return;
       const advised = measuredActionWithIndependentAdvice(a, b);
       if (advised) return advised;
       // Ordinary head-marker unification has a single unresolved marker.
