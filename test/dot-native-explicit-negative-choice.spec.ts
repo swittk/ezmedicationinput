@@ -69,3 +69,66 @@ it.each([
       expect(nextDueDoses(wire, due)).toEqual(reference);
     }
   });
+
+it.each([
+  ["ห้ามขยี้ตาหรือการล้างมือ. ถ้าคัน ห้ามล้างหน้าหรือการล้างด้วยน้ำ", thai,
+    ["rub", "wash", "wash", "rinse"], [[0, 1], [2, 3]], [[2, "if", "Itching"], [3, "if", "Itching"]], false],
+  ["ห้ามขยี้ตาหรือการกิน 1 เม็ด. ถ้าคัน ห้ามล้างหน้าหรือการล้างด้วยน้ำ", thai,
+    ["rub", "take", "wash", "rinse"], [[0, 1], [2, 3]], [[2, "if", "Itching"], [3, "if", "Itching"]], false],
+  ["ห้ามขยี้ตาหรือการล้างมือ. ห้ามล้างหน้าหรือการล้างด้วยน้ำถ้าคัน", thai,
+    ["rub", "wash", "wash", "rinse"], [[0, 1], [2, 3]], [[2, "if", "Itching"], [3, "if", "Itching"]], false],
+  ["ถ้าคัน ห้ามล้างหน้าหรือการล้างด้วยน้ำ. ห้ามขยี้ตาหรือการล้างมือ", thai,
+    ["wash", "rinse", "rub", "wash"], [[0, 1], [2, 3]], [[0, "if", "Itching"], [1, "if", "Itching"]], false],
+  ["ห้ามขยี้ตาหรือการล้างมือ. ถ้าคัน ห้ามล้างหน้า", thai,
+    ["rub", "wash", "wash"], [[0, 1]], [[2, "if", "Itching"]], false],
+  ["Do not rub the eyes or wash the hands. If itchy, do not wash the face or rinse with water.", undefined,
+    ["rub", "wash", "wash", "rinse"], [[0, 1], [2, 3]], [[2, "if", "Itching"], [3, "if", "Itching"]], false],
+  ["Do not rub the eyes or wash the hands. Do not wash the face or rinse with water if itchy.", undefined,
+    ["rub", "wash", "wash", "rinse"], [[0, 1], [2, 3]], [[2, "if", "Itching"], [3, "if", "Itching"]], false],
+  ["Do not rub the eyes or wash the hands. Unless itchy, do not wash the face or rinse with water.", undefined,
+    ["rub", "wash", "wash", "rinse"], [[0, 1], [2, 3]], [[2, "unless", "Itching"], [3, "unless", "Itching"]], false],
+  ["Do not rub the eyes or wash the hands. If itchy, do not wardwash the face or rinse with water.", custom,
+    ["rub", "wash", "wardwash", "rinse"], [[0, 1], [2, 3]], [[2, "if", "Itching"], [3, "if", "Itching"]], false],
+  ["Do not rub the eyes or wash the hands. If pressure is below 90 mmHg, do not wash the face or rinse with water.", undefined,
+    ["rub", "wash", "wash", "rinse"], [[0, 1], [2, 3]], [[2, "if", "pressure < 90 mmHg"], [3, "if", "pressure < 90 mmHg"]], false],
+  ["If rash, do not wash the face or rinse with water. If dizzy, do not rub the eyes or wash the hands.", undefined,
+    ["wash", "rinse", "rub", "wash"], [[0, 1], [2, 3]], [[0, "if", "Rash"], [1, "if", "Rash"], [2, "if", "Dizziness"], [3, "if", "Dizziness"]], false],
+  ["Take 1 tablet at 08:00. If itchy, do not rub the eyes or wash the hands.", undefined,
+    ["rub", "wash"], [[0, 1]], [[0, "if", "Itching"], [1, "if", "Itching"]], true]
+] as const)("the condition selects its own exact signed recipients across hard sentences: %s",
+  (source, options, words, expectedEdges, expectedConditions, independentDose) => {
+    const parsed = parseSig(source, options);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    const control = independentDose ? nextDueDoses(parseSig("Take 1 tablet at 08:00.").fhirNext, due) : [];
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const wire = JSON.parse(JSON.stringify(input));
+      const course = importCanonicalCourse(wire);
+      expect(course.instruction).toBe(source);
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+      expect(graphs.flatMap(graph => graph.actions).map(action => [action.predicate.lemma, action.polarity]))
+        .toEqual(words.map(word => [word, "negate"]));
+      const edges: [number, number][] = [];
+      const conditions: [number, string, string | undefined][] = [];
+      let offset = 0;
+      for (const graph of graphs) {
+        for (const link of graph.connectorSpans ?? []) {
+          if (!link.actionEndpoints) continue;
+          expect(link.coordination).toBe("disjunction");
+          expect(source.slice(link.start, link.end)).toBe(link.text);
+          edges.push([offset + link.actionEndpoints.leftActionIndex, offset + link.actionEndpoints.rightActionIndex]);
+        }
+        for (const relation of graph.relations ?? []) {
+          if (relation.kind !== "if" && relation.kind !== "unless") continue;
+          conditions.push([offset + relation.toActionIndex, relation.kind,
+            relation.condition && "normalized" in relation.condition ? relation.condition.normalized : undefined]);
+        }
+        offset += graph.actions.length;
+      }
+      expect(edges).toEqual(expectedEdges);
+      expect(conditions).toEqual(expectedConditions);
+      expect(rows.flatMap(row => row.amounts ?? []).map(amount => amount.quantity.value)).toEqual(independentDose ? [1] : []);
+      expect(nextDueDoses(wire, due)).toEqual(control);
+    }
+  });

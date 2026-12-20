@@ -152,7 +152,7 @@ import { displacedEventConflict,
   completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
+  beginsIndependentDirective, closedSignedSentenceMember, groundedSignedSentences, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
 
@@ -14730,7 +14730,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     if (sign?.span.end !== end || sign.consumedTokenIndices.length !== end - start || sign.warnings?.length ||
         sign.synsem.valence.instructionActions?.length !== 1 || sign.synsem.valence.instructionReferences?.length ||
         sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.utterance || !selectedDirectiveClosure(sign).closed ||
-        !closedSignedSentenceMember(sign.synsem, span, context)) continue;
+        !closedSignedSentenceMember(sign.synsem, span, context, boundary)) continue;
     const action = sign.synsem.valence.instructionActions[0], time = action.args[action.args.length - 1];
     const cadence = !!time?.authoredPhrase && isCadenceArgument(time) && time.span?.end === action.span.end;
     if (!cadence && !independentWarnings(sign.synsem, true)) continue;
@@ -14798,15 +14798,49 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
     at = after;
   }
   if (members.length > 1) {
-    // A delimiter alone does not make an attached signed list independent.
-    // The original selected fronted point or the terminal qualifier must
-    // witness it when it is not otherwise an independent directive.
-    if (!pointHead && !beginsIndependentDirective(context, start) &&
-        !members[members.length - 1].args.some(signedSentenceQualifier)) return;
     return { members, separators, polarity: AdvicePolarity.Negate, owners, links, tail: undefined, closed: undefined,
       ...(pointHead ? { frontedTime: true as const, frontedSource: pointHead.source } : undefined) } as const;
   }
   return single();
+}
+
+type LocalSignedScope = NonNullable<ReturnType<typeof localSignedSentence>>;
+
+/** The predicate and the signed body each retain their own source span.
+ * This registers no new scope: the original action and predicate productions
+ * must still materialize this exact local dependency. */
+function guardedSignedSentence(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
+  plan: () => ReturnType<typeof orderedRightOperands<HpsgClauseContext>>, boundary?: HpsgSign) {
+  let witness: { signed: LocalSignedScope; guard: HpsgSign; from: number; to: number } | undefined;
+  let bodies: Map<number, LocalSignedScope | null> | undefined;
+  for (let at = start; at < end; at++) for (const { sign } of starts[at] ?? []) {
+    const predicate = sign?.synsem.valence.instructionCondition;
+    if (!sign || sign.type !== "medication-guard-phrase" || !predicate?.predicate || !predicate.clinicalCondition ||
+        predicate.alternative || !scopePredicateConstraint(sign)?.localPredicate || sign.span.end > end ||
+        at !== start && sign.span.end !== end) continue;
+    let delimiter: HpsgSign | undefined;
+    if (at === start) for (const { sign: marker } of starts[sign.span.end] ?? []) {
+      if (marker?.type !== "connector-sign" || marker.span.end >= end || !implicitCoordinationDelimiter(marker)) continue;
+      if (delimiter && delimiter.span.end !== marker.span.end) return;
+      delimiter = marker;
+    }
+    const from = at === start ? delimiter?.span.end ?? sign.span.end : start;
+    const to = at === start ? end : at;
+    if (from >= to) continue;
+    const endpoint = at === start ? from : -to;
+    let signed = bodies?.get(endpoint);
+    if (signed === undefined) {
+      signed = localSignedSentence(context, starts, from, to, plan,
+        at === start ? delimiter ?? sign : boundary) ?? null;
+      (bodies ??= new Map()).set(endpoint, signed);
+    }
+    if (!signed) continue;
+    const prior = witness?.guard.synsem.valence.instructionCondition;
+    if (witness && (witness.from !== from || witness.to !== to || prior?.relation !== predicate.relation ||
+        !equalStructuredValues(prior?.predicate, predicate.predicate))) return;
+    witness ??= { signed, guard: sign, from, to };
+  }
+  return witness;
 }
 
 /** A registered dependent Action cannot witness lexical coverage alone.
@@ -15022,7 +15056,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   type Annex = { readonly source: HpsgSign; readonly marked: HpsgSign; readonly observation: AnnexObservation;
     readonly eventArgument?: HpsgSign };
   type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
-    annex?: Annex; signed?: NonNullable<ReturnType<typeof localSignedSentence>> };
+    annex?: Annex; signed?: LocalSignedScope;
+    guarded?: NonNullable<ReturnType<typeof guardedSignedSentence>> };
   const scopes: Scope[] = [];
   const positionedProofs = new Map<number, HpsgSign>();
   const dependentStarts = new Set<number>();
@@ -15126,6 +15161,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
   }
   let start = 0, hasProduct = false, hasSigned = false;
+  let reservedSigned = false, hasGuardedSigned = false;
   let signedPlan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
   const localSignedPlan = () => signedPlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
   for (let i = 0; i <= cuts.length; i++) {
@@ -15150,7 +15186,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         continue;
       }
     }
-    const signed = localSignedSentence(context, starts, start, end, localSignedPlan, coordinate ? undefined : cuts[i - 1]);
+    const boundary = coordinate ? undefined : cuts[i - 1];
+    const bare = localSignedSentence(context, starts, start, end, localSignedPlan, boundary);
+    const guarded = !bare && !coordinate ? guardedSignedSentence(context, starts, start, end, localSignedPlan, boundary) : undefined;
+    const signed = bare ?? guarded?.signed;
     const adjustment = !signed && context.clinicalCache.explicitPhaseSequence
       ? adjustmentSentenceGround(context, starts, start, end) : undefined;
     if (adjustment) adjustments.set(start, adjustment);
@@ -15178,7 +15217,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     let differentEvent = false, selectedTime: LocalTimeWitness | undefined, positionedProof: HpsgSign | undefined;
     // A coordinator has its own pending scope (including punctuation plus OR).
     // Closing a Time within either operand does not prove that this scope has closed.
-    if (!measuredChoice && !groundedSentenceRegion(context, starts, start, end, true, true, true, true, (kind, event) => {
+    if (!measuredChoice && !guarded && !groundedSentenceRegion(context, starts, start, end, true, true, true, true, (kind, event) => {
       if (kind === "administration-event") {
         if (!event) return;
         if (nestedEvent && (nestedEvent.governor !== event.governor || nestedEvent.nested !== event.nested || nestedEvent.measured !== event.measured ||
@@ -15206,7 +15245,14 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (to < (claims.firstEnd.get(marker) ?? Infinity)) claims.firstEnd.set(marker, to);
     }, adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; },
       localMeasure ? { sign: localMeasure, receives: selectedLocalConnectives(localMeasure) } :
-        coordinate ? undefined : { publish(sign) { positionedProof = sign; } })) return;
+        coordinate ? undefined : { publish(sign) { positionedProof = sign; } })) {
+      // A sibling's guarded scope can still receive this original signed
+      // source after the chart builds its complete argument daughters.
+      // Do not treat token-flow coverage as proof against that native port.
+      if (!signed || coordinate) return;
+      reservedSigned = true;
+    }
+    hasGuardedSigned ||= !!guarded;
     if (differentEvent || nestedEvent && selectedTime) return;
     if (timeChoice?.markers.size) {
       timeChoices.set(context.tokens[start].sourceStart, timeChoice);
@@ -15223,12 +15269,12 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
     if (positionedProof) positionedProofs.set(start, positionedProof);
-    scopes.push({ start, end, link: cut, signed, proof: signed?.closed ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
+    scopes.push({ start, end, link: cut, signed, guarded, proof: bare?.closed ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;
   }
-  if (!hasSigned && !hasProduct) return;
+  if (!hasSigned && !hasProduct || reservedSigned && !hasGuardedSigned) return;
   let groundedObjects: Set<AdviceFrame> | undefined;
   let precedingClosedWarning = false;
   for (const scope of scopes) {
@@ -15249,15 +15295,40 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     for (const owner of proof.warnings) localWarnings.add(owner);
   }
   if (terminal) ends[terminal.span.start] = terminal.span.end;
-  const signedScopes = new Map<number, NonNullable<ReturnType<typeof localSignedSentence>>>();
+  const signedScopes = new Map<number, LocalSignedScope>();
+  const guardedScopes = new Map<number, NonNullable<ReturnType<typeof guardedSignedSentence>>>();
+  const guardedSources = new Map<number, NonNullable<ReturnType<typeof guardedSignedSentence>>>();
   const signedOwners = new Set<AdviceFrame>();
   for (const scope of scopes) if (scope.signed) {
     signedScopes.set(scope.start, scope.signed);
+    if (scope.guarded) {
+      guardedScopes.set(scope.start, scope.guarded);
+      guardedSources.set(scope.guarded.guard.synsem.valence.instructionCondition!.sourceStart, scope.guarded);
+    }
     for (const owner of scope.signed.members) signedOwners.add(owner);
   }
-  const localSigned = (sign: HpsgSign, scope: NonNullable<ReturnType<typeof localSignedSentence>>) => {
+  function sameGuard(guard: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number],
+    required: NonNullable<ReturnType<typeof guardedSignedSentence>>): boolean {
+    const expected = required.guard.synsem.valence.instructionCondition!;
+    const delimiterEnd = required.from > required.guard.span.end
+      ? context.tokens[required.from - 1].sourceEnd : expected.sourceEnd;
+    return guard.sourceStart === expected.sourceStart && guard.relation === expected.relation &&
+      (guard.sourceEnd === expected.sourceEnd || guard.sourceEnd === delimiterEnd) &&
+      guard.targetStart === context.tokens[required.from].sourceStart &&
+      guard.targetEnd === context.tokens[required.to - 1].sourceEnd &&
+      equalStructuredValues(guard.predicate, expected.predicate);
+  }
+  const localSigned = (sign: HpsgSign, scope: LocalSignedScope) => {
     const { valence, nonlocal } = sign.synsem;
     const actions = valence.instructionActions, edges = valence.instructionCoordinations;
+    const guarded = guardedScopes.get(sign.span.start);
+    if (guarded) {
+      const guard = valence.instructionConditionAntecedents?.[0];
+      if (!guard || !closedScopedInstruction(sign) || !sameGuard(guard, guarded)) return false;
+      if (scope.closed) return actions?.length === 1 && selectedActionOrigin(actions[0]) === scope.members[0] &&
+        actions[0].polarity === AdvicePolarity.Negate && !actions[0].modality &&
+        equalStructuredValues(actions[0].args, scope.closed.synsem.valence.instructionActions![0].args);
+    }
     if (scope.closed) return actions?.length === 1 && selectedActionOrigin(actions[0]) === scope.members[0] &&
       !sign.warnings?.length && equalStructuredValues(sign.synsem, scope.closed.synsem);
     const clock = "frontedSource" in scope ? scope.frontedSource : undefined;
@@ -15274,6 +15345,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   // signed adjacency recipient; it does not need this group interface.
   const independentSignedRun = signedScopes.size === scopes.length &&
     scopes.some(scope => (scope.signed?.separators.length ?? 0) > 0);
+  const signedRun = independentSignedRun ? new Map<number, { end: number; guard?: { from: number; to: number } }>() : undefined;
+  if (signedRun) for (const scope of scopes)
+    signedRun.set(scope.start, { end: context.tokens[scope.end - 1].sourceEnd, guard: scope.guarded });
   function closesLocalConditions(sign: HpsgSign, claims: ConditionClaims, from: number, to: number): boolean {
     const received = new Set<number>();
     function receive(predicate: CanonicalInstructionCondition | undefined, start: number, end: number, marker?: number) {
@@ -15615,11 +15689,16 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (!value || value.pending || sign.synsem.nonlocal?.scopeRequirements?.length || sign.warnings?.length)
         return false;
       if (timeChoices.size && !retainsTimeChoices(value)) return false;
+      let receivedGuards: Set<number> | undefined;
       // A genuine native shared adjunct publishes one signed declaration
       // to several linked recipients. Validate original attachment scope,
       // not uniqueness of the copies on individual recipients.
       const shared = new Map<AdviceFrame, { from: number; to: number }>();
       for (const scope of value.adjuncts ?? []) {
+        if (guardedSources.size) for (const guard of scope.synsem.valence.instructionConditionAntecedents ?? []) {
+          const required = guardedSources.get(guard.sourceStart);
+          if (required && sameGuard(guard, required)) (receivedGuards ??= new Set()).add(guard.sourceStart);
+        }
         for (const action of scope.synsem.valence.instructionActions ?? []) {
           const owner = selectedActionOrigin(action);
           if (!signedOwners.has(owner)) continue;
@@ -15631,6 +15710,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       let retainedEvents = 0;
       for (let i = 0; i < value.members.length; i++) {
         const recipient = value.members[i], required = localEvents.get(recipient.sourceRange.start);
+        if (guardedSources.size) for (const guard of recipient.synsem.valence.instructionConditionAntecedents ?? []) {
+          const guarded = guardedSources.get(guard.sourceStart);
+          if (guarded && sameGuard(guard, guarded)) (receivedGuards ??= new Set()).add(guard.sourceStart);
+        }
         if (required) {
           if (recipient.sourceRange.end < required.end || !ownsLocalEvent(recipient.synsem, required.witness, true)) return false;
           retainedEvents++;
@@ -15644,7 +15727,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
           seen.add(owner);
         }
       }
-      return seen.size === signedOwners.size && retainedEvents === localEvents.size;
+      return seen.size === signedOwners.size && retainedEvents === localEvents.size &&
+        (receivedGuards?.size ?? 0) === guardedSources.size;
     },
     completeProduct(inventory: LexicalBoundaries, unique: (readings: HpsgSign[]) => HpsgSign | undefined,
       rank: (readings: HpsgSign[], end: number, marker?: HpsgSign, start?: number) => HpsgSign | undefined) {
@@ -15704,16 +15788,21 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const relation = terminalDelimiter(left) && (followUp || owners && localSigned(right, owners) && !independentSignedRun)
           ? MARKED_ADJUNCT_RULE : UTTERANCE_RULE;
         let made: HpsgSign | undefined;
-        if (!groundedObjects) made = registeredNativeDaughter(relation, context, left, right);
+        const prior = groundedSignedSentences.get(context);
+        if (!groundedObjects && !signedRun && !prior) made = registeredNativeDaughter(relation, context, left, right);
         else {
-          // Preserve this chart's already certified daughters and plan
-          // identity. The proof is local to this registered invocation.
-          const prior = context.clinicalCache.groundedSignedObjects;
-          context.clinicalCache.groundedSignedObjects = groundedObjects;
+          // The actual sentence operands certify the receiving port only
+          // during this registered application, never for another join.
+          const cache = context.clinicalCache, priorObjects = cache.groundedSignedObjects;
+          cache.groundedSignedObjects = groundedObjects;
+          if (signedRun) groundedSignedSentences.set(context, signedRun);
+          else groundedSignedSentences.delete(context);
           try {
             made = registeredNativeDaughter(relation, context, left, right);
           } finally {
-            context.clinicalCache.groundedSignedObjects = prior;
+            cache.groundedSignedObjects = priorObjects;
+            if (prior) groundedSignedSentences.set(context, prior);
+            else if (signedRun) groundedSignedSentences.delete(context);
           }
         }
         const continued = marked.get(right);

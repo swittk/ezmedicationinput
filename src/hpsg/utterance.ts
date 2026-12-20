@@ -2619,27 +2619,38 @@ function independentClosedWarningBody(left: HpsgSign, right: HpsgSign, context: 
 function closedSignedSentenceRun(body: HpsgUtterance, context: HpsgClauseContext): boolean {
   for (const link of body.links) if (link.kind !== "independent" || !link.implicit || link.condition ||
       !isSentenceBoundaryChar(context.state.input, link.sourceRange.start)) return false;
-  for (const member of body.members)
-    if (member.choice || !closedSignedSentenceMember(member.synsem, member.sourceRange, context)) return false;
+  for (const member of body.members) {
+    if (member.choice) return false;
+    const sign = memberSigns.get(member);
+    if (!closedSignedSentenceMember(member.synsem, member.sourceRange, context) &&
+        (!sign || sign.synsem !== member.synsem || !closedScopedSignedAction(sign, context))) return false;
+  }
   return body.members.length > 0;
 }
 
-export function signedSentenceQualifier(argument: AdviceArgument): boolean {
-  return isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity ||
-    argument.role === AdviceArgumentRole.Result;
+/** Original local signed daughters closed by the current utterance
+ * application. One receipt serves both bare and guarded sentence roles. */
+export const groundedSignedSentences = new WeakMap<HpsgClauseContext,
+  ReadonlyMap<number, { end: number; guard?: { from: number; to: number } }>>();
+
+function signedSentenceQualifier(argument: AdviceArgument): boolean {
+  return isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result;
 }
 
 /** A hard sentence starts one independent directive. Its later signed
  * peers only belong to it when the original overt links retain them. */
-export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange, context: HpsgClauseContext): boolean {
+export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange, context: HpsgClauseContext,
+  boundary?: HpsgSign): boolean {
   const { head, valence, cont, nonlocal } = synsem;
   const actions = valence.instructionActions, directives = valence.instructionDirectives;
   const links = valence.instructionCoordinations ?? [];
   if (!actions?.length || directives?.length !== actions.length || links.length && links.length !== actions.length - 1 ||
       valence.prn || valence.instructionCondition ||
       valence.instructionConditionAntecedents?.length || cont.guard || cont.condition ||
-      nonlocal?.scopeRequirements?.length || actions[0].span.start !== source.start || actions[actions.length - 1].span.end !== source.end ||
-      !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", source.start))) return false;
+      nonlocal?.scopeRequirements?.length || actions[0].span.start !== source.start || actions[actions.length - 1].span.end !== source.end) return false;
+  const start = exactSourceTokenIndex(context.tokens, "starts", source.start);
+  // A selected antecedent may supply this internal onset without a period.
+  if (boundary?.span.end !== start && !beginsIndependentDirective(context, start)) return false;
   if (head.dose || head.method) {
     const owner = localSignedMeasure(synsem, true);
     if (!owner || head.method && (head.method.headClass !== "procedure" || !selectedActionOwnsMethod(owner, head.method)))
@@ -2649,6 +2660,11 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
   if (head.schedule && !fronted) return false;
   const members = links.length ? selectedActionOccurrences(actions) : undefined;
   let shared = fronted ? new Set(fronted) : undefined;
+  // Under one shared prohibition the list can still be an adjunct of a
+  // measured recipient. Only an original independent qualifier, another
+  // authored directive or a proven signed-only product supplies its
+  // independent sentence receiving role.
+  let independent = !!fronted || groundedSignedSentences.get(context)?.get(start)?.end === source.end;
   if (links.length) {
     if (valence.instructionWithholding?.length) return false;
     const last = actions[actions.length - 1];
@@ -2657,6 +2673,7 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
     // The original typed coordination determines which roles are shared.
     for (const argument of last.args) {
       if (!argument.span || argument.span.start < last.span.start || argument.span.end > source.end) continue;
+      independent ||= signedSentenceQualifier(argument);
       (shared ??= new Set()).add(argument);
     }
   }
@@ -2674,13 +2691,14 @@ export function closedSignedSentenceMember(synsem: HpsgSynsem, source: TextRange
             (!directive.explicit && !directive.dependent || link.coordination !== "conjunction")) ||
           members?.current(link.left) !== actions[i - 1] || members.current(link.right) !== action ||
           link.sourceRange.start < previous || action.span.start < link.sourceRange.end) return false;
+      independent ||= !!directive.explicit;
     } else if (!directive.explicit || i &&
         !beginsIndependentDirective(context, exactSourceTokenIndex(context.tokens, "starts", action.span.start))) return false;
     previous = action.span.end;
     for (const arg of action.args) if (!arg.span || (arg.span.start < action.span.start || arg.span.end > action.span.end) &&
         !shared?.has(arg)) return false;
   }
-  return true;
+  return !links.length || independent;
 }
 
 function groundedSignedObject(synsem: HpsgSynsem, context: HpsgClauseContext): boolean {
@@ -2691,6 +2709,7 @@ function groundedSignedObject(synsem: HpsgSynsem, context: HpsgClauseContext): b
 }
 
 function signedSentenceOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  if (closedScopedSignedAction(sign, context)) return true;
   return (!!sign.synsem.valence.instructionCoordinations?.length || groundedSignedObject(sign.synsem, context)) &&
     !sign.synsem.cont.utterance && !sign.synsem.cont.clinicalAdjunct &&
     closedSignedSentenceMember(sign.synsem, sourceRange(sign), context) &&
@@ -20973,6 +20992,26 @@ function closedIndependentScopedAdvice(sign: HpsgSign): boolean {
   const actions = valence.instructionActions;
   return actions?.length === 1 && positiveModalAdvice(actions[0]) && !head.dose && !head.method &&
     !cont.clinicalAdjunct?.withholding && closedScopedInstruction(sign);
+}
+
+/** A hard-delimited guard can be its own signed member, not an
+ * unfinished medication adjunct. Both sources must already be closed. */
+function closedScopedSignedAction(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  // A local condition closes its Action, but does not by itself select an
+  // independent sentence. Require the enclosing native signed-only product
+  // to have proved this source; keep the ordinary measured safety receiver.
+  const grounded = groundedSignedSentences.get(context)?.get(sign.span.start)?.guard;
+  if (!grounded || !closedScopedInstruction(sign)) return false;
+  const { instructionActions: actions, instructionConditionAntecedents: scopes } = sign.synsem.valence;
+  const scope = scopes![0];
+  if (scope.alternative || !selectedConditionPredicateSign(scope) ||
+      Math.min(scope.sourceStart, scope.targetStart) !== sign.tokens[0].sourceStart ||
+      Math.max(scope.sourceEnd, scope.targetEnd) !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      scope.targetStart !== context.tokens[grounded.from].sourceStart ||
+      scope.targetEnd !== context.tokens[grounded.to - 1].sourceEnd) return false;
+  for (const action of actions!)
+    if (action.polarity !== AdvicePolarity.Negate || action.modality) return false;
+  return true;
 }
 
 /** A bound advice scope keeps its actual action occurrences after the
