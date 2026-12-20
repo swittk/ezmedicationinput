@@ -563,11 +563,16 @@ it.each([
   expect(extended.retained).toEqual(four.retained);
 }, 30000);
 
-it("keeps an earlier Cadence and later Event on every independently scoped advice Action", () => {
+it.each([
+  { name: "keeps an earlier Cadence and later Event on every independently scoped advice Action",
+    first: AdviceModality.Should, second: AdviceModality.Should },
+  { name: "preserves distinct registered May and Can as independent scoped advice without expanding their combinations",
+    first: AdviceModality.May, second: AdviceModality.Can }
+])("$name", ({ first, second }) => {
   const run = (n: number, options?: ParseOptions) => {
     const source = Array.from({ length: n }, (_, i) => i % 2
-      ? "Should take every 2 days after breakfast when dizzy."
-      : "Should take daily before dinner if nausea.").join(" ");
+      ? second + " take every 2 days after breakfast when dizzy."
+      : first + " take daily before dinner if nausea.").join(" ");
     const observed = observeStrategyWork(() => parseSig(source, options));
     const parsed = observed.result;
     expect(parsed.meta.leftoverText).toBeFalsy();
@@ -584,6 +589,7 @@ it("keeps an earlier Cadence and later Event on every independently scoped advic
           kind: alternative ? "when" : "if", condition: expect.objectContaining({ text: alternative ? "dizzy" : "nausea" })
         }));
         const times = alternative ? ["recurrence-interval", "CM"] : ["QD", "CV"];
+        expect(graph?.actions[0]?.modality).toBe(alternative ? second : first);
         expect(graph?.actions[0]?.args).toEqual(expect.arrayContaining(times.map(normalized =>
           expect.objectContaining({ role: AdviceArgumentRole.Time, normalized }))));
       }

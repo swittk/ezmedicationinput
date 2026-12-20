@@ -4468,7 +4468,10 @@ export function independentModalAdviceAction(value: HpsgSynsem): AdviceFrame | u
   if (head.dose || head.method || head.route || valence.prn || actions?.length !== 1 ||
       cont.utterance || cont.clinicalAdjunct?.withholding) return;
   const action = actions[0];
-  if (action.modality && !action.polarity && action.force === AdviceForce.Instruction) return action;
+  // Registered affirmative Actions keep their own force. A modal Sequence is
+  // just as eligible to receive local typed adjuncts as a modal Instruction.
+  if (action.modality && !action.polarity &&
+      (action.force === AdviceForce.Instruction || action.force === AdviceForce.Sequence)) return action;
 }
 
 /** The same exact source proof drives native scope ingress and ownership. */

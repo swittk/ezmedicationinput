@@ -208,6 +208,10 @@ describe("conditional administration daughter order", () => {
     { source: "Should take with food daily if nausea; take 1 tablet daily.", adviceIndex: 0, cadence: "QD", meal: "C" },
     { source: "Take 1 tablet daily. Should clinicguide daily with food if nausea.", adviceIndex: 1,
       cadence: "QD", meal: "C", action: "clinicguide" },
+    { source: "Take 1 tablet daily. May clinicguide daily with food if nausea.", adviceIndex: 1,
+      cadence: "QD", meal: "C", action: "clinicguide", modality: AdviceModality.May },
+    { source: "Take 1 tablet daily. Can take twice daily before dinner if dizzy.", adviceIndex: 1,
+      cadence: "BID", meal: "CV", modality: AdviceModality.Can },
     { source: "Should take daily before dinner if nausea; take 1 tablet daily.", adviceIndex: 0, cadence: "QD", meal: "CV" },
     { source: "Take 1 tablet daily. Should clinicguide with food daily if nausea.", adviceIndex: 1,
       cadence: "QD", meal: "C", action: "clinicguide" },
@@ -249,7 +253,7 @@ describe("conditional administration daughter order", () => {
       const graph = advice.syntax?.instructionGraph;
       expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if" }));
       const action = graph?.actions.find(frame => frame.predicate.lemma === (fixture.action ?? "take"));
-      expect(action?.modality).toBe(AdviceModality.Should);
+      expect(action?.modality).toBe(fixture.modality ?? AdviceModality.Should);
       expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: fixture.meal }));
       if (fixture.cadence)
         expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: fixture.cadence }));
@@ -263,6 +267,16 @@ describe("conditional administration daughter order", () => {
     { source: "Should take with food daily if nausea.", relation: "if", condition: "nausea", meal: "C", cadence: "QD" },
     { source: "If nausea, should take daily before dinner.", relation: "if", condition: "nausea", meal: "CV", cadence: "QD" },
     { source: "Should take daily before dinner if nausea.", relation: "if", condition: "nausea", meal: "CV", cadence: "QD" },
+    { source: "May take daily before dinner if nausea.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "QD", modality: AdviceModality.May },
+    { source: "If nausea, may take daily before dinner.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "QD", modality: AdviceModality.May },
+    { source: "Can take every 2 days after breakfast when dizzy.", relation: "when", condition: "dizzy",
+      meal: "CM", cadence: "recurrence-interval", modality: AdviceModality.Can },
+    { source: "Must take daily before dinner if nausea.", relation: "if", condition: "nausea",
+      meal: "CV", cadence: "QD", modality: AdviceModality.Must },
+    { source: "Might take daily before dinner if nausea or vomiting.", relation: "if", condition: "nausea or vomiting",
+      alternatives: ["nausea", "vomiting"], meal: "CV", cadence: "QD", modality: AdviceModality.Might },
     { source: "Should take every 2 days after breakfast when dizzy.", relation: "when", condition: "dizzy",
       meal: "CM", cadence: "recurrence-interval" },
     { source: "ควรกิน วันละครั้ง พร้อมอาหาร ถ้าคลื่นไส้.", relation: "if", condition: "คลื่นไส้", meal: "C", cadence: "QD" },
@@ -290,7 +304,7 @@ describe("conditional administration daughter order", () => {
             operands: fixture.alternatives.map(text => expect.objectContaining({ text })) } : {}) })
       }));
       const action = graph?.actions.find(frame => frame.predicate.lemma === "take");
-      expect(action?.modality).toBe(AdviceModality.Should);
+      expect(action?.modality).toBe(fixture.modality ?? AdviceModality.Should);
       expect(action?.args).toEqual(expect.arrayContaining([fixture.meal, fixture.cadence].map(normalized =>
         expect.objectContaining({ role: AdviceArgumentRole.Time, normalized }))));
       expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
