@@ -15,7 +15,7 @@ import { getAdviceRelationRealizations, resolveActionRelationSurface } from "../
 import { composeLocalizedRecords } from "../localization";
 import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
-import { scopeClockSchedule, unownedRelativeClock, selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
+import { scopeClockSchedule, unownedRelativeClock, unownedMeasuredClockBound, selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
@@ -1121,8 +1121,7 @@ export function projectHpsgSignToState(
   // directional Clock. Project the same daughter as a local qualifier.
   const qualifiers: CanonicalAdditionalInstructionExpr[] = [];
   if (sign.synsem.head.dose && !selectedActions.length) for (const clock of state.temporalValence?.clocks ?? []) {
-    if (clock.owner || clock.selectedScope !== "procedure" ||
-        clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) continue;
+    if (!unownedMeasuredClockBound(clock)) continue;
     const { start, end } = clock.sourceRange;
     const text = state.input.slice(start, end);
     const i18n = composeLocalizedRecords([getAdviceRelationRealizations(clock.relation)],

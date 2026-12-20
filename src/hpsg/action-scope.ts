@@ -1583,6 +1583,12 @@ export function unownedRelativeClock(clock: HpsgClockDaughter): boolean {
   return !clock.owner && (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After);
 }
 
+/** A selected local bound is carried as an instruction by an unheaded
+ * Amount, not as an exact time to execute. */
+export function unownedMeasuredClockBound(clock: HpsgClockDaughter): boolean {
+  return clock.selectedScope === "procedure" && unownedRelativeClock(clock);
+}
+
 /** A clock value remains tied to its own lexical daughter when schedules merge. */
 export function scopeClockSchedule(
   schedule: HpsgScheduleFeature | undefined, clocks: readonly HpsgClockDaughter[] | undefined

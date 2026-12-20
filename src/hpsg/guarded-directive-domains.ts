@@ -12,7 +12,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, directRepeatNominal } from "./action-scope";
+import { qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal } from "./action-scope";
 import { modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -2891,6 +2891,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       manner.argument.role === AdviceArgumentRole.Manner && !!manner.argument.span &&
       manner.argument.span.start >= sign.tokens[0].sourceStart &&
       manner.argument.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd);
+  // A directional Time on an unheaded Amount stays a bound on that
+  // Amount. Its procedural scope excludes an exact due time; it is not
+  // evidence of another Action. Require every supplied Clock to agree.
+  const clocks = valence.temporal?.clocks;
+  let measuredClockBounds = !!head.dose && !head.method && !valence.instructionActions?.length &&
+    head.schedule?.attachmentClass === "procedure" && !!clocks?.length;
+  if (measuredClockBounds) for (const clock of clocks!) {
+    if (!unownedMeasuredClockBound(clock)) { measuredClockBounds = false; break; }
+  }
   const owned = scalarSourceOwned(sign, true);
   if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
@@ -2902,7 +2911,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
       head.dose?.attachmentClass === "procedure" && !measuredFollowUp || head.route?.attachmentClass === "procedure" && !objectRoute ||
-      head.schedule?.attachmentClass === "procedure" && !unownedActivity ||
+      head.schedule?.attachmentClass === "procedure" && !unownedActivity && !measuredClockBounds ||
       valence.prn?.conditional ||
       sign.type === "utterance-adjunct-phrase" && !markedAdjunctType && !markedSchedule) return;
   const guards = valence.instructionConditionAntecedents;
@@ -3330,7 +3339,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   for (const list of [temporal?.constraints, temporal?.clocks, temporal?.eventAnchors]) {
     if (!list) continue;
     for (const value of list)
-      if (value.selectedScope === "procedure" || value.owner &&
+      if (value.selectedScope === "procedure" && !(measuredClockBounds && list === clocks) || value.owner &&
           (!action || selectedActionOrigin(value.owner) !== selectedActionOrigin(action))) return;
   }
   const unheadedClock = !method && !head.route && !head.dose && !head.schedule && !site && !valence.prn &&
