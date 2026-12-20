@@ -5725,8 +5725,20 @@ function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArgum
         : { args, ownsAmount: !definition.definesDose && args.some(argument =>
             argument.role === AdviceArgumentRole.Theme && argument.quantity) ? true : undefined };
     }
-    return { args: parsedArgs(argumentFromParts(
-      parts, argumentStart, materialEnd, input, undefined, options)) };
+    const nominal = argumentFromParts(parts, argumentStart, materialEnd, input, undefined, options);
+    // A measured preparation with no vehicle still takes the same actual
+    // Event after its complete Amount. The untyped direct nominal cannot
+    // swallow either daughter; an authored typed compound still wins.
+    if (definition.definesDose && c.amount?.quantity?.unit && c.amount.span &&
+        nominal?.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(nominal)) {
+      const end = partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, offset);
+      if (end !== undefined && end < materialEnd && doseHeadCoversPrefix(c, end)) {
+        const event = recurringEventAt(parts, end, materialEnd, input, offset, options, true);
+        if (event && (event.end === materialEnd || isExplicitPrnClauseLead(parts, event.end)))
+          return { args: event.args, semanticEnd: event.end };
+      }
+    }
+    return { args: parsedArgs(nominal) };
   }
 
   let materialRelationIndex = relIndex;

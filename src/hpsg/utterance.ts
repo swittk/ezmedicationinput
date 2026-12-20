@@ -1973,9 +1973,8 @@ function measuredProhibition(sign: HpsgSign): boolean {
   const last = frames[frames.length - 1];
   // Each conjunct may have its own original Amount. None belongs to
   // the adjacent prescription, even when its method and unit agree.
-  if (last.polaritySource === "shared" && localSignedMeasure(sign.synsem) === last &&
-      localWarningArguments(frames) &&
-      sharedProhibition(sign)) return true;
+  if (last.polaritySource === "shared" && sharedProhibition(sign) &&
+      localSignedMeasure(sign.synsem, true) === last && localWarningArguments(frames)) return true;
   return last === dose.actionBinding.frame && last.args.length === 1 && last.args[0] === dose.actionBinding.argument &&
     last.args[0].role === AdviceArgumentRole.Amount && !!last.args[0].quantity &&
     frames.every(frame => frame.predicate.semanticClass === "manipulate" && frame.force === AdviceForce.Warning &&
