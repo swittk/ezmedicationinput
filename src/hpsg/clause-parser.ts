@@ -1,3 +1,4 @@
+import { lexicalCompanionTime } from "./schedule-recurrence";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument } from "./associative-operand-domains";
 import { unmeasuredProcedureRecipient } from "./operand-closure";
@@ -15675,21 +15676,6 @@ function groundedOrderedCoverage(context: HpsgClauseContext, starts: LexicalBoun
   const admits = (start: number, end: number) => end <= ends[start] || start === 0 && !!complete[end];
   return Object.assign(admits, { sealed: { admits, end: (start: number) => start === 0 ? limit : ends[start],
     splits: (start: number, end: number) => start === 0 ? splits[end] : undefined } });
-}
-
-/** Only original lexical Clock/Event values qualify this adjacency. It
- * does not resolve a selected Action or transfer its cadence. */
-function lexicalCompanionTime(sign: HpsgSign): boolean {
-  const { head, valence, cont } = sign.synsem;
-  const schedule = head.schedule;
-  if (!schedule || head.dose || head.method || head.route || valence.site || valence.prn ||
-      valence.instructionActions?.length || cont.coordinationMarker || cont.clinicalAdjunct ||
-      schedule.timingReference || schedule.attachmentClass === "procedure" ||
-      !schedule.when?.length && !schedule.timeOfDay?.length &&
-      schedule.frequency === undefined && schedule.period === undefined && schedule.duration === undefined) return false;
-  for (const selection of cont.eventSelections ?? [])
-    if (selection.representation !== "schedule" || !selection.timing || selection.condition) return false;
-  return true;
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {

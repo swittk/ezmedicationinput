@@ -1,5 +1,5 @@
 import { AdviceArgumentRole, FhirPeriodUnit, type TextRange } from "../types";
-import type { HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgTemporalValence } from "./signature";
+import type { HpsgSign, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgTemporalValence } from "./signature";
 
 // Every modeled fact other than a bare clock point and its source/scope
 // changes what executing a point would mean. Unknown provider annotations
@@ -110,4 +110,19 @@ export function unresolvedAuthoredTime(row: HpsgScheduleConstraintDaughter): Tex
       argument.span?.start !== range.start || argument.span.end !== range.end) return;
   for (const field in row.value) if (row.value[field as keyof HpsgScheduleFeature] !== undefined) return;
   return range;
+}
+
+/** Only original lexical Clock/Event values qualify this adjacency. It
+ * does not resolve a selected Action or transfer its cadence. */
+export function lexicalCompanionTime(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const schedule = head.schedule;
+  if (!schedule || head.dose || head.method || head.route || valence.site || valence.prn ||
+      valence.instructionActions?.length || cont.coordinationMarker || cont.clinicalAdjunct ||
+      schedule.timingReference || schedule.attachmentClass === "procedure" ||
+      !schedule.when?.length && !schedule.timeOfDay?.length &&
+      schedule.frequency === undefined && schedule.period === undefined && schedule.duration === undefined) return false;
+  for (const selection of cont.eventSelections ?? [])
+    if (selection.representation !== "schedule" || !selection.timing || selection.condition) return false;
+  return true;
 }

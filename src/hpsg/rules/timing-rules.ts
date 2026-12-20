@@ -10,7 +10,7 @@ import { terminalClockStop, weeklyWeekdayFromSurface } from "../lexical-classes"
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
 import { framesStartingAt, prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
-import { fitsNumberedWeek } from "../schedule-recurrence";
+import { fitsNumberedWeek, lexicalCompanionTime } from "../schedule-recurrence";
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
@@ -1769,6 +1769,21 @@ export function semanticActivityWindowAt(
   const tokens = tokensAvailable(context, start, nominal.end - start);
   return tokens ? { definition: undefined, tokens, relation,
     activity: nominal.phase ? undefined : nominal.activity } : undefined;
+}
+
+/** A nominal can end where an independently sourced Time begins. Keep all
+ * original Event readings; neither caller creates a schedule or picks its value. */
+export function hasIndependentEventTime(context: HpsgClauseContext, at: number,
+  accepts?: (end: number) => boolean): boolean {
+  for (const phrase of eventComplementCandidatesAt(context, at)) {
+    if (phrase.span.start !== at || phrase.warnings?.length ||
+        !lexicalCompanionTime(phrase)) continue;
+    let owned = false;
+    for (const event of phrase.synsem.cont.eventSelections ?? [])
+      if (event.owner || event.administration) { owned = true; break; }
+    if (!owned && (!accepts || accepts(phrase.span.end))) return true;
+  }
+  return false;
 }
 
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {

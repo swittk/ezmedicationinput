@@ -42,7 +42,7 @@ import { alternateNegativeMealNominal, lexicalEventComplement, type HpsgEventSel
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker } from "./lexical-classes";
 import { closesCoordinatedIndication, pendingRepeatIndication, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
-import { closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
+import { hasIndependentEventTime, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
 /** The published Time may preserve the Event nominal but omit its displacement.
@@ -2337,7 +2337,7 @@ function governedClocksAt(context: HpsgClauseContext, at: number) {
   return clocks;
 }
 
-/** Only a complete registered Clock and its optional finite Course can
+/** Only a complete registered Time and its optional finite Course can
  * occupy an unrecorded suffix of the selected measured recipient. */
 function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, end: number): boolean {
   const courseEndsAt = (start: number) => {
@@ -2348,6 +2348,8 @@ function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, en
   };
   if (at >= context.limit) return false;
   if (courseEndsAt(at)) return true;
+  if (hasIndependentEventTime(context, at, stop =>
+    context.tokens[stop - 1].sourceEnd === end || courseEndsAt(stop))) return true;
   for (const clock of governedClocksAt(context, at)) {
     const schedule = clock.synsem.head.schedule, positions = clock.synsem.valence.temporal?.clocks;
     if (clock.span.start !== at || clock.warnings?.length || schedule?.timeOfDay?.length !== 1 ||

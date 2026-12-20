@@ -2,7 +2,7 @@ import { argumentPresentation, type PresentationArgument } from "../argument-pre
 import { mapIntervalUnit } from "../../timing-period";
 import { adjacentMedicationAmountStart, quantityTokenAvailable } from "../quantity-lexicon";
 import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
-import { compactCadenceAt, semanticActivityWindowAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, startsQualifiedEventOffset } from "./timing-rules";
+import { hasIndependentEventTime, compactCadenceAt, semanticActivityWindowAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, startsQualifiedEventOffset } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -837,6 +837,11 @@ function collectAnchoredSite(
       }
       const candidateLower = normalizeTokenLower(candidate);
       const relationCandidates = resolveActionRelationSurfaceCandidates(candidateLower);
+      // A distributive governor may belong to the Site or to the next Event.
+      // An exact registered whole remains a Site on its original source.
+      if (displayTokens.length && SITE_MULTIPLICITY_WORDS.has(candidateLower) &&
+          hasIndependentEventTime(context, cursor, stop => !registeredSiteSpan(context, displayTokens[0], stop) &&
+            (displayTokens[0] === firstAfterAnchor || !registeredSiteSpan(context, firstAfterAnchor, stop)))) break;
       if (!temporalBoundary && displayTokens.length &&
           (relationCandidates.some(relation =>
             relationHasGrammarFeature(relation, "activityFallback")) ||
