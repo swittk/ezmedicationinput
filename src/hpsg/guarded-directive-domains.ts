@@ -33,7 +33,7 @@ import { nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedur
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
-import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { nominalRepeatTarget, administrationMeasure, unboundAdministrationFlow, groundedProcedureSite, independentNominalDirective, standaloneProcedureCount, procedureDurationRange, procedureRecurrence, signedEventTime, governedCalendarArguments, measuredPendingWindow, selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { alternateNegativeMealNominal, lexicalEventComplement, type HpsgEventSelection } from "./event-constituents";
@@ -4198,11 +4198,11 @@ function completeExplicitProhibition(sign: HpsgSign): number | undefined {
 
 /** A surfaced Point can select this signed Action; it has no executable
  * schedule and does not manufacture a withholding dose or a PRN receiver. */
-function signedClockArgumentOwner(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+function signedClockArgumentOwner(sign: HpsgSign, scalar?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
   if (sign.synsem.head.method || sign.synsem.head.route) return;
   const owned = completeExplicitProhibition(sign);
   if (owned === undefined) return;
-  return clockSourceRole(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+  return clockSourceRole(scalar ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     sign.synsem.cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, undefined,
     "target", true), "signed-recipient");
 }
@@ -5085,6 +5085,11 @@ function composeScalarConstraintFields(
     !earlier && !supply ? later : undefined;
   if (!members && open?.compoundEventEnd) return withBoundedEventMeasure(result, open);
   if (exclusion || carryExclusion) return calendarExclusionSource(result);
+  // A selected standalone Course completes the existing recurrence
+  // operand; it does not become another scheduling owner.
+  if (left.procedureCadence === "operand" && right.courseQualifier && !members &&
+      (operation === "unify" && kind === "generic" || kind === "head-adjunct" && headSide === "left"))
+    result = procedureCadenceState(result, "operand");
   // A completed measured Course offers the recurrence-level Calendar port.
   // An unbound position or an open local Time still uses its original slot.
   if (!owner?.signedNegative && boundedRecurrenceBody(result) && (left.boundedRecurrence ||
@@ -5381,10 +5386,12 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
       return procedureCadenceState(scalar, "manner");
     // Both the original source and its current query consume the same
     // recurrence operand, including when it also licenses a procedure.
-    if (!scalar.members && scalar.schedule && sign.type === "schedule-sign" &&
+    if (!scalar.members && scalar.schedule &&
+        (sign.type === "schedule-sign" || sign.type === "clause-sign") &&
         !sign.synsem.cont.eventSelections?.length && !sign.synsem.cont.instructionRelationMarkers?.length &&
         !sign.synsem.cont.coordinationMarker && !sign.synsem.cont.clinicalAdjunct &&
-        !sign.synsem.valence.temporal?.constraints?.length && procedureRecurrence(sign.synsem))
+        !sign.synsem.valence.temporal?.constraints?.length &&
+        procedureRecurrence(sign.synsem, procedureDurationRange(sign.synsem)))
       return procedureCadenceState(scalar, "operand");
     // A Method with its entire authored complement is both a scalar
     // constituent and a permitted signed peer. Classification order must
@@ -5407,8 +5414,9 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
       selectedDirectiveClosure(sign).closed;
     if (measuredPeer) return signedAlternativeScope(scalar, "peer");
     const peer = selectedProhibitionPeer(sign, context);
-    return peer?.signedAlternative
-      ? signedAlternativeScope(withSignedRoute(scalar, peer.signedRouteCode), peer.signedAlternative) : scalar;
+    if (peer?.signedAlternative)
+      return signedAlternativeScope(withSignedRoute(scalar, peer.signedRouteCode), peer.signedAlternative);
+    return raw?.polarity === AdvicePolarity.Negate && signedClockArgumentOwner(sign, scalar) || scalar;
   }
   return explicitProhibitionSource(sign, context) ?? selectedProhibitionPeer(sign, context) ??
     ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
@@ -7038,7 +7046,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // A closed signed Action may also receive an original scope or
         // coordinator. An additional Clock port does not consume either.
         if (state.displacedClock === "signed-recipient") return {
-          left: scalar | (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
+          left: SignedTimeScopeRole | scalar | (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
           right: SignedTimeScopeRole | scalar | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0)
         };
         if (state.displacedClock === "delimited-point") return { left: SignedTimeScopeRole, right: 0 };
@@ -7514,9 +7522,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
 
-      // A fronted argument and the implicit local boundary retain their
-      // actual native daughters. Only the adjacent selected Action may
-      // consume the marked Clock; it never becomes a scheduling point.
+      // The same original Action can take a following recurrence or a
+      // preceding Point. Neither becomes a scheduling point for a dose.
+      if (a.kind === "scalar-unification" && a.displacedClock === "signed-recipient" &&
+          b.kind === "scalar-unification" && b.procedureCadence === "operand")
+        return prohibitedModifier(a, b, a, ProhibitionSlot.Time);
       if (a.kind === "scalar-unification" && a.displacedClock === "point" &&
           b.kind === "scalar-unification" && (receivesProhibitionModifier(b) || b.displacedClock === "signed-recipient" || receivesSharedSignedClock(b)))
         return prohibitedModifier(a, b, b, ProhibitionSlot.Time);

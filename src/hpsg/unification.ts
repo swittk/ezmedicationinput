@@ -4584,6 +4584,16 @@ function boundedProcedureCourse(calendar: HpsgSynsem): boolean {
     completeProcedureTimeRanges(schedule.sourceRanges, bound.sourceRange));
 }
 
+/** A complete local duration is distinct from an elapsed interval or
+ * a duration already selected by another scope. */
+export function procedureDurationRange(value: HpsgSynsem): TextRange | undefined {
+  const durations = value.valence.temporal?.durations;
+  const schedule = value.head.schedule;
+  return durations?.length === 1 && durations[0].kind === "duration" &&
+    !durations[0].selectedScope && schedule?.duration && schedule.durationUnit
+    ? durations[0].sourceRange : undefined;
+}
+
 /** An independent recurrence and its optional course must account
  * for the entire temporal constituent before a procedure can take it. */
 export function procedureRecurrence(
@@ -4986,9 +4996,7 @@ function selectedActionCalendarDaughters(
       const pair = proceduralRepeatWindow(targetSign, calendarSign, target, calendar, context);
       if (pair) return pair;
     }
-    const duration = temporal?.durations?.length === 1 && temporal.durations[0].kind === "duration" &&
-      !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit
-        ? temporal.durations[0].sourceRange : undefined;
+    const duration = procedureDurationRange(calendar);
     // The lexical head may have left an explicit slot for an internal
     // cadence. Only its exact signed daughter can close that slot.
     const internal = targetSign.selectedScheduleDaughters?.some(slot =>

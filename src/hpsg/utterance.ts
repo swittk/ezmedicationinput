@@ -2611,7 +2611,7 @@ export function markedAdjunctRule(
       // complement; publishing the bare head again changes native rank inputs.
       const composedProhibition = ((source.measuredProhibition ?? 0) & ~ProhibitionSlot.Head) !== 0;
       const signedTarget = source.directiveScope === "target" && source.pendingEnd === undefined &&
-        (positionedWithholdingTime(source) || source.signedNegative && (composedProhibition ||
+        (positionedWithholdingTime(source) || source.signedNegative && (composedProhibition || source.displacedClock === "signed-argument" ||
           source.signedAlternative === "closed-action" || source.governedActivity?.stage === "selected"));
       if (!guarded && !signedTarget && source.procedureCadence !== "bound") return undefined;
       return query.project(producer, active, body, start, end);
