@@ -1627,6 +1627,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** One measured owner with a local Activity can receive a closed step
    * or its final located application. An operand supplies no Dose. */
   readonly measuredProcedureStep?: "activity" | "site" | "operand" | "follow-up";
+  /** A closed scheduled recipient with a single independent Action. */
+  readonly scheduledWithAdvice?: true;
   readonly localSiteGovernor?: { readonly relation: AdviceRelation; readonly system?: string; readonly code: string };
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
@@ -5222,6 +5224,13 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
       if (boundProcedureAdvice(b) &&
           a.schedule && !a.prn && !a.cycle && !(a.traits & SIGN_TRAIT_BITS.site))
         return measuredProcedureStep(result, "activity");
+      if (b.independentAdvice && b.members === 1 && !b.scopeOwner && !b.directiveScope &&
+          !b.signedNegative && !b.preparationBinding && !b.schedule && !b.prn && !b.cycle &&
+          b.pendingEnd === undefined && b.pendingStart === undefined && !(b.traits & SIGN_TRAIT_BITS.dose) &&
+          a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
+        const key = result.key + "|scheduled-with-advice";
+        return { ...result, scheduledWithAdvice: true, key, countFreeKey: key };
+      }
       return result;
     }
   }
