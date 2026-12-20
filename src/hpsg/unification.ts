@@ -13822,6 +13822,50 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   return source;
 }
 
+export function composeNativeCoordinatedIndication<TProducing extends NativeScalarResultConstraint>(
+  producing: TProducing,
+  leftSource: NativeUnificationSource, rightSource: NativeUnificationSource,
+  leftInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">,
+  rightInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">,
+  semantic: HpsgSynsem,
+  acceptMother?: HpsgMotherAcceptance
+): NativeScalarUnificationSource<TProducing> | undefined {
+  const fs = combineSignFeatureStructures(leftSource.fs, rightSource.fs, "coordination-phrase", undefined, semantic);
+  if (!fs) return;
+  const tokens = joinedTokens(leftSource.tokens, rightSource.tokens);
+  const coverage = joinedCoverage(leftSource.coverage, rightSource.coverage);
+  const span = { start: Math.min(leftInput.span.start, rightInput.span.start),
+    end: Math.max(leftInput.span.end, rightInput.span.end) };
+  const traits: HpsgMotherTraits = {
+    construction: { kind: "coordination", operation: "unify", leftType: leftInput.type, rightType: rightInput.type },
+    warnings: appendUniqueStructured(leftSource.traits.warnings, rightSource.traits.warnings)
+  };
+  const a = leftSource.siteIndices ?? leftSource.traits.siteTokenIndices;
+  const b = rightSource.siteIndices ?? rightSource.traits.siteTokenIndices;
+  const siteIndices = a?.length && b?.length ? new JoinedVector(a, b) : a?.length ? a : b;
+  const history = EvidenceHistory.withRules(leftSource.history, rightSource.history, [{ rule: "hpsg.cx.prn.coordination", coverage }]);
+  const selectedScheduleDaughters = openSelectedScheduleSources(leftInput, rightInput, coverage);
+  const conditionInput: NativeScalarSource["conditionInput"] = {
+    type: "coordination-phrase", span, tokens, coverage, synsem: semantic, history,
+    construction: traits.construction, warnings: traits.warnings, selectedScheduleDaughters
+  };
+  const source: NativeScalarUnificationSource<TProducing> = {
+    kind: "scalar-unification", producing, semantic, conditionInput, type: "coordination-phrase",
+    span, tokens, coverage, firstToken: leftSource.firstToken, lastToken: rightSource.lastToken,
+    fs, history, score: leftSource.score + rightSource.score + 1, traits, recordSchedule: false,
+    siteIndices, selectedScheduleDaughters
+  };
+  recordConditionInput(source, conditionInput);
+  if (acceptMother) {
+    if (!acceptMother.native) throw new TypeError("The original acceptance has no scalar source observation");
+    if (!acceptMother.native(source)) return;
+  }
+  if (producing.kind === "scope-predicate") {
+    return { ...source, conditionPredicate: materializeNativeScalarSource(source) };
+  }
+  return source;
+}
+
 export function materializeNativeScalarSource(source: NativeScalarOperandSource): HpsgSign {
   if (source.kind === "scalar-input") return source.nativeSign;
   if (source.sign) return source.sign;
