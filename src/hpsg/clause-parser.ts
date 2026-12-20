@@ -13597,6 +13597,28 @@ function witnessedSentenceAmount(context: HpsgClauseContext, method: HpsgSign,
       (!procedure || measured.synsem.head.method.headClass === "administration")) return measured;
 }
 
+/** An overt coordinator already selected inside one complete native member
+ * cannot simultaneously create a second receiving port outside that member.
+ * Retain its original typed terminal and source, not its spelling. */
+function selectedLocalConnectives(sign: HpsgSign) {
+  type Marker = NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
+  const chosen = new Map<number, { kind: Marker["coordination"]; tokens: readonly number[] }>();
+  for (const witness of sign.evidence) {
+    if (!witness.coordination || !witness.tokenIndices.length) continue;
+    const at = witness.tokenIndices[0];
+    if (!chosen.has(at)) chosen.set(at, { kind: witness.coordination, tokens: witness.tokenIndices });
+  }
+  return (lexical: HpsgSign) => {
+    const marker = lexical.synsem.cont.coordinationMarker;
+    if (!marker || marker.implicit) return false;
+    const original = chosen.get(lexical.tokens[0].index);
+    if (original?.kind !== marker.coordination || original.tokens.length !== lexical.tokens.length) return false;
+    for (let i = 0; i < original.tokens.length; i++)
+      if (lexical.tokens[i].index !== original.tokens[i]) return false;
+    return true;
+  };
+}
+
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
@@ -13605,13 +13627,17 @@ function groundedSentenceRegion(
   observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => void,
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
-  observeTime?: (time: LocalTimeWitness) => void
+  observeTime?: (time: LocalTimeWitness) => void,
+  complete?: { sign: HpsgSign; receives: ReturnType<typeof selectedLocalConnectives> }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
   let measuredProcedure = false, directionalEnd = -1;
-  let anchored = !!signed, covered = start, witnessed = signed?.closed ? end : start, localInstructionStart = end;
+  const witnessedLocal = complete?.sign.span.start === start && complete.sign.span.end === end &&
+    complete.sign.consumedTokenIndices.length === end - start;
+  let anchored = !!signed || witnessedLocal, covered = start, witnessed = signed?.closed || witnessedLocal ? end : start,
+    localInstructionStart = end;
   const signedAction = signed?.closed?.synsem.valence.instructionActions?.[0];
   let predicateChoices: Map<number, number> | undefined, innerPredicateEnds: Map<number, number> | undefined;
   let localDay = false, localDayConjunction = false, hasLocalReference = false;
@@ -13874,6 +13900,7 @@ function groundedSentenceRegion(
         signed.links.has(cont.coordinationMarker);
       const choiceRange = cont.coordinationMarker?.sourceRange;
       const localPredicateLink = !!choiceRange && predicateChoices?.get(choiceRange.start) === choiceRange.end;
+      const selectedLocalLink = witnessedLocal && !!choiceRange && complete.receives(sign);
       // A possible interior link has to join two actual directional
       // Clocks. Only the closed product below can certify its owner.
       let clockLink = false;
@@ -13906,7 +13933,7 @@ function groundedSentenceRegion(
         if (!selected) return false;
         positionChoice.markers.set(choiceRange.start, { end: choiceRange.end, left: positionChoice.dose, right: positionChoice.dose });
       }
-      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink && !localPredicateLink && !clockLink && !localTimeLink ||
+      if (cont.coordinationMarker?.coordination === "disjunction" && i < localInstructionStart && !localSignedLink && !localPredicateLink && !clockLink && !localTimeLink && !selectedLocalLink ||
           head.schedule?.eventAlternatives?.length ||
           syntax?.kind === "phrase" && syntax.selection.coordination === "disjunction") return false;
       let ownedEvent = !syntax;
@@ -15494,10 +15521,24 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
     const end = marks[i]?.span.start ?? limit;
     if (end <= start) return;
     const bounded = { ...context, limit: end };
-    const local = groundedSentenceRegion(context, starts, start, end, true, true, true, true)
-      ? measuredPhaseDomains(bounded, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start) : undefined;
-    if (local?.openLocalNeeds) return;
-    let term = local?.product ?? closedMeasuredCondition(bounded, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start);
+    let innerConnective = false;
+    for (let j = at; j < internal.length && internal[j].span.start < end; j++) {
+      if (!internal[j].synsem.cont.coordinationMarker) continue;
+      innerConnective = true;
+      break;
+    }
+    // The original completed member, when needed to distinguish a local
+    // connective from an external edge, is read before the lexical coverage
+    // check. A bare scalar does not need that extra evidence.
+    let grounded = !innerConnective && groundedSentenceRegion(context, starts, start, end, true, true, true, true);
+    const local = (innerConnective || grounded) ? measuredPhaseDomains(bounded, starts, UTTERANCE_RULE, UNIFY_ADJACENT, start) : undefined;
+    const actual = innerConnective && local?.product
+      ? { sign: local.product, receives: selectedLocalConnectives(local.product) } : undefined;
+    if (innerConnective && (actual || local?.openLocalNeeds))
+      grounded = groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, actual);
+    if (grounded && local?.openLocalNeeds) return;
+    let term = (grounded ? local?.product : undefined) ?? closedMeasuredCondition(bounded, starts, UNIFY_ADJACENT, UTTERANCE_RULE, start);
     if (!term) {
       // This production already owns a complete measured consequent,
       // including local directional, calendar or route arguments. Pass
@@ -15532,7 +15573,7 @@ function measuredAlternativeWitnesses(context: HpsgClauseContext, starts: Lexica
       const input = internal[at];
       if (input.span.start < start || input.span.end > end) return;
       const coordinate = input.synsem.cont.coordinationMarker;
-      if (coordinate) {
+      if (coordinate && !(term === actual?.sign && actual.receives(input))) {
         if (!predicateConnectors) {
           const selected = new Map<number, { end: number; operator: "any" | "all" }>();
           for (const condition of antecedents ?? []) {
