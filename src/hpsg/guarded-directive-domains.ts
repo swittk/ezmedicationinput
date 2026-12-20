@@ -5713,7 +5713,7 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
       (!sign.span.start && (repeatCadenceNominal(action) || !action.args.length && unmeasuredRepeat(action))
         ? RepeatFields.LeadingChoice : 0) |
       (sign.span.start && context.clinicalCache.immediateSuccessors && repeatChoiceLink(context, sign.span.start - 1) &&
-        repeatCadenceNominal(action) ? RepeatFields.FollowingChoice : 0) |
+        (repeatCadenceNominal(action) || !action.args.length && unmeasuredRepeat(action)) ? RepeatFields.FollowingChoice : 0) |
       (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : 0) |
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
 }
@@ -5783,8 +5783,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   const receiver = fronted ? b : a;
   if (predicate.kind === "scope-predicate" && receiver.kind === "scalar-unification" && receiver.repeatSlots &&
       (repeatPredicateReceiver(receiver.repeatSlots, fronted) ||
-       !fronted && receiver.repeatSlots & RepeatFields.LeadingChoice && receiver.repeatSlots & RepeatFields.Cadence &&
-         !(receiver.repeatSlots & (RepeatFields.Need | RepeatFields.Marked)) && repeatChoiceLink(context, rightEnd)) &&
+       !fronted && !(receiver.repeatSlots & (RepeatFields.Need | RepeatFields.Marked)) &&
+         (receiver.repeatSlots & RepeatFields.FollowingChoice ||
+          receiver.repeatSlots & RepeatFields.LeadingChoice && receiver.repeatSlots & RepeatFields.Cadence &&
+          repeatChoiceLink(context, rightEnd))) &&
       !receiver.elapsedDemand) {
     const selected = selectSchema(fronted ? predicate.traits : receiver.traits,
       fronted ? receiver.traits : predicate.traits, undefined, undefined, true);
@@ -5846,10 +5848,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // A leading procedural Repeat can take its own cadence before OR
   // without borrowing an immediate antecedent from the other branch.
   const choice = !!a.repeatSlots && !!(a.repeatSlots & (RepeatFields.LeadingChoice | RepeatFields.FollowingChoice)) &&
-    b.procedureCadence === "operand" && !terminal &&
-    (a.repeatSlots & RepeatFields.FollowingChoice ? pendingRepeatIndication(context, rightEnd) :
-     !(a.repeatSlots & RepeatFields.Bare) && repeatChoiceLink(context, rightEnd) ||
-     context.clinicalCache.conditionLookahead?.get(rightEnd)?.some(guard => repeatChoiceLink(context, guard.span.end)));
+    b.procedureCadence === "operand" &&
+    (a.repeatSlots & RepeatFields.FollowingChoice ? a.repeatSlots & RepeatFields.Need || pendingRepeatIndication(context, rightEnd) :
+     !terminal && (!(a.repeatSlots & RepeatFields.Bare) && repeatChoiceLink(context, rightEnd) ||
+       context.clinicalCache.conditionLookahead?.get(rightEnd)?.some(guard => repeatChoiceLink(context, guard.span.end))));
   const fields = b.repeatModifier ?? (choice ? RepeatFields.Cadence : RepeatFields.Timing);
   // A limit and cadence together close the repeat. Do not admit a
   // partial schedule ahead of an unbound continuation.

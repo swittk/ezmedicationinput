@@ -22657,7 +22657,7 @@ function projectIndependentActions(context: HpsgClauseContext, input: HpsgActive
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && (scalar.repeatSlots || scalar.elapsedClosed)) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
     const slots = scalar.repeatSlots;
-    const indicatedChoice = slots && slots & RepeatFields.FollowingChoice && slots & RepeatFields.Cadence &&
+    const indicatedChoice = slots && slots & RepeatFields.FollowingChoice &&
       slots & RepeatFields.Need && !(slots & RepeatFields.Marked);
     const marker = selectedSuccessorTime(scalar) ? 8 : indicatedChoice ? 2 : 0;
     const closedMeasuredMember = attachedMeasuredMember(scalar);
