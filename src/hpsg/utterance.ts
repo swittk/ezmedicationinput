@@ -1994,7 +1994,8 @@ function standaloneStep(sign: HpsgSign): boolean {
  * their own receivers. */
 function handlingPredicate(action: AdviceFrame): boolean {
   const semantic = action.predicate.semanticClass!;
-  return action.predicate.lemma !== "stop" && (semantic === "ingest" || semantic === "prepare" || FOLLOWING_STEP_CLASSES.has(semantic));
+  return (semantic === "prepare" || FOLLOWING_STEP_CLASSES.has(semantic)) &&
+    !action.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time);
 }
 
 /** A closed permission or recommendation about handling the medicine, such
@@ -2006,7 +2007,6 @@ function standaloneHandlingAdvice(sign: HpsgSign): boolean {
       cont.clinicalAdjunct || cont.utterance) return false;
   const owner = actions[0];
   return !!owner.modality && !owner.polarity && handlingPredicate(owner) &&
-    !owner.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time) &&
     owner.span.start === sign.tokens[0].sourceStart &&
     owner.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
@@ -25915,8 +25915,7 @@ function baseMarkedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservat
   // A closing care step or warning keeps its own Action too. Without this observation a
   // scheduled recipient cannot reach the terminal delimiter after it.
   const step = owners?.length === 1 ? owners[0] : undefined;
-  if (step && (step.modality ? handlingPredicate(step) &&
-        !step.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time) : independentSafetyAdvice(step) ||
+  if (step && (step.modality ? handlingPredicate(step) : independentSafetyAdvice(step) ||
         FOLLOWING_STEP_CLASSES.has(step.predicate.semanticClass!) && step.force === AdviceForce.Sequence) &&
       !step.polarity && !valence.prn && !valence.instructionWithholding?.length &&
       !cont.condition && !cont.guard &&

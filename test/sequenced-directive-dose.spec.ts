@@ -159,20 +159,26 @@ describe("a scheduled dose before a closing direction and its final period", () 
 
 describe("handling advice after a verbless regimen keeps the dose", () => {
   it.each([
-    "1 tab bid, you may crush the tablet",
-    "1 tab bid. You may crush the tablet.",
-    "1 tab bid, you should shake well",
-    "1 tab bid, may crush tablet"
-  ])("%s", (input) => {
+    ["1 tab bid, you may crush the tablet", "crush", "may"],
+    ["1 tab bid. You may crush the tablet.", "crush", "may"],
+    ["1 tab bid, you should shake well", "shake", "should"],
+    ["1 tab bid, may crush tablet", "crush", "may"]
+  ])("%s", (input, lemma, modality) => {
     const result = parseSig(input);
     expect(result.items).toHaveLength(1);
     expect(result.items[0].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
     expect(result.items[0].fhir.timing?.repeat?.frequency).toBe(2);
+    expect(result.meta.canonical.clauses[0].instructionGraph?.actions).toMatchObject([
+      { predicate: { lemma }, modality }
+    ]);
     expect(result.meta.leftoverText ?? "").toBe("");
   });
 
   it("does not absorb a stopping permission as handling advice", () => {
     const result = parseSig("1 tab bid, you may stop when better");
-    expect(result.items[0].meta.leftoverText).toContain("you may stop when better");
+    expect(result.items).toHaveLength(1);
+    expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(result.fhir[0].timing?.repeat?.frequency).toBe(2);
+    expect(result.meta.canonical.course?.instruction).toBe("1 tab bid, you may stop when better");
   });
 });
