@@ -5322,9 +5322,12 @@ function composeScalarConstraintFields(
         activityDay && (!left.schedule || !left.scopeOwner ||
           left.members > 1 || left.members === 1 && !(left.traits & SIGN_TRAIT_BITS.dose)) ||
         selectedDay && (right.members !== 0 || !right.schedule))) return;
+  // A complete administration note can be internal to the same measured
+  // Action. Its original right boundary remains pending until a later
+  // daughter discharges it; the note cannot satisfy another selected slot.
   if (left.closedInstructionAdjunct || right.closedInstructionAdjunct &&
       (left.members !== 1 || !left.scopeOwner || left.signedNegative || left.pendingStart !== undefined ||
-        (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && left.pendingEnd === sourceEnd &&
+        (left.pendingEnd !== undefined && !(right.closedInstructionAdjunct === "note" && left.pendingEnd >= sourceEnd &&
           !left.materialValence && !left.localArgument && !left.pendingSiteHead)) || !(left.traits & SIGN_TRAIT_BITS.dose) ||
         selected.construction.kind !== "head-adjunct" || selected.construction.headSide !== "left")) return;
   const supplied = right.localArgument?.mode === "operand" ? right.localArgument : undefined;

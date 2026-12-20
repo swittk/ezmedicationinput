@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
+import { AdviceArgumentRole, EventTiming, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
 
 describe("independent event codes after an opaque numeric nominal", () => {
   it.each([["HS", "HS"], ["AC", "AC"], ["PC", "PC"], ["ACM", "ACM"]])(
@@ -32,4 +32,27 @@ describe("independent event codes after an opaque numeric nominal", () => {
       }
     }
   });
+  it.each([
+    ["clinic chime", AdviceArgumentRole.Time, EventTiming.Evening],
+    ["clinic badge", AdviceArgumentRole.Material, undefined],
+  ] as const)("takes scope from the registered noun in %s, not from its spelling", (word, role, eventTiming) => {
+    const note = "stamp label 5-9 K";
+    const p = parseSig("Take 1 tablet " + note + " at " + word + " for 3 days. Take 2 capsules at noon", {
+      instructionConceptMap: { [word]: { code: "caller-noun", display: word, role, eventTiming } },
+    });
+    for (const input of [p.meta.canonical.course!, JSON.parse(JSON.stringify(p.fhir)), JSON.parse(JSON.stringify(p.fhirNext))]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(2);
+      const [first, next] = rows;
+      expect(first.doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      expect(first.timing?.repeat?.when).toEqual(eventTiming ? [eventTiming] : undefined);
+      expect(first.timing?.repeat?.boundsDuration?.value).toBe(eventTiming ? 3 : undefined);
+      expect(first.additionalInstruction?.[0].text).toBe(eventTiming ? note : note + " at " + word + " for 3 days");
+      expect(next.doseAndRate?.[0].doseQuantity?.value).toBe(2);
+      expect(next.timing?.repeat?.when).toEqual(["NOON"]);
+      expect(next.timing?.repeat?.boundsDuration).toBeUndefined();
+      expect(next.additionalInstruction).toBeUndefined();
+    }
+  });
+
 });

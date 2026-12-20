@@ -4160,6 +4160,18 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   ) {
     return true;
   }
+  // A registered Event noun can be new to the bundled vocabulary. Its
+  // complete governed lexical reading, not the preposition or label alone,
+  // tells an adjacent free-text constituent where to stop.
+  if (context.options?.instructionConceptMap && (EVENT_PREPOSITIONS.has(lower) || MEAL_RELATION_BY_TOKEN.has(lower))) {
+    const next = context.tokens[index + 1];
+    if (next && registeredConceptSurfaceState(normalizeTokenLower(next), context.options)) {
+      for (const sign of eventComplementCandidatesAt(context, index)) {
+        const event = sign.synsem.cont.eventSelections?.[0];
+        if (event?.representation === "schedule" && event.timing?.anchors?.length) return true;
+      }
+    }
+  }
   if (CLOCK_LEAD_TOKENS.has(lower)) {
     const next = context.tokens[index + 1];
     const nextLower = next ? normalizeTokenLower(next) : "";

@@ -3835,11 +3835,13 @@ function matchLicensedInstructionBody(
         (fractionNoun === undefined || cursor >= fractionNoun) && isScheduleLead(context, cursor) &&
         !(localGovernor && relationHasGrammarFeature(
           resolveActionRelationSurface(normalizeTokenLower(localGovernor)), "timeComplement"));
-      // A licensed detached directive or complete nominal owns its local
-      // FOR-duration. An arbitrary unknown modifier beside the administration
-      // does not establish that ownership and leaves the typed course intact.
+      // A detached instruction or unframed administration note can own its
+      // immediately following duration. Keep it in the wording rather than
+      // silently assigning a medication course to an unresolved predicate.
+      // A separately introduced Event/cadence already ended the note above.
       if (unresolvedSeparatedBody && bodyTokens.length && scheduleLead &&
-          (FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower) || implicitBodyNominal?.end === cursor) &&
+          (FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower) || implicitBodyNominal?.end === cursor ||
+           unresolvedTail && !consumed.length && !bodyRelation && !selectedFrame) &&
           resolveActionRelationSurface(normalizeTokenLower(token), ["temporal"]) === AdviceRelation.For) {
         const duration = durationNominalAt(context.tokens, cursor, context.limit);
         if (duration) opaqueDurationEnd = cursor + duration.tokens.length;
