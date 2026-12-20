@@ -2309,6 +2309,14 @@ function retainsPositiveSiteOwner(context: HpsgClauseContext | undefined, action
 const governedScalarClockRule = timeOfDayRule();
 const governedScalarClocks = new WeakMap<HpsgClauseContext, Map<number, readonly HpsgSign[]>>();
 
+function governedClocksAt(context: HpsgClauseContext, at: number) {
+  let cache = governedScalarClocks.get(context);
+  if (!cache) governedScalarClocks.set(context, cache = new Map());
+  let clocks = cache.get(at);
+  if (clocks === undefined) cache.set(at, clocks = governedScalarClockRule.match(context, at));
+  return clocks;
+}
+
 /** Only a complete registered Clock and its optional finite Course can
  * occupy an unrecorded suffix of the selected measured recipient. */
 function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, end: number): boolean {
@@ -2320,11 +2328,7 @@ function boundedRecipientTimingSuffix(context: HpsgClauseContext, at: number, en
   };
   if (at >= context.limit) return false;
   if (courseEndsAt(at)) return true;
-  let cache = governedScalarClocks.get(context);
-  if (!cache) governedScalarClocks.set(context, cache = new Map());
-  let clocks = cache.get(at);
-  if (clocks === undefined) cache.set(at, clocks = governedScalarClockRule.match(context, at));
-  for (const clock of clocks) {
+  for (const clock of governedClocksAt(context, at)) {
     const schedule = clock.synsem.head.schedule, positions = clock.synsem.valence.temporal?.clocks;
     if (clock.span.start !== at || clock.warnings?.length || schedule?.timeOfDay?.length !== 1 ||
         schedule.when?.length || positions?.length !== 1 || positions[0].owner ||
@@ -2742,8 +2746,8 @@ export function markedScheduleObservation(sign: HpsgSign, context?: HpsgClauseCo
   return readScalarConstraint(sign, false, context, true);
 }
 
-/** This Method selects an unmeasured Site or Material. Its own
- * compound Time or a separate Cadence can still follow the nominal. */
+/** A separate recurrence belongs to the original procedure. Only
+ * keep the nominal open across it for an actual following Clock. */
 function selectedMethodNominal(sign: HpsgSign, context?: HpsgClauseContext): boolean {
   const { head, valence } = sign.synsem;
   if (!context || sign.type !== "method-sign" || head.method?.requiresPreparation ||
@@ -2754,9 +2758,12 @@ function selectedMethodNominal(sign: HpsgSign, context?: HpsgClauseContext): boo
       nominal.span.start < sign.tokens[sign.tokens.length - 1].sourceEnd ||
       nominal.role !== AdviceArgumentRole.Site && nominal.role !== AdviceArgumentRole.Material) return false;
   if (!time) {
+    if (!head.method?.procedureHead || nominal.role !== AdviceArgumentRole.Site || nominal.span.end !== owner.span.end) return false;
     const next = exactSourceTokenIndex(context.tokens, "ends", nominal.span.end) + 1;
-    return !!head.method?.procedureHead && nominal.role === AdviceArgumentRole.Site && nominal.span.end === owner.span.end &&
-      next > 0 && next < context.limit && closedCadenceNominalEnd(context, next) !== undefined;
+    if (next <= 0 || next >= context.limit) return false;
+    const at = closedCadenceNominalEnd(context, next);
+    return at !== undefined && at < context.limit && governedClocksAt(context, at).some(clock =>
+      clock.span.start === at && !clock.warnings?.length && !!clock.synsem.head.schedule?.timeOfDay?.length);
   }
   if (time.role !== AdviceArgumentRole.Time || time.relation !== AdviceRelation.On || !time.span ||
       time.span.start < nominal.span.end || time.span.end !== owner.span.end) return false;
