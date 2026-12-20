@@ -6498,7 +6498,9 @@ export function composeScopePredicateConstraint(
       target.procedureCadence!, target.localCalendarSlots)));
   if (procedure) return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(scoped, true)));
   const received = retainRegisteredFollowUp(scoped, !!target.followUp);
-  if ((localFollowUp || directive && !!target.signedNegative && !!predicate.localPredicate) &&
+  // A fronted follow-up already exposes its original recipient/demand.
+  // Only the newly closed postfix body needs the exposed local linker.
+  if (!leftPredicate && (localFollowUp || directive && !!target.signedNegative && !!predicate.localPredicate) &&
       target.members > 0 && !(target.traits & SIGN_TRAIT_BITS.dose) &&
       !target.schedule && !target.prn && !target.preparationBinding)
     return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(received, true)));
