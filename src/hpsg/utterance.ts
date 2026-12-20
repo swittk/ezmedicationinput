@@ -8236,9 +8236,13 @@ function frontedCommandOperand(sign: HpsgSign): true | undefined {
 
 /** The same lexical licenses admit a possible juxtaposition in
  * the ranked forest and in the ordinary binary production. */
+function unheadedUnitDose(head: HpsgSynsem["head"]): boolean {
+  return !head.method && !!head.dose?.unit;
+}
+
 function juxtapositionOperand(sign: HpsgSign): boolean {
   return independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) ||
-    !sign.synsem.head.method && !!sign.synsem.head.dose?.unit && !!sign.synsem.valence.site?.coding?.code ||
+    unheadedUnitDose(sign.synsem.head) && !!sign.synsem.valence.site?.coding?.code ||
     !!sign.synsem.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays?.length &&
       !!sign.synsem.valence.temporal?.clocks?.some(clock => clock.owner?.polarity === AdvicePolarity.Negate) ||
     preparationSource(sign.synsem) || timedSupport(sign.synsem) ||
@@ -24187,6 +24191,8 @@ interface ScalarAdministrationReceivingRead {
   /** The original Method is selected, with no Amount provided. */
   readonly unmeasured?: true;
   readonly selectedSiteRange?: TextRange;
+  readonly unheadedUnitDose?: boolean;
+  readonly codedSite?: boolean;
   readonly unmeasuredObject?: TextRange;
   readonly requiredSite?: TextRange;
   readonly positionNominal?: { readonly span: TextRange; readonly role: AdviceArgumentRole };
@@ -24267,6 +24273,7 @@ interface ScalarRecipientReceivingRead {
   readonly eventRange?: TextRange;
   readonly coordinationMarker?: ScalarCoordinationReceivingRead["marker"];
   readonly siteRange?: TextRange;
+  readonly codedSite?: boolean;
   readonly siteSource?: TextRange;
   readonly clockRange?: TextRange;
   readonly selectedCadenceRange?: ScalarCadenceRange;
@@ -24345,6 +24352,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
   const cadence = read.boundCadence, prn = read.boundPrn, course = read.boundCourse, dose = read.doseRange;
   const indication = ownsPreposedMeasuredIndication(read, range.start, range.end);
   const juxtaposition = !read.followUp && !!dose && (read.timed || indication ||
+    !read.bound && !!read.unheadedUnitDose && !!read.codedSite ||
     !!read.bound && (!!cadence && dose.end <= cadence.start && cadence.end <= range.end ||
       !!prn && dose.end <= prn.start && prn.end <= range.end)) ||
     indicatedBareAmountRange(read.indicationRange, dose, range,
@@ -24372,6 +24380,8 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.selectedSiteRange ? "|site:" + read.selectedSiteRange.start + ":" + read.selectedSiteRange.end : "") +
+    (read.unheadedUnitDose ? "|unit-dose" : "") +
+    (read.codedSite ? "|coded-site" : "") +
     (read.positionNominal ? "|position-nominal:" + read.positionNominal.role + ":" + read.positionNominal.span.start + ":" + read.positionNominal.span.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
     (read.requiredTime ? "|open-time:" + read.requiredTime.start + ":" + read.requiredTime.end : "") +
@@ -24628,6 +24638,7 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
   return scalarRecipientReceiving({ kind: "scalar-recipient", key: "", timed: independentlyTimed(sign),
     dimensions: scalarModifierDimensions(sign), eventRange, coordinationMarker: marker,
     siteSource: valence.site.lookupRequest?.isProbe ? sourceRange(sign) : undefined, siteRange: valence.site.range,
+    codedSite: !!valence.site.coding?.code,
     clockRange, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
     selectedPrnRange: valence.prn?.enabled && !valence.prn.conditional ? valence.prn.sourceRange : undefined,
     selectedCourseRange: course, dosePeriodMaxRange, doseAdminMaxRange,
@@ -24641,7 +24652,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
   return { ...read, key: "scalar-recipient:" + Number(read.timed) + ":" + read.dimensions + ":" + Number(read.recurring) + ":" +
       Number(read.route) + ":" + weekdayPositionKey(read.position) + ":" +
       (read.eventRange?.start ?? "") + ":" + (read.eventRange?.end ?? "") + ":" +
-      (read.siteRange?.start ?? "") + ":" + (read.siteRange?.end ?? "") + ":" +
+      (read.siteRange?.start ?? "") + ":" + (read.siteRange?.end ?? "") + ":" + Number(!!read.codedSite) + ":" +
       (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
       (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" +
@@ -24934,6 +24945,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     independentPhaseOrigin: timing?.independentPhaseOrigin ? true : undefined,
     dimensions: scalarModifierDimensions(sign), timed: independentlyTimed(sign),
     hasClock: !!sign.synsem.head.schedule?.timeOfDay?.length, doseRange: doseSource(sign),
+    unheadedUnitDose: !bound && unheadedUnitDose(sign.synsem.head),
     indicationEligible: indicatedBareAmountEligible(sign.synsem), guarded,
     indicationRange: indication,
     left: bound ? left | UtteranceRole.TreatmentIndex : left, right, constraints }, sign.span.start, sign.span.end);
@@ -25828,6 +25840,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         source.traits & SIGN_TRAIT_BITS.dose && source.traits & SIGN_TRAIT_BITS.site &&
         !(administration.dimensions & recipient.dimensions)) {
       return scalarAdministrationReceiving(context, { ...administration,
+        codedSite: administration.codedSite || recipient.codedSite,
         dimensions: administration.dimensions | recipient.dimensions,
         timed: administration.timed || recipient.timed,
         hasClock: administration.hasClock || !!recipient.hasClock }, start, end);
