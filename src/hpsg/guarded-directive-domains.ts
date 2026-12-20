@@ -11,7 +11,7 @@ import { isClockTimeArgument, isWeekdayTimeArgument } from "../action-complement
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
-import { actionValencesEndingAtHead, actionValencesEndingAtSource, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
+import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
 import { qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unboundConjunctiveClockPositions, directRepeatNominal } from "./action-scope";
 import { modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
@@ -5959,7 +5959,17 @@ function witnessedFrontedTarget(context: HpsgClauseContext, start: number, body:
 function frontedConsequentMarker(context: HpsgClauseContext, start: number, predicateEnd: number, body: number): boolean {
   if (start === 0 || afterSentenceBoundary(context, start)) return true;
   const selected = context.clinicalCache.frontedDirectiveAt?.[start];
-  return selected?.start === start && selected.predicateBodyEnd === predicateEnd && selected.body === body;
+  if (selected?.start === start && selected.predicateBodyEnd === predicateEnd && selected.body === body) return true;
+  const previous = context.tokens[start - 1], next = context.tokens[body];
+  if (!previous || !next) return false;
+  // A newly measured Action can have an embedded fronted predicate even
+  // when there is no parallel clause partition. Observe both exact
+  // registered Amount owners; the original Scope still selects its target.
+  const prior = actionValencesEndingAtSource(context, previous.sourceEnd);
+  if (!prior.some(owner => owner.attachmentClass === "administration" && owner.dose)) return false;
+  for (const owner of coveringActionValences(context, next.sourceStart, next.sourceEnd))
+    if (owner.frame.span.start === next.sourceStart && owner.attachmentClass === "administration" && owner.dose) return true;
+  return false;
 }
 
 function afterSentenceBoundary(context: HpsgClauseContext, start: number): boolean {
