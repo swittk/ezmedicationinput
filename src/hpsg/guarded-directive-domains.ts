@@ -5192,6 +5192,11 @@ function measuredProcedureStep(value: ScalarUnificationConstraint, step: NonNull
   return { ...value, measuredProcedureStep: step, key, countFreeKey: key };
 }
 
+function scheduledWithAdvice(result: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = result.key + "|scheduled-with-advice";
+  return { ...result, scheduledWithAdvice: true, key, countFreeKey: key };
+}
+
 function boundProcedureAdvice(value: ScalarConstraintFields): boolean {
   return value.localProcedureActivity === "bound" && !!value.ownsProcedureActivities &&
     !!value.independentAdvice && value.directiveCoordination === "ancillary" && value.members === 1;
@@ -5214,6 +5219,23 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
     const traits = site ? a.traits | SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement : a.traits;
     return measuredProcedureStep(scalarConstraint(schema, traits, a.route, a.schedule, false, false,
       a.clause, a.members + 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), site ? "site" : "activity");
+  }
+  // Only completeExplicitProhibition supplies this unmodified signed
+  // Action. Its own negation cannot govern the preceding dose or cadence.
+  if (b.kind === "scalar-unification" && b.displacedClock === "signed-recipient" &&
+      b.signedNegative && b.members === 1 && signedConjunct(b) && !b.measuredProhibition &&
+      a.kind === "scalar-unification" && a.members === 1) {
+    const prohibited = receivesProhibitionModifier(a) &&
+      a.measuredProhibition === (ProhibitionSlot.Head | ProhibitionSlot.Cadence);
+    if (prohibited || independentMeasuredRecipient(a) && a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
+      const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+      if (schema?.construction.kind === "procedure-sequence" && schema.construction.operation === "unify") {
+        const result = scalarConstraint(schema, a.traits | b.traits, a.route, a.schedule, false, false,
+          a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false,
+          undefined, undefined, prohibited ? "target" : undefined, prohibited || undefined);
+        return prohibited ? result : scheduledWithAdvice(result);
+      }
+    }
   }
   // A closed follow-up already owns its arguments. An elapsed interval does
   // not need to occupy a calendar slot to remain on that Action.
@@ -5240,8 +5262,7 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
           !b.signedNegative && !b.preparationBinding && !b.schedule && !b.prn && !b.cycle &&
           b.pendingEnd === undefined && b.pendingStart === undefined && !(b.traits & SIGN_TRAIT_BITS.dose) &&
           a.schedule && !a.prn && !a.cycle && !a.signedNegative) {
-        const key = result.key + "|scheduled-with-advice";
-        return { ...result, scheduledWithAdvice: true, key, countFreeKey: key };
+        return scheduledWithAdvice(result);
       }
       return result;
     }
