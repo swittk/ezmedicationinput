@@ -2638,6 +2638,14 @@ export function selectedUnresolvedEventTiming(
     // uncoded. Preserve the cadence for review without inventing an
     // unrestricted executable time for that selected administration.
     if (time.authoredPhrase && time.span?.start === event.source.start && time.span.end === event.source.end) {
+      // An exact measure on a registered qualitative meal describes
+      // the advice itself. It does not require a scheduled meal anchor.
+      const only = event.daughters.length === 1 ? event.daughters[0] : undefined;
+      if (only?.nominal.kind === "qualified-meal" && only.nominal.argument?.role === AdviceArgumentRole.MealState &&
+          only.nominal.argument.conceptId && !only.nominal.event && !only.nominal.modifiedMealState &&
+          !only.unresolved && !only.recurring && !only.cadence && !only.immediateSource &&
+          only.quantity?.minutes !== undefined && !only.quantity.bound && !only.quantity.comparator &&
+          (only.relation === AdviceRelation.Before || only.relation === AdviceRelation.After)) continue;
       for (const daughter of event.daughters) {
         const measure = daughter.quantity;
         if (measure && (measure.minutes === undefined || daughter.unresolved && measure.bound === "maximum")) return event;
