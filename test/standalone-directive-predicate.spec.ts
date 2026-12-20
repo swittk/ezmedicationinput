@@ -44,3 +44,34 @@ it("does not apply the follow-up condition to either neighboring dose", () => {
     expect(rows[1].syntax?.instructionGraph?.relations ?? []).toHaveLength(0);
   }
 });
+
+it.each([
+  ["Take 1 tablet if dizzy, call your doctor.", true, "call", "doctor"],
+  ["Take 1 tablet, if dizzy call your doctor.", false, "call", "doctor"],
+  ["Take 1 tablet, if dizzy, call your doctor.", false, "call", "doctor"],
+  ["Take 1 tablet then if dizzy, call your doctor.", false, "call", "doctor"],
+  ["Take 1 tablet if dizzy, wardpage the clinic.", true, "wardpage", "clinic"],
+  ["กิน 1 เม็ดถ้าเวียนศีรษะ, โทรหาคลินิก", true, "call", "clinic"],
+] as const)("distinguishes the indicated dose from an independently conditioned directive: %s",
+  (source, indicatedDose, action, target) => {
+    const p = parseSig(source, provider);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const copy = JSON.parse(JSON.stringify(wire));
+      const rows = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      const row = rows[0], graph = row.syntax?.instructionGraph;
+      expect(row.amounts?.[0]?.quantity.value).toBe(1);
+      expect(!!row.asNeeded).toBe(indicatedDose);
+      expect(graph?.actions).toHaveLength(1);
+      expect(graph?.actions[0]).toMatchObject({ predicate: { lemma: action },
+        args: [{ role: "object", conceptId: target }] });
+      const scoped = graph?.relations?.find(edge => edge.kind === "if");
+      if (indicatedDose) {
+        expect(scoped).toBeUndefined();
+        expect(JSON.stringify(copy)).toContain('"404640003"');
+      } else {
+        expect(scoped).toMatchObject({ toActionIndex: 0, condition: { coding: { code: "404640003" } } });
+      }
+    }
+  });

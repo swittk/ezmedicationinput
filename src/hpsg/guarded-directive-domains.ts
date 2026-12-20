@@ -5025,7 +5025,7 @@ function measuredActionWithIndependentAdvice(a: IndependentActionInput, b: Indep
   }
   // A closed follow-up already owns its arguments. An elapsed interval does
   // not need to occupy a calendar slot to remain on that Action.
-  if (a.kind === "scalar-unification" && independentMeasuredRecipient(a) && b.kind === "scalar-unification" &&
+  if (independentMeasuredRecipient(a) && b.kind === "scalar-unification" &&
       (b.independentAdvice || b.followUp) && (b.members === 1 && b.directiveCoordination === "ancillary" ||
         b.directiveCoordination === "marked-ancillary" && b.pendingActionOperator !== "disjunction" &&
           (b.members === 1 || !b.scopeOwner && !b.directiveScope && !b.signedNegative &&
@@ -6285,7 +6285,10 @@ export function composeScopePredicateConstraint(
     target.kind === "scalar-unification" && target.members === 1 &&
     (target.independentAdvice || target.followUp && (isolatedTarget && leftPredicate || localSuffix)) &&
     (target.procedureCadence === "owner" || target.procedureCadence === "bound");
-  const localFollowUp = target.followUp && (localAntecedent ||
+  // A marked predicate can take the next follow-up only when it starts a
+  // command. A delimiter after the predicate alone also separates a
+  // complete indicated dose from an independent follow-up.
+  const localFollowUp = target.followUp && (localAntecedent && (!predicate.marked || fronted) ||
     !leftPredicate && predicate.clinical && predicate.localPredicate && !predicate.marked && !predicate.leadingDelimiter &&
     target.kind === "scalar-unification" && target.members === 1 && target.procedureCadence === "owner" &&
     !target.schedule && !target.prn && !target.signedNegative);
@@ -8438,7 +8441,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           leftScalar.kind !== "scope-predicate" && !!leftScalar.localProcedureAnchor &&
           rightScalar.kind !== "scope-predicate" && rightScalar.localProcedureActivity === "open" &&
           independentActivityAnchor(context, start, _split),
-          leftScalar.kind === "scope-predicate" && witnessedFrontedTarget(context, start, _split, end));
+          leftScalar.kind === "scope-predicate" && (witnessedFrontedTarget(context, start, _split, end) ||
+            leftScalar.marked && rightScalar.kind !== "scope-predicate" && rightScalar.followUp &&
+            directiveSurfaceLicensed(context.tokens, start)));
         if (result?.kind === "scalar-unification" && result.type === "clause-sign" && !result.members &&
             !result.prn && !result.cycle && leftScalar.kind === "scalar-unification" && rightScalar.kind === "scalar-unification") {
           const clock = leftScalar.calendarDay === "governed" ? rightScalar : rightScalar.calendarDay === "governed" ? leftScalar : undefined;
