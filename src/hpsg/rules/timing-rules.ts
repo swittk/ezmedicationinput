@@ -3263,7 +3263,7 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
 
 /** The registered maximum reading used by both the lexical daughter
  * and its outstanding recipient dependency. */
-function authoredOccurrenceMaximumAt(context: HpsgClauseContext, start: number,
+export function authoredOccurrenceMaximumAt(context: QuantityLexicalContext, start: number,
   lower = normalizeTokenLower(context.tokens[start]),
   relation = resolveActionRelationSurface(lower, ["temporal"])) {
   const at = relation === AdviceRelation.For ? courseOccurrenceBoundStart(context.tokens, start) : start;

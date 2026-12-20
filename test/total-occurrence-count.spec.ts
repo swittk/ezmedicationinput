@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSig } from "../src";
+import { importCanonicalCourse, parseSig } from "../src";
 
 describe("a measured total of occurrences", () => {
   it.each([
@@ -20,4 +20,22 @@ describe("a measured total of occurrences", () => {
     expect(fhir.asNeededFor?.map(reason => reason.text)).toEqual(["pain"]);
     expect(meta.leftoverText).toBeUndefined();
   });
+});
+
+it("keeps a provider-coded recipient and the method's own amount before a separate upper bound", () => {
+  const code = { system: "urn:clinic:example", code: "target-17" };
+  const parsed = parseSig("Instill 1 drop in clinicarm for up to three doses", {
+    siteCodeMap: { clinicarm: { text: "clinicarm", coding: code } }
+  });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const member = members[0];
+    expect(member.method?.text).toBe("Instill");
+    expect(member.target?.coding).toContainEqual(expect.objectContaining(code));
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+    expect(member.schedule?.recurrence?.count).toBeUndefined();
+    expect(member.schedule?.recurrence?.countMax).toBe(3);
+  }
 });
