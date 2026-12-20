@@ -907,7 +907,10 @@ export function frameWithCanonicalPrimaryContext(
     if ((arg.role === AdviceArgumentRole.Site || currentDestination) && site) {
       const text = site.text ?? site.coding?.display ?? site.coding?.code ?? "";
       const currentTranslations = site.i18n ?? site.coding?.i18n;
-      if (arg.role === AdviceArgumentRole.Site && (arg.text !== site.text ||
+      // A selected object can include a determiner outside the coded Site.
+      // Keep its lexical wording when both the head and the coding agree.
+      const sameHead = arg.text === site.text || !!site.coding?.code && !!site.text && arg.normalized === site.text;
+      if (arg.role === AdviceArgumentRole.Site && (!sameHead ||
           arg.coding?.code !== site.coding?.code || arg.coding?.system !== site.coding?.system)) {
         changed = true;
         args.push({ ...arg, text, normalized: text, conceptId: undefined,
