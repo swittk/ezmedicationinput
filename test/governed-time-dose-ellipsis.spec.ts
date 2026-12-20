@@ -65,3 +65,27 @@ it("does not turn a possible civil hour into an inherited dose", () => {
     expect(coded).toEqual([1]);
   }
 });
+
+it.each([
+  [". Take 3 mL daily.", [3], undefined],
+  [". Do not chew or swallow twice daily.", [], "swallow"],
+  [". If dizzy call the clinic.", [], "call"]
+] as const)("keeps both clinically timed amounts before an independent instruction%s", (tail, laterAmounts, laterAction) => {
+  const parsed = parseSig("Take 1 tablet at noon and 2 tablets at bedtime" + tail);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+    expect(rows.flatMap(row => row.amounts ?? []).map(amount => amount.quantity.value)).toEqual([1, 2, ...laterAmounts]);
+    expect(rows.slice(0, 2).map(row => row.schedule?.recurrence?.anchors)).toEqual([["NOON"], ["HS"]]);
+    if (laterAction === "swallow") {
+      for (const row of rows) {
+        const action = row.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === laterAction);
+        expect(action?.polarity).toBe("negate");
+        expect(action?.args.find(argument => argument.role === "time")?.coding?.code).toBe("BID");
+      }
+    } else if (laterAction === "call") {
+      expect(rows[2].syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["call"]);
+      expect(rows[2].amounts ?? []).toEqual([]);
+    }
+  }
+});

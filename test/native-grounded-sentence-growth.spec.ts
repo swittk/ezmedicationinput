@@ -450,3 +450,50 @@ it("does not rebracket closed timed procedures with independent medication appoi
     previous = counts;
   }
 }, 30_000);
+
+it("folds measured conjunctions with independently authored shared advice without multiplying derivations", () => {
+  const unrelated: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const id = "nonincidentwardaction" + i;
+    unrelated[id] = { code: id, display: id, semanticClass: "observe", procedural: true,
+      definesDose: false, argumentParser: "object-duration", realizer: "object-duration" };
+  }
+  const metrics = ["edges", "constructivePairs", "sourceReceiverAttempts"] as const;
+  const measurements: number[][] = [];
+  for (const [trial, instructionActionMap] of [undefined, unrelated].entries()) {
+    let depth = 0;
+    for (const width of [2, 4, 8]) {
+      observations.length = 0;
+      const groups: string[] = [], amounts: number[][] = [];
+      for (let i = 0; i < width; i++) {
+        groups.push("Take " + (i + 1) + " tablet at noon and take " + (i + 2) +
+          " tablets at bedtime. Do not chew or swallow twice daily.");
+        amounts.push([i + 1], [i + 2]);
+      }
+      const parsed = parseSig(groups.join(" "), instructionActionMap ? { instructionActionMap } : undefined);
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      const counts = metrics.map(metric => {
+        let count = 0;
+        for (const sample of observations) count += sample[metric];
+        expect(count).toBeGreaterThan(0);
+        return count;
+      });
+      if (trial) expect(counts).toEqual(measurements[depth]);
+      else measurements.push(counts);
+      depth++;
+      for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+        const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(row => row.amounts?.map(a => a.quantity.value))).toEqual(amounts);
+        for (const row of rows) {
+          const warnings = row.syntax?.instructionGraph?.actions.filter(action => action.polarity === "negate");
+          expect(warnings?.map(action => action.predicate.lemma)).toEqual(["chew", "swallow"]);
+          expect(warnings?.[1].args.find(argument => argument.role === "time")?.coding?.code).toBe("BID");
+        }
+      }
+    }
+  }
+  for (let i = 0; i < metrics.length; i++) {
+    const small = measurements[0][i], medium = measurements[1][i], large = measurements[2][i];
+    expect(large - medium, metrics[i]).toBeLessThanOrEqual(2 * (medium - small) + 3);
+  }
+}, 30_000);

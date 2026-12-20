@@ -208,6 +208,8 @@ function available(context: HpsgClauseContext, start: number, end: number): bool
  * in this clause, independently of the derivation that requested it.
  * An authored Action argument is a separate owner until WITH selects it. */
 const dictionaryNominals = new WeakMap<HpsgClauseContext, Map<number, AdviceArgument>>();
+// Preserve the declaration on its exact lexical occurrence, not on the public argument.
+const dictionaryTimings = new WeakMap<AdviceArgument, EventTiming>();
 function nominalArgument(context: HpsgClauseContext, start: number, end: number): AdviceArgument | undefined {
   const position = start * (context.tokens.length + 1) + end;
   let words = dictionaryNominals.get(context);
@@ -230,6 +232,8 @@ function nominalArgument(context: HpsgClauseContext, start: number, end: number)
     if (!concept) return resolveAdviceNominalArgument(canonical, text);
   }
   const argument = argumentFromConceptDefinition(concept, text);
+  if (concept.role === AdviceArgumentRole.Time && concept.eventTiming !== undefined)
+    dictionaryTimings.set(argument, concept.eventTiming);
   if (!words) dictionaryNominals.set(context, words = new Map());
   words.set(position, argument);
   return argument;
@@ -494,9 +498,17 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
           argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
       // Registered Time nominals need not have an executable EventTiming code.
       // Their actual Before/After governor and Action select scope in the chart.
-      else if (argument?.role === AdviceArgumentRole.Time && !(localTime && end === start + 1) &&
-          !result.some(nominal => nominal.end === end && nominal.argument?.role === AdviceArgumentRole.Time))
-        result.push({ start, end, kind: "event", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
+      else if (argument?.role === AdviceArgumentRole.Time && !(localTime && end === start + 1)) {
+        const timing = dictionaryTimings.get(argument);
+        let known = false;
+        for (const nominal of result) {
+          if (nominal.end === end && nominal.argument?.role === AdviceArgumentRole.Time &&
+              (timing === undefined || nominal.event?.timing === timing)) { known = true; break; }
+        }
+        if (!known) result.push({ start, end, kind: "event", argument, lead,
+          ...(timing === undefined ? {} : { event: { timing, length: end - start } }),
+          specificity: nominalSpecificity(context, nominalStart, end, 1) });
+      }
       else if (argument && (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
           !result.some(nominal => nominal.end === end && nominal.argument?.role === argument.role &&
             nominal.argument.conceptId === argument.conceptId))

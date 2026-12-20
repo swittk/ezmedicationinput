@@ -13693,14 +13693,35 @@ function groundedSentenceRegion(
         // Both endpoints are source-backed within this local region. The
         // registered mother must accept this exact conjunction and actual
         // scalar daughter; the conjunction itself supplies no recipient.
-        for (const { sign: member } of starts[sign.span.end] ?? []) {
-          if (!member || member.span.end > end || !member.synsem.head.dose?.unit ||
-              member.synsem.head.dose.defaulted || member.synsem.head.dose.unresolvedAmount ||
-              member.synsem.head.dose.attachmentClass === "procedure") continue;
+        for (const { sign: daughter } of starts[sign.span.end] ?? []) {
+          if (!daughter || daughter.span.end > end) continue;
+          let member: HpsgSign | undefined = daughter;
+          const { method, dose } = daughter.synsem.head;
+          const frame = daughter.synsem.valence.instructionActions?.[0];
+          if (!dose && observeLocalProduct && method?.headClass === "administration" && !method.doseReference &&
+              frame && !frame.polarity && !frame.modality && selectedActionOwnsMethod(frame, method)) {
+            member = undefined;
+            const owner = selectedActionOrigin(frame);
+            for (const { sign: amount } of starts[daughter.span.end] ?? []) {
+              if (!amount || amount.span.end > end || selectedAmountGovernor(amount) !== owner) continue;
+              const measured = registeredNativeDaughter(UNIFY_ADJACENT, context, daughter, amount);
+              const binding = measured?.synsem.head.dose?.actionBinding;
+              const governor = binding?.administration ?? binding?.frame;
+              if (!measured || !binding || binding.preparation || !governor ||
+                  binding.argument !== amount.synsem.head.dose?.actionBinding?.argument ||
+                  selectedActionOrigin(governor) !== owner) continue;
+              if (member && !equalStructuredValues(member.synsem, measured.synsem)) return false;
+              member = measured;
+            }
+          }
+          const measured = member?.synsem.head.dose;
+          if (!member || !measured?.unit || measured.defaulted || measured.unresolvedAmount ||
+              measured.attachmentClass === "procedure") continue;
           const selected = registeredNativeDaughter(UTTERANCE_RULE, context, sign, member);
           if (selected?.synsem.cont.utterance?.pending?.sourceRange.start === marker.sourceRange.start &&
               selected.synsem.cont.utterance.pending.sourceRange.end === marker.sourceRange.end) {
             localConjunction = true;
+            if (member !== daughter) witnessed = Math.max(witnessed, member.span.end);
             observeLocalProduct?.("coordination");
             break;
           }
@@ -14461,10 +14482,22 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (!value || value.pending || sign.synsem.nonlocal?.scopeRequirements?.length || sign.warnings?.length)
         return false;
       if (timeChoices.size && !retainsTimeChoices(value)) return false;
+      // A genuine native shared adjunct publishes one signed declaration
+      // to several linked recipients. Validate original attachment scope,
+      // not uniqueness of the copies on individual recipients.
+      const shared = new Map<AdviceFrame, { from: number; to: number }>();
+      for (const scope of value.adjuncts ?? []) {
+        for (const action of scope.synsem.valence.instructionActions ?? []) {
+          const owner = selectedActionOrigin(action);
+          if (!signedOwners.has(owner)) continue;
+          if (action.polarity !== AdvicePolarity.Negate || shared.has(owner)) return false;
+          shared.set(owner, scope);
+        }
+      }
       const seen = new Set<AdviceFrame>();
       let retainedEvents = 0;
-      for (const recipient of value.members) {
-        const required = localEvents.get(recipient.sourceRange.start);
+      for (let i = 0; i < value.members.length; i++) {
+        const recipient = value.members[i], required = localEvents.get(recipient.sourceRange.start);
         if (required) {
           if (recipient.sourceRange.end < required.end || !ownsLocalEvent(recipient.synsem, required.witness, true)) return false;
           retainedEvents++;
@@ -14472,7 +14505,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         for (const action of recipient.synsem.valence.instructionActions ?? []) {
           const owner = selectedActionOrigin(action);
           if (!signedOwners.has(owner)) continue;
-          if (action.polarity !== AdvicePolarity.Negate || seen.has(owner)) return false;
+          if (action.polarity !== AdvicePolarity.Negate) return false;
+          const scope = shared.get(owner);
+          if (scope ? i < scope.from || i > scope.to : seen.has(owner)) return false;
           seen.add(owner);
         }
       }
