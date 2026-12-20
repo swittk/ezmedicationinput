@@ -24663,7 +24663,10 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context, true);
   const course = selectedScalarCourseRange(sign.synsem);
   const nominal = source.selectedMethodNominal ? action?.args[0] : undefined;
-  if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead && !nominal && !selectedProcedureTime) ||
+  const manner = action && source.pendingSiteHead && source.pendingSiteHead === selectedActionOrigin(action) &&
+    source.localArgument?.mode === "required" && mannerBeforeSelectedSite(action);
+  if (!method || head.dose || !object && (method.headClass !== "administration" ||
+      method.procedureHead && !nominal && !selectedProcedureTime && !manner) ||
       method.requiresPreparation || !action ||
       !selectedActionOwnsMethod(action, method) || closure.heads.length !== 1 ||
       action.polarity || action.modality && !selectedProcedureTime || valence.instructionActions?.length !== 1 ||
@@ -24684,7 +24687,6 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   let requiredIndication: TextRange | undefined;
   if (!closure.closed) {
     const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-    const manner = source.pendingSiteHead === selectedActionOrigin(action) && mannerBeforeSelectedSite(action);
     for (const argument of action.args) {
       const range = argument.span;
       if (!range || range.end <= end) continue;
@@ -31912,6 +31914,17 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return value;
     }
   }
+  // An explicit phase or alternative keeps the closed Method with its Site.
+  // The original Utterance still owns the link and the preceding Amount.
+  if ((left.stage === "sequence-marker" || left.stage === "alternative-marker") &&
+      state.members === 1 && retainsScalarMemberMarker(active, left) &&
+      right.stage === "scalar-source" && right.source.kind === "scalar-unification" &&
+      right.source.members === 1 && right.source.scopeOwner && right.source.pendingEnd === undefined &&
+      right.receiving?.kind === "scalar-administration" && right.receiving.unmeasured &&
+      right.receiving.directiveClosed && !right.receiving.incoming && !right.receiving.outgoing &&
+      right.receiving.selectedSiteRange?.end === context.tokens[end - 1].sourceEnd &&
+      state.pending?.sourceRange.end === context.tokens[split - 1].sourceEnd)
+    return right;
   if ((left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
       left.stage === "conjunction-marker" && right.stage === "scalar-source" && right.source.selectedProcedureSite === "closed" ||
       left.stage === "sequence-marker" && (named(right) || right.stage === "procedure-program-observation" ||

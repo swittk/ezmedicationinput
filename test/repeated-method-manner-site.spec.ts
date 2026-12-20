@@ -47,6 +47,27 @@ describe("repeated administration with a selected Manner and Site", () => {
     expect(parsed.fhir[1].doseAndRate?.[0]?.doseQuantity?.value).not.toBe(1);
   });
 
+  it.each([
+    ["; then apply thinly", "sequence"],
+    [" or apply thinly", "alternative"],
+    ["; reapply gently", "independent"]
+  ])("keeps the authored link in %s", (link, kind) => {
+    const source = "Apply 1 g cream BID" + link + " to affected area";
+    expect(parseClauseSign(source).synsem.cont.utterance?.links).toMatchObject([{ kind, from: 0, to: 1 }]);
+    const p = parseSig(source);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const wire of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
+      const course = importCanonicalCourse(wire);
+      if (kind === "sequence") expect(course.stages).toHaveLength(2);
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(rows[0].schedule?.recurrence?.frequency).toBe(2);
+      expect(rows[1].target?.text).toBe("affected area");
+      expect(rows[1].amounts?.length ?? 0).toBe(0);
+    }
+  });
+
   it.each(["as needed", "at night"])("keeps %s local to the second site", qualifier => {
     const p = parseSig("Apply 1 g cream BID; apply thinly to affected area " + qualifier);
     expect(p.meta.leftoverText).toBeFalsy();
