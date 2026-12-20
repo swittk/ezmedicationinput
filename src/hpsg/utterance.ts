@@ -30800,6 +30800,15 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
       right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose &&
       left.source.marker?.sourceEnd !== undefined && left.source.marker.sourceEnd <= context.tokens[split].sourceStart)
     return source;
+  // The original coordination can instead select the measured member first.
+  // Its leading link lives on the following program. Neither supplies Time
+  // nor weakens the other member's pending input.
+  if (source?.kind === "scalar-unification" && source.type === "coordination-phrase" &&
+      left.stage === "scalar-source" && left.source.scopeOwner &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
+      right.stage === "procedure-program-observation" && right.source.markerSide === "leading" &&
+      right.source.marker?.coordinates && context.tokens[split - 1].sourceEnd <= right.source.marker.sourceStart)
+    return source;
   if (!prior?.bound || left.stage !== "terminal-directive-observation" || !operand || operand.bound ||
       prior.source.start !== operand.source.start || prior.source.end !== operand.source.end ||
       operand.source.start !== context.tokens[split].sourceStart || operand.source.end !== context.tokens[end - 1].sourceEnd) return;
