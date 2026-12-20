@@ -4270,9 +4270,9 @@ function positiveAdministrationRecipient(value: ScalarUnificationConstraint): bo
 }
 
 function transportedProcedureActivity(value: ScalarUnificationConstraint, source: ScalarUnificationConstraint,
-  peer?: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  peer?: ScalarUnificationConstraint, trailingMarker = false): ScalarUnificationConstraint {
   const owns = !!source.ownsProcedureActivities && (!peer || !!peer.ownsProcedureActivities);
-  const bound = source.localProcedureActivity === "bound" && !peer;
+  const bound = trailingMarker && source.localProcedureActivity === "bound";
   if (!owns && !bound) return value;
   const key = value.key + (owns ? "|owned-procedure-activities" : "") + (bound ? "|bound-procedure-activity" : "");
   return { ...value, ...(owns ? { ownsProcedureActivities: true as const } : {}),
@@ -4288,7 +4288,7 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     if (!source || source.directiveCoordination && source.directiveCoordination !== "ancillary" &&
         source.directiveCoordination !== "coordinated" ||
         !signedConjunct(source) && source.directiveCoordination !== "ancillary" &&
-        !source.ownsProcedureActivities && source.localProcedureActivity !== "bound" &&
+        !source.ownsProcedureActivities && (markerFirst || source.localProcedureActivity !== "bound") &&
         !(source.directiveCoordination === "coordinated" && source.independentAdvice && !source.directiveScope)) return;
     const marker = markerFirst ? a : b;
     if (marker.kind !== "conjunction-marker") return;
@@ -4303,7 +4303,7 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     const marked = withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary");
     const scoped = retainRegisteredFollowUp(withPositionedWithhold(marked, !!source.positionedWithholdTarget), !!source.followUp);
     const advice = retainDeclaredSafetyScope(retainIndependentAdvice(scoped, !!source.independentAdvice), !!source.declaredSafetyScope);
-    return transportedProcedureActivity(advice, source);
+    return transportedProcedureActivity(advice, source, undefined, markerLast);
   }
   if (!first || !second) return;
   const leftMarked = first.directiveCoordination === "marked-target" || first.directiveCoordination === "marked-ancillary";
@@ -4317,6 +4317,9 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     (marked.ownsProcedureActivities && plain.ownsProcedureActivities ||
      !!(marked.independentAdvice || plain.independentAdvice || marked.declaredSafetyScope || plain.declaredSafetyScope)) &&
     (plain.ownsProcedureActivities || plain.directiveCoordination === "ancillary" || plain.directiveCoordination === "coordinated" && !plain.directiveScope);
+  // A local Activity can precede an administration across a trailing
+  // marker. Only finite procedure owners can also form a procedure list.
+  if (!procedureToAdmin && marked.localProcedureActivity === "bound" && !marked.ownsProcedureActivities) return;
   if (!independent && !procedureToAdmin &&
       (marked.directiveCoordination === "marked-target" ? plain.directiveCoordination !== "ancillary" : !signedConjunct(plain))) return;
   const traits = (value: ScalarUnificationConstraint) => value.traits |
@@ -4453,7 +4456,8 @@ function composeScalarConstraintFields(
   if (right.localProcedureActivity === "open" && left.members === 1 && left.scopeOwner &&
       !left.directiveScope && !left.preparationBinding && !left.signedNegative &&
       !!(left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
-      (!!(left.traits & SIGN_TRAIT_BITS.dose) || !!(left.traits & SIGN_TRAIT_BITS.site)) &&
+      (left.traits & SIGN_TRAIT_BITS.dose || left.traits & SIGN_TRAIT_BITS.site &&
+        (left.siteConjunction || left.scopeCoordination === "target")) &&
       (left.pendingEnd === undefined || left.pendingEnd >= sourceEnd)) {
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
@@ -6994,6 +6998,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             leftScalar.clause, 0, leftScalar.owned + rightScalar.owned, false,
             leftScalar.sourceWidth + rightScalar.sourceWidth, false);
         }
+        // A bare site inside a signed disjunction belongs to that
+        // prohibition, not to a new positive administration.
+        if (rightScalar.kind === "scalar-unification" && rightScalar.localProcedureActivity === "open" &&
+            leftScalar.kind === "scalar-unification" && leftScalar.traits & SIGN_TRAIT_BITS.site &&
+            !(leftScalar.traits & SIGN_TRAIT_BITS.dose) && context.clinicalCache.signedCoordinationIncoming?.has(start)) return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd,
           leftScalar.kind === "scope-predicate" && (start === 0 || afterSentenceBoundary(context, start)));
