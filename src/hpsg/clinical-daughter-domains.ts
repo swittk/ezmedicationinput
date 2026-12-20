@@ -1527,18 +1527,26 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         let measured = unify ? measuredActivity(context, starts, offset) : undefined;
         if (member.owner) for (const { sign } of starts[offset.span.end] ?? []) {
           if (sign?.type !== "event-complement-phrase") continue;
-          const nominal = sign.synsem.cont.eventSelections?.[0]?.daughters[0]?.nominal;
-          if (!nominal) continue;
+          const event = sign.synsem.cont.eventSelections?.[0];
+          if (event?.daughters.length !== 1) continue;
+          const {nominal, relation} = event.daughters[0];
           const start = context.tokens[nominal.start].sourceStart, end = context.tokens[nominal.end - 1].sourceEnd;
           let owned = false;
           for (const arg of member.owner.args) {
-            if (arg.role !== AdviceArgumentRole.Time || arg.span?.start !== start || arg.span.end !== end) continue;
+            if (arg.span?.start !== start || arg.span.end !== end ||
+                arg.role !== AdviceArgumentRole.Time && !(arg.role === AdviceArgumentRole.Activity &&
+                  nominal.argument?.role === arg.role && nominal.argument.conceptId === arg.conceptId &&
+                  arg.relation === relation)) continue;
             owned = true;
             break;
           }
           if (!owned) continue;
           const phrase = eventMother(offset, sign);
-          if (phrase?.synsem.head.schedule?.offset === undefined) continue;
+          // The registered mother consumes the same original measured daughter,
+          // whether its Event is an ordinary calendar anchor or a named Activity.
+          const measure = offset.synsem.cont.eventSyntax;
+          if (!phrase?.synsem.head.schedule || measure?.kind !== "measure" ||
+              phrase.synsem.cont.eventSelections?.[0]?.daughters[0]?.quantity !== measure.quantity) continue;
           if (measured && !equalStructuredValues(measured.synsem, phrase.synsem)) return;
           measured ??= phrase;
         }

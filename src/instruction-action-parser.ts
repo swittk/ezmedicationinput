@@ -6705,7 +6705,8 @@ function appendFrameTemporalTail(
     const target = parts[temporalIndex + 1];
     let selectedTime = false;
     if (temporalIndex >= 0 && target && temporalIndex + 1 < temporalEnd)
-      for (const time of nextTimes) if (time.role === AdviceArgumentRole.Time && time.span?.start === offset + target.sourceStart) {
+      for (const time of nextTimes) if ((time.role === AdviceArgumentRole.Time || time.role === AdviceArgumentRole.Activity && !!time.conceptId) &&
+          time.span?.start === offset + target.sourceStart) {
         selectedTime = true;
         break;
       }
