@@ -25872,7 +25872,7 @@ interface RegimenAdjustmentObservation extends HpsgActiveConstraint {
   readonly range: TextRange;
   readonly additionPosition?: TextRange;
 }
-function regimenAdjustmentObservation(sign: HpsgSign): RegimenAdjustmentObservation | undefined {
+export function regimenAdjustmentObservation(sign: HpsgSign): RegimenAdjustmentObservation | undefined {
   if (sign.type !== "adjustment-sign" || sign.warnings?.length) return;
   const { head, valence, cont, nonlocal } = sign.synsem, value = cont.regimenAdjustment;
   if (!value || !onlyDefinedFields(head, ["schedule"]) || !onlyDefinedFields(valence, ["temporal"]) ||

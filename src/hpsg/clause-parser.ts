@@ -145,7 +145,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  completeLocalUtterance, independentInstructionOperand, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
+  completeLocalUtterance, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
   sourceClosedProcedure, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, certifyAuthoredText, postposedAuthoredText,
@@ -13189,12 +13189,90 @@ function localMeasuredEventWitness(context: HpsgClauseContext, starts: LexicalBo
 /** Certify exact local source incidence without assuming any surrounding
  * section is closed. The caller decides which exterior dependencies can
  * remain on the current native boundary. */
+interface LocalAdjustmentGround {
+  readonly operands: Set<HpsgSign>;
+  readonly warnings: Set<AdviceFrame>;
+  /** Exact original sequence endpoint -> its original measured source. */
+  readonly phases: Map<number, HpsgSign>;
+}
+
+/** A local Then must name a registered adjusting operand and its authored
+ * replacement Amount. This nominates a scope; the original phase link
+ * still has to preserve each operation in the selected Utterance. */
+function adjustmentSentenceGround(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number): LocalAdjustmentGround | undefined {
+  const operands = new Set<HpsgSign>(), warnings = new Set<AdviceFrame>();
+  const phases = new Map<number, HpsgSign>();
+  for (let at = start; at < end; at++) {
+    const edge = alignedSequenceLink(starts, at);
+    const link = edge?.synsem.cont.instructionRelationMarkers?.[0];
+    if (edge && link && !link.implicit && edge.span.end < end) {
+      if (!phases.has(link.sourceRange.end)) {
+        let selected: HpsgSign | undefined, required: HpsgSign | undefined;
+        for (const { sign } of starts[edge.span.end] ?? []) {
+          if (!sign || sign.synsem.cont.regimenAdjustment !== "replace" || !regimenAdjustmentObservation(sign)) continue;
+          for (const { sign: amount } of starts[sign.span.end] ?? []) {
+            const dose = amount?.synsem.head.dose;
+            if (!amount || amount.span.end >= end || !dose?.unit || dose.unresolvedAmount || dose.defaulted ||
+                dose.actionBinding?.preparation || amount.synsem.valence.temporal?.doseRanges?.length !== 1) continue;
+            if (selected && (selected !== sign || required !== amount)) return;
+            selected = sign;
+            required = amount;
+          }
+        }
+        if (!selected || !required) return;
+        operands.add(selected);
+        phases.set(link.sourceRange.end, required);
+      }
+    }
+    for (const { sign } of starts[at] ?? []) {
+      if (!sign || sign.span.end > end || sign.synsem.valence.instructionActions?.length !== 1) continue;
+      const head = sign.synsem.valence.instructionDirectives?.[0], action = sign.synsem.valence.instructionActions[0];
+      if (head?.frame === action && head.explicit && !head.dependent && !head.complementRelation &&
+          action.polarity === AdvicePolarity.Negate && !action.modality && !sign.synsem.head.dose &&
+          !sign.synsem.valence.instructionReferences?.length && !sign.synsem.nonlocal?.scopeRequirements?.length &&
+          selectedDirectiveClosure(sign).closed) warnings.add(selectedActionOrigin(action));
+    }
+  }
+  return operands.size ? { operands, warnings, phases } : undefined;
+}
+
+function realizesAdjustmentGround(value: HpsgUtterance, phases: Map<number, HpsgSign>, warnings: Set<AdviceFrame>): boolean {
+  const realized = new Set<number>();
+  for (const link of value.links) {
+    if (link.kind !== "sequence" || !link.phaseBoundary || link.implicit) continue;
+    const original = phases.get(link.sourceRange.end);
+    if (!original) continue;
+    const from = value.members[link.from], to = value.members[link.to];
+    const wanted = original.synsem.head.dose!, dose = to?.synsem.head.dose;
+    const source = original.synsem.valence.temporal!.doseRanges![0], actual = to?.synsem.valence.temporal?.doseRanges;
+    if (!from?.synsem.head.dose?.unit || !dose || dose.value !== wanted.value || dose.unit !== wanted.unit ||
+        dose.comparator !== wanted.comparator || !equalStructuredValues(dose.range, wanted.range) ||
+        from.sourceRange.end > link.sourceRange.start || to.phase <= from.phase) return false;
+    let authored = false;
+    for (const range of actual ?? []) {
+      if (range.start !== source.start || range.end !== source.end) continue;
+      authored = true;
+      break;
+    }
+    if (!authored || realized.has(link.sourceRange.end)) return false;
+    realized.add(link.sourceRange.end);
+  }
+  if (realized.size !== phases.size) return false;
+  const bound = new Set<AdviceFrame>();
+  for (const member of value.members) for (const action of member.synsem.valence.instructionActions ?? []) {
+    const owner = selectedActionOrigin(action);
+    if (warnings.has(owner) && action.polarity === AdvicePolarity.Negate) bound.add(owner);
+  }
+  return bound.size === warnings.size;
+}
+
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
   allowSelectedLocalInstruction: boolean, retainPhaseDependencies: boolean, observeLocalProduct?: (kind: "scalar" | "coordination" | "measured-event" | NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>, event?: LocalMeasuredEventWitness) => void,
   signed?: ReturnType<typeof localSignedSentence>,
-  observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => boolean
+  observeCondition?: (start: number, end: number, marker: number, predicate?: CanonicalInstructionCondition) => boolean,
+  adjustment?: LocalAdjustmentGround
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
@@ -13324,7 +13402,8 @@ function groundedSentenceRegion(
         timing?.timingReference === "previous-weekday-complement";
       if (sign.span.end > end || head.method?.doseReference || timing?.timingReference && !localComplement ||
           valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
-          cont.regimenAdjustment || !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
+          cont.regimenAdjustment && !adjustment?.operands.has(sign) ||
+          !requireIndependentSupport && valence.instructionCondition?.clinicalGuard ||
           valence.temporal?.continuingOnset) return false;
       if (requireIndependentSupport) {
         const condition = valence.instructionCondition;
@@ -13512,7 +13591,9 @@ function groundedSentenceRegion(
            valence.site?.coding || valence.prn || valence.instructionCondition?.clinicalGuard ||
            connective || cont.coordinationMarker?.implicit || localConjunction ||
            introduction || terminalDelimiter(sign) || postposedAuthoredText(sign, context) || localSignedLink || clockLink ||
-           signed && valence.instructionActions?.[0] && signed.owners.has(selectedActionOrigin(valence.instructionActions[0]))))
+           adjustment?.operands.has(sign) || valence.instructionActions?.[0] &&
+           (signed?.owners.has(selectedActionOrigin(valence.instructionActions[0])) ||
+             adjustment?.warnings.has(selectedActionOrigin(valence.instructionActions[0])))))
         witnessed = Math.max(witnessed, sign.span.end);
     }
   }
@@ -13894,6 +13975,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const localConditions = new Map<number, ConditionClaims>();
   const localEvents = new Map<number, { end: number; witness: LocalMeasuredEventWitness }>();
   const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
+  const adjustments = new Map<number, LocalAdjustmentGround>();
   let start = 0, hasProduct = false, hasSigned = false;
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
@@ -13902,7 +13984,10 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   for (let i = 0; i <= cuts.length; i++) {
     const cut = cuts[i], end = cut?.span.start ?? terminal?.span.start ?? context.limit;
     const signed = localSignedSentence(context, starts, start, end, localSignedPlan);
-    let scalar = false, coordinated = false, measured: LocalMeasuredEventWitness | undefined;
+    const adjustment = !signed && context.clinicalCache.explicitPhaseSequence
+      ? adjustmentSentenceGround(context, starts, start, end) : undefined;
+    if (adjustment) adjustments.set(start, adjustment);
+    let scalar = false, coordinated = !!adjustment, measured: LocalMeasuredEventWitness | undefined;
     let differentEvent = false;
     if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true, (kind, event) => {
       if (kind === "measured-event") {
@@ -13933,7 +14018,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       heads.push(witness);
       claims.count++;
       return true;
-    })) return;
+    }, adjustment)) return;
     if (differentEvent) return;
     if (measured) localEvents.set(context.tokens[start].sourceStart, { end: context.tokens[end - 1].sourceEnd, witness: measured });
     if (coordinate) {
@@ -13963,6 +14048,11 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     start = cut?.span.end ?? end;
   }
   if (!hasSigned && !hasProduct) return;
+  const adjustedPhases = new Map<number, HpsgSign>(), localWarnings = new Set<AdviceFrame>();
+  for (const proof of adjustments.values()) {
+    for (const [end, amount] of proof.phases) adjustedPhases.set(end, amount);
+    for (const owner of proof.warnings) localWarnings.add(owner);
+  }
   if (terminal) ends[terminal.span.start] = terminal.span.end;
   const signedScopes = new Map<number, NonNullable<ReturnType<typeof localSignedSentence>>>();
   const signedOwners = new Set<AdviceFrame>();
@@ -14076,6 +14166,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
       if (choice && !actions[0].args.some(arg => selectedRelativeClockChoice(arg, clocks))) return false;
     }
+    const adjustment = adjustments.get(sign.span.start);
+    if (adjustment && sign.span.end === ends[sign.span.start] && (!utterance || !realizesAdjustmentGround(utterance, adjustment.phases, adjustment.warnings))) return false;
     if (!utterance) {
       if (measuredEvent?.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
         return ownsMeasuredEvent(sign.synsem, measuredEvent.witness) && selectedDirectiveClosure(sign).closed;
@@ -14147,8 +14239,9 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     admits(start: number, end: number) { return !local || end <= ends[start]; },
     admitsStaged(start: number, end: number) { return !local || end <= ends[start]; },
     owns(sign: HpsgSign) {
-      if (!hasSigned) return closed(sign);
       const value = sign.synsem.cont.utterance;
+      if (adjustedPhases.size && (!value || !realizesAdjustmentGround(value, adjustedPhases, localWarnings))) return false;
+      if (!hasSigned) return closed(sign);
       if (!value || value.pending || sign.synsem.nonlocal?.scopeRequirements?.length || sign.warnings?.length)
         return false;
       const seen = new Set<AdviceFrame>();
