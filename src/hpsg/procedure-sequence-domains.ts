@@ -2190,10 +2190,16 @@ function locallyTimedPreparation(context: HpsgClauseContext, starts: Inventory,
 export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>,
   measuredAt: (start: number, end: number) => { end: number; assemble(): HpsgSign | undefined } | undefined) {
+  let qualifiers: ProcedurePartners | undefined;
+  let leading = 0, trailing: HpsgSign | undefined;
   const initial = preparedTransfer(context, starts, 0);
   if (initial) {
     const ingestion = preparedIngestion(context, starts, initial, adjacent, utterance);
     if (ingestion) return ingestion.root;
+    // A fully proved member already owns the preparer, dose, consuming
+    // Method and its qualifiers. A span-only restriction is not that proof.
+    const single = selectedMember(initial, context.limit, undefined);
+    if (single) return single.root;
     const indicated = indicatedTransfer(context, starts, initial);
     if (indicated) return indicated;
     const choice = preparedTimeChoice(context, starts, initial, adjacent, utterance);
@@ -2212,13 +2218,6 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
   const operands: HpsgSign[] = [], links: HpsgSign[] = [];
   const receipts: { start: number; end: number; measured?: HpsgSign;
     owns(s: HpsgSynsem): boolean }[] = [];
-  let qualifiers: ProcedurePartners | undefined;
-  let leading = 0, trailing: HpsgSign | undefined;
-  // The same closed prepared recipient can stand alone or be one
-  // member of an independent sequence. Its Time/Need must use the
-  // same local owner proof in either position.
-  const single = initial && selectedMember(initial, context.limit, undefined);
-  if (single) return single.root;
 
   for (let at = 1; at <= context.limit; at++) {
     const row = at < context.limit ? starts[at] : undefined;
