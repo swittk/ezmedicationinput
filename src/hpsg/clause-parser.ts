@@ -20012,6 +20012,17 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
           : left.type === "head-complement-phrase" && !!left.synsem.valence.site &&
             left.tokens[0].sourceEnd === left.tokens[1]?.sourceStart &&
             (right.type === "dose-sign" || right.type === "head-marker-phrase" && !!right.synsem.head.dose));
+      // A meal or bedtime may stand between the opening verb and its Amount
+      // ("กินหลังอาหาร 1 เม็ด"). The pair then takes that Amount.
+      const timesVerb = left.span.start === 0 && left.synsem.head.method?.headClass === "administration" &&
+        !left.synsem.head.dose && right.span.start < context.limit &&
+        (left.type === "method-sign"
+          ? (right.type === "event-complement-phrase" || right.type === "schedule-sign") &&
+            !!right.synsem.head.schedule && right.span.end < context.limit &&
+            (context.clinicalCache.lexicalAmountEnd?.has(context.tokens[right.span.end].sourceStart) ||
+              isPerDoseMarker(normalizeTokenLower(context.tokens[right.span.end])))
+          : !!left.synsem.head.schedule?.when &&
+            (right.type === "dose-sign" || right.type === "head-marker-phrase" && !!right.synsem.head.dose));
       // A Time or cadence that completes the input also closes a measured
       // head which already carries its meal state.
       const closesMealState = !!left.synsem.head.dose && left.span.start === 0 &&
@@ -20057,7 +20068,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         (procedure.predicate.semanticClass === "prepare" || procedure.predicate.semanticClass === "cleanse") &&
         procedure.span.start === left.tokens[0].sourceStart &&
         procedure.span.end === left.tokens[left.tokens.length - 1].sourceEnd;
-      if (!conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !namesOrgan &&
+      if (!conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !namesOrgan && !timesVerb &&
           !closesDistribution && !closesMealState && !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right) &&
           !ownsAdjacentElapsedCadence(context, left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
