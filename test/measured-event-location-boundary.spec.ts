@@ -25,3 +25,30 @@ it.each([
     expect(nextDueDoses(copy, query)).toEqual(["2027-01-01T" + due + ":00+00:00"]);
   }
 });
+
+const rightEye = "Instill 2 drops in the right eye 30 minutes after dinner";
+const leftEye = "Instill 1 drop in the left eye 15 minutes before breakfast";
+const noon = "Take 1 tablet at noon";
+const right = [2, "1290032005", "PCV", 30] as const, left = [1, "1290031003", "ACM", 15] as const;
+const tablet = [1, undefined, "NOON", undefined] as const;
+
+it.each([
+  [rightEye + ". " + noon, [right, tablet], ["12:00", "19:00"]],
+  [noon + ". " + rightEye, [tablet, right], ["12:00", "19:00"]],
+  [leftEye + ". " + rightEye, [left, right], ["07:45", "19:00"]],
+  [rightEye + ". " + leftEye, [right, left], ["07:45", "19:00"]],
+  ["Instill 2 drops in the unit port 30 minutes after dinner. " + noon,
+    [[2, "UP", "PCV", 30], tablet], ["12:00", "19:00"]],
+  ["หยอด 2 หยดในตาขวา 30 นาทีหลังอาหารเย็น. รับประทาน 1 เม็ดตอนเที่ยง",
+    [right, tablet], ["12:00", "19:00"]]
+] as const)("keeps separately owned amounts, locations and positions in %s", (source, expected, times) => {
+  const parsed = parseSig(source, options);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const copy = JSON.parse(JSON.stringify(wire));
+    const members = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
+    expect(members.map(row => [row.amounts?.[0].quantity.value, row.target?.coding?.[0].code,
+      row.schedule?.recurrence?.anchors?.[0], row.schedule?.recurrence?.offset])).toEqual(expected);
+    expect(nextDueDoses(copy, { ...query, limit: 2 })).toEqual(times.map(hour => "2027-01-01T" + hour + ":00+00:00"));
+  }
+});

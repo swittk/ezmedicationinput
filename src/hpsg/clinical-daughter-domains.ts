@@ -1519,23 +1519,28 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         actual = modifiedTime(context, starts, actual);
         if (!actual) return;
       }
-      const offset = (unify || inputs) && dose && !time && actual?.synsem.head.dose && !actual.synsem.head.dose.unit &&
-        row.find(d => d.sign?.type === "event-measure-sign")?.sign;
-      if (offset && unify) actual = measuredActivity(context, starts, offset) ?? actual;
-      if (offset && inputs && member.owner) {
-        // A second numeral can measure the selected Time. Require one
-        // signed complement with the Action's own nominal argument.
-        let measured: HpsgSign | undefined;
-        for (const { sign } of starts[offset.span.end] ?? []) {
+      const offset = (unify || inputs) && dose && !time && (!actual || actual.synsem.head.dose && !actual.synsem.head.dose.unit) &&
+        sole(row, sign => sign.type === "event-measure-sign");
+      if (offset) {
+        // The registered Time measure is present whether or not the numeral
+        // is also a candidate Dose. Require the actual governor and nominal.
+        let measured = unify ? measuredActivity(context, starts, offset) : undefined;
+        if (member.owner) for (const { sign } of starts[offset.span.end] ?? []) {
           if (sign?.type !== "event-complement-phrase") continue;
           const nominal = sign.synsem.cont.eventSelections?.[0]?.daughters[0]?.nominal;
-          if (!nominal || !member.owner.args.some(a => a.role === AdviceArgumentRole.Time &&
-              a.span?.start === context.tokens[nominal.start].sourceStart &&
-              a.span.end === context.tokens[nominal.end - 1].sourceEnd)) continue;
+          if (!nominal) continue;
+          const start = context.tokens[nominal.start].sourceStart, end = context.tokens[nominal.end - 1].sourceEnd;
+          let owned = false;
+          for (const arg of member.owner.args) {
+            if (arg.role !== AdviceArgumentRole.Time || arg.span?.start !== start || arg.span.end !== end) continue;
+            owned = true;
+            break;
+          }
+          if (!owned) continue;
           const phrase = eventMother(offset, sign);
           if (phrase?.synsem.head.schedule?.offset === undefined) continue;
-          if (measured) return;
-          measured = phrase;
+          if (measured && !equalStructuredValues(measured.synsem, phrase.synsem)) return;
+          measured ??= phrase;
         }
         if (measured) actual = measured;
       }
