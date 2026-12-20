@@ -26,7 +26,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { boundProcedureAdvice, mannerBeforeSelectedSite, inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, type PreparedUnificationInput, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -2061,7 +2061,13 @@ function mannerOnlyPreparation(action: AdviceFrame): boolean {
 }
 
 function followingStep(owner: AdviceFrame): boolean {
-  return FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) || mannerOnlyPreparation(owner);
+  if (FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) || mannerOnlyPreparation(owner)) return true;
+  // A local procedure Event closes the preparation without selecting
+  // another dose or a medication Time.
+  const activity = owner.args[1];
+  return owner.predicate.semanticClass === "prepare" && owner.args.length === 2 &&
+    owner.args[0].role === AdviceArgumentRole.Manner && activity.role === AdviceArgumentRole.Activity &&
+    !!activity.conceptId && (activity.relation === AdviceRelation.Before || activity.relation === AdviceRelation.After);
 }
 
 /** One complete affirmative step that is not itself an administration. */
@@ -2866,6 +2872,9 @@ export function markedAdjunctRule(
       const source = body.source;
       const guarded = source.kind === "guarded-scalar" && (source.directiveScope || source.independentAdvice ||
         source.followUp && source.members === 1 && localAdjunctStarts.get(context)?.has(start));
+      // The adjunct rule still selects the actual closed step and its marker.
+      if (producer === independentActions && source.key === active.key && source.kind === "scalar-unification" &&
+          boundProcedureAdvice(source)) return active;
       const manner = source.kind === "scalar-unification" && source.localArgument;
       if (producer === independentActions && source.key === active.key && !source.signedNegative && !source.directiveScope &&
           manner && manner.mode === "attached" && manner.role === AdviceArgumentRole.Manner && source.members === 1 &&

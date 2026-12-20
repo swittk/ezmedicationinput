@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSig } from "../src/index";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src/index";
 
 describe("a preparation instruction after a comma", () => {
   it.each([
@@ -18,8 +18,10 @@ describe("a preparation instruction after a comma", () => {
   });
 
   it("does not throw without an opening verb", () => {
-    expect(parseSig("5 ml bid, shake well before use").fhir[0].patientInstruction)
-      .toBe("5 ml bid, shake well before use");
+    const p = parseSig("5 ml bid, shake well before use");
+    expect(p.meta.canonical.course?.instruction).toBe("5 ml bid, shake well before use");
+    expect(p.fhir[0].patientInstruction).toBe("shake well before use");
+    expect(p.fhir[0].text).toBe("Use 5 mL twice daily; then shake thoroughly before use.");
   });
 });
 
@@ -52,4 +54,23 @@ describe("modal handling advice after a conjunction", () => {
     expect(actions?.map(action => [action.predicate.lemma, action.modality, action.polarity]))
       .toEqual([["crush", modality, polarity]]);
   });
+});
+
+it.each(["5 ml bid, shake well before use", "5 ml bid and shake well before use.",
+  "5 ml po bid, shake well before use."])("keeps the activity local to the preparation in %s", source => {
+  const p = parseSig(source);
+  expect(p.meta.leftoverText).toBeUndefined();
+  expect(p.meta.canonical.course?.instruction).toBe(source);
+  expect(p.fhir[0].patientInstruction).toBe("shake well before use");
+  for (const input of [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)),
+    structuredClone(p.fhirNext)]) {
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(1);
+    const dose = stages[0].administrations[0];
+    expect(dose.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+    expect(dose.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(dose.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "shake" },
+      args: [{ role: "manner", conceptId: "thoroughly" }, { role: "activity", relation: "before", conceptId: "use" }] }]);
+  }
 });

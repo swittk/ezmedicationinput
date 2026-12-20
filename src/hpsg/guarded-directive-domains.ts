@@ -5221,7 +5221,7 @@ function scheduledWithAdvice(result: ScalarUnificationConstraint): ScalarUnifica
   return { ...result, scheduledWithAdvice: true, key, countFreeKey: key };
 }
 
-function boundProcedureAdvice(value: ScalarConstraintFields): boolean {
+export function boundProcedureAdvice(value: ScalarConstraintFields): boolean {
   return value.localProcedureActivity === "bound" && !!value.ownsProcedureActivities &&
     !!value.independentAdvice && value.directiveCoordination === "ancillary" && value.members === 1;
 }
