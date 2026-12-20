@@ -357,3 +357,53 @@ it("keeps actual combination counts constant as the typed position vector grows"
     else count = next;
   }
 }, 30000);
+
+it("reuses one native Event constituent for all independently displaced inline positions", () => {
+  const options: ParseOptions = { instructionActionMap: {} };
+  for (let i = 0; i < 128; i++)
+    options.instructionActionMap!["other-measured-action-" + i] = {
+      code: "other-" + i, display: "Unused", semanticClass: "prepare", procedural: true
+    };
+  const terms = ["15 minutes before breakfast", "20 minutes before lunch", "1 hour after dinner", "80 minutes after breakfast",
+    "15 minutes before bedtime", "50 minutes before dinner", "40 minutes after lunch", "90 minutes after dinner"];
+  let initial: number[] | undefined;
+  for (const width of [2, 4, 8]) for (const registered of [undefined, options]) {
+    observations.length = 0;
+    const parsed = parseSig("Take 1 tablet " + width + " times daily " + terms.slice(0, width).join(" and ") + " for 5 days.", registered);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const rows = importCanonicalCourse(parsed.meta.canonical.course!).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(width);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency, row.schedule?.recurrence?.courseLength?.value, row.choice]))
+      .toEqual(Array(width).fill([1, 1, 5, undefined]));
+    const counts = [0, 0];
+    for (const observed of observations) {
+      counts[0] += observed.constructivePairs;
+      counts[1] += observed.requestActivationReads;
+    }
+    expect(counts[0]).toBeGreaterThan(0);
+    if (initial) expect(counts).toEqual(initial);
+    else initial = counts;
+  }
+});
+
+it("leaves inline Event measures open to additional registered productions", () => {
+  const original = chart.parseHpsgChart, seen = new Set<number>();
+  const spy = vi.spyOn(chart, "parseHpsgChart").mockImplementation((ctx, grammar, options, closure, ranks) =>
+    original(ctx, { ...grammar, phraseRules: [...grammar.phraseRules, {
+      id: "test.inline-provider-measured-event", admission: "exhaustive",
+      left: "event-measure-sign", right: "event-head-sign",
+      combine(_ctx, measure) {
+        const syntax = measure.synsem.cont.eventSyntax;
+        if (syntax?.kind === "measure") seen.add(syntax.quantity.minutes!);
+        return undefined;
+      }
+    }] }, options, closure, ranks));
+  try {
+    const result = parseSig("Take 1 tablet twice daily 30 minutes before breakfast and 1 hour after dinner for 5 days.");
+    expect(result.meta.leftoverText).toBeFalsy();
+    expect(seen.has(30)).toBe(true);
+    expect(seen.has(60)).toBe(true);
+    const rows = importCanonicalCourse(result.meta.canonical.course!).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.schedule?.recurrence?.offset, row.schedule?.recurrence?.frequency])).toEqual([[30, 1], [60, 1]]);
+  } finally { spy.mockRestore(); }
+});

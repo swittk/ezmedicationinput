@@ -15699,6 +15699,77 @@ function groundedOrderedCoverage(context: HpsgClauseContext, starts: LexicalBoun
     splits: (start: number, end: number) => start === 0 ? splits[end] : undefined } });
 }
 
+/** The original measured head and cadence may close a complete typed
+ * positioned Event over its exact frontier. A competing owner or external
+ * lexical edge leaves the position daughters to their normal consumers. */
+function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit } = context;
+  const final = starts[limit - 1]?.[0]?.sign;
+  const end = final && terminalDelimiter(final) ? final.span.start : limit;
+  let base: HpsgSign | undefined;
+  for (const { sign: method } of starts[0] ?? []) {
+    const action = method?.synsem.valence.instructionActions?.[0];
+    if (!method || !action || action.polarity || action.modality ||
+        method.synsem.head.method?.headClass !== "administration") continue;
+    for (const { sign: amount } of starts[method.span.end] ?? []) {
+      const dose = amount?.synsem.head.dose;
+      if (!amount || !dose?.unit || dose.defaulted || dose.unresolvedAmount ||
+          selectedAmountGovernor(amount) !== selectedActionOrigin(action)) continue;
+      const measured = registeredNativeDaughter(SELECTED_AMOUNT_DAUGHTER_RULE, context, method, amount);
+      if (!measured) continue;
+      for (const { sign: time } of starts[measured.span.end] ?? []) {
+        const cadence = time?.synsem.head.schedule;
+        if (!time || time.span.end >= end || cadence?.frequency === undefined ||
+            !time.synsem.valence.temporal?.independentFrequency) continue;
+        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, time);
+        if (!selected) continue;
+        if (base && !equalSynsemMeaning(base.synsem, selected.synsem)) return;
+        base = selected;
+      }
+    }
+  }
+  if (!base) return;
+  const lo = base.span.end;
+  if (lo >= end || !starts[lo]?.some(({sign}) => sign?.synsem.cont.eventSyntax?.kind === "measure")) return;
+  let hi = end, duration: HpsgSign | undefined;
+  for (let i = lo + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign.span.end !== end || sign.type !== "schedule-sign" ||
+        sign.synsem.head.schedule?.duration === undefined || sign.synsem.head.schedule.frequency !== undefined) continue;
+    if (duration) {
+      const prior = duration.synsem.head.schedule!, local = sign.synsem.head.schedule;
+      const inner = sign.synsem.valence.temporal?.durations;
+      // The registered enclosing bound can subsume a shorter presentation of
+      // the same bare measure, never a distinct Duration or another recipient.
+      if (sign.span.start > duration.span.start && inner?.length === 1 && !inner[0].relation &&
+          equalStructuredValues({ ...prior, sourceRanges: undefined }, { ...local, sourceRanges: undefined })) continue;
+      return;
+    }
+    duration = sign;
+    hi = sign.span.start;
+  }
+  const argument = closedEventCoordination(scalarEventAt, context, starts, lo, hi, EVENT_CONSTITUENT_PHRASE_RULE, "conjunction");
+  if (argument?.synsem.cont.eventSyntax?.kind !== "positions") return;
+  const positioned = registeredNativeDaughter(UTTERANCE_RULE, context, base, argument);
+  const value = positioned?.synsem.cont.utterance, dose = base.synsem.head.dose;
+  if (!positioned || !value || value.pending || value.members.length < 2 ||
+      value.members.length !== argument.synsem.cont.eventSyntax.modifiers.length ||
+      positioned.consumedTokenIndices.length !== hi || !dose) return;
+  for (const member of value.members)
+    if (member.synsem.head.dose !== dose || member.choice || !member.synsem.head.schedule?.when?.length) return;
+  if (duration) {
+    const bound = registeredNativeDaughter(UTTERANCE_RULE, context, positioned, duration);
+    const rows = bound?.synsem.cont.utterance?.members, expected = duration.synsem.head.schedule!;
+    if (!bound || bound.consumedTokenIndices.length !== end || rows?.length !== value.members.length) return;
+    for (let i = 0; i < rows.length; i++) {
+      const old = value.members[i], next = rows[i], schedule = next.synsem.head.schedule;
+      if (next.synsem.head.dose !== dose || next.choice || !schedule || schedule.duration !== expected.duration ||
+          schedule.durationUnit !== expected.durationUnit || schedule.durationMax !== expected.durationMax ||
+          !equalStructuredValues(next.synsem.cont.eventSelections, old.synsem.cont.eventSelections)) return;
+    }
+  }
+  return closedArgumentConstituents([argument], limit, starts);
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   observeLexicalInventory(context, starts) {
     context.clinicalCache.frontedDirectiveAt = undefined;
@@ -15714,6 +15785,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const courseArguments = closedCourseEventArguments.get(context);
         const sharedCourse = courseArguments && closedArgumentConstituents(courseArguments, context.limit, starts);
         if (sharedCourse) return sharedCourse;
+        const positioned = witnessedMeasuredEventPositions(context, starts);
+        if (positioned) return positioned;
         const selected = witnessedSelectedEventArgument(scalarEventAt, context, starts, EVENT_CONSTITUENT_PHRASE_RULE);
         if (selected) return selected;
       }
