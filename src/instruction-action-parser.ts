@@ -33,7 +33,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { calendarDateSchedule, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { calendarDateSchedule, ordinalPeriodStageHeaderAt, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, singleOccurrencePhraseAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, closedWeekdayAdjunct, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -10373,6 +10373,24 @@ export function instructionActionLexicalCandidates(
           if (manner) {
             governedNominal = complete;
             terminalMethodManner = manner;
+          }
+        }
+        // In a numbered course a complete clock list and its optional
+        // Course close the Action. The label belongs to the next head,
+        // not to an opaque Object governed by the clock marker.
+        if (!wholeNominal && primary && primaryAmount?.unit && !sequencer && !governedNominal &&
+            index > primaryAmount.end + 2 && CLOCK_LEAD_TOKENS.has(key(parts[primaryAmount.end])) &&
+            definitionCanRepresentPrimaryAdministration(nextHead.match.definition)) {
+          const initial = ordinalPeriodStageHeaderAt(parts, 0);
+          if (initial?.ordinal === 1 && !initial.openEnded) {
+            const clock = referenceClocksAt(parts, primaryAmount.end, sourceText, 0, options);
+            const boundary = clock && localCourseCut?.start === clock.end ? localCourseCut.end : clock?.end;
+            const header = boundary !== undefined && !clock?.alternative && ordinalPeriodStageHeaderAt(parts, boundary);
+            if (header && header.tokenEnd === index && header.unit === initial.unit && header.ordinal > 1 &&
+                explicitDoseLexicalEnd(parts, nextHead.argumentStart, options, end) !== undefined) {
+              end = header.tokenStart;
+              break;
+            }
           }
         }
         // A complete calendar immediately before a withholding head can
