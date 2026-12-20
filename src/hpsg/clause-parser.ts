@@ -1,5 +1,6 @@
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument } from "./associative-operand-domains";
+import { unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
 } from "../action-origin";
@@ -13561,7 +13562,7 @@ function groundedSentenceRegion(
       if (!sign || sign.span.end > end) continue;
       // A typed receiving port can nominate a local proof in either surface order.
       // The complete original predicate and its actual recipient must still close below.
-      const target = observeCondition && scalarUnificationConstraint(sign, context);
+      const target = observeCondition && scalarScopeConstraint(sign, context.options, context);
       if (sourceClosedProcedure(sign, context) || target && scalarScopeReceivingRoles(target).scopeTarget ||
           observeCondition && sign.synsem.valence.instructionCondition?.predicate?.span && scopePredicateConstraint(sign)?.localPredicate) {
         anchored = true;
@@ -13654,7 +13655,8 @@ function groundedSentenceRegion(
       // A registered complete procedure can fill the local guard even when
       // its selected Site did not arrive as a separate chart daughter.
       if (observeLocalProduct && i <= witnessed && (sourceClosedProcedure(sign, context) ||
-          observeCondition && closedProcedure(context, sign) && selectedDirectiveClosure(sign).closed)) {
+          observeCondition && (unmeasuredProcedureRecipient(sign, context) ||
+            closedProcedure(context, sign) && selectedDirectiveClosure(sign).closed))) {
         witnessed = Math.max(witnessed, sign.span.end);
         observeLocalProduct("coordination");
       }

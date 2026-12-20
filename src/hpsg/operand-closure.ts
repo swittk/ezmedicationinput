@@ -5,7 +5,7 @@ import type { HpsgClauseContext } from "./rule-context";
 import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, selectedRelativeClockChoice } from "./action-binding";
+import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, selectedRelativeClockChoice } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
@@ -172,8 +172,11 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
   const predicate = sign.construction?.operation === "scope" && cont.scopeClosed && cont.scopedAdministrations?.length === 1
     ? cont.scopedAdministrations[0].condition : undefined;
   const scoped = !!(frames?.length && predicate?.frames?.length === frames.length &&
-    predicate.sourceStart === sign.tokens[offset]?.sourceStart && predicate.sourceEnd <= frames[0].span.start &&
-    predicate.targetStart === frames[0].span.start && predicate.targetEnd === frames[frames.length - 1].span.end);
+    predicate.targetStart === frames[0].span.start && predicate.targetEnd === frames[frames.length - 1].span.end &&
+    (predicate.sourceStart === sign.tokens[offset]?.sourceStart && predicate.sourceEnd <= predicate.targetStart &&
+       predicate.targetEnd === sign.tokens[sign.tokens.length - 1].sourceEnd ||
+     predicate.targetStart === sign.tokens[offset]?.sourceStart && predicate.targetEnd <= predicate.sourceStart &&
+       predicate.sourceEnd === sign.tokens[sign.tokens.length - 1].sourceEnd));
   if (frames && (frames.length > 1 || scoped)) {
     const links = valence.instructionCoordinations ?? [], directives = valence.instructionDirectives;
     const coordinated = scoped || sign.construction?.operation === "coordinate-actions" ||
@@ -221,7 +224,7 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
           used.has(link.left)) return false;
       used.add(link.left);
     }
-    return (scoped || frames[0].span.start === sign.tokens[offset]?.sourceStart) &&
+    return scoped || frames[0].span.start === sign.tokens[offset]?.sourceStart &&
       frames[frames.length - 1].span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
   }
   const localAmount = head.dose?.actionBinding;
@@ -254,7 +257,10 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
   if (!material || valence.instructionReferences?.length ||
       sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenInstructionDirective(sign.synsem)) return false;
   const definition = selectedLexicalActionDefinition(frame);
-  if (!definition?.procedural || definition.primaryAdministrationHead) return false;
+  if (!definition?.procedural || definition.primaryAdministrationHead &&
+      (head.dose || selectedActionAttachment(frame, head.dose, head.method) !== "procedure" ||
+       valence.instructionDirectives?.length !== 1 || valence.instructionDirectives[0].frame !== frame ||
+       valence.instructionDirectives[0].activityForm === "nonfinite")) return false;
   // A measured substance is an argument of this closed procedure, not
   // an outstanding medication Amount. Its original local Site stays put.
   let hasSite = false;
@@ -276,4 +282,12 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
     (!head.method || !!head.method.procedureHead && selectedActionOwnsMethod(frame, head.method)) &&
     valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === frame &&
     valence.instructionDirectives[0].activityForm !== "nonfinite";
+}
+
+/** One complete procedural Action can receive a predicate independently of
+ * any medication. Its selected argument Events stay on that same Action. */
+export function unmeasuredProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext): boolean {
+  const { head, valence, cont } = sign.synsem;
+  return valence.instructionActions?.length === 1 && !head.dose && !head.schedule &&
+    !cont.scopeClosed && closedIndependentProcedure(sign, context);
 }

@@ -1,0 +1,46 @@
+import { expect, it } from "vitest";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+
+it.each([
+  ["Rinse the mouth with saline if flagstone", "rinse", "the mouth", "saline"],
+  ["If flagstone rinse the mouth with saline", "rinse", "the mouth", "saline"],
+  ["If flagstone, rinse the mouth with saline", "rinse", "the mouth", "saline"],
+  ["Wash hands with soap if flagstone", "wash", "hands", "soap"],
+  ["If flagstone, clean skin with water", "clean", "skin", "water"],
+  ["Rinse the mouth with saline if flagstone. Take 1 tablet daily.", "rinse", "the mouth", "saline"],
+  ["If flagstone, wash hands with soap. Take 1 tablet daily.", "wash", "hands", "soap"]
+])("qualifies the selected whole procedure, not its material or a neighboring dose: %s", (source, verb, site, material) => {
+  const parsed = parseSig(source, { symptomMap: {
+    named: { text: "stone", aliases: ["flagstone"], coding: { system: "urn:test:scope", code: "opaque" } }
+  } });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(rows).toHaveLength(source.includes("tablet") ? 2 : 1);
+    expect(graph?.actions).toHaveLength(1);
+    expect(graph?.actions[0].predicate.lemma).toBe(verb);
+    expect(graph?.actions[0].args.map(arg => [arg.role, arg.text])).toEqual([["site", site], ["substance", material]]);
+    expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { coding: { code: "opaque" } } }]);
+    expect(rows[0].amounts).toBeUndefined();
+    expect(rows[0].asNeeded).toBeFalsy();
+    if (rows[1]) {
+      expect(rows[1].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[1].asNeeded).toBeFalsy();
+      expect(rows[1].syntax?.instructionGraph?.relations).toBeUndefined();
+    }
+  }
+});
+
+it("keeps successive guarded procedures and the next measured recipient", () => {
+  const parsed = parseSig("If pain, rinse the mouth with saline. If dizzy, clean skin. Take 1 tablet daily.");
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(3);
+    expect(rows.slice(0, 2).map(row => [row.syntax?.instructionGraph?.actions[0].predicate.lemma,
+      row.syntax?.instructionGraph?.relations?.[0]?.condition?.text])).toEqual([["rinse", "pain"], ["clean", "dizzy"]]);
+    expect(rows[2].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[2].asNeeded).toBeFalsy();
+  }
+});

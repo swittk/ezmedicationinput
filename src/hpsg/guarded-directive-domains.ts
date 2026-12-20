@@ -1,5 +1,5 @@
 import { emptyNegativeWithholding } from "./withholding-source";
-import { closedIndependentProcedure } from "./operand-closure";
+import { unmeasuredProcedureRecipient, closedIndependentProcedure } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
 import { unresolvedAuthoredTime } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
@@ -3391,8 +3391,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // The same scoped-advice port accepts a genuinely closed procedural
   // Method and its literal Object, without supplying an executable dose.
   if (localObject && !head.dose && !head.schedule && !valence.prn && pendingStart === undefined && pendingEnd === undefined) {
-    const key = result.key + "|closed-procedure-scope-target";
-    result = { ...result, localProcedureScopeTarget: true, key, countFreeKey: key };
+    result = localProcedureRecipient(result);
   }
   // A measured sister may already own a still-unconsumed clock. Keep the
   // exact lexical extent; no other outstanding argument can be discharged here.
@@ -5663,6 +5662,23 @@ function selectedLocalActivityOperand(sign: HpsgSign, context: HpsgClauseContext
     { mode: "operand", role: argument.role, owner: owner.span, argument: event.source });
 }
 
+function localProcedureRecipient(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|closed-procedure-scope-target";
+  return { ...value, localProcedureScopeTarget: true, key, countFreeKey: key };
+}
+
+/** The independent Action already proves ownership of its selected Events.
+ * A condition can select that same complete Action with its whole arguments;
+ * there is no requirement that its complement be a bare nominal. */
+function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  if (!unmeasuredProcedureRecipient(sign, context)) return;
+  const { head, cont } = sign.synsem;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return localProcedureRecipient(scalarConstraint(sign.type, signTraits(sign), !!head.route, false, false,
+    false, cont.clauseKind, 1, owned, false, sign.tokens.length, false));
+}
+
 export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
   const scope = scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context);
   if (scope) return scope;
@@ -5734,7 +5750,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
   return explicitProhibitionSource(sign, context) ?? selectedProhibitionPeer(sign, context) ??
     ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
     selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign, context) ??
-    signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context);
+    signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context) ?? originalProcedureRecipient(sign, context);
 }
 
 /** A procedure owning a selected nominal has two different latent complements:
@@ -7985,7 +8001,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             !b.directiveScope)) return;
       if (leftScalar && rightScalar) {
         if (rightScalar.kind === "scalar-unification" && rightScalar.localProcedureScopeTarget &&
-            leftScalar.kind === "scope-predicate" && !leftScalar.marked) return;
+            leftScalar.kind === "scope-predicate" && !leftScalar.marked &&
+            !(leftScalar.clinical && leftScalar.localPredicate &&
+              (start === 0 || witnessedFrontedTarget(context, start, _split, end)))) return;
         // Each independent command already owns the complete recurrence
         // up to the next label. It cannot join that label as one adjunct.
         const series = context.clinicalCache.periodSeries;

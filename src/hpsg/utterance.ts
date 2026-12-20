@@ -31423,6 +31423,15 @@ function closedProcedureScopeReceipt(
       right.source.kind === "scalar-unification" &&
       (source.procedureCadence === "indicated" && right.source.procedureCadence === "manner" ||
        source.procedureCadence === "bound" && (right.source.procedureCadence === "count" || right.source.procedureCadence === "operand"))) return source;
+  if (source?.kind === "guarded-scalar" && source.localProcedureScope && source.members === 1 &&
+      source.type === "conditional-instruction-phrase") {
+    const target = left.stage === "scope-predicate" ? right : right.stage === "scope-predicate" ? left : undefined;
+    // The native scope selected this original Action. Its alternate query view
+    // can observe the very same daughter as an independent, amount-free member.
+    if (target?.stage === "scalar-source" && target.source.localProcedureScopeTarget ||
+        target?.stage === "independent-source" && target.source.members === 1 &&
+          target.source.amountFree && !target.source.incoming && !target.source.terminal) return source;
+  }
   if (source?.kind === "guarded-scalar" && source.localProcedureScope &&
       (left.stage === "scalar-source" && right.stage === "scalar-source" &&
          inheritsLocalProcedureScope(left.source, right.source, source.members) ||
