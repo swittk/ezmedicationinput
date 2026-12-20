@@ -5278,6 +5278,8 @@ function declaredSingleSafetyTarget(value: ScalarUnificationConstraint | Guarded
 
 function afterSentenceBoundary(context: HpsgClauseContext, start: number): boolean {
   const before = context.tokens[start - 1];
+  // The provider's two-token clock suffix owns its final period.
+  if (before?.original === "." && context.tokens[start - 2]?.clockSuffixLength === 2) return false;
   return before?.kind === LexKind.Separator && /^[;.!?]$/u.test(before.original);
 }
 
