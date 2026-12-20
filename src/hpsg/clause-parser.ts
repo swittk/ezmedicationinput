@@ -14614,7 +14614,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // that interior and retains its own original lexical action.
     let protectedEnd: Int32Array | undefined, through = 0;
     let successors: Set<number> | undefined, scopedSuccessors: Set<number> | undefined;
-    let prnEnds: Set<number> | undefined, prnRepeats: Set<number> | undefined;
+    let repeatEdges: Set<number> | undefined, repeatHeads: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
     let application = false, divided = false;
     let finalAmountStart: number | undefined;
@@ -14682,17 +14682,16 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
         const need = sign?.type === "prn-sign" ? sign.synsem.valence.prn : condition?.prnReading;
         if (sign && need?.enabled && sign.span.end < context.limit)
-          (prnEnds ??= new Set()).add(sign.span.end);
-        if (prnEnds?.has(start)) {
-          if (frame?.predicate.semanticClass === "repeat") (prnRepeats ??= new Set()).add(start);
-          if (sign?.type === "connector-sign" && sign.synsem.cont.instructionRelationMarkers?.some(marker =>
-              marker.kind === AdviceRelation.Then)) prnEnds.add(sign.span.end);
-        }
-        if (sign?.type === "connector-sign" && (successors?.has(start) || scopedSuccessors?.has(start)) &&
-            (sign.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
-             sign.synsem.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then))) {
-          if (successors?.has(start)) successors.add(sign.span.end);
-          if (scopedSuccessors?.has(start)) scopedSuccessors.add(sign.span.end);
+          (repeatEdges ??= new Set()).add(sign.span.end);
+        if (frame?.predicate.semanticClass === "repeat" && (!start && !frame.args.length || repeatEdges?.has(start)))
+          (repeatHeads ??= new Set()).add(start);
+        if (sign?.type === "connector-sign") {
+          const then = sign.synsem.cont.instructionRelationMarkers?.find(marker => marker.kind === AdviceRelation.Then);
+          if (then && (then.implicit || repeatEdges?.has(start))) (repeatEdges ??= new Set()).add(sign.span.end);
+          if (then || sign.synsem.cont.coordinationMarker?.coordination === "conjunction") {
+            if (successors?.has(start)) successors.add(sign.span.end);
+            if (scopedSuccessors?.has(start)) scopedSuccessors.add(sign.span.end);
+          }
         }
         // An overt predicate on a following Action may delay its head.
         // This index only proposes a native receiving edge; the selected
@@ -14733,7 +14732,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (successors && scopedSuccessors)
       for (const end of scopedSuccessors) successors.add(end);
     context.clinicalCache.immediateSuccessors = successors;
-    context.clinicalCache.prnRepeats = prnRepeats;
+    context.clinicalCache.localRepeatHeads = repeatHeads;
     const workflows = context.clinicalCache.temporalWorkflows;
     if (!workflows || !canPlanNativeUnification(context.deps)) return;
     // A pending Site reading can later check the exact Action SYNSEM.

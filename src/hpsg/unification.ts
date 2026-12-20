@@ -7419,6 +7419,26 @@ function unifyClinicalAdjunctsAndCoordination(
   const cadenceJoin = coordinationMarker?.sourceRange;
   const leftCadenceRanges = leftTemporal?.recurrenceRanges;
   const rightCadenceRanges = rightTemporal?.recurrenceRanges;
+  // A postposed predicate has already selected the Repeat's cadence.
+  // Its own trailing medication count closes the intervening delimiter,
+  // without supplying another Action, Amount or executable interval.
+  if (cadenceJoin && coordinationMarker === right.cont.coordinationMarker && coordinationMarker?.implicit &&
+      coordinationMarker.coordination === "conjunction" && !leftSchedule && !left.head.dose &&
+      !right.head.dose && !right.head.method && !right.valence.instructionActions?.length &&
+      rightSchedule?.countMax && schedule?.countMax === rightSchedule.countMax &&
+      rightTemporal?.constraints?.length === 1 && left.valence.instructionActions?.length === 1 &&
+      left.cont.scopedAdministrations?.length === 1) {
+    const count = rightTemporal.constraints[0], action = left.valence.instructionActions[0];
+    const guard = left.cont.scopedAdministrations[0].condition;
+    if (!count.owner && count.occurrenceScope === "medication" && count.value.countMax === schedule.countMax &&
+        cadenceJoin.end <= count.sourceRange.start && guard.sourceEnd === cadenceJoin.start &&
+        guard.frames.length === 1 && guard.frames[0] === action && unmeasuredRepeat(action) &&
+        action.args.length === 1 && isCadenceArgument(action.args[0]) &&
+        action.args[0].span && action.args[0].span.end <= guard.sourceStart) {
+      closedTemporalDelimiter = cadenceJoin;
+      coordinationMarker = undefined;
+    }
+  }
   // A compatible counted cadence refines its selected period-only complement.
   // Their own implicit delimiter closes here; an independent right head or
   // Amount still requires the ordinary utterance construction.

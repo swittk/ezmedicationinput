@@ -3298,7 +3298,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     return { ...connector, repeatAlternative: true, key, countFreeKey: key };
   }
   const timed = head.schedule?.when?.some(event => event === EventTiming.Immediate) ? immediateSource(result) : result;
-  if (sign.type === "schedule-sign" && head.schedule && !clinical && (context?.clinicalCache.immediateSuccessors || context?.clinicalCache.prnRepeats)) {
+  if (sign.type === "schedule-sign" && head.schedule && !clinical && (context?.clinicalCache.immediateSuccessors || context?.clinicalCache.localRepeatHeads)) {
     const schedule = head.schedule;
     const repeatModifier = (schedule.period || schedule.frequency ? RepeatFields.Cadence : 0) |
       (schedule.timeOfDay?.length || schedule.when?.length ? RepeatFields.Event : 0) |
@@ -5869,7 +5869,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304, OpenNominal = 8388608, Origin = 16777216, SelectedObject = 33554432, LeadingChoice = 67108864, FollowingChoice = 134217728, ModalCadence = 268435456, PrnAntecedent = 536870912, ScopedTime = 1073741824
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576, ClosedInterval = 2097152, ScalarNominal = 4194304, OpenNominal = 8388608, Origin = 16777216, SelectedObject = 33554432, LeadingChoice = 67108864, FollowingChoice = 134217728, ModalCadence = 268435456, Unscheduled = 536870912, ScopedTime = 1073741824
 }
 
 /** Independent occurrence limits and courses refine an actual cadence.
@@ -5880,10 +5880,10 @@ function boundedRepeatSchedule(fields: number): boolean {
     !(fields & ~(RepeatFields.Cadence | repeatLimits));
 }
 
-// The PRN reading only supplies a possible antecedent. Require its own
-// unscheduled measured administration at the actual attachment.
-function prnRepeatAnchor(a: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
-  return a.prn && !a.schedule && !a.immediate && !!(a.traits & SIGN_TRAIT_BITS.dose) &&
+// A local recurrence needs a measured recipient. Only an actual PRN
+// administration can take the interval from the selected Repeat.
+function unscheduledRepeatAnchor(a: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return (a.prn || !!a.localMeasuredAdviceTarget) && !a.schedule && !a.immediate && !!(a.traits & SIGN_TRAIT_BITS.dose) &&
     a.pendingEnd === undefined && !a.directiveScope && !a.preparationBinding && !a.signedNegative &&
     (a.members === 1 && a.scopeOwner || !a.members && a.type === "clause-sign");
 }
@@ -5959,8 +5959,8 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     elapsedArgument?.span?.end === end && (action.args.length === 1 && isRepeatTime(elapsedArgument) ||
       action.args.length === 2 && elapsedRepeatHead(action));
   // After Immediate, the predicate can belong to Repeat itself.
-  // Only a distinct PRN predecessor licenses an interval on the dose.
-  const fromPrn = !adjacent && context.clinicalCache.prnRepeats?.has(sign.span.start) &&
+  // A separate measured clause still needs its own PRN to inherit time.
+  const unscheduled = sign.span.start && !adjacent && context.clinicalCache.localRepeatHeads?.has(sign.span.start) &&
     (!action.args.length || elapsed && action.args.length === 1) && unmeasuredRepeat(action);
   const span = open && action.args[0].span;
   const measured = span && context.clinicalCache.lexicalAmountEnd?.get(span.start) === span.end;
@@ -5983,7 +5983,7 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
         ? RepeatFields.LeadingChoice : 0) |
       (sign.span.start && context.clinicalCache.immediateSuccessors && repeatChoiceLink(context, sign.span.start - 1) &&
         (repeatCadenceNominal(action) || !action.args.length && unmeasuredRepeat(action)) ? RepeatFields.FollowingChoice : 0) |
-      (adjacent || fromPrn ? RepeatFields.Antecedent : 0) | (fromPrn ? RepeatFields.PrnAntecedent : 0) |
+      (adjacent || unscheduled ? RepeatFields.Antecedent : 0) | (unscheduled ? RepeatFields.Unscheduled : 0) |
       (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : selectedTime ? RepeatFields.ScopedTime : 0) |
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
 }
@@ -6016,8 +6016,13 @@ function withElapsedDemand(value: ScalarUnificationConstraint, demand: AdviceFra
   return { ...value, elapsedDemand: demand, key, countFreeKey: key };
 }
 
+function initialBareRepeat(slots: number): boolean {
+  return !!(slots & RepeatFields.LeadingChoice) && !!(slots & RepeatFields.Bare);
+}
+
 function repeatPredicateReceiver(slots: number | undefined, fronted: boolean): slots is number {
-  return slots !== undefined && !!(slots & RepeatFields.Antecedent) &&
+  return slots !== undefined && (!!(slots & RepeatFields.Antecedent) ||
+    !fronted && initialBareRepeat(slots) && !!(slots & RepeatFields.Cadence)) &&
     !(slots & (RepeatFields.Need | RepeatFields.Marked)) &&
     (!fronted || !!(slots & (RepeatFields.Elapsed | RepeatFields.Cadence | RepeatFields.ScopedTime)));
 }
@@ -6078,7 +6083,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
   // A bare Repeat may take cadence before its indication. Keep that
   // intermediate phrase open until the indication binds the cadence.
   if (b.repeatSlots && b.repeatSlots & RepeatFields.Bare && b.repeatSlots & RepeatFields.Cadence &&
-      !(b.repeatSlots & (RepeatFields.Need | RepeatFields.PrnAntecedent))) return;
+      !(b.repeatSlots & (RepeatFields.Need | RepeatFields.Unscheduled))) return;
   const sequence = a.kind === "procedure-sequence-marker" ? a : a.kind === "implicit-then-marker" &&
     b.repeatSlots && (b.repeatSlots & RepeatFields.Need ||
       b.repeatSlots & RepeatFields.OpenNominal && b.repeatSlots & RepeatFields.Cadence) ? a.sequence : undefined;
@@ -6140,7 +6145,10 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     !!fields && !(fields & ~(RepeatFields.Cadence | RepeatFields.Course | RepeatFields.Day | RepeatFields.Origin | RepeatFields.Event));
   const completeEvent = b.repeatModifier === RepeatFields.Event && !b.members &&
     (b.eventTail === "whole" || b.localProcedureActivity === "open");
-  if (a.repeatSlots && (a.repeatSlots & RepeatFields.Antecedent || choice && fields === RepeatFields.Cadence) &&
+  const initial = !!a.repeatSlots && initialBareRepeat(a.repeatSlots) &&
+    (fields === RepeatFields.Cadence && pendingRepeatIndication(context, rightEnd) ||
+     fields === RepeatFields.Count && a.repeatSlots & RepeatFields.Need && a.repeatSlots & RepeatFields.Cadence);
+  if (a.repeatSlots && (a.repeatSlots & RepeatFields.Antecedent || initial || choice && fields === RepeatFields.Cadence) &&
       (choice || nominalModifier || a.repeatSlots & RepeatFields.ModalCadence && (fields === RepeatFields.Cadence ||
           a.repeatSlots & RepeatFields.Cadence && fields === RepeatFields.Count) ||
         a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need | RepeatFields.ScalarNominal) || a.repeatSlots & RepeatFields.Bare && bareModifier ||
@@ -6186,8 +6194,9 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
       a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), (a.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need);
   }
   if (b.repeatSlots && (b.repeatSlots & RepeatFields.Marked || dependentRepeat(b.repeatSlots)) && !a.repeatSlots &&
-      (b.repeatSlots & RepeatFields.PrnAntecedent
-        ? prnRepeatAnchor(a) && b.repeatSlots & (RepeatFields.Cadence | RepeatFields.Elapsed)
+      (b.repeatSlots & RepeatFields.Unscheduled
+        ? unscheduledRepeatAnchor(a) && (a.prn ? b.repeatSlots & (RepeatFields.Cadence | RepeatFields.Elapsed) :
+          b.repeatSlots & RepeatFields.Sequence && b.repeatSlots & RepeatFields.Need && b.repeatSlots & RepeatFields.Cadence)
         : a.immediate && a.traits & SIGN_TRAIT_BITS.dose && a.pendingEnd === undefined && a.members <= 1)) {
     const sequence = !(b.repeatSlots & RepeatFields.Marked) || !!(b.repeatSlots & RepeatFields.Sequence);
     const coordinate = !!a.members && !sequence;
@@ -6198,7 +6207,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, contex
     if ((coordinate || markedLeft) &&
         schema?.construction.operation !== "coordinate-actions") return;
     return repeatState(scalarConstraint(schema ?? "clause-sign",
-      a.traits | b.traits, a.route, !(b.repeatSlots & RepeatFields.PrnAntecedent) || !!(b.repeatSlots & RepeatFields.Cadence), a.prn, false,
+      a.traits | b.traits, a.route, !!a.immediate || a.prn && !!(b.repeatSlots & RepeatFields.Cadence), a.prn, false,
       a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Attached | (b.repeatSlots & RepeatFields.Peer) | (sequence ? RepeatFields.Sequence : 0));
   }
 }
@@ -6761,7 +6770,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
-            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || prnRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && state.independentAdvice || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
+            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && state.independentAdvice || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequenceAdvice(state) ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
