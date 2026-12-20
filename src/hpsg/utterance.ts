@@ -12748,6 +12748,7 @@ function selectedDailyPositions(
       schedule.periodUnit !== FhirPeriodUnit.Day)) return undefined;
   const cadence = ranges?.[0], points = new Set<string>(), positions: HpsgUtteranceMember[] = [];
   let weekdays: HpsgUtteranceMember | undefined, selectors = 0;
+  let preDayCount: HpsgScheduleConstraintDaughter | undefined;
   for (let i = first; i < end; i++) {
     let item = members[i];
     const { head, valence, cont } = item.synsem, temporal = valence.temporal;
@@ -12833,18 +12834,35 @@ function selectedDailyPositions(
       const days = temporal?.constraints?.filter(c => c.value.dayOfWeek?.length);
       const selected = temporal?.constraints;
       const initial = selected?.[0];
-      const afterEvent = event && initial && (initial === days?.[0] ||
-        item.allowance?.count !== undefined && initial.value.count === item.allowance.count && selected?.[1] === days?.[0]) &&
-        (context.tokens[event.end]?.sourceStart === initial.sourceRange.start || initial === days?.[0] &&
-          // The actual Day constraint may cite only its nominal; its
-          // already registered governor still occupies this same span.
-          closedWeekdayAdjunct(context, event.end,
-            exactSourceTokenIndex(context.tokens, "ends", initial.sourceRange.end) + 1));
+      const day = days?.[0];
+      let afterEvent = false, precedingCount: HpsgScheduleConstraintDaughter | undefined;
+      if (event && initial && day) {
+        // The nominal can omit its original Calendar governor. Receive
+        // the exact same registered Calendar at the owning Event edge.
+        const dayEnd = exactSourceTokenIndex(context.tokens, "ends", day.sourceRange.end) + 1;
+        let dayStart = event.end;
+        if (initial !== day && selected?.[1] === day && !initial.owner && !initial.selectedScope &&
+            context.tokens[event.end]?.sourceStart === initial.sourceRange.start) {
+          // Either native association may reach closure first: the Count
+          // is still local on this tail, or already shared across positions.
+          const count = item.allowance ?? local;
+          if ((count.count !== undefined || count.countMax !== undefined) &&
+              initial.value.count === count.count && initial.value.countMax === count.countMax) {
+            dayStart = exactSourceTokenIndex(context.tokens, "ends", initial.sourceRange.end) + 1;
+            precedingCount = initial;
+          }
+        }
+        if (initial === day || precedingCount)
+          afterEvent = context.tokens[dayStart]?.sourceStart === day.sourceRange.start ||
+            closedWeekdayAdjunct(context, dayStart, dayEnd);
+      }
       if (event && days?.length && local.weekdayOrdinal === undefined && !local.dayOfMonth?.length &&
           !local.boundsStart && !local.timingReference && !temporal?.singleDayOnset &&
           (i === first && days[days.length - 1].sourceRange.end === context.tokens[event.start - 1]?.sourceEnd ||
-           i === end - 1 && afterEvent))
+           i === end - 1 && afterEvent)) {
         weekdays = item;
+        preDayCount = precedingCount;
+      }
     }
     positions.push(item);
   }
@@ -12858,7 +12876,7 @@ function selectedDailyPositions(
   let allowance: HpsgUtteranceMember["allowance"];
   if (selectors === 1 && weekdays === last && (tail.count !== undefined || tail.countMax !== undefined)) {
     const constraints = last.synsem.valence.temporal?.constraints;
-    const count = constraints?.[constraints.length - 1];
+    const count = preDayCount ?? constraints?.[constraints.length - 1];
     if (!count || count.owner || count.selectedScope || count.value.count !== tail.count ||
         count.value.countMax !== tail.countMax || positions.some(item => item.allowance ||
           item !== last && (item.synsem.head.schedule?.count !== undefined ||
