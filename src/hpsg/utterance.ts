@@ -30677,11 +30677,13 @@ function closedProcedureScopeReceipt(
   source: ScalarUnificationConstraint | GuardedScalarConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint
 ): GuardedScalarConstraint | ScalarUnificationConstraint | undefined {
-  // A Need received by a complete procedure refines the same selected
-  // procedural member. It cannot supply a dosage-level frequency or PRN.
-  if (source?.kind === "scalar-unification" && source.independentAdvice && source.procedureCadence === "indicated" &&
+  // A local Need or Time received by the original member is not a
+  // dosage-level frequency or PRN.
+  if (source?.kind === "scalar-unification" && source.independentAdvice &&
       left.stage === "terminal-directive-observation" && right.stage === "scalar-source" &&
-      right.source.kind === "scalar-unification" && right.source.procedureCadence === "manner") return source;
+      right.source.kind === "scalar-unification" &&
+      (source.procedureCadence === "indicated" && right.source.procedureCadence === "manner" ||
+       source.procedureCadence === "bound" && (right.source.procedureCadence === "count" || right.source.procedureCadence === "operand"))) return source;
   if (source?.kind === "guarded-scalar" && source.localProcedureScope &&
       left.stage === "scope-predicate" && left.source.marked && right.stage === "terminal-directive-observation") return source;
 }

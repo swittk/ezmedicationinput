@@ -441,6 +441,18 @@ export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | un
   return license && !license.dose && origin.args.indexOf(amount) >= 0 ? amount : undefined;
 }
 
+/** A head which may define a Dose can still select an unmeasured procedure.
+ * Use the very lexical occurrence that accepted its arguments, not the absence
+ * of a dose on the exported row or another Action with the same name. */
+export function procedureWithoutSelectedDose(frame: AdviceFrame, definition: MedicationInstructionActionDefinition): boolean {
+  if (!definition.definesDose) return true;
+  if (definition.acceptsAmount !== true || definition.primaryAdministrationHead || definition.administrationMethod) return false;
+  const lexical = actionLexicalValences.get(selectedActionOrigin(frame));
+  if (!lexical || lexical.dose) return false;
+  for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Amount) return false;
+  return true;
+}
+
 /** A lexical Dose only belongs to this selected Action if its
  * actual Amount is still present after complement selection. */
 export function selectedActionDoseArgument(frame: AdviceFrame): AdviceArgument | undefined {

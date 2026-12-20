@@ -10549,23 +10549,27 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
-      // A registered recipient or observed finding closes its head's
-      // nominal before a separate indication. Keep compound names intact.
+      // An actual complete Object cannot absorb an independently selected
+      // indication or terminal cadence. Longer registered Objects retain their words.
       if (definition.procedural && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           (definition.argumentParserConfig?.directObjectCategory === "recipient" ||
-            definition.semanticClass === "observe") && index > argumentStart &&
-          !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index) &&
-          !resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options) &&
-          registeredArgumentEnd(parts, argumentStart, end, sourceText, options, AdviceArgumentRole.Object) <= index) {
-        const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
-          options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
-        if (completed?.frame.args.some(argument => argument.role === AdviceArgumentRole.Object &&
-            argument.span?.end === parts[index - 1].sourceEnd && (argument.conceptId || argument.coding?.code ||
-              !primary && !argument.relation && completed.frame.args.length === 1 &&
-              argument.span.start === parts[argumentStart].sourceStart))) {
-          completedValence = completed;
-          end = index;
-          break;
+            definition.semanticClass === "observe") && index > argumentStart) {
+        const need = !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index);
+        const time = !need && !primary && cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, index, true);
+        const stop = time && !time.unresolved && time.end;
+        if ((need || stop && (stop === end || heads[stop + 1] && actionAtDirectiveBoundary(parts, stop + 1))) &&
+            !completeConcept(argumentStart, end) &&
+            registeredArgumentEnd(parts, argumentStart, end, sourceText, options, AdviceArgumentRole.Object) <= index) {
+          const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+            options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+          if (completed?.frame.args.some(argument => argument.role === AdviceArgumentRole.Object &&
+              argument.span?.end === parts[index - 1].sourceEnd && (argument.conceptId || argument.coding?.code ||
+                !primary && !argument.relation && completed.frame.args.length === 1 &&
+                argument.span.start === parts[argumentStart].sourceStart))) {
+            completedValence = completed;
+            end = index;
+            break;
+          }
         }
       }
       // An affirmative procedure can close over its actual Site before

@@ -91,7 +91,7 @@ import {
   HpsgSynsem
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
-import { refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd } from "./action-binding";
+import { procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd } from "./action-binding";
 import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema } from "./constructions";
 import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
@@ -4330,8 +4330,7 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
       // A procedure can license Amounts without defining a Dose.
       // Only a head that actually parses Amounts can also establish
       // their absence when its definition allows a Dose.
-      (direct ? !definition.definesDose || definition.acceptsAmount === true &&
-        !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount)
+      (direct ? procedureWithoutSelectedDose(frame, definition)
         : !definition.definesDose && !definition.acceptsAmount);
   }
   if (frame.predicate.semanticClass !== "prepare" ||

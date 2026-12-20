@@ -6876,10 +6876,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
       const position = b.kind === "scalar-unification" && localCalendarOperand(b);
-      // The sequence already exposes its own time/coordination equations. Need
-      // selects the same original frame; it must not replace those equations.
+      // This member has both its sequence interface and its local adjunct
+      // interface. Use the latter only for an actual selected Need or Time.
       const receiver = a.kind === "procedure-sequence" ? b.kind === "scalar-unification" &&
-        b.procedureCadence === "manner" && a.localNeed || undefined : a;
+        b.procedureCadence && a.localNeed || undefined : a;
       if (receiver?.kind === "scalar-unification" && b.kind === "scalar-unification" &&
           ((receiver.procedureCadence === "owner" || receiver.procedureCadence === "indicated") &&
             (b.procedureCadence === "operand" || b.procedureCadence === "count" ||
