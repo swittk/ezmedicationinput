@@ -33422,8 +33422,39 @@ function sharedEventPositions(
   if (disposition === "review") {
     const selected = combineSigns(left, memberWithSynsem(right, selectPosition(syntax.shared)), context.deps,
       "hpsg.cx.utterance.displaced-event-conflict");
-    return selected && closed(selected) && displacedEventConflict(selected.synsem, selected.synsem)
-      ? utterance(selected) : undefined;
+    if (!selected || !closed(selected) || !displacedEventConflict(selected.synsem, selected.synsem)) return;
+    const events = selected.synsem.cont.eventSelections, actions = selected.synsem.valence.instructionActions;
+    const event = events?.length === 1 ? events[0] : undefined;
+    const owner = event?.owner;
+    if (event?.coordination !== "conjunction" || event.representation !== "schedule" || !owner ||
+        actions?.length !== 1 || actions[0] !== owner || event.alternativeDaughters) return utterance(selected);
+    // A conflict is not an instruction to schedule each reported Time.
+    // Keep their exact typed offsets as original Action evidence while
+    // the unresolved joint Schedule retains its single authored count.
+    const positions: AdviceArgument[] = [];
+    for (const daughter of event.daughters) {
+      const quantity = daughter.quantity, nominal = daughter.nominal.event;
+      if (!nominal || quantity && (quantity.ranged || quantity.bound || quantity.comparator)) return utterance(selected);
+      const span = { start: context.tokens[daughter.start].sourceStart,
+        end: context.tokens[daughter.end - 1].sourceEnd };
+      positions.push({
+        ...(daughter.nominal.argument?.role === AdviceArgumentRole.Time ? daughter.nominal.argument : {}),
+        role: AdviceArgumentRole.Time, authoredPhrase: true, span,
+        text: context.state.input.slice(span.start, span.end), normalized: nominal.timing,
+        relation: daughter.relation as AdviceRelation | undefined ?? daughter.argumentRelation ?? daughter.nominalRelation,
+        ...(quantity ? { quantity: { value: quantity.value, unit: quantity.unit } } : {})
+      });
+    }
+    const args: AdviceArgument[] = [];
+    for (const arg of owner.args)
+      if (arg.role !== AdviceArgumentRole.Time || !equalStructuredValues(arg.span, event.source)) args.push(arg);
+    for (const time of positions) args.push(time);
+    const span = { start: owner.span.start, end: Math.max(owner.span.end, event.source.end) };
+    const evidenced = preserveSelectedActionOrigin(owner, {
+      ...owner, args, span, sourceText: context.state.input.slice(span.start, span.end)
+    });
+    return utterance(memberWithSynsem(selected,
+      publishSelectedActionOccurrences(selected.synsem, selected.synsem.head.method, [evidenced])));
   }
   // The lexical Action can still carry provisional arguments inside
   // another position. Discharge those against the complete selected Event

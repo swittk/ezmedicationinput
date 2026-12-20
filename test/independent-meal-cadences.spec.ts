@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
-  nextDueDosesDetailed, parseSig
+  AdviceArgumentRole, AdviceRelation, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
+  nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
 
 const start = "2027-01-01T00:00:00Z";
@@ -49,11 +49,31 @@ it("preserves the same daily count across a comma before the dinner dose", () =>
   check(pair + "," + evening + " once daily");
 });
 
-it("keeps an unresolved count when three meal positions share only two doses", () => {
-  for (const dosage of forms(pair + evening)) {
-    const members = importCanonicalCourse(dosage).stages[0].administrations;
-    expect(members.map(m => m.schedule?.recurrence?.frequency)).toEqual([2, 2, 2]);
+it("keeps all authored displacements and reports the single conflicting daily count", () => {
+  const phrase = "30 minutes before breakfast and 1 hour after lunch and 30 minutes before dinner";
+  const parsed = parseSig(pair + evening);
+  const code = "frequency-clock-count-conflict";
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.filter(warning => warning.includes(code))).toHaveLength(1);
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = JSON.parse(JSON.stringify(wire));
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, anchors: ["ACM", "PCD", "ACV"] });
+    expect(members[0].schedule?.code?.text).toBe(phrase);
+    const action = members[0].syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "take");
+    expect(action?.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toMatchObject([
+      { normalized: "CM", relation: AdviceRelation.Before, quantity: { value: 30, unit: "min" } },
+      { normalized: "CD", relation: AdviceRelation.After, quantity: { value: 1, unit: "h" } },
+      { normalized: "CV", relation: AdviceRelation.Before, quantity: { value: 30, unit: "min" } }
+    ]);
+    const display = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    for (const part of ["30 minutes before breakfast", "1 hour after lunch", "30 minutes before dinner"])
+      expect(display.split(part)).toHaveLength(2);
+    const conflict = expect.objectContaining({ code });
+    expect(() => nextDueDosesDetailed(dosage, query)).toThrowError(conflict);
     expect(() => calculateTotalUnits({ ...query, dosage, durationUnit: FhirPeriodUnit.Day, durationValue: 1 }))
-      .toThrow();
+      .toThrowError(conflict);
   }
 });

@@ -1,3 +1,4 @@
+import { dailyEventCountConflict } from "./timing-summary";
 import { preserveSelectedActionOrigin, selectedActionOrigin } from "./action-origin";
 import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./timing-period";
 import { isCadenceArgument } from "./timing-coding";
@@ -238,6 +239,10 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
       selectedActionOrigin(frame) !== selectedActionOrigin(primaryAction)) return false;
   const definition = frameActionDefinition(frame, options);
   if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
+  const schedule = clause.schedule;
+  if (schedule && dailyEventCountConflict(schedule, schedule.timingCode, schedule.when, schedule.timeOfDay))
+    for (const arg of frame.args)
+      if (arg.role === AdviceArgumentRole.Time && arg.quantity && arg.relation) return true;
   // A governed activity is part of this administration, even when its
   // method and coded manner are already represented by the canonical clause.
   if (frame.args.some(argument => argument.role === AdviceArgumentRole.Activity)) {

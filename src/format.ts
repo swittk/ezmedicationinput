@@ -1142,7 +1142,6 @@ export function formatNativeCanonicalClause(
     // cadence and Events. It never supplies another administration position.
     const note = words.reviewTiming(timing.timingText);
     administrationTimingNote = administrationTimingNote ? administrationTimingNote + "; " + note : note;
-    clause = { ...clause, schedule: { ...timing, timingText: undefined } };
   }
   if (timing?.independentCadenceConflict && timing.frequency && timing.period && timing.periodUnit &&
       !timing.calendarEvents?.length) {

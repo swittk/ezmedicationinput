@@ -17,7 +17,7 @@ import {
   preservesAdviceComponents
 } from "./advice";
 import { DEFAULT_BODY_SITE_SNOMED, EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "./maps";
-import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
+import { dailyEventCountConflict, signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { qualifiedConditionTime, instructionActionDefinitionForRealization } from "./instruction-action-locale-adapter";
 import { hasRegisteredInstructionActionWording, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
@@ -786,6 +786,9 @@ export function frameWithCanonicalPrimaryContext(
   const schedule = clause.schedule;
   const hasOffset = schedule?.offset !== undefined || schedule?.offsetMin !== undefined ||
     schedule?.offsetMax !== undefined;
+  const reviewText = !hasOffset && schedule?.timingText &&
+    dailyEventCountConflict(schedule, schedule.timingCode, schedule.when, schedule.timeOfDay)
+    ? schedule.timingText : undefined;
   const hasClocks = Boolean(schedule?.timeOfDay?.length);
   const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
   const hasActivities = Boolean(schedule?.activityTiming?.length);
@@ -848,6 +851,10 @@ export function frameWithCanonicalPrimaryContext(
         (clause.sourceHasStructuredEvents === true ? oldOwnedEventDisplay(arg) : undefined) : undefined;
       const relatedEvent = event ? relatedArgumentEventTiming(frame, arg, event) : undefined;
       const currentEvent = relatedEvent !== undefined && (schedule?.when?.indexOf(relatedEvent) ?? -1) >= 0;
+      // This review wording already names the exact owned displaced
+      // argument. Hide only this display copy, never the saved graph.
+      const reviewedEvent = currentEvent && arg.authoredPhrase && arg.quantity &&
+        reviewText?.includes(arg.text);
       // A quantified Event and its daily period are realized together by
       // the primary schedule. Only the directly owned, complete translation
       // can be omitted from this display copy. Keep provider wording and
@@ -870,7 +877,7 @@ export function frameWithCanonicalPrimaryContext(
       if (arg === daypart && arg.authoredPhrase && !arg.relation && !arg.quantity ||
           directClock && (ownsClocks || mirrorsClock) || relatedEvent !== undefined &&
           schedule?.when?.length && (currentEvent
-            ? scheduledPhrase || (hasOffset || schedule.when.length > 1) &&
+            ? reviewedEvent || scheduledPhrase || (hasOffset || schedule.when.length > 1) &&
               (!arg.quantity || offsetCoversDuration(schedule, arg))
             : relatedEvent !== EventTiming.Immediate)) {
         changed = true;
