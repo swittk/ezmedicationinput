@@ -17101,7 +17101,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
       let singleton: HpsgSign | undefined;
       const coordinated = coordinatedDaughterDomains(context, starts, UNIFY_ADJACENT, partial ? undefined : {
-        utterance: UTTERANCE_RULE,
+        utterance: UTTERANCE_RULE, selectedAmount: SELECTED_AMOUNT_DAUGHTER_RULE,
         receive: sign => { singleton = sign; }
       });
       if (singleton) return singleton;

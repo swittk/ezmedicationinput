@@ -1,5 +1,5 @@
 import { selectedActionOrigin } from "../action-origin";
-import { registeredNativeDaughter } from "./daughter-relation";
+import { registeredNativeDaughter, sameRegisteredDaughterProduction, type HpsgProductionIdentity } from "./daughter-relation";
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
 import { fillLateralSite, retainsScheduleContribution } from "./unification";
@@ -2920,7 +2920,7 @@ function closedMeasuredActivity(context: HpsgClauseContext, starts: Daughters,
 
 export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters,
   unify?: HpsgPhraseRule<HpsgClauseContext>,
-  completeSingle?: { utterance: HpsgPhraseRule<HpsgClauseContext>; receive(sign: HpsgSign): void }, scopeStart = 0) {
+  completeSingle?: { utterance: HpsgPhraseRule<HpsgClauseContext>; selectedAmount?: HpsgPhraseRule<HpsgClauseContext>; receive(sign: HpsgSign): void }, scopeStart = 0) {
   const { limit, tokens } = context;
   // The first independently measured Action need not start the clause.
   // Locate the Method by its Amount's actual frame. No prefix reading
@@ -3395,17 +3395,19 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const actual = !("producing" in meaning) && meaning.cont.utterance?.members[0];
     return !!actual && fills(tail, actual.synsem);
   }
-  function supplies(owner: HpsgSign, start: number, stop: number): boolean {
-    const member = cells[owner.span.start];
-    if (!member?.owner || openArgument(member) || member.daughters[0] !== owner || owner.span.end >= start) return false;
-    // A closed local proof already selected this exact non-adjacent
-    // Amount, on this lexical Method, through its intervening argument.
-    return member.daughters.some(d => {
-      if (d.span.start !== start || d.span.end !== stop) return false;
-      const binding = d.synsem.head.dose?.actionBinding, range = binding?.argument.span;
-      return !!binding && selectedActionOrigin(binding.frame) === member.owner &&
-        range?.start === tokens[start].sourceStart && range.end === tokens[stop - 1].sourceEnd;
-    });
+  function supplies(owner: HpsgSign, start: number, stop: number,
+    rule: HpsgProductionIdentity): boolean {
+    const member = cells[owner.span.start], selected = completeSingle?.selectedAmount;
+    if (!member?.owner || openArgument(member) || member.daughters[0] !== owner || owner.span.end > start ||
+        !selected || !sameRegisteredDaughterProduction(selected, rule)) return false;
+    // The original Method owns this precise selected Amount, adjacent or
+    // separated. No other request on these spans inherits its receipt.
+    if (member.alternateAmounts?.length || member.competing?.length) return false;
+    for (const daughter of member.daughters) {
+      if (daughter.span.start === start && daughter.span.end === stop && bindsAmount(member.owner, start, daughter))
+        return true;
+    }
+    return false;
   }
   /** A postposed dependency may refine one native recipient into
    * orthogonal selected target views. Verify the original measured
@@ -4554,6 +4556,20 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if ("procedure" in actual) return;
     return "producing" in actual ? actual.incoming : actual.cont.coordinationMarker;
   }
+  /** Necessary span projection of admitsDaughters for its two genuinely closed
+   * operands. No local child can replace the issued prefix. An internal
+   * marker still selects its own full tail; all outside attachments compete. */
+  function fixedOperandSpan(prefix: HpsgSign) {
+    if (!closed || competing || mixed || partition || attachments || patientActivities || locatedActivities) return;
+    return (start: number, stop: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
+      if (stop > end || start < begin || start === begin && stop === end ||
+          core >= 0 && start >= core || cells[start]?.activityOperand ||
+          readProvisional(observe)?.signs[0] !== prefix) return true;
+      const tail = tails[start];
+      if (tail) return stop >= tail.end || tail === final && precedesTime(stop);
+      return start === prefix.span.start && stop > prefix.span.end;
+    };
+  }
   function admitsDaughters(left: NativeClinicalDaughter, right: NativeClinicalDaughter, _inventory?: Daughters,
     observe?: HpsgMotherAcceptance["observeLive"]): boolean {
     if ("producing" in left && left.nativeSign) left = left.nativeSign;
@@ -4883,6 +4899,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           }
           const previousProvisional = domain.provisional;
           domain.provisional = { signs, independentReadings: readings, supplies,
+            admitsSpan: readings ? undefined : fixedOperandSpan(root),
             discard() {
               const previousProvisional = domain.provisional, previousCompleteProduct = domain.completeProduct;
               domain.provisional = undefined;
@@ -5153,7 +5170,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             prefix = joined;
           }
           const previousProvisional = domain.provisional;
-          domain.provisional = { signs: [prefix, operands[last]], supplies, discard() {
+          domain.provisional = { signs: [prefix, operands[last]], supplies, admitsSpan: fixedOperandSpan(prefix), discard() {
             const previousProvisional = domain.provisional;
             domain.provisional = undefined;
             context.writeLiveProperty?.(domain, "provisional", previousProvisional, undefined);

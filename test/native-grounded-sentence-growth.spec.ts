@@ -22,6 +22,45 @@ vi.mock("../src/hpsg/constraint-forest", async importOriginal => {
   } };
 });
 
+it("keeps an independent measured prefix fixed while its last follow-up competes", () => {
+  const work: number[][] = [];
+  const additions: NonNullable<ParseOptions["prnReasonMap"]> = {};
+  for (let i = 0; i < 128; i++) additions["otherfinding" + i] = {
+    text: "otherfinding" + i, coding: { system: "urn:test:other", code: "f" + i, display: "Other " + i }
+  };
+  for (const [width, extend] of [[4, false], [8, false], [16, false], [8, true]] as const) {
+    const amounts: string[] = [];
+    for (let i = 1; i <= width; i++) amounts.push(i + " tablets " + (i % 2 ? "at noon" : "at bedtime"));
+    observations.length = 0;
+    const p = parseSig("Take " + amounts.join(" and ") + ", if dizzy call the clinic.",
+      extend ? { prnReasonMap: additions } : {});
+    expect(p.meta.leftoverText).toBeUndefined();
+    for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(s => s.administrations);
+      expect(rows).toHaveLength(width);
+      for (let i = 0; i < width; i++) {
+        expect(rows[i].amounts?.[0]?.quantity.value).toBe(i + 1);
+        expect(rows[i].asNeeded).toBeFalsy();
+        if (i + 1 < width) expect(rows[i].syntax?.instructionGraph?.actions ?? []).toHaveLength(0);
+        else {
+          expect(rows[i].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "call" } }]);
+          expect(rows[i].syntax?.instructionGraph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0,
+            condition: { coding: { code: "404640003" } } }]);
+        }
+      }
+    }
+    const v = [0, 0, 0];
+    for (const s of observations) {
+      v[0] += s.edges; v[1] += s.requestActivationReads; v[2] += s.constructivePairs;
+    }
+    expect(v[2]).toBeGreaterThan(0);
+    work.push(v);
+  }
+  for (let m = 0; m < 3; m++)
+    expect(work[2][m] - work[1][m]).toBeLessThanOrEqual(2 * (work[1][m] - work[0][m]) + 1);
+  expect(work[3]).toEqual(work[1]);
+}, 30_000);
+
 it("keeps work proportional to independently grounded medical clauses", () => {
   const metrics = ["filteringPairs", "constructivePairs", "requestActivationReads",
     "requestActivationWrites", "requestActivationProofs", "requestOwnershipChecks",

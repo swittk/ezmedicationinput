@@ -1080,6 +1080,7 @@ export function publishNominatedDaughter<C>(rule: HpsgNominatedRule<C>, context:
 
 /** Context-specific restrictions may wrap the original producer with narrower
  * ports. Compare its identity without handing the raw constructor to callers. */
-export function sameRegisteredDaughterProduction<C>(a: HpsgPhraseRule<C>, b: HpsgPhraseRule<C>): boolean {
+export interface HpsgProductionIdentity { readonly id: string; readonly combine: unknown }
+export function sameRegisteredDaughterProduction(a: HpsgProductionIdentity, b: HpsgProductionIdentity): boolean {
   return a === b || a.id === b.id && a.combine === b.combine;
 }

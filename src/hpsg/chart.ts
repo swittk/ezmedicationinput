@@ -9,7 +9,7 @@ import type { ClinicalMemberInput } from "./clinical-daughter-domains";
 import type { ForestRankEnvelope, ForestSpanAdmission, HpsgUnpackBound, ConstraintPairAdmission } from "./constraint-forest";
 import { DaughterDemand, type DaughterFactors, type DeferredLeaves } from "./daughter-demand";
 import { LiveInventoryQueries, type LiveInventoryIndex, type LiveInventoryPredicate } from "./live-inventory-query";
-import { compileDaughterPlan, publishAdmittedChartDaughter, sameRegisteredDaughterProduction, requireDaughterDeclaration, daughterAlternatives, type DaughterFactor, DaughterRelationIndex, retireDaughter } from "./daughter-relation";
+import { compileDaughterPlan, publishAdmittedChartDaughter, sameRegisteredDaughterProduction, type HpsgProductionIdentity, requireDaughterDeclaration, daughterAlternatives, type DaughterFactor, DaughterRelationIndex, retireDaughter } from "./daughter-relation";
 import { compareAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions, type ForestOrdinaryRequest, type ForestSourceReader } from "./constraint-forest";
 import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -89,7 +89,9 @@ export interface HpsgChartProvisional {
   /** Rank witnesses establish an envelope but must not become parser
    * daughters ahead of the ordinary producer and its original agenda. */
   boundsOnly?: boolean;
-  supplies?(owner: HpsgSign, start: number, end: number): boolean;
+  /** Necessary span of the surviving operands; not a ranking certificate. */
+  admitsSpan?(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
+  supplies?(owner: HpsgSign, start: number, end: number, rule: HpsgProductionIdentity): boolean;
   discard(): void;
   /** Copied evidence retains this original field owner, never another source. */
   rankReceiptOwner?: HpsgChartProvisionalOwner;
@@ -5234,14 +5236,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // During validation a signed operand can already supply the
       // selected daughter of its exact governor. Keep the request live
       // so widening or withdrawal exposes its original posting again.
-      const supplies = validating && supplied && sections?.provisional?.supplies;
+      const supplies = validating && (supplied || !factors?.dependencies.length) && sections?.provisional?.supplies;
       let requestsConnected = !requestedDaughters.size;
       if (!requestsConnected && staged && (!sections || sections.unrestricted)) {
         requestsConnected = true;
         requests: for (const [start, bucket] of requestedDaughters) {
           for (const entry of bucket.entries) {
             const head = entry.owner.current.sign;
-            if (supplies && head && supplies(head, start, entry.end)) continue;
+            if (supplies && head && supplies(head, start, entry.end, entry.owner.item.rule)) continue;
             // On this exhaustively seeded, positive-span native chart every
             // mother inherits its outer endpoints from real daughters. An
             // interval with no left or right seed cannot discharge a request
@@ -5292,7 +5294,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           boundaries: for (const bucket of requestedDaughters.values()) {
             for (const request of bucket.entries) {
               const head = request.owner.current.sign!;
-              if (supplies && supplies(head, request.start, request.end)) continue;
+              if (supplies && supplies(head, request.start, request.end, request.owner.item.rule)) continue;
               if (!coveredRequest(sections, request, head)) { external = true; break boundaries; }
             }
           }
@@ -5639,11 +5641,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     deductions ??= new Map();
     const sourceSections: Pick<LocalChartDomains, "provisional" | "owns" | "admitsStaged" | "deferred"> | undefined = sections ?? evidence;
     const deferred = demand?.defer(signs, sourceSections?.deferred) ?? sourceSections?.deferred;
-    const scope = demand?.stagedScope();
+    const scope = demand?.stagedScope(), operands = domains?.provisional?.admitsSpan;
+    const liveScope: ForestSpanAdmission | undefined = operands && scope
+      ? (start, end, observe) => operands(start, end, observe) && scope(start, end, observe)
+      : operands ?? scope;
     deductions?.graph?.bindNativeSource(deferred);
     // The original source combines live lexical gates with any immutable
     // section exclusions. Every consumer binds this same effective source.
-    const incremental = !receiver && options.bestOnly && roots && !compare && (!scope || scope.unrestricted()) &&
+    const incremental = !receiver && options.bestOnly && roots && !compare && !operands && (!scope || scope.unrestricted()) &&
       !evidence && stagedRules.size === 1 && (!sections || sections.admitsStaged &&
         !sections.completeProduct && !sections.broaden && !sections.provisional && !sections.deferred);
     const order = incremental && intrinsicRanks && lexicalClosure?.fixedOwnedRoots;
@@ -5697,7 +5702,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     closed = undefined;
     return selectStagedBest(context, grammar, stagedRules, signs, limit, orders,
       ownedSource, featureCount, projectRootRanks, prefer, sourceSections, forestRelations, options.bestOnly === true, deductions,
-      deferred, requireComplete, scope,
+      deferred, requireComplete, liveScope,
       fragmentDomain && (() => fragmentDomain(context, byStart)), roots,
       incremental && roots ? (best, extend, through, replaceBlocked) => {
         closed = { sections, best, ranked: roots.length, cut: !!deferred, extend, through, replaceBlocked,
