@@ -4788,7 +4788,29 @@ function composeSignedAlternative(a: IndependentActionInput, b: IndependentActio
   return result;
 }
 
-function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
+/** A relative activity may select a product or site. Keep an activity
+ * with its own material link on the Action/Method/Material production. */
+function adjoiningWaitActivity(context: HpsgClauseContext | undefined, end: number): boolean {
+  const words = context?.clinicalCache.eventDaughters?.words;
+  if (!words) return false;
+  for (const link of words[end] ?? []) {
+    const syntax = link.synsem.cont.eventSyntax;
+    if (syntax?.kind !== "head" || syntax.heads.length !== 1) continue;
+    const relation = syntax.heads[0].relation;
+    if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) continue;
+    for (const activity of words[link.span.end] ?? []) {
+      if (activity.type !== "event-nominal-sign") continue;
+      for (const complement of words[activity.span.end] ?? []) {
+        const material = complement.synsem.cont.eventSyntax;
+        if (material?.kind === "head" && material.heads[0]?.relation === AdviceRelation.With) return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
   const sequence = frame?.force === AdviceForce.Sequence && frame.predicate.semanticClass !== "administration";
@@ -4798,11 +4820,15 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): Scal
   // withholding valence. Ordinary procedure Actions keep their existing port.
   const lexicalWarning = frame?.force === AdviceForce.Warning && !frame.args.length &&
     frame.predicate.semanticClass === "procedure" && frameActionDefinition(frame, options)?.procedural;
-  // Use the same registered owner for an independent preparation or
-  // wait and for the cadence on that procedure. A medial Wait remains
-  // available as a pause between two medication recipients.
-  const localProcedure = sequence && (!frame.args.length && frame.predicate.semanticClass === "prepare" ||
-    !sign.span.start && frame.predicate.semanticClass === "wait")
+  // Keep an overtly sequenced object and the relative Event of a
+  // measured Wait on their original procedure ports. A following local
+  // Time or activity can instead select the independent Wait.
+  const cache = context?.clinicalCache;
+  const localProcedure = sequence && (frame.predicate.semanticClass === "prepare" &&
+      (!frame.args.length || !cache?.explicitPhaseSequence && frame.args.some(arg =>
+        arg.role === AdviceArgumentRole.Container && (arg.conceptId || arg.coding?.code))) ||
+    !sign.span.start && frame.predicate.semanticClass === "wait" &&
+      (cache?.lexicalCompanionTimeEnds?.has(sign.span.end) || adjoiningWaitActivity(context, sign.span.end)))
     ? independentNominalDirective(sign.synsem, options) : undefined;
   const independent = !!lexicalWarning || !!(sequence && !followUp &&
     (localProcedure || frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect ||
@@ -6191,7 +6217,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
   }
   return signedExplicitPeer(sign, context) ?? explicitProhibitionSource(sign, context) ??
     selectedProhibitionPeer(sign, context) ??
-    ancillaryDirectiveOperand(sign, options) ?? selectedLocalArgumentOperand(sign) ??
+    ancillaryDirectiveOperand(sign, options, context) ?? selectedLocalArgumentOperand(sign) ??
     selectedLocalActivityOperand(sign, context) ?? selectedProductPurposeOperand(sign, context) ?? nestedAdministrationOperand(sign) ?? closedInstructionOperand(sign, context) ??
     signedClockArgumentOwner(sign) ?? independentNominalOperand(sign, options, context) ?? originalProcedureRecipient(sign, context);
 }
