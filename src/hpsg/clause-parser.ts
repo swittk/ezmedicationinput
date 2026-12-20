@@ -19783,7 +19783,19 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         (left.type === "head-complement-phrase" || left.type === "head-adjunct-phrase") &&
         (right.type === "event-complement-phrase" || right.type === "schedule-sign" ||
           right.type === "instruction-sign" && right.synsem.valence.instructionManners?.length);
-      if (!extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !closesMealState &&
+      // An unmeasured procedure can take a trailing condition even
+      // when its Result or Material has already closed locally.
+      const predicate = right.type === "medication-guard-phrase" && right.synsem.valence.instructionCondition;
+      const procedure = predicate && predicate.relation === AdviceRelation.If && predicate.predicate &&
+        predicate.clinicalCondition?.kind === "text" && !predicate.prnReading && !predicate.alternative &&
+        (left.type === "instruction-sign" || left.type === "head-adjunct-phrase") &&
+        !left.synsem.head.dose && !left.synsem.head.schedule && left.synsem.valence.instructionActions?.length === 1 &&
+        left.synsem.valence.instructionActions[0];
+      const conditioned = procedure && procedure.force === AdviceForce.Sequence &&
+        (procedure.predicate.semanticClass === "prepare" || procedure.predicate.semanticClass === "cleanse") &&
+        procedure.span.start === left.tokens[0].sourceStart &&
+        procedure.span.end === left.tokens[left.tokens.length - 1].sourceEnd;
+      if (!conditioned && !extendsReference && !beverage && !marked && !timed && !offsetCourse && !applied && !closesMealState &&
           !ownsAdjacentAuthoredAdvice(left, right) && !ownsAdjacentAuthoredClock(left, right)) return;
       return registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
     },
