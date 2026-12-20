@@ -4611,8 +4611,23 @@ export function eventHeadDaughters(
     (!head.head.dose || head.head.dose.actionBinding &&
       selectedActionOrigin(head.head.dose.actionBinding.administration ?? head.head.dose.actionBinding.frame)!==
         selectedActionOrigin(local)) ? local : undefined;
-  if (actions.length !== 1 && !localActivity) return undefined;
-  const owner = localActivity ?? actions[0], origin = selectedActionOrigin(owner), binding = head.head.dose?.actionBinding;
+  // An already selected terminal warning owns its adjacent authored Activity,
+  // not a positive medication on the same source. Shared warning incidence
+  // projects it to the other signed daughters during ordinary completion.
+  const last = actions[actions.length - 1];
+  const directive = head.valence.instructionDirectives?.[head.valence.instructionDirectives.length - 1];
+  const signed = headSide === "left" && event && !event.owner && !event.inheritedAdministration &&
+    !event.administration && event.representation === "instruction" && args?.length &&
+    args[args.length - 1].role === AdviceArgumentRole.Activity &&
+    !head.cont.coordinationMarker && last.polarity === AdvicePolarity.Negate &&
+    last.force === AdviceForce.Warning && directive && !directive.dependent &&
+    selectedActionOrigin(directive.frame) === selectedActionOrigin(last) &&
+    conditionInputToken(headSign.tokens, headSign.tokens.length - 1)?.sourceEnd === last.span.end &&
+    conditionInputToken(adjunctSign.tokens, 0)?.sourceStart === event.source.start &&
+    conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 1)?.sourceEnd === event.source.end &&
+    !sourceText?.(last.span.end, event.source.start).trim() ? last : undefined;
+  if (actions.length !== 1 && !localActivity && !signed) return undefined;
+  const owner = signed ?? localActivity ?? actions[0], origin = selectedActionOrigin(owner), binding = head.head.dose?.actionBinding;
   const adjunctBinding = adjunct.head.dose?.actionBinding;
   if (!events?.some(event => !event.owner) ||
       adjunct.head.method && !selectedActionOwnsMethod(owner, adjunct.head.method) ||

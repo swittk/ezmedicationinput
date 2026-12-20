@@ -4837,13 +4837,14 @@ function composeScalarConstraintFields(
   }
   if (right.procedurePeriod === "open") return;
   const timedProcedure = receivesTimedProcedureActivity(left);
+  const signedProcedure = receivesSignedProcedureActivity(left);
   // An Event's temporal reading can supply exactly the Time already selected
   // by the procedure. The original unifier assigns it to the Action, not a dose.
   const selectedTimeEvent = left.selectedProcedureSite !== "pending" && left.members === 1 && left.pendingProcedureAdjunctEnd === sourceEnd &&
     !!left.localTimeIdentity && left.localTimeIdentity === right.localTimeIdentity &&
     right.type === "event-complement-phrase" && right.eventTail === "whole";
   if ((right.localProcedureActivity === "open" || selectedTimeEvent) &&
-      (selectedTimeEvent || left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure)) {
+      (selectedTimeEvent || left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound" || timedProcedure || signedProcedure)) {
     if (left.localTimeIdentity && !selectedTimeEvent || (left.pendingProcedureAdjunctEnd !== undefined && left.pendingProcedureAdjunctEnd !== sourceEnd)) return;
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
@@ -4851,6 +4852,11 @@ function composeScalarConstraintFields(
     const scheduled = selectedTimeEvent && !!(left.traits & SIGN_TRAIT_BITS["administration-head"]);
     const result = scalarConstraint(selected, left.traits, left.route, scheduled || left.procedurePeriod === "bound" && left.schedule, false, false,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+    // Preserve the selected prohibition as the owner of the Activity.
+    if (signedProcedure) {
+      const signed = left.signedAlternative ? signedAlternativeScope(result, left.signedAlternative) : result;
+      return left.directiveCoordination ? withDirectiveCoordination(signed, left.directiveCoordination) : signed;
+    }
     // A Method's original Event is a schedule, not an ancillary Activity.
     if (scheduled) return result;
     // The local procedure anchor is only constructed for a selected finite
@@ -5674,6 +5680,11 @@ function independentAdviceOperand(value: ScalarUnificationConstraint | GuardedSc
 function receivesTimedProcedureActivity(value: ScalarConstraintFields): boolean {
   return value.members === 1 && !(value.traits & SIGN_TRAIT_BITS.dose) && !!value.independentAdvice &&
     (value.procedureCadence === "bound" || value.procedureCadence === "owner" && value.directiveCoordination === "ancillary");
+}
+
+function receivesSignedProcedureActivity(value: ScalarConstraintFields): boolean {
+  return value.signedAlternative === "governor" || value.signedAlternative === "closed-action" ||
+    value.displacedClock === "signed-recipient";
 }
 
 function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
@@ -7207,7 +7218,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.governedActivity?.stage === "operand") return { left: 0, right: GovernedActivityRole };
-        if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole,
+        if (state.signedAlternative === "governor") return { left: SignedAlternativeMarkerRole | LocalProcedureActivityRole,
           right: state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0 };
         if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.signedAlternative === "list-connector") return { left: SignedAlternativePeerRole, right: 0 };
@@ -7248,7 +7259,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // A closed signed Action may also receive an original scope or
         // coordinator. An additional Clock port does not consume either.
         if (state.displacedClock === "signed-recipient") return {
-          left: SignedTimeScopeRole | scalar | (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
+          left: SignedTimeScopeRole | LocalProcedureActivityRole | scalar | (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
           right: SignedTimeScopeRole | scalar | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0)
         };
         if (state.displacedClock === "delimited-point") return { left: SignedTimeScopeRole, right: 0 };
@@ -7279,7 +7290,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return { left: (state.measuredProcedureStep === "activity" || independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.signedAlternative === "connector" ? DirectiveMarkerFromRight : 0) | (temporalHead || state.calendarDay === "governed" ? PredicateBoundaryRole : 0) | (state.materialValence ? 128 : 0) | onsite | appointment | indicatedLead | (state.displacedClock === "argument" ? PredicateBoundaryRole : state.displacedClock === "point" ? PredicateBoundaryRole | SignedTimeScopeRole : 0) |
             (receiving?.preparedNeedTarget ? PreparedNeedRole : 0) |
             (state.kind === "scalar-unification" && signedAlternativeGovernor(state) ? SignedAlternativeMarkerRole : 0) |
-            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
+            (activityGovernor ? GovernedActivityRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequenceAdvice(state) ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
