@@ -185,25 +185,29 @@ function siteCoordinatorSpan(context: HpsgClauseContext, index: number): number 
   return coordinationConnectorKind(normalizeTokenLower(token)) === "unknown" ? 0 : 1;
 }
 
-function coordinatedRightSiteTokens(
+export function coordinatedRightSiteTokens(
   context: HpsgClauseContext,
   index: number
 ): Token[] | undefined {
   const connectorSpan = siteCoordinatorSpan(context, index);
   if (!connectorSpan) return undefined;
   const rightStart = index + connectorSpan;
-  let rightTokens: Token[] | undefined;
-  for (let span = 1; span <= 5 && rightStart + span <= context.limit; span += 1) {
-    const tokens = tokensAvailable(context, rightStart, span);
-    if (!tokens) break;
-    const last = tokens[tokens.length - 1];
-    if (span > 1 && (siteCoordinatorSpan(context, rightStart + span - 1) || siteBoundary(last, context))) break;
-    const resolved = resolveBodySiteLexemeMeaning(joinTokenText(tokens), context.options?.siteCodeMap, {
-      bodySiteContext: context.options?.context?.bodySiteContext
-    }, true);
-    if (resolved?.coding || resolved?.definition) rightTokens = tokens;
+  const first = context.tokens[rightStart];
+  if (!first || context.state.consumed.has(first.index)) return;
+  // Consult the actual lexical Site daughters, including registered custom
+  // multiword nominals. A repeated locative still selects the same typed noun.
+  const governor = normalizeTokenLower(first);
+  let noun = SITE_ANCHORS.has(governor) ? rightStart + 1 : rightStart;
+  let end = noun;
+  while (noun < context.limit) {
+    if (bareSiteHasSign(context, noun)) for (const sign of context.clinicalCache.siteLookahead!.get(noun)!) {
+      const site = sign.synsem.valence.site;
+      if (site && !site.lateralComplementRequired && site.range && sign.span.end > end) end = sign.span.end;
+    }
+    if (!EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[noun]))) break;
+    noun++;
   }
-  return rightTokens;
+  return end > noun ? context.tokens.slice(rightStart, end) : undefined;
 }
 
 /** A coordinator belongs to a site phrase only when it links two typed site atoms. */

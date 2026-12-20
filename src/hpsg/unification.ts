@@ -462,6 +462,8 @@ function coordinatedSite(
   }
   const operand = (site: HpsgSiteFeature): HpsgSiteCoordinationWording => site.coordination?.wording ?? {
     kind: "site", text: site.text, i18n: site.i18n, nominalWording: site.nominalWording, grouped: Boolean(site.coordination),
+    spatialRelation: site.range && site.lookupRequest?.range && site.lookupRequest.range.end < site.range.end
+      ? site.spatialRelation : undefined,
     restrictions: site.restrictions, canRenderRestriction: canPlanNativeUnification(context)
   };
   const wording: HpsgSiteCoordinationWording = { kind: "coordination",

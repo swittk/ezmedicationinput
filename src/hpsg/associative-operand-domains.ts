@@ -174,7 +174,8 @@ export function witnessedPositionArgument(context: HpsgClauseContext, starts: Ro
  * island. Numeric alternatives, instructions and mixed operator scope keep
  * their original chart. Marking and joining remain registered deductions. */
 export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
-  rule: HpsgPhraseRule<HpsgClauseContext>): ForestSpanAdmission | undefined {
+  rule: HpsgPhraseRule<HpsgClauseContext>, isSchedule: (sign: HpsgSign) => boolean,
+  eventRule?: HpsgPhraseRule<HpsgClauseContext>): ForestSpanAdmission | undefined {
   let owner: AdviceFrame | undefined, range: TextRange | undefined;
   for (const { sign } of rows[0] ?? []) {
     if (!sign) return;
@@ -195,54 +196,121 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
   for (let i = 0; i < context.limit && context.tokens[i].sourceStart <= range.start; i++)
     for (const { sign } of rows[i] ?? []) {
       const site = sign?.synsem.valence.site;
-      if (sign?.type === "site-sign" && site?.range?.start === range.start && site.range.end < range.end) {
+      if (sign?.type === "site-sign" && site?.range?.start === range.start &&
+          (site.range.end < range.end || site.locativeGovernor && site.range.end === range.end)) {
         if (first && first.span.end !== sign.span.end) return;
         first ??= sign;
       }
     }
   if (!first) return;
 
-  const terms: HpsgSign[] = [], links: HpsgSign[] = [];
-  const lo = first.span.start;
+  const terms: HpsgSign[] = [], links: HpsgSign[] = [], parts: HpsgSign[][] = [];
+  const lo = first.span.start, governor = first.synsem.valence.site?.locativeGovernor;
+  const shortSource = first.synsem.valence.site?.range?.end === range.end;
+  const islandEnd = shortSource ? owner.span.end : range.end;
   let at = lo, kind: "conjunction" | "disjunction" | undefined;
+  function localAtom(start: number, allowEventHead: boolean) {
+    let atom: HpsgSign | undefined;
+    for (const { sign } of rows[start] ?? []) {
+      if (!sign || sign.span.end <= start || sign.warnings?.length || sign.selectedScheduleDaughters?.length) return;
+      const s = sign.synsem, site = s.valence.site;
+      if (allowEventHead && sign.type === "event-head-sign" && s.cont.eventSyntax?.kind === "head" &&
+          only(s.cont, "eventSyntax") && only(s.head) && only(s.valence) && (!s.nonlocal || only(s.nonlocal))) continue;
+      if (atom || sign.type !== "site-sign" || !site?.range || !site.coding ||
+          site.actionOwner && selectedActionOrigin(site.actionOwner) !== owner ||
+          site.administrationOwner && selectedActionOrigin(site.administrationOwner) !== owner ||
+          site.range.end > islandEnd || site.coordination || site.lateralComplementRequired || site.spatialRelation ||
+          site.restrictions?.length || s.nonlocal?.scopeRequirements?.length) return;
+      atom = sign;
+    }
+    return atom;
+  }
   while (at < context.limit) {
-    const row = rows[at];
-    if (row?.length !== 1) return;
-    const term = row[0].sign, site = term?.synsem.valence.site;
-    if (!term || term.type !== "site-sign" || !site?.range || !site.coding ||
-        site.actionOwner && selectedActionOrigin(site.actionOwner) !== owner ||
-        site.administrationOwner && selectedActionOrigin(site.administrationOwner) !== owner ||
-        site.range.end > range.end || term.warnings?.length || term.span.end <= at ||
-        site.coordination || site.lateralComplementRequired || site.spatialRelation ||
-        site.restrictions?.length || term.synsem.nonlocal?.scopeRequirements?.length) return;
+    const head = localAtom(at, false);
+    if (!head) return;
+    let term = head, leaves = [head];
+    if (shortSource) {
+      if (!governor || head.synsem.valence.site?.locativeGovernor !== governor) return;
+      const location = localAtom(head.span.end, true);
+      if (!location?.synsem.valence.site?.locativeGovernor) return;
+      const located = registeredNativeDaughter(rule, context, head, location);
+      if (located?.construction?.operation !== "locate-site" || !located.synsem.valence.site?.spatialRelation ||
+          located.synsem.valence.site.range?.end !== location.synsem.valence.site.range?.end) return;
+      term = located;
+      leaves = [head, location];
+    }
+    parts.push(leaves);
     terms.push(term);
     at = term.span.end;
-    if (site.range.end === range.end) break;
-    const next = rows[at];
-    if (next?.length !== 1) return;
-    const link = next[0].sign, marker = link?.synsem.cont.coordinationMarker;
-    if (!link || link.type !== "connector-sign" || !marker?.sourceRange || marker.implicit ||
-        kind && kind !== marker.coordination || link.span.end <= at ||
-        link.synsem.cont.instructionRelationMarkers?.length || link.synsem.cont.eventSyntax) return;
+    if (term.synsem.valence.site!.range!.end === islandEnd) break;
+    let link: HpsgSign | undefined, eventLink: HpsgSign | undefined, competing = false;
+    for (const { sign } of rows[at] ?? []) {
+      if (sign?.type === "connector-sign" && !link) link = sign;
+      else if (shortSource && sign?.type === "event-coordinator-sign" && !eventLink) eventLink = sign;
+      else competing = true;
+    }
+    if (!link && shortSource) {
+      // Only a complete original schedule may remain outside the selected
+      // argument. A relative, restriction or another unclosed source can
+      // still depend on the final operand rather than the whole list.
+      let clock = false;
+      for (const { sign } of rows[at] ?? []) {
+        if (sign && isSchedule(sign) && context.tokens[sign.span.end - 1].sourceEnd === islandEnd) clock = true;
+        else if (sign?.type !== "event-head-sign") return;
+      }
+      if (!clock) return;
+      break;
+    }
+    const marker = link?.synsem.cont.coordinationMarker;
+    if (competing || !link || !marker?.sourceRange || marker.implicit || kind && kind !== marker.coordination ||
+        link.span.end <= at || link.synsem.cont.instructionRelationMarkers?.length || link.synsem.cont.eventSyntax ||
+        eventLink && (eventLink.span.end !== link.span.end || eventLink.synsem.cont.eventSyntax?.kind !== "connector" ||
+          eventLink.synsem.cont.eventSyntax.coordination !== marker.coordination)) return;
     kind = marker.coordination;
     links.push(link);
     at = link.span.end;
   }
-  if (terms.length < 3 || links.length + 1 !== terms.length || !kind ||
-      terms[terms.length - 1].synsem.valence.site!.range!.end !== range.end) return;
+  if (terms.length < (shortSource ? 2 : 3) || links.length + 1 !== terms.length || !kind ||
+      !shortSource && terms[terms.length - 1].synsem.valence.site!.range!.end !== range.end) return;
   const hi = at, limit = context.limit;
-  // A cross-boundary lexical meaning is a live competitor; no permanent cut.
-  for (let i = 0; i < hi; i++) for (const { sign } of rows[i] ?? []) {
-    if (!sign || i < lo && sign.span.end > lo || i >= lo && sign.span.end > hi) return;
-    if (i >= lo && !(sign.type === "site-sign" || sign.type === "connector-sign" &&
-        sign.synsem.cont.coordinationMarker?.coordination === kind)) return;
+  // Every repeated governor is an exclusive lexical interface. A shorter
+  // reading inside one lexical daughter can never span that governor;
+  // temporal heads with a reachable nominal or any other source keep the
+  // original unrestricted associations.
+  let member = 0;
+  const event = eventDaughterRelation(context);
+  for (let i = 0; i < hi; i++) {
+    while (member + 1 < terms.length && terms[member].span.end <= i) member++;
+    for (const { sign } of rows[i] ?? []) {
+      if (!sign || i < lo && sign.span.end > lo || i >= lo && sign.span.end > hi) return;
+      if (i < lo) continue;
+      if (sign.type === "site-sign") {
+        const term = terms[member];
+        if (shortSource && sign.span.end > term.span.end) return;
+        continue;
+      }
+      if (sign.type === "connector-sign" && sign.synsem.cont.coordinationMarker?.coordination === kind) continue;
+      const syn = sign.synsem, syntax = syn.cont.eventSyntax;
+      if (!shortSource || !syntax || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+          !only(syn.cont, "eventSyntax") || !only(syn.head) || !only(syn.valence) ||
+          syn.nonlocal && !only(syn.nonlocal)) return;
+      if (syntax.kind !== "head" && syntax.kind !== "modifier" &&
+          !(syntax.kind === "connector" && syntax.coordination === kind)) return;
+      for (const { sign: next } of rows[sign.span.end] ?? []) {
+        if (!eventRule || !next || event.admits(event.left(sign), event.right(next)) &&
+            registeredNativeDaughter(eventRule, context, sign, next)) return;
+      }
+    }
   }
   const spans: Map<number, number[]>[] = [];
   const add = (a: number, b: number, split?: number) => {
     const row = spans[a] ??= new Map();
     row.set(b, split === undefined ? [] : [split]);
   };
-  for (const term of terms) add(term.span.start, term.span.end);
+  for (const leaves of parts) {
+    for (const leaf of leaves) add(leaf.span.start, leaf.span.end);
+    if (leaves.length > 1) add(leaves[0].span.start, leaves[1].span.end, leaves[1].span.start);
+  }
   for (const edge of links) add(edge.span.start, edge.span.end);
   const group = joinIndependentOperands(terms.slice(), (left, i, right) => {
     const edge = links[i - 1];

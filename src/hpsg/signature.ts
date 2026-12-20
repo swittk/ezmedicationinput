@@ -304,7 +304,7 @@ export interface HpsgAdministrationTargetFeature {
 
 export type HpsgSiteCoordinationWording =
   | { kind: "site"; text?: string; i18n?: Record<string, string>; nominalWording?: NominalSiteWording; grouped: boolean;
-      restrictions?: BodySiteRestriction[]; canRenderRestriction: boolean }
+      restrictions?: BodySiteRestriction[]; canRenderRestriction: boolean; spatialRelation?: BodySiteSpatialRelation }
   | { kind: "coordination"; connector: "and" | "or"; left: HpsgSiteCoordinationWording; right: HpsgSiteCoordinationWording };
 
 export interface HpsgSiteCoordinationFeature {

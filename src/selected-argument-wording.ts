@@ -1,5 +1,5 @@
 import { getBodySiteRelationDefinition, localizeAdviceRelation, relationHasSemanticClass, resolveActionRelationSurface } from "./relation-terminology";
-import { selectedSpatialRelation } from "./body-site-spatial-wording";
+import { selectedSpatialRelation, type NativeSpatialRelation } from "./body-site-spatial-wording";
 import { selectedNominalSiteLabels, type NominalSiteWording } from "./body-site-nominal-wording";
 import { withMedicationSourceI18n } from "./locale-detection";
 import type { HpsgSiteCoordinationWording } from "./hpsg/signature";
@@ -22,6 +22,35 @@ function englishSiteObject(parts: BodySiteObjectWording): string {
     english = english ? english + " " + word : word;
   }
   return english;
+}
+
+/** A selected spatial phrase is worded only for publication, whether it is
+ * an Action argument or an operand of a coordinated administration Site. */
+function spatialNominalLabels(source: NativeSpatialRelation, headLabels?: Record<string, string>,
+  targetLabels?: Record<string, string>, targetWording?: NominalSiteWording, withHead = false) {
+  const relation = selectedSpatialRelation(source), labels: Record<string, string> = {};
+  const realizations = getBodySiteRelationDefinition(relation.relationText)?.realization;
+  const governor = withHead && !realizations ? resolveActionRelationSurface(relation.relationText) : undefined;
+  const nominal = targetWording && selectedNominalSiteLabels(targetWording);
+  for (const adapter of registeredInstructionActionLocaleAdapters()) {
+    if (!relation.targetText) continue;
+    // A provider's selected English display is output, not the identity
+    // against which another locale looks up its anatomical target.
+    const target = localizedValue(nominal, adapter.locale) ?? (adapter.locale === "en" ? relation.targetText :
+      localizedValue(targetLabels, adapter.locale) ??
+      adapter.bodySiteTranslation?.(source.targetText ?? relation.targetText, relation.targetCoding?.code));
+    if (!target) continue;
+    const lexical = localizedConfig(realizations, adapter.locale);
+    const prefix = relationHasSemanticClass(governor, "locative") ? localizeAdviceRelation(governor, adapter.locale) : undefined;
+    const wording = prefix ? joinLocalizedTokens(adapter.locale, [prefix, target]) : adapter.bodySiteSpatialText?.(relation.relationText, target, "locative") ??
+      (lexical?.strategy === "prefix" ? joinLocalizedTokens(adapter.locale, [lexical.surface, target])
+        : lexical?.strategy === "suffix" ? joinLocalizedTokens(adapter.locale, [target, lexical.surface]) : undefined);
+    if (wording) {
+      const head = withHead && localizedValue(headLabels, adapter.locale);
+      if (!withHead || head) labels[adapter.locale] = head ? joinLocalizedTokens(adapter.locale, [head, wording]) : wording;
+    }
+  }
+  return labels;
 }
 
 /** The selected publication uses one label per actual argument per result. */
@@ -80,29 +109,9 @@ export function selectedArgumentPresenter() {
       }
       result = { ...rest, i18n: withMedicationSourceI18n(value.text, labels) };
     } else if (site.kind === "spatial-site") {
-      const relation = selectedSpatialRelation(site.relation), labels: Record<string, string> = {};
-      const realizations = getBodySiteRelationDefinition(relation.relationText)?.realization;
       const base = site.base && argument(site.base);
-      const governor = base && !realizations ? resolveActionRelationSurface(relation.relationText) : undefined;
-      const nominal = site.targetWording && selectedNominalSiteLabels(site.targetWording);
-      for (const adapter of registeredInstructionActionLocaleAdapters()) {
-        if (!relation.targetText) continue;
-        // A provider's selected English display is output, not the identity
-        // against which another locale looks up its anatomical target.
-        const target = localizedValue(nominal, adapter.locale) ?? (adapter.locale === "en" ? relation.targetText :
-          localizedValue(site.targetLabels, adapter.locale) ??
-          adapter.bodySiteTranslation?.(site.relation.targetText ?? relation.targetText, relation.targetCoding?.code));
-        if (!target) continue;
-        const lexical = localizedConfig(realizations, adapter.locale);
-        const prefix = relationHasSemanticClass(governor, "locative") ? localizeAdviceRelation(governor, adapter.locale) : undefined;
-        const wording = prefix ? joinLocalizedTokens(adapter.locale, [prefix, target]) : adapter.bodySiteSpatialText?.(relation.relationText, target, "locative") ??
-          (lexical?.strategy === "prefix" ? joinLocalizedTokens(adapter.locale, [lexical.surface, target])
-            : lexical?.strategy === "suffix" ? joinLocalizedTokens(adapter.locale, [target, lexical.surface]) : undefined);
-        if (wording) {
-          const head = base && localizedValue(base.i18n, adapter.locale);
-          if (!base || head) labels[adapter.locale] = head ? joinLocalizedTokens(adapter.locale, [head, wording]) : wording;
-        }
-      }
+      const relation = selectedSpatialRelation(site.relation);
+      const labels = spatialNominalLabels(site.relation, base?.i18n, site.targetLabels, site.targetWording, !!base);
       let components = rest.components;
       if (!base && relation.targetText && components?.[0].role === "head" && components[0].text !== relation.targetText)
         components = [{ ...components[0], text: relation.targetText }, ...components.slice(1)];
@@ -208,10 +217,14 @@ export function selectedSiteCoordinationLabels(wording: HpsgSiteCoordinationWord
   const stack: Array<Extract<HpsgSiteCoordinationWording, { kind: "coordination" }>> = [wording];
   const operand = (node: HpsgSiteCoordinationWording, connector: Record<string, string>): Record<string, string> | undefined => {
     if (node.kind === "coordination") return values.get(node);
-    const labels = selectedSiteLabels(node);
+    const base = selectedSiteLabels(node);
+    const labels = node.spatialRelation
+      ? spatialNominalLabels(node.spatialRelation, { en: node.text ?? "", ...base },
+          node.spatialRelation.targetCoding?.i18n, undefined, true)
+      : base;
     const display: Record<string, string> = node.grouped ? { ...labels } : { en: node.text ?? "", ...labels };
     for (const locale of Object.keys(connector)) {
-      if (!display[locale] && !node.grouped) display[locale] = node.text ?? "";
+      if (!display[locale] && !node.grouped && !node.spatialRelation) display[locale] = node.text ?? "";
       for (const restriction of node.restrictions ?? []) {
         const local = restriction.predicate.lemma && node.canRenderRestriction
           ? realizeBodySiteRestriction(restriction, locale) : undefined;

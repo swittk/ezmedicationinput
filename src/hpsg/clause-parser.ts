@@ -15700,7 +15700,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar)) {
-      if (grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1) {
+      const eventRule = grammar.phraseRules.indexOf(EVENT_CONSTITUENT_PHRASE_RULE) !== -1
+        ? EVENT_CONSTITUENT_PHRASE_RULE : undefined;
+      if (eventRule) {
         context.clinicalCache.governedMarkerRelation = governedMarkerRelation(context, starts);
         const courseArguments = closedCourseEventArguments.get(context);
         const sharedCourse = courseArguments && closedArgumentConstituents(courseArguments, context.limit, starts);
@@ -15710,7 +15712,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
       const closedTail = (start: number, end: number) =>
         groundedSentenceRegion(context, starts, start, end, true, true, false, true);
-      return witnessedSiteArgument(context, starts, UNIFY_ADJACENT) ?? anchoredSiteCoverage(context, starts, UNIFY_ADJACENT, closedTail) ??
+      return witnessedSiteArgument(context, starts, UNIFY_ADJACENT, lexicalCompanionTime, eventRule) ?? anchoredSiteCoverage(context, starts, UNIFY_ADJACENT, closedTail) ??
         serialProcedureCoverage(context, starts, closedTail, UNIFY_ADJACENT) ??
         scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!) ??
         guardedMemberDomains(context, starts, UTTERANCE_RULE)?.nativeBoundary ?? closedCalendarCoverage(context, starts) ??

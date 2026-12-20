@@ -1,4 +1,4 @@
-import { selectedAnchoredSites } from "./rules/site-rules";
+import { coordinatedRightSiteTokens, selectedAnchoredSites } from "./rules/site-rules";
 import { emptyNegativeWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
@@ -2424,6 +2424,8 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
     for (const location of selectedAnchoredSites(context, at)) {
       if (!(signTraits(location) & SIGN_TRAIT_BITS["site-location"])) continue;
       const last = location.synsem.valence.site?.range?.end;
+      if (!unmeasured && expectsAmount && !rawSite && last !== undefined && last < action.span.end &&
+          coordinatedRightSiteTokens(context, location.span.end)) return true;
       if (last === action.span.end || !unmeasured && last !== undefined && last < action.span.end &&
           (boundedRecipientTimingSuffix(context, location.span.end, action.span.end) ||
            completePendingWeekdaySuffix(context, last, action.span.end))) return true;
