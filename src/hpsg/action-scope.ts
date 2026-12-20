@@ -7,7 +7,7 @@ import { completeConditionInput, conditionInputCoverage, conditionInputToken, ty
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, markerPrecedesPredicate, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
 export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
-import { dottedDoseUnitAt } from "./quantity-lexicon";
+import { dottedDoseUnitAt, type QuantityLexicalContext } from "./quantity-lexicon";
 import { isClockTimeArgument } from "../action-complements";
 import { closedCadenceNominalEnd, hasCadenceOrLimit } from "./rules/timing-rules";
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
@@ -2628,7 +2628,8 @@ function completeAdvicePosition(daughter: HpsgEventComplement): boolean {
 
 /** A registered qualitative meal and its alternative Event form one
  * authored instruction. Neither branch supplies a definite anchor. */
-export function qualifiedMealAlternative(event: HpsgEventSelection): boolean {
+export function qualifiedMealAlternative(event: HpsgEventSelection, independentCadence: boolean,
+  context?: QuantityLexicalContext): boolean {
   if (event.kind !== "coordination" || event.coordination !== "disjunction" ||
       event.representation !== "instruction" || event.timing || event.condition || event.initialActivity ||
       event.instruction?.attachment !== "administration" || event.instruction.coding ||
@@ -2642,9 +2643,11 @@ export function qualifiedMealAlternative(event: HpsgEventSelection): boolean {
     } else if (!daughter.nominal.event) return false;
     else if (!daughter.bare) independent = true;
   }
-  // A separately governed Event can form its own branch opposite a
-  // coded meal. An elliptical nominal still shares the meal governor.
-  return meal && !(coded && independent);
+  // An independently scheduled dose can take the whole choice as
+  // advice. A trailing cadence can instead complete a separately
+  // governed Event opposite a coded meal, unlike an elliptical nominal.
+  if (!meal || !coded || !independent) return meal;
+  return independentCadence || !!context && closedCadenceNominalEnd(context, event.end) === undefined;
 }
 
 /** An unresolved Event keeps its actual temporal daughters and governing Action.
@@ -2667,7 +2670,7 @@ export function selectedUnresolvedEventTiming(
     const time = event.arguments?.find(argument => argument.role === AdviceArgumentRole.Time ||
       argument.role === AdviceArgumentRole.MealState);
     if (!time || selectedActionAttachment(administration, dose, method, time) !== "administration" ||
-        qualifiedMealAlternative(event)) continue;
+        qualifiedMealAlternative(event, !!synsem.head.schedule?.frequency)) continue;
     // An exact bounded Time can be authored even when the nominal is
     // uncoded. Preserve the cadence for review without inventing an
     // unrestricted executable time for that selected administration.

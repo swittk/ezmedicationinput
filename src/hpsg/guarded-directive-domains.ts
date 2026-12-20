@@ -1943,7 +1943,7 @@ function scalarSelectedNominalEvent(synsem: HpsgSynsem, context: HpsgClauseConte
 
 export function scalarAuthoredEvent(synsem: HpsgSynsem, context: HpsgClauseContext | undefined) {
   const events = synsem.cont.eventSelections;
-  if (events?.length === 1 && qualifiedMealAlternative(events[0])) return events[0];
+  if (events?.length === 1 && qualifiedMealAlternative(events[0], false, context)) return events[0];
   return scalarAuthoredEventTime(synsem) ?? scalarMealStateAdvice(synsem, context) ?? scalarSelectedNominalEvent(synsem, context);
 }
 
