@@ -357,6 +357,7 @@ function eventNominalFeature(nominal: HpsgEventNominal): HpsgFeatureNode {
     ...(nominal.eventPhase ? { EVENT_PHASE: featureAtom(nominal.eventPhase) } : {}),
     ...(nominal.modifiedMealState ? { MODIFIED_MEAL_STATE: featureAtom(true, "boolean") } : {}),
     ...(nominal.qualifiedEventHead ? { QUALIFIED_EVENT_HEAD: featureAtom(true, "boolean") } : {}),
+    ...(nominal.lexicalPosition ? { LEXICAL_POSITION: featureAtom(true, "boolean") } : {}),
     ...(nominal.action ? { ACTION: selectedActionFeature(nominal.action) } : {}),
     ...(nominal.actionSynsem ? { ACTION_SYNSEM: synsemFeatureStructure(nominal.actionSynsem) } : {}),
     ...(nominal.administrationRange ? { ADMINISTRATION_RANGE: featureAtom(nominal.administrationRange, "json") } : {}),
