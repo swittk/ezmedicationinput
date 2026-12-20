@@ -4774,14 +4774,15 @@ function composeScalarConstraintFields(
   const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
   // A dose-position exception selects a measured schedule. The
   // production owns allocation (including no matching position).
-  // A weekday/date exception still needs its own recurrence port.
+  // A local weekday or date on a positioned Time needs that same
+  // measured owner unless a bounded recurrence already selects it.
   if (exclusion) {
     if (!left.schedule || left.calendarExclusion || operation !== "unify" ||
         selected.construction.headSide === "right") return;
-    if (right.calendarExclusion === "position") {
+    if (right.calendarExclusion === "position" || left.positionedTime && !left.boundedRecurrence) {
       if (left.members !== 1 || !left.scopeOwner || !(left.traits & SIGN_TRAIT_BITS.dose) ||
           left.pendingEnd !== undefined && left.pendingEnd !== sourceEnd) return;
-    } else if (left.positionedTime && !left.boundedRecurrence) return;
+    }
   }
   // A later Time adjunct refines an already restricted head. An
   // unsaturated Calendar adjunct has no head for that Time to select.
