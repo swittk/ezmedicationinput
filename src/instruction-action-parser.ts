@@ -3999,6 +3999,17 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
     object = { ...object, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
   }
+  // The registered product and its measured Amount form one nominal.
+  // Preserve a declared whole nominal first; an unrelated suffix is not a
+  // product and has no authority to change the medication's participants.
+  if (object && unresolvedObjectArgument(object) && !hasAdviceArgumentFacts(object) &&
+      c.definition.definesDose && c.definition.administrationMethod && c.amount?.quantity?.unit &&
+      objectEnd > argumentStart) {
+    const noun = measuredNominalRange(parts, argumentStart, objectEnd, c.amount, offset);
+    const role = noun && declaredNominalRole(parts, noun.start, noun.end, input, options);
+    if (role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material)
+      object = quantifiedEntityArgument(parts, argumentStart, objectEnd, input, offset, role, options, undefined, c.amount) ?? object;
+  }
   // A reference followed by an unfinished quantified nominal
   // still selects its medication head. Keep the complete Object
   // uncoded and its qualification intact for review.
@@ -8850,17 +8861,17 @@ function governedResultOwnsHead(
 /** Keep the source order of a measured noun. Its quantity can touch
  * either edge, but cannot straddle the conjunction or a lexical head. */
 function measuredNominalRange(
-  parts: Lexeme[], start: number, end: number, amount: AdviceArgument
+  parts: Lexeme[], start: number, end: number, amount: AdviceArgument, offset = 0
 ): { start: number; end: number; suffix?: string } | undefined {
   if (!amount.quantity?.unit || !amount.span) return;
-  if (amount.span.start === parts[start].sourceStart) {
-    const after = partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, 0);
+  if (amount.span.start === offset + parts[start].sourceStart) {
+    const after = partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset);
     if (after === undefined || after >= end) return;
     const first = instructionQuantityNominalStart(parts, after, end);
     return first < end ? { start: first, end } : undefined;
   }
-  if (amount.span.end !== parts[end - 1].sourceEnd) return;
-  const before = partIndexForAbsoluteSourceStart(parts, amount.span.start, 0);
+  if (amount.span.end !== offset + parts[end - 1].sourceEnd) return;
+  const before = partIndexForAbsoluteSourceStart(parts, amount.span.start, offset);
   return before !== undefined && start < before ? { start, end: before, suffix: amount.text } : undefined;
 }
 
