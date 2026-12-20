@@ -127,3 +127,32 @@ it("does not move a Calendar or Count without a shared owner and allowance", () 
     expect(rows.map(row => row.schedule?.recurrence?.sharedCount)).toEqual([undefined, undefined]);
   }
 });
+
+it("composes independent measured positions without stealing the neighboring day's occurrence allowance", () => {
+  const parsed = parseSig(
+    "Take 1 tablet 30 minutes before breakfast and with dinner on Monday for 3 doses. " +
+    "Take 2 tablets 45 minutes before breakfast and with dinner on Thursday for 2 doses."
+  );
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = JSON.parse(JSON.stringify(wire));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0].quantity.value)).toEqual([1, 1, 2, 2]);
+    expect(rows.map(row => row.schedule?.recurrence)).toMatchObject([
+      { anchors: ["ACM"], offset: 30, dayOfWeek: ["mon"], sharedCount: { count: 3, sameAdministration: true } },
+      { anchors: ["CV"], dayOfWeek: ["mon"], sharedCount: { count: 3, sameAdministration: true } },
+      { anchors: ["ACM"], offset: 45, dayOfWeek: ["thu"], sharedCount: { count: 2, sameAdministration: true } },
+      { anchors: ["CV"], dayOfWeek: ["thu"], sharedCount: { count: 2, sameAdministration: true } }
+    ]);
+    const allowances = rows.map(row => row.schedule?.recurrence?.sharedCount?.groupId);
+    expect(allowances[0]).toBe(allowances[1]);
+    expect(allowances[2]).toBe(allowances[3]);
+    expect(allowances[0]).not.toBe(allowances[2]);
+    expect(nextDueDoses(dosage, query)).toEqual([
+      "2026-12-07T07:30:00+07:00", "2026-12-07T18:30:00+07:00",
+      "2026-12-10T07:15:00+07:00", "2026-12-10T18:30:00+07:00", "2026-12-14T07:30:00+07:00"
+    ]);
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 28, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 7, unit: "tab" });
+  }
+});

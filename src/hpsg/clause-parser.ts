@@ -149,7 +149,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { displacedEventConflict,
-  completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner,
+  completeLocalUtterance, indicatedAdministrationHead, postposedLimitObservation, closedScopedInstruction, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentWarningAdvice, sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
@@ -13660,6 +13660,41 @@ function selectedLocalConnectives(sign: HpsgSign) {
   };
 }
 
+/** Complete only original closed schedule daughters following this same
+ * local native program. Ambiguous local continuations stay in the chart. */
+function completePositionedSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
+  initial: HpsgSign, end: number): HpsgSign | undefined {
+  let current = initial;
+  const members = initial.synsem.cont.utterance?.members.length;
+  while (current.span.end < end) {
+    let selected: HpsgSign | undefined, incompatible = false;
+    function receive(candidate: HpsgSign) {
+      if (candidate.span.end <= current.span.end || candidate.span.end > end || !candidate.synsem.head.schedule ||
+          candidate.synsem.head.method || candidate.synsem.head.dose || candidate.synsem.valence.instructionActions?.length ||
+          candidate.warnings?.length || candidate.synsem.nonlocal?.scopeRequirements?.length) return;
+      const value = registeredNativeDaughter(UTTERANCE_RULE, context, current, candidate);
+      if (!value || value.synsem.cont.utterance?.members.length !== members || value.synsem.cont.utterance?.pending) return;
+      if (selected && (selected.span.end !== value.span.end || !equalStructuredValues(selected.synsem, value.synsem)))
+        incompatible = true;
+      else if (!selected || selected.score < value.score) selected = value;
+    }
+    for (const { sign } of starts[current.span.end] ?? []) {
+      if (!sign || sign.span.end > end) continue;
+      receive(sign);
+      if (isCalendarGovernor(sign.synsem.cont.eventSyntax)) {
+        for (const { sign: day } of starts[sign.span.end] ?? []) {
+          if (!day || day.span.end > end || !day.synsem.head.schedule?.dayOfWeek?.length) continue;
+          const governed = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, sign, day);
+          if (governed) receive(governed);
+        }
+      }
+      if (incompatible) return;
+    }
+    if (!selected) return;
+    current = selected;
+  }
+  return current.consumedTokenIndices.length === end - initial.span.start && !current.warnings?.length ? current : undefined;
+}
 function groundedSentenceRegion(
   context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
   proveSplitHead: boolean, requireIndependentSupport: boolean,
@@ -13669,13 +13704,31 @@ function groundedSentenceRegion(
   adjustment?: LocalAdjustmentGround,
   positionChoice?: LocalPositionChoiceWitness,
   observeTime?: (time: LocalTimeWitness) => void,
-  complete?: { sign: HpsgSign; receives: ReturnType<typeof selectedLocalConnectives> }
+  complete?: { sign?: HpsgSign; receives?: ReturnType<typeof selectedLocalConnectives>; publish?(sign: HpsgSign): void }
 ): boolean {
   const { tokens } = context;
   if (start >= end) return false;
   const sourceStart = tokens[start].sourceStart, sourceEnd = tokens[end - 1].sourceEnd;
+  let locallyMeasured: HpsgSign | undefined, eventOwner: HpsgSign | undefined;
+  let competingMeasure = false, competingTime = false;
+  function bindLocalEvent(operand: HpsgSign) {
+    const measured = locallyMeasured;
+    if (!complete?.publish || !measured || measured.span.end !== operand.span.start || competingMeasure ||
+        competingTime || operand.synsem.head.method || operand.synsem.head.dose) return;
+    let scheduled = false;
+    for (const event of operand.synsem.cont.eventSelections ?? [])
+      if (event.representation === "schedule") { scheduled = true; break; }
+    if (!scheduled) return;
+    const joined = registeredNativeDaughter(UNIFY_ADJACENT, context, measured, operand);
+    if (!joined) return;
+    if (eventOwner && (eventOwner.span.end !== joined.span.end ||
+        !equalStructuredValues(eventOwner.synsem, joined.synsem))) {
+      eventOwner = undefined;
+      competingTime = true;
+    } else eventOwner = joined;
+  }
   let measuredProcedure = false, directionalEnd = -1;
-  const witnessedLocal = complete?.sign.span.start === start && complete.sign.span.end === end &&
+  const witnessedLocal = complete?.sign?.span.start === start && complete.sign.span.end === end &&
     complete.sign.consumedTokenIndices.length === end - start;
   let anchored = !!signed || witnessedLocal, covered = start, witnessed = signed?.closed || witnessedLocal ? end : start,
     localInstructionStart = end;
@@ -13698,7 +13751,12 @@ function groundedSentenceRegion(
     if (!dose?.unit || dose.defaulted || dose.attachmentClass === "procedure" || dose.unresolvedAmount) continue;
     const owner = dose.actionBinding?.administration ?? dose.actionBinding?.frame;
     if (owner?.polarity || owner?.modality || sign.span.end > end) continue;
-    if (owner && method && selectedActionOwnsMethod(owner, method)) anchored = true;
+    if (owner && method && selectedActionOwnsMethod(owner, method)) {
+      anchored = true;
+      if (locallyMeasured && (locallyMeasured.span.end !== sign.span.end ||
+          !equalStructuredValues(locallyMeasured.synsem, sign.synsem))) competingMeasure = true;
+      else locallyMeasured = sign;
+    }
     if (requireIndependentSupport && ownedSentenceMeasure(sign, sourceStart, sourceEnd)) {
       measuredProcedure = anchored = true;
     }
@@ -13739,7 +13797,9 @@ function groundedSentenceRegion(
           }
         }
       }
-      if (amount && amount.span.end <= end && witnessedSentenceAmount(context, method, amount, owner, !!procedure)) {
+      const measured = amount && amount.span.end <= end && witnessedSentenceAmount(context, method, amount, owner, !!procedure);
+      if (measured) {
+        if (!procedure) locallyMeasured = measured;
         if (procedure) {
           measuredProcedure = true;
           observeLocalProduct?.("scalar");
@@ -13760,6 +13820,7 @@ function groundedSentenceRegion(
           if (!introduced || introduced.synsem.head.dose?.actionBinding !== amount.synsem.head.dose?.actionBinding) continue;
           const measured = witnessedSentenceAmount(context, method, introduced, owner, false);
           if (!measured) continue;
+          locallyMeasured = measured;
           anchored = true;
           witnessed = Math.max(witnessed, measured.span.end);
           observeLocalProduct("scalar");
@@ -13940,7 +14001,7 @@ function groundedSentenceRegion(
       const localSignedLink = !!signed && !!cont.coordinationMarker && signed.links.has(cont.coordinationMarker);
       const choiceRange = cont.coordinationMarker?.sourceRange;
       const localPredicateLink = !!choiceRange && predicateChoices?.get(choiceRange.start) === choiceRange.end;
-      const selectedLocalLink = witnessedLocal && !!choiceRange && complete.receives(sign);
+      const selectedLocalLink = witnessedLocal && !!choiceRange && complete.receives?.(sign);
       // A possible interior link has to join two actual directional
       // Clocks. Only the closed product below can certify its owner.
       let clockLink = false;
@@ -14034,8 +14095,12 @@ function groundedSentenceRegion(
           if (joined && !equalStructuredValues(joined.synsem, combined.synsem)) return false;
           joined = combined;
         }
-        if (joined) witnessed = Math.max(witnessed, joined.span.end);
+        if (joined) {
+          witnessed = Math.max(witnessed, joined.span.end);
+          bindLocalEvent(joined);
+        }
       }
+      if (sign.span.end <= end && atFrontier && ownedEvent) bindLocalEvent(sign);
       let connective = !!cont.instructionRelationMarkers?.length;
       for (const marker of cont.instructionRelationMarkers ?? [])
         if (marker.kind !== AdviceRelation.Then) { connective = false; break; }
@@ -14082,6 +14147,41 @@ function groundedSentenceRegion(
             if (member !== daughter) witnessed = Math.max(witnessed, member.span.end);
             observeLocalProduct?.("coordination");
             break;
+          }
+        }
+      }
+      if (!localConjunction && complete?.publish && eventOwner?.span.end === i && sign.type === "connector-sign" &&
+          marker?.coordination === "conjunction" && !marker.implicit && i === witnessed) {
+        const binding = eventOwner.synsem.head.dose?.actionBinding;
+        let paired: HpsgSign | undefined;
+        for (const { sign: operand } of starts[sign.span.end] ?? []) {
+          if (!operand || operand.span.end > end || operand.synsem.head.dose || operand.synsem.head.method ||
+              operand.synsem.valence.instructionActions?.length) continue;
+          let scheduled = false;
+          for (const event of operand.synsem.cont.eventSelections ?? [])
+            if (event.representation === "schedule") { scheduled = true; break; }
+          if (!scheduled) continue;
+          const pending = registeredNativeDaughter(UTTERANCE_RULE, context, sign, operand);
+          const selected = pending && registeredNativeDaughter(UTTERANCE_RULE, context, eventOwner, pending);
+          if (!binding || !selected) continue;
+          const result = selected.synsem.cont.utterance;
+          if (!result || result.pending || result.members.length !== 2) continue;
+          let sameOwner = true;
+          for (const member of result.members)
+            if (member.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+                !member.synsem.cont.eventSelections?.length) { sameOwner = false; break; }
+          if (!sameOwner) continue;
+          if (paired && (paired.span.end !== selected.span.end || !equalStructuredValues(paired.synsem, selected.synsem))) return false;
+          paired = selected;
+        }
+        if (paired) {
+          localConjunction = true;
+          witnessed = Math.max(witnessed, paired.span.end);
+          observeLocalProduct?.("scalar");
+          const closed = completePositionedSchedule(context, starts, paired, end);
+          if (closed) {
+            witnessed = end;
+            complete.publish(closed);
           }
         }
       }
@@ -14785,6 +14885,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   type Scope = { start: number; end: number; link?: HpsgSign; proof?: HpsgSign;
     annex?: Annex; signed?: NonNullable<ReturnType<typeof localSignedSentence>> };
   const scopes: Scope[] = [];
+  const positionedProofs = new Map<number, HpsgSign>();
   const dependentStarts = new Set<number>();
   function annexObservation(sign: HpsgSign): AnnexObservation | undefined {
     const duration = selectedDetachedCourse(sign, context);
@@ -14935,7 +15036,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       for (const marker of measuredChoice.armMarkers) frontier[marker.span.start] = marker.span.end;
     }
     let scalar = false, coordinated = !!adjustment || !!measuredChoice, nestedEvent: LocalAdministrationEventWitness | undefined;
-    let differentEvent = false, selectedTime: LocalTimeWitness | undefined;
+    let differentEvent = false, selectedTime: LocalTimeWitness | undefined, positionedProof: HpsgSign | undefined;
     // A coordinator has its own pending scope (including punctuation plus OR).
     // Closing a Time within either operand does not prove that this scope has closed.
     if (!measuredChoice && !groundedSentenceRegion(context, starts, start, end, true, true, true, true, (kind, event) => {
@@ -14965,7 +15066,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       readings.push({ marker, predicate });
       if (to < (claims.firstEnd.get(marker) ?? Infinity)) claims.firstEnd.set(marker, to);
     }, adjustment, positionChoice, coordinate ? undefined : time => { selectedTime = time; },
-      localMeasure && { sign: localMeasure, receives: selectedLocalConnectives(localMeasure) })) return;
+      localMeasure ? { sign: localMeasure, receives: selectedLocalConnectives(localMeasure) } :
+        coordinate ? undefined : { publish(sign) { positionedProof = sign; } })) return;
     if (differentEvent || nestedEvent && selectedTime) return;
     if (timeChoice?.markers.size) {
       timeChoices.set(context.tokens[start].sourceStart, timeChoice);
@@ -14981,7 +15083,8 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     hasProduct ||= !!localMeasure || coordinated || scalar || localConditions.has(start) || !!nestedEvent || !!timeChoice?.markers.size;
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
-    scopes.push({ start, end, link: cut, signed, proof: signed?.closed ?? measuredChoice?.proof ?? localMeasure });
+    if (positionedProof) positionedProofs.set(start, positionedProof);
+    scopes.push({ start, end, link: cut, signed, proof: signed?.closed ?? measuredChoice?.proof ?? localMeasure ?? positionedProof });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;
@@ -15586,7 +15689,15 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
             if (field !== "sourceRanges" && schedule[field as keyof typeof schedule] !== undefined) width++;
           if (!best || width > best.width) best = { reading, proof, width };
         }
-        if (!best) return;
+        if (!best) {
+          const proof = span && positionedProofs.get(span.start);
+          if (!proof) return;
+          let witness: HpsgSign | undefined;
+          for (const candidate of closed) if (sources.get(candidate) === proof) { witness = candidate; break; }
+          if (!witness) return;
+          for (const candidate of closed) if (!refinesClosedScheduleEvidence(witness, candidate)) return;
+          return proof;
+        }
         const { proof, reading } = best;
         return closed.every(other => other === reading || refinesLocalSchedule(proof, reading, other))
           ? sources.get(reading) : undefined;

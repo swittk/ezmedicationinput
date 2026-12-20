@@ -3758,6 +3758,62 @@ export function refinesLocalTemporalOwner(full: HpsgSign, partial: HpsgSign): bo
     cont: { ...partial.synsem.cont, utterance: { ...other, members } } });
 }
 
+/** Prefer an exact closed native schedule proof to an association which
+ * discarded only a duplicate receipt from that same administered position.
+ * A difference in the closed schedule, allowance, recipient or graph is not
+ * a provenance difference. The richer proof itself must already exist. */
+export function refinesClosedScheduleEvidence(full: HpsgSign, partial: HpsgSign): boolean {
+  if (equalSynsemMeaning(full.synsem, partial.synsem)) return true;
+  const selected = full.synsem.cont.utterance, other = partial.synsem.cont.utterance;
+  if (!selected || !other || selected.members.length !== other.members.length) return false;
+  const members = other.members.slice();
+  for (let i = 0; i < members.length; i++) {
+    const a = selected.members[i].synsem, b = members[i].synsem;
+    if (equalSynsemMeaning(a, b)) continue;
+    if (!a.head.schedule || !b.head.schedule || !a.valence.temporal || !b.valence.temporal) return false;
+    const { sourceRanges: richRanges, ...richSchedule } = a.head.schedule;
+    const { sourceRanges: leanRanges, ...leanSchedule } = b.head.schedule;
+    if (!equalStructuredValues(richSchedule, leanSchedule)) return false;
+    const ranges = new Set<string>();
+    for (const { start, end } of richRanges ?? []) ranges.add(start + ":" + end);
+    for (const { start, end } of leanRanges ?? []) if (!ranges.has(start + ":" + end)) return false;
+    const rich = new Map<number, HpsgScheduleConstraintDaughter>();
+    const { constraints: richConstraints, ...richValence } = a.valence.temporal;
+    const { constraints: leanConstraints, ...leanValence } = b.valence.temporal;
+    if (!equalStructuredValues(richValence, leanValence)) return false;
+    for (const receipt of richConstraints ?? []) {
+      const { end } = receipt.sourceRange;
+      if (rich.has(end)) return false;
+      rich.set(end, receipt);
+    }
+    for (const receipt of leanConstraints ?? []) {
+      const extended = rich.get(receipt.sourceRange.end);
+      if (!extended || extended.sourceRange.start > receipt.sourceRange.start) return false;
+      if (extended.sourceRange.start < receipt.sourceRange.start) {
+        // Both receipts retain the same actual lexical Time. The complete
+        // proof additionally owns the already consumed governor.
+        if (!extended.value.sourceRanges?.length) return false;
+        for (const range of extended.value.sourceRanges)
+          if (range.start < receipt.sourceRange.start || range.end > receipt.sourceRange.end) return false;
+      }
+      if (!equalStructuredValues(extended, { ...receipt, sourceRange: extended.sourceRange })) return false;
+      rich.delete(receipt.sourceRange.end);
+    }
+    for (const receipt of rich.values()) {
+      // The deleted receipt must already contribute to this exact closed
+      // schedule; never invent a new constraint, owner or pending argument.
+      if (receipt.selectedScope || receipt.owner || !receipt.value.sourceRanges?.length) return false;
+      for (const { start, end } of receipt.value.sourceRanges) if (!ranges.has(start + ":" + end)) return false;
+    }
+    members[i] = { ...members[i], synsem: { ...b,
+      head: { ...b.head, schedule: a.head.schedule },
+      valence: { ...b.valence, temporal: a.valence.temporal }
+    } };
+  }
+  return equalSynsemMeaning(full.synsem, { ...partial.synsem,
+    cont: { ...partial.synsem.cont, utterance: { ...other, members } } });
+}
+
 /** Complete an already selected utterance at an independently proved
  * local source boundary, using the same native dependency reductions as
  * the ordinary complete mother. */
