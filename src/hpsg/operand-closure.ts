@@ -1,7 +1,11 @@
+import { argumentContainsAmountOccurrence, frameActionDefinition } from "../instruction-graph-ownership";
+import { resolveAdviceRelationSurface } from "../relation-terminology";
+import { normalizeTokenLower } from "./lexical-classes";
+import type { HpsgClauseContext } from "./rule-context";
 import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
-import { AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { hasOpenActionDose, ownsProcedureIndication, selectedRelativeClockChoice } from "./action-binding";
+import { AdviceForce, type ParseOptions, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
+import { selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, selectedRelativeClockChoice } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
@@ -157,4 +161,96 @@ export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
     while (offset < sign.tokens.length && sign.tokens[offset].sourceEnd <= end) offset++;
   }
   return offset === sign.tokens.length && end === sign.tokens[offset - 1]?.sourceEnd;
+}
+
+/** Check the original Event/Action owners; a local procedure remains
+ * independent across an authored delimiter, not a medication or scope donor. */
+export function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, independent?: HpsgClauseContext, offset = 0): boolean {
+  const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
+  if (frames && frames.length > 1) {
+    const links = valence.instructionCoordinations, directives = valence.instructionDirectives;
+    const coordinated = sign.construction?.operation === "coordinate-actions" ||
+      offset && sign.construction?.kind === "head-marker" && sign.construction.rightType === "coordination-phrase";
+    if (!coordinated || !links || links.length + 1 !== frames.length ||
+        head.dose || head.schedule || cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
+        valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+        valence.instructionReferences?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
+        !directives || directives.length !== frames.length || !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
+    const positions = new Map<AdviceFrame, number>(), withMaterial = new Set<AdviceFrame>();
+    for (const event of cont.eventSelections ?? []) {
+      if (!event.owner || event.representation !== "instruction" || event.timing || event.condition) continue;
+      for (const argument of event.arguments ?? []) if (argument.relation === AdviceRelation.With &&
+          (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+          event.owner.args.indexOf(argument) >= 0) withMaterial.add(event.owner);
+    }
+    for (let k = 0; k < frames.length; k++) {
+      const frame = frames[k], directive = directives[k], def = frameActionDefinition(frame, options);
+      if (!withMaterial.has(frame) || !def?.procedural || def.primaryAdministrationHead ||
+          directive.frame !== frame || directive.activityForm === "nonfinite" || frame.force !== AdviceForce.Sequence ||
+          frame.polarity || frame.modality || k && frames[k - 1].span.end > frame.span.start) return false;
+      positions.set(frame, k);
+    }
+    const used = new Set<AdviceFrame>();
+    for (const link of links) {
+      const k = positions.get(link.left);
+      if (k === undefined || frames[k + 1] !== link.right || link.implicit || link.coordination !== "conjunction" ||
+          link.left.span.end > link.sourceRange.start || link.sourceRange.end > link.right.span.start ||
+          used.has(link.left)) return false;
+      used.add(link.left);
+    }
+    return frames[0].span.start === sign.tokens[offset]?.sourceStart &&
+      frames[frames.length - 1].span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+  }
+  const localAmount = head.dose?.actionBinding;
+  if (frames?.length !== 1 || head.dose && (!localAmount?.preparation || localAmount.administration) || head.method?.headClass === "administration" ||
+      head.schedule && head.schedule.attachmentClass !== "procedure" ||
+      cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
+      valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      !cont.eventSelections?.length || !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  const frame = frames[0];
+  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+      frame.span.start !== sign.tokens[offset]?.sourceStart ||
+      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+  let activity = false, material = false, amountClosed = false;
+  const arguments_ = new Set(frame.args);
+  for (const event of cont.eventSelections) {
+    if (event.owner !== frame || event.representation !== "instruction") continue;
+    for (const arg of event.arguments ?? []) {
+      if (!arguments_.has(arg)) continue;
+      if (arg.role === AdviceArgumentRole.Activity &&
+          (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) activity = true;
+      if ((arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
+          arg.relation === AdviceRelation.With) {
+        material = true;
+        if (localAmount?.frame === frame && argumentContainsAmountOccurrence(arg, localAmount.argument))
+          amountClosed = true;
+      }
+    }
+  }
+  if (!head.dose && activity && material) return true;
+  if (!material || valence.instructionReferences?.length ||
+      sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenInstructionDirective(sign.synsem)) return false;
+  const definition = frameActionDefinition(frame, options);
+  if (!definition?.procedural || definition.primaryAdministrationHead) return false;
+  // A measured substance is an argument of this closed procedure, not
+  // an outstanding medication Amount. Its original local Site stays put.
+  let hasSite = false;
+  for (const arg of frame.args) {
+    if (!arg.span || arg.span.start < frame.span.start || arg.span.end > frame.span.end ||
+        arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
+    if (arg.role === AdviceArgumentRole.Site && !arg.relation) hasSite = true;
+    else if (arg === localAmount?.argument && arg.role === AdviceArgumentRole.Amount && amountClosed &&
+        !!arg.quantity && arg.quantity.unit === head.dose?.unit && arg.quantity.value === head.dose?.value) continue;
+    else if (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) return false;
+  }
+  // An independent marker must leave the selected Activity on its
+  // material procedure, not close the shorter material-only reading.
+  if (!head.dose && !hasSite && independent && sign.span.end < independent.limit) {
+    const relation = resolveAdviceRelationSurface(normalizeTokenLower(independent.tokens[sign.span.end]));
+    if (relation === AdviceRelation.Before || relation === AdviceRelation.After) return false;
+  }
+  return head.dose ? amountClosed && arguments_.has(localAmount!.argument) : hasSite ||
+    (!head.method || !!head.method.procedureHead && selectedActionOwnsMethod(frame, head.method)) &&
+    valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === frame &&
+    valence.instructionDirectives[0].activityForm !== "nonfinite";
 }

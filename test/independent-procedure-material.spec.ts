@@ -94,3 +94,43 @@ it.each([
     expect(rows.find(row => row.amounts?.[0]?.quantity?.unit === "cap")?.schedule?.recurrence).toBeDefined();
   }
 });
+
+it.each([
+  ["Clean with water and rinse with milk", ["clean", "rinse"], ["water", "milk"]],
+  ["ล้างด้วยน้ำ และ บ้วนปากด้วยนม", ["rinse", "rinse_mouth"], ["water", "milk"]],
+  ["Zindle with clinic nectar and rinse with water", ["clinic-zindle", "rinse"], ["clinic nectar", "water"]],
+  ["Rinse with water or milk and clean with milk", ["rinse", "clean"], ["water or milk", "milk"]]
+] as const)("retains each finite conjunct, its original material and the authored connector: %s", (source, verbs, materials) => {
+  for (const view of views(source)) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(verbs);
+    expect(graph?.actions.map(action => action.args[0]?.normalized)).toEqual(materials);
+    expect(graph?.connectorSpans?.map(link => link.actionEndpoints)).toEqual([
+      { leftActionIndex: 0, rightActionIndex: 1 }
+    ]);
+  }
+});
+it("retains each repeated source occurrence and every adjacent link", () => {
+  const verbs = Array.from({ length: 8 }, (_, i) => i % 2 ? "rinse" : "clean");
+  const materials = verbs.map(verb => verb === "clean" ? "water" : "milk");
+  const source = verbs.map((verb, i) => verb + " with " + materials[i]).join(" and ");
+  for (const view of views(source)) {
+    const [row] = importCanonicalCourse(view).stages[0].administrations;
+    const graph = row.syntax?.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(verbs);
+    expect(graph?.actions.map(action => action.args[0]?.normalized)).toEqual(materials);
+    expect(graph?.connectorSpans?.map(link => link.actionEndpoints)).toEqual(
+      verbs.slice(1).map((_, i) => ({ leftActionIndex: i, rightActionIndex: i + 1 })));
+  }
+});
+it("keeps the following medication independent of a completed procedural conjunction", () => {
+  for (const view of views("Clean with water and rinse with milk. Take 2 capsules")) {
+    const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].syntax?.instructionGraph?.actions.map(frame => frame.predicate.lemma)).toEqual(["clean", "rinse"]);
+    expect(rows[1].amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "cap" });
+    expect(rows[1].syntax?.instructionGraph?.actions ?? []).toEqual([]);
+  }
+});

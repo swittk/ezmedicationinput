@@ -1,5 +1,5 @@
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedLocalSiteQualifier, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+import { closedOperand as closed, closedIndependentProcedure, closedLocalSiteQualifier, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor
@@ -57,7 +57,7 @@ import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } 
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction, isMedicationWithholdingHeadCandidate } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
+import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument,
   isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { bilateralBodySiteTargets, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT_BY_ROUTE, normalizeBodySiteKey } from "../maps";
@@ -287,65 +287,6 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
   const definition = frameActionDefinition(action, context.options);
   return !!definition?.procedural && (definition.acceptsAmount === false || definition.definesDose === false);
 }
-/** A closed named Activity remains owned by its source Action. The
- * ordinary independent delimiter can concatenate it as an instruction,
- * without turning either side into an administration. */
-function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, independent?: HpsgClauseContext, offset = 0): boolean {
-  const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
-  const localAmount = head.dose?.actionBinding;
-  if (frames?.length !== 1 || head.dose && (!localAmount?.preparation || localAmount.administration) || head.method?.headClass === "administration" ||
-      head.schedule && head.schedule.attachmentClass !== "procedure" ||
-      cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
-      valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
-      !cont.eventSelections?.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
-  const frame = frames[0];
-  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
-      frame.span.start !== sign.tokens[offset]?.sourceStart ||
-      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
-  let activity = false, material = false, amountClosed = false;
-  const arguments_ = new Set(frame.args);
-  for (const event of cont.eventSelections) {
-    if (event.owner !== frame || event.representation !== "instruction") continue;
-    for (const arg of event.arguments ?? []) {
-      if (!arguments_.has(arg)) continue;
-      if (arg.role === AdviceArgumentRole.Activity &&
-          (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) activity = true;
-      if ((arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
-          arg.relation === AdviceRelation.With) {
-        material = true;
-        if (localAmount?.frame === frame && argumentContainsAmountOccurrence(arg, localAmount.argument))
-          amountClosed = true;
-      }
-    }
-  }
-  if (!head.dose && activity && material) return true;
-  if (!material || valence.instructionReferences?.length ||
-      sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenInstructionDirective(sign.synsem)) return false;
-  const definition = frameActionDefinition(frame, options);
-  if (!definition?.procedural || definition.primaryAdministrationHead) return false;
-  // A measured substance is an argument of this closed procedure, not
-  // an outstanding medication Amount. Its original local Site stays put.
-  let hasSite = false;
-  for (const arg of frame.args) {
-    if (!arg.span || arg.span.start < frame.span.start || arg.span.end > frame.span.end ||
-        arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
-    if (arg.role === AdviceArgumentRole.Site && !arg.relation) hasSite = true;
-    else if (arg === localAmount?.argument && arg.role === AdviceArgumentRole.Amount && amountClosed &&
-        !!arg.quantity && arg.quantity.unit === head.dose?.unit && arg.quantity.value === head.dose?.value) continue;
-    else if (arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) return false;
-  }
-  // An independent marker must leave the selected Activity on its
-  // material procedure, not close the shorter material-only reading.
-  if (!head.dose && !hasSite && independent && sign.span.end < independent.limit) {
-    const relation = resolveAdviceRelationSurface(normalizeTokenLower(independent.tokens[sign.span.end]));
-    if (relation === AdviceRelation.Before || relation === AdviceRelation.After) return false;
-  }
-  return head.dose ? amountClosed && arguments_.has(localAmount!.argument) : hasSite ||
-    (!head.method || !!head.method.procedureHead && selectedActionOwnsMethod(frame, head.method)) &&
-    valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === frame &&
-    valence.instructionDirectives[0].activityForm !== "nonfinite";
-}
-
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
   if (closedLiteralInstructionOperand(sign)) return true;
@@ -25223,6 +25164,15 @@ const closedDirectivePorts = daughterRoleMask<ScalarUnificationConstraint | Guar
   [UtteranceRole.BeforeConjunction, source => source.directiveScope !== "target"],
   [UtteranceRole.Terminal, source => source.directiveScope !== "target" || !!source.signedNegative]);
 
+/** The selected Action or its Method cannot be a medication recipient while
+ * its original construction carries only independent, unmeasured directives. */
+function independentProcedureCoordination(source: ScalarUnificationConstraint | GuardedScalarConstraint): "closed" | "open" | undefined {
+  if (source.kind !== "scalar-unification" || !source.independentAdvice || source.directiveScope ||
+      source.traits & SIGN_TRAIT_BITS.dose) return;
+  if (source.sourceOperation === "coordinate-actions" && source.directiveCoordination === "coordinated") return "closed";
+  if (source.type === "head-marker-phrase" && source.directiveCoordination === "marked-ancillary") return "open";
+}
+
 function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(context, source, start);
@@ -25268,11 +25218,12 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
   }
-  if (source.localSiteCoordination) {
+  const procedure = source.localSiteCoordination ?? independentProcedureCoordination(source);
+  if (procedure) {
     // The conjunction's selected Actions are one closed procedure operand;
     // an open native conjunction or sequence marker is not a terminal or
     // another medication recipient.
-    const closed = source.localSiteCoordination === "closed";
+    const closed = procedure === "closed";
     const prior = closed ? UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence : 0;
     const accepts = closed ? 1 | 4 | UtteranceRole.ImplicitIndependent : 0;
     return { key: "foreign-owned-procedure:" + source.key, members: 1, rankMode: 12,
@@ -26496,6 +26447,7 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
       (source.kind === "scalar-unification" && (source.positionedTime || source.calendarExclusion) &&
         measuredPreparationRecipient(source) || source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+        independentProcedureCoordination(source) ||
         source.scopeOwner && !source.preparationBinding &&
           (source.calendarHold === "attached" || source.calendarHold === "direct-attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "guarded-scalar" && source.members === 1 && !!(source.traits & SIGN_TRAIT_BITS.dose) &&

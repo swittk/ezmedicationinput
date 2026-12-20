@@ -1,4 +1,5 @@
 import { emptyNegativeWithholding } from "./withholding-source";
+import { closedIndependentProcedure } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
 import { unresolvedAuthoredTime } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
@@ -4382,7 +4383,9 @@ function withPositionedWithhold<T extends ScalarUnificationConstraint>(value: T,
 }
 
 function positiveAdministrationRecipient(value: ScalarUnificationConstraint): boolean {
-  return value.members === 1 && value.scopeOwner && !value.directiveScope && !value.preparationBinding &&
+  // A fully selected, local procedure may retain a Method without becoming
+  // a recipient for an administration on the left.
+  return !value.localProcedureAnchor && value.members === 1 && value.scopeOwner && !value.directiveScope && !value.preparationBinding &&
     !value.signedNegative && value.pendingStart === undefined && value.pendingEnd === undefined &&
     !!(value.traits & SIGN_TRAIT_BITS["administration-head"]);
 }
@@ -5907,7 +5910,7 @@ function closedActionEventRow(action: AdviceFrame, event: HpsgEventSelection,
  * typed native obligation; it is never admitted as an unknown wildcard. */
 /** A closed, selected local material argument leaves the same procedure
  * Activity port open whether its original Method is retained or implicit. */
-export function selectedMaterialActivityAnchor(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+export function selectedMaterialActivityAnchor(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const owner = valence.instructionActions?.[0], event = cont.eventSelections?.[0];
   if (!owner || !event || event.owner !== owner || event.arguments?.length !== 1 ||
@@ -5927,13 +5930,17 @@ export function selectedMaterialActivityAnchor(sign: HpsgSign): ScalarUnificatio
   const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
     1, owned, true, sign.tokens.length, false);
   const key = value.key + "|procedure-anchor";
-  return { ...value, localProcedureAnchor: true, key, countFreeKey: key };
+  const anchor = { ...value, localProcedureAnchor: true as const, key, countFreeKey: key };
+  // The original, fully closed Action is already eligible as an independent
+  // operand. Its local Activity port is additional, not exclusive.
+  return closedIndependentProcedure(sign, options)
+    ? retainIndependentAdvice(withDirectiveCoordination(anchor, "ancillary"), true) : anchor;
 }
 
-export function independentActionConstraint(sign: HpsgSign): IndependentActionConstraint | undefined {
+export function independentActionConstraint(sign: HpsgSign, options?: ParseOptions): IndependentActionConstraint | undefined {
   const source = independentActionSource(sign, "source");
   if (!source || source.members !== 1 || !source.amountFree || source.incoming || source.terminal) return source;
-  const anchor = selectedMaterialActivityAnchor(sign);
+  const anchor = selectedMaterialActivityAnchor(sign, options);
   if (!anchor) return source;
   const key = source.key + "|" + anchor.key;
   return { ...source, key, countFreeKey: key, activityAnchor: anchor };
@@ -6402,9 +6409,9 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
   if (scalar) return scalar;
   const boundary = predicateBoundaryConstraint(sign);
   if (boundary) return boundary;
-  const source = independentActionConstraint(sign);
+  const source = independentActionConstraint(sign, options);
   if (source) return source;
-  const anchor = selectedMaterialActivityAnchor(sign);
+  const anchor = selectedMaterialActivityAnchor(sign, options);
   if (anchor) return anchor;
   const marker = implicitThenConstraint(sign);
   if (marker) return marker;
@@ -6876,7 +6883,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.signedAlternative === "marked") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.signedAlternative === "list-connector") return { left: SignedAlternativePeerRole, right: 0 };
         if (state.signedAlternative === "right-marked") return { left: 0, right: SignedAlternativeMarkerRole };
-        if (state.localProcedureAnchor && !state.localProcedureActivity) return { left: LocalProcedureActivityRole, right: 0 };
+        if (state.localProcedureAnchor && !state.localProcedureActivity) return {
+          left: LocalProcedureActivityRole | (state.independentAdvice ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : 0),
+          right: state.independentAdvice ? DirectiveMarkerFromRight | DirectiveConjunctRight : 0 };
         if (state.procedurePeriod === "open") return { left: 32, right: 0 };
         if (state.elapsedPoint) return { left: 0, right: RepeatModifier };
         if (state.elapsedDemand) return { left: RepeatModifier, right: 0 };
@@ -7358,6 +7367,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
            b.signedAlternative === "connector" && (a.signedAlternative === "action" || a.signedAlternative === "peer"))) return;
       const advised = measuredActionWithIndependentAdvice(a, b);
       if (advised) return advised;
+      // Ordinary head-marker unification has a single unresolved marker.
+      // A new explicit marker cannot be the same occurrence as one already
+      // open on the disjoint daughter. Specific signed composition ran above.
+      if (a.kind === "conjunction-marker" && b.kind === "scalar-unification" && b.directiveCoordination === "marked-ancillary" ||
+          b.kind === "conjunction-marker" && a.kind === "scalar-unification" && a.directiveCoordination === "marked-ancillary") return;
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
@@ -7534,6 +7548,8 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
   const scalar = (t: NonNullable<Term>) => t as Scalar;
   const cells: Array<{ start: number; end: number; linkEnd: number }> = [];
   let material: boolean | undefined;
+  let explicit: boolean | undefined;
+  let prefix: NonNullable<Term> | undefined, separator: Candidate | undefined;
   let start = 0;
   while (start < limit) {
     const predicates: Candidate[] = [];
@@ -7576,8 +7592,22 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     }
     const closed = body.active;
     const end = body.end;
+    const complete = localMaterial && scalar(closed).localProcedureAnchor && scalar(closed).independentAdvice &&
+      scalar(closed).directiveCoordination === "ancillary";
     let local = localMaterial && scalar(closed).localProcedureAnchor &&
-      scalar(closed).localProcedureActivity === "bound";
+      (scalar(closed).localProcedureActivity === "bound" || complete);
+    if (localMaterial && separator && !explicit && scalar(closed).localProcedureActivity !== "bound") return;
+    if (localMaterial && explicit && separator && prefix) {
+      // Only seal a prefix the original registered marked and coordinate
+      // operations can actually carry. A lexical Method on a local Action
+      // must not turn that prefix into a medication administration.
+      const boundary = cells[cells.length - 1].end;
+      const marked = production.compose(context, prefix, separator.active, 0, boundary, start, true);
+      const joined = marked && production.compose(context, marked, closed, 0, start, end, true);
+      if (!complete || !joined || scalar(joined).directiveCoordination !== "coordinated" ||
+          !scalar(joined).independentAdvice || scalar(joined).scopeOwner) return;
+      prefix = joined;
+    } else prefix = closed;
     if (boundary) for (const predicate of predicates) {
       const marked = production.compose(context, predicate.active, boundary.active, start, guardEnd, boundary.end, true);
       if (!marked) continue;
@@ -7592,11 +7622,16 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     if (end < limit) {
       const link = unique(end, t => {
         const link = t as PreparedConjunctionConstraint | ImplicitThenConstraint | ProcedureSequenceMarkerConstraint;
-        if (!localMaterial) return link.kind === "conjunction-marker";
+        if (!localMaterial || complete && link.kind === "conjunction-marker") return link.kind === "conjunction-marker";
         return link.kind === "implicit-then-marker" ||
           link.kind === "procedure-sequence-marker" && !link.implicit && link.relation === AdviceRelation.Then;
       });
       if (!link || link.end <= end) return;
+      const joined = (link.active as PreparedConjunctionConstraint).kind === "conjunction-marker";
+      if (localMaterial && (explicit !== undefined && explicit !== joined ||
+          !joined && scalar(closed).localProcedureActivity !== "bound")) return;
+      explicit = joined;
+      separator = link;
       linkEnd = link.end;
     }
     for (let i = start; i < linkEnd; i++)
@@ -7605,7 +7640,8 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
           sign.synsem.head.dose || sign.synsem.head.schedule && sign.synsem.head.schedule.attachmentClass !== "procedure" ||
           sign.synsem.valence.prn || sign.synsem.valence.instructionReferences?.length ||
           (localMaterial || i !== start) && sign.synsem.valence.instructionCondition ||
-          localMaterial && (sign.synsem.cont.coordinationMarker || sign.synsem.cont.guard ||
+          localMaterial && (sign.synsem.cont.coordinationMarker && (i < end || !explicit ||
+              sign.synsem.cont.coordinationMarker.coordination !== "conjunction") || sign.synsem.cont.guard ||
             sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.condition)) return;
     cells.push({ start, end, linkEnd });
     start = linkEnd;
