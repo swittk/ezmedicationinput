@@ -21,7 +21,7 @@ import { daughterRoleMask, registeredNativeDaughter } from "./daughter-relation"
 import { hardConditionDelimiter } from "./condition-source";
 import { ProhibitionSlot, type HpsgInstructionRelationMarker } from "./signature";
 import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./procedure-method-domains";
-import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
+import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
 import { inheritsLocalProcedureScope, timedFollowUp, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
@@ -15953,11 +15953,15 @@ function groundedGuardJoin(left: HpsgSign, right: HpsgSign, context: HpsgClauseC
 function guardedInstruction(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   if (head.dose || cont.utterance || !cont.scopeClosed ||
-      valence.instructionConditionAntecedents?.length !== 1 || valence.instructionActions?.length !== 1) return false;
-  const guard = valence.instructionConditionAntecedents[0], action = valence.instructionActions[0];
-  if (guard.alternative || guard.frames.length !== 1) return false;
-  const frame = guard.frames[0];
-  if (selectedActionOccurrences(valence.instructionActions).current(frame) !== action) {
+      valence.instructionConditionAntecedents?.length !== 1 || !valence.instructionActions?.length) return false;
+  const guard = valence.instructionConditionAntecedents[0], actions = valence.instructionActions;
+  if (guard.alternative || guard.frames.length !== actions.length) return false;
+  const occurrences = selectedActionOccurrences(actions);
+  for (let i = 0; i < actions.length; i++) {
+    const frame = guard.frames[i], action = actions[i];
+    if (action.span.start < guard.targetStart || action.span.end > guard.targetEnd) return false;
+    if (occurrences.current(frame) === action) continue;
+    if (actions.length !== 1) return false;
     // The Directive and its selected Event may independently refine the
     // same head. Require both witnesses and the identical ordered arguments.
     const directive = selectedDirectiveClosure(sign).heads;
@@ -15971,7 +15975,7 @@ function guardedInstruction(sign: HpsgSign): boolean {
         !preservesAdviceFrameFacts(frame, action) || !preservesAdviceFrameFacts(action, frame)) return false;
   }
   return guard.sourceStart === sign.tokens[0].sourceStart && guard.sourceEnd <= guard.targetStart &&
-    guard.targetStart === action.span.start && action.span.end <= guard.targetEnd &&
+    guard.targetStart === actions[0].span.start && actions[actions.length - 1].span.end <= guard.targetEnd &&
     guard.targetEnd === sign.tokens[sign.tokens.length - 1].sourceEnd &&
     !!selectedConditionPredicateSign(guard) && closed(sign) && selectedDirectiveClosure(sign).closed;
 }
@@ -31394,6 +31398,7 @@ function closedProcedureScopeReceipt(
         left.source.localProcedureScope && (right.stage === "alternative-marker" || right.stage === "conjunction-marker") ||
      left.stage === "scope-predicate" &&
         (right.stage === "terminal-directive-observation" ||
+         right.stage === "procedure-program-observation" && source.members === right.source.members && completedProcedureScope(right.source) ||
          left.source.localPredicate && right.stage === "scalar-source" && independentProcedureCoordination(right.source) === "closed") ||
        source.procedureCadence && left.stage === "terminal-directive-observation" && right.stage === "scope-predicate")) return source;
 }

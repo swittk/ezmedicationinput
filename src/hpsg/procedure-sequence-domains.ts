@@ -28,7 +28,7 @@ import { argumentEventTiming, frameActionDefinition } from "../instruction-graph
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import { selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
-import { anchoredSiteAssociation, closedLiteralActionObject, closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
+import { anchoredSiteAssociation, scopePredicateConstraint, closedLiteralActionObject, closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
 import {
   composeProcedureSequenceTechnique, procedureSequenceLeafTechnique,
   type IndependentActionTechnique, type ProcedureSequenceTechnique
@@ -305,6 +305,33 @@ export function sealOrderedPrefix(limit: number, localEnd: Int32Array,
     splits: (start: number, end: number) => start === origin ? splits[end] : undefined } });
 }
 
+// Find a completed, source-local initial predicate without choosing between
+// its readings. No lexical entry may cross this exterior operand. Only the
+// original adjacent production can discharge its optional boundary.
+function serialPrefixEnd(context: HpsgClauseContext, starts: Inventory, adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  const native = adjacent.restricted, first = starts[0];
+  if (!native || !first?.length) return 0;
+  let end = 0;
+  const predicates = [];
+  for (const { sign } of first) {
+    const predicate = sign && scopePredicateConstraint(sign);
+    if (!sign || !predicate || sign.warnings?.length || !sign.consumedTokenIndices.length || end && end !== sign.span.end) return 0;
+    predicates.push(predicate);
+    end = sign.span.end;
+  }
+  for (let i = 1; i < end; i++) if (starts[i]?.length) return 0;
+  const boundary = starts[end];
+  if (boundary?.length !== 1 || !boundary[0].sign) return end;
+  const marker = boundary[0].sign, b = native.classify(context, marker, 0);
+  if (!b || !("kind" in b) || b.kind !== "predicate-boundary") return end;
+  for (const predicate of predicates) {
+    const marked = native.compose(context, predicate, b, 0, end, marker.span.end, true);
+    if (!marked || !("kind" in marked) || marked.kind !== "scope-predicate") return 0;
+  }
+  for (let i = end + 1; i < marker.span.end; i++) if (starts[i]?.length) return 0;
+  return marker.span.end;
+}
+
 /** A complete native dependency cover for ordered local proof columns.
  * A local lexical alias can be shorter, but may only name the identical
  * selected Action and cannot contribute an independent open field. Only
@@ -312,11 +339,12 @@ export function sealOrderedPrefix(limit: number, localEnd: Int32Array,
  * chains therefore have one continuation interface, their left prefix.
  * Unproved covers retain ordinary native competition. */
 export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inventory,
-  closedTail: (start: number, end: number) => boolean) {
+  closedTail: (start: number, end: number) => boolean, adjacent: HpsgPhraseRule<HpsgClauseContext>) {
   const { limit } = context;
   const steps: { start: number; end: number; frame: AdviceFrame; link?: ProcedureSequenceMarkerConstraint }[] = [];
   const localEnd = new Int32Array(limit), prefix = new Uint8Array(limit + 1);
-  let at = 0, terminal = false, tailStart: number | undefined;
+  const origin = serialPrefixEnd(context, starts, adjacent);
+  let at = origin, terminal = false, tailStart: number | undefined;
   while (at < limit) {
     const row = starts[at];
     if (!row) return;
@@ -327,7 +355,7 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
       selected = sign;
     }
     if (!selected) {
-      if (steps.length < 2 || !closedTail(at, limit)) return;
+      if (origin || steps.length < 2 || !closedTail(at, limit)) return;
       tailStart = at;
       break;
     }
@@ -402,7 +430,15 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
     localEnd.fill(limit, last.end);
     prefix.fill(1, tailStart + 1);
   }
-  return sealOrderedPrefix(limit, localEnd, splits, prefix);
+  if (!origin) return sealOrderedPrefix(limit, localEnd, splits, prefix);
+  // Keep all guard targets (every source prefix) and all ordinary ways
+  // of continuing a scoped prefix. The unguarded serial suffixes have
+  // the same single continuation port as when parsed independently.
+  localEnd.fill(origin, 0, origin);
+  const body = sealOrderedPrefix(limit, localEnd, splits, prefix, origin);
+  const admits = (a: number, b: number) => a === 0 || body(a, b);
+  return Object.assign(admits, { sealed: { admits, end: (a: number) => a ? body.sealed.end(a) : limit,
+    splits: (a: number, b: number) => a === 0 ? undefined : body.sealed.splits(a, b) } });
 }
 
 /** Certificate for a sequence of original closed Actions with a registered
@@ -2985,6 +3021,13 @@ function joinedSiteArity(left: SiteArity, right: SiteArity): SiteArity {
   return sum <= 2 ? sum as SiteArity : sum % 2 ? 3 : 4;
 }
 
+export function completedProcedureScope(value: ProcedureSequenceConstraint): boolean {
+  // The scalar Scope interface reads the original action and relation
+  // columns. An open marker, Method or embedded Event needs its own ports.
+  return value.type === "procedure-sequence-phrase" && !value.markerSide && !value.rows && !value.events &&
+    value.method.kind === "absent-method" && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]);
+}
+
 /** The packed Then equation is unary-indexable where neither endpoint
  * can form a crossing technique and both original Method domains are
  * absent. Other feature combinations need the full binary equation. */
@@ -3178,7 +3221,9 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
     if (marker.implicit && (body.method.kind !== "absent-method" || body.events ||
         !leading && marker.spanEnd === context.limit)) return;
     return sparseProcedureConstraint({
-      ...body, type: selection.motherType, traits: sparseProcedureTraits(body.method, body.rows, true, !!body.ownerClosedSite),
+      // The marker still needs its other operand. The body's stand-alone
+      // scope/cadence receipt cannot certify this open mother as complete.
+      ...body, localNeed: undefined, type: selection.motherType, traits: sparseProcedureTraits(body.method, body.rows, true, !!body.ownerClosedSite),
       spanStart: left.spanStart, spanEnd: right.spanEnd, markerSide: leading ? "leading" : "trailing", marker
     });
   }

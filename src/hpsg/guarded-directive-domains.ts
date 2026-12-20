@@ -22,7 +22,7 @@ import { evidenceAt } from "./evidence-history";
 import { conditionalDirectiveBoundaryAt, bareConditionOperand, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS, type HpsgConstructionSelection } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, sealOrderedPrefix, refineLocalSequenceMember, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
-  procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, inertThenSiteArity, spansSitePair,
+  procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint, completedProcedureScope, inertThenSiteArity, spansSitePair,
   procedureSequenceConstraintForSite, type ProcedureSequenceBoundary, type ProcedureSequenceConstraint,
   type ProcedureSequenceInputConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendingMaterialParticipant, type MaterialValencePort,
@@ -5787,6 +5787,7 @@ function receivesSignedProcedureActivity(value: ScalarConstraintFields): boolean
 }
 
 function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  if (value.kind === "scalar-unification" && value.procedureSequence && completedProcedureScope(value.procedureSequence)) return true;
   return value.kind === "scalar-unification" && value.members === 1 &&
     value.pendingProcedureAdjunctEnd === undefined && !value.directiveScope &&
     (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound" || value.localProcedureScopeTarget === true ||
@@ -7301,6 +7302,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | MeasuredSuccessor, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) };
       if (state.kind === "procedure-sequence" && state.members === 1 && !state.markerSide && !state.events)
         return { left: sparse.left | (state.localNeed ? SignedTimeScopeRole | NativeScopeRole | LocalProcedureActivityRole : 0) | 32, right: sparse.right | (state.localNeed ? NativeScopeRole : 0) | (unlocatedCleansingSequence(state) ? LocalSiteCoordinationRole : 0) };
+      if (state.kind === "procedure-sequence" && completedProcedureScope(state))
+        return { left: sparse.left, right: sparse.right | NativeScopeRole };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
@@ -7482,6 +7485,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // interface. Use the latter only for an actual selected Need or Time.
       if (a.kind === "procedure-sequence" && a.localNeed && b.kind === "scope-predicate")
         return composeScopePredicateConstraint(a.localNeed, b);
+      if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && completedProcedureScope(b)) {
+        const target = withSequenceMember(scalarConstraint(b.type, b.traits, false, false, false, false, "administration",
+          b.members, b.owned, true, b.spanEnd - b.spanStart, false), b);
+        return composeScopePredicateConstraint(a, target, start === 0 || afterSentenceBoundary(context, start));
+      }
       if (a.kind === "scope-predicate" && b.kind === "procedure-sequence" && b.localNeed)
         return composeScopePredicateConstraint(a, b.localNeed, start === 0 || afterSentenceBoundary(context, start));
       // The sequence and the Event must use the same selected local nominal.
