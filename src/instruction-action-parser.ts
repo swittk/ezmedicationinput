@@ -750,7 +750,8 @@ function clockArgumentFromParts(
   parts: Lexeme[],
   start: number,
   endExclusive: number,
-  input: string
+  input: string,
+  offset?: number
 ): AdviceArgument | undefined {
   // The same bounded clock grammar supplies HPSG schedules and a complete
   // temporal action daughter. Do not turn a clock into an opaque Object.
@@ -766,8 +767,13 @@ function clockArgumentFromParts(
   const nextDay = clock && clockEnd < endExclusive
     ? nextDayOnsetAt(parts, clockEnd, endExclusive) : undefined;
   if (clock && (clockEnd === endExclusive || nextDay?.tokenEnd === endExclusive ||
-      clockEnd === endExclusive + 1 && /^[.;!?]$/u.test(parts[endExclusive].original)))
-    return clockTimeArgument(parts, start, originalEnd, input, clock.value);
+      clockEnd === endExclusive + 1 && /^[.;!?]$/u.test(parts[endExclusive].original))) {
+    const point = clockTimeArgument(parts, start, originalEnd, input, clock.value);
+    // The reader needs the complete registered suffix. The Action's
+    // Time span excludes the separate clause stop, as its head does.
+    if (offset !== undefined) point.span = rangeFor(parts, start, endExclusive, offset);
+    return point;
+  }
   return undefined;
 }
 
@@ -1279,8 +1285,8 @@ function timeArgumentsFromParts(
     if (position) return [{ ...position.point, relation }, position.calendar];
     if (particle && first < singleEnd && (!options?.instructionConceptMap ||
         !resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, singleEnd), options))) {
-      const clock = clockArgumentFromParts(parts, first, singleEnd, input);
-      if (clock) return [{ ...clock, relation, span: rangeFor(parts, first, singleEnd, offset) }];
+      const clock = clockArgumentFromParts(parts, first, singleEnd, input, offset);
+      if (clock) return [{ ...clock, relation }];
     }
   }
   if (markedClock && relation === AdviceRelation.On) {
