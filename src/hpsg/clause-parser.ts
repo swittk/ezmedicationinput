@@ -13228,8 +13228,13 @@ interface LocalTimeWitness {
 }
 
 function retainsSelectedTime(s: HpsgSynsem, source: LocalTimeWitness): boolean {
-  const action = s.valence.instructionActions?.[0];
-  if (!action || s.valence.instructionActions!.length !== 1 || selectedActionOrigin(action) !== source.owner ||
+  let action: AdviceFrame | undefined;
+  for (const frame of s.valence.instructionActions ?? []) {
+    if (selectedActionOrigin(frame) !== source.owner) continue;
+    if (action) return false;
+    action = frame;
+  }
+  if (!action ||
       !s.head.method || !selectedActionOwnsMethod(action, s.head.method) || !s.head.schedule ||
       s.valence.opaqueInstruction || s.valence.instructionReferences?.length ||
       (action.args[0]?.role === AdviceArgumentRole.Site && s.valence.site?.actionOwner !== action)) return false;
@@ -13526,7 +13531,12 @@ function groundedSentenceRegion(
         // reading. Only a selected sign or an original Action extent
         // leaving this clause can constrain another grounded clause.
         for (const target of valence.instructionWithholding) {
-          if (signed?.owners.has(selectedActionOrigin(target.frame)) && emptyNegativeWithholding(target, target.frame)) continue;
+          if (signed?.owners.has(selectedActionOrigin(target.frame))) {
+            const receipt = signed.closed?.synsem.valence.instructionWithholding;
+            if (emptyNegativeWithholding(target, target.frame) ||
+                receipt?.length === 1 && selectedActionOrigin(receipt[0].frame) === selectedActionOrigin(target.frame) &&
+                equalStructuredValues(receipt[0].target, target.target)) continue;
+          }
           if (!target.requiresNegation || target.frame.polarity || target.frame.modality ||
               target.frame.span.start < sourceStart || target.frame.span.end > sourceEnd) return false;
         }
@@ -13777,6 +13787,17 @@ function closedIndependentDirective(context: HpsgClauseContext, starts: LexicalB
     if (signed) {
       if (sign.span.end === end || action.polarity !== AdvicePolarity.Negate ||
           !sign.synsem.valence.instructionDirectives?.[0]?.explicit) continue;
+      for (const slot of sign.selectedScheduleDaughters ?? []) {
+        if (slot.role !== "administration-schedule" || slot.span.start !== sign.span.end || slot.span.end !== end) continue;
+        plan ??= signedPlan!();
+        for (const { sign: timing } of plan(sign, starts[slot.span.start])) {
+          if (timing.span.end !== end || timing.tokens[0].sourceStart !== slot.sourceRange.start ||
+              timing.tokens[timing.tokens.length - 1].sourceEnd !== slot.sourceRange.end ||
+              !equalStructuredValues(timing.consumedTokenIndices, slot.tokenIndices)) continue;
+          const combined = plan.combine(sign, timing);
+          if (combined && !candidate(combined, selectedActionOrigin(action))) return;
+        }
+      }
       const source = scalarScopeConstraint(sign, context.options, context);
       if (source?.kind !== "scalar-unification" || source.displacedClock !== "signed-recipient") continue;
     } else {
@@ -14128,7 +14149,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
   const localEvents = new Map<number, { end: number; witness: LocalMeasuredEventWitness | LocalTimeWitness }>();
   const timeChoices = new Map<number, LocalPositionChoiceWitness>();
   let timeChoiceMarkers = 0;
-  const scopes: { start: number; end: number; link?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
+  const scopes: { start: number; end: number; link?: HpsgSign; proof?: HpsgSign; signed?: NonNullable<ReturnType<typeof localSignedSentence>> }[] = [];
   const adjustments = new Map<number, LocalAdjustmentGround>();
   let start = 0, hasProduct = false, hasSigned = false;
   const last = starts[context.limit - 1]?.[0]?.sign;
@@ -14201,7 +14222,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     hasProduct ||= coordinated || scalar || localConditions.has(start) || !!measured || !!timeChoice?.markers.size;
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
-    scopes.push({ start, end, link: cut, signed });
+    scopes.push({ start, end, link: cut, signed, proof: signed?.closed });
     ends.fill(end, start, end);
     if (cut) ends[cut.span.start] = cut.span.end;
     start = cut?.span.end ?? end;

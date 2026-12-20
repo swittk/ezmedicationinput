@@ -5264,7 +5264,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         }
       }
       let productOperands: ProductInventory = byStart;
-      if (!releasedProduct && !external && staged && sections?.completeProduct && sections.localOperandSpans) {
+      if (!releasedProduct && !external && stagedRules.size && sections?.completeProduct && sections.localOperandSpans) {
         const rows: (Pick<LiveDaughter, "sign">[] | undefined)[] = byStart.slice();
         const copied = new Set<number>();
         selectBest(sections, false, undefined, limit, undefined, forest => {

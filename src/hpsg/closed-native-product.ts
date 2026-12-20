@@ -5,6 +5,8 @@ export interface ClosedNativeScope {
   start: number;
   end: number;
   link?: HpsgSign;
+  /** Already materialized original local grammar deduction, when available. */
+  proof?: HpsgSign;
 }
 
 type NativeInventory = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
@@ -53,18 +55,26 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
     const scope = scopes[i], terminal = i === scopes.length - 1;
     const choices: HpsgSign[] = [];
     const preceding = i ? scopes[i - 1].link : undefined;
-    for (const { sign } of inventory[scope.start] ?? []) {
-      if (!sign || sign.span.end !== scope.end || sign.consumedTokenIndices.length !== scope.end - scope.start ||
-          !compatible(sign, scope, terminal)) continue;
+    let seenProof = false;
+    const consider = (sign: HpsgSign | undefined) => {
+      if (!sign || sign.span.end !== scope.end || sign.span.start !== scope.start ||
+          sign.consumedTokenIndices.length !== scope.end - scope.start || !compatible(sign, scope, terminal)) return;
       if (terminal && preceding) {
         // This terminal is the actual rightmost marked operand once
         // its local reading wins. Preserve that deduction for the fold.
         const tail = link(preceding, sign, winners[i - 1]);
-        if (!tail) continue;
+        if (!tail) return;
         terminalTails.set(sign, tail);
       }
       choices.push(sign);
+    };
+    for (const { sign } of inventory[scope.start] ?? []) {
+      if (sign === scope.proof) seenProof = true;
+      consider(sign);
     }
+    // Register the actual local deduction alongside every chart alternative.
+    // It has the same compatibility check, marker and ranking as other roots.
+    if (scope.proof && !seenProof) consider(scope.proof);
     const best = unique(choices);
     if (!best) return;
     winners.push(best);
