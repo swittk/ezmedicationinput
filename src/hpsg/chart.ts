@@ -4488,10 +4488,16 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   function unrestrictedStagedSpan(): boolean {
     return !stagedSpan.source || stagedSpan.source.unrestricted?.() === true;
   }
+  // A sealed source refuses this exact pair for its entire lifetime. Only
+  // a live outside/domain refusal can gain support from an interval release.
+  function admitsSealedPair(rule: HpsgPhraseRule<TContext>, left: HpsgSign | NativeUnificationSource,
+    right: HpsgSign | NativeUnificationSource): boolean {
+    const sealed = dependencyCut?.sealed;
+    return sealed?.admitsOperands?.(left, right) !== false &&
+      sealed?.admitsOperation?.(rule, left.span.start, left.span.end, right.span.end) !== false;
+  }
   const admitDaughters = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign,
     acceptance: HpsgMotherAcceptance, staged = false): boolean => {
-    if (dependencyCut?.sealed?.admitsOperands?.(left, right) === false ||
-        dependencyCut?.sealed?.admitsOperation?.(rule, left.span.start, left.span.end, right.span.end) === false) return false;
     if (staged && !admitsStagedSpan(left.span.start, right.span.end, acceptance.observeLive)) return false;
     // The forest evaluates native admission outside an ordinary interval release.
     // Its existing acceptance provenance does not subscribe to that temporary override.
@@ -4535,16 +4541,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // hoisted identity exists before every initial or resumed publication.
   function currentPair(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign,
     acceptance: HpsgMotherAcceptance): boolean {
-    return canCombine(rule, left, right) && admitDaughters(rule, left, right, acceptance, true) &&
+    return canCombine(rule, left, right) && admitsSealedPair(rule, left, right) &&
+      admitDaughters(rule, left, right, acceptance, true) &&
       (!rule.dominated || !!observe || rankedRules.has(rule) || !rule.dominated(context, left, right, acceptance));
   }
   Object.assign(currentPair, {
     native(rule: HpsgPhraseRule<TContext>, left: NativeUnificationSource, right: NativeUnificationSource,
       acceptance: HpsgMotherAcceptance): boolean {
       if (left.nativeSign && right.nativeSign) return currentPair(rule, left.nativeSign, right.nativeSign, acceptance);
-      if (!canCombine(rule, left, right) ||
-          dependencyCut?.sealed?.admitsOperands?.(left, right) === false ||
-          dependencyCut?.sealed?.admitsOperation?.(rule, left.span.start, left.span.end, right.span.end) === false ||
+      if (!canCombine(rule, left, right) || !admitsSealedPair(rule, left, right) ||
           !admitsStagedSpan(left.span.start, right.span.end, acceptance.observeLive)) return false;
       const leftDaughter = left.nativeSign ?? left;
       const rightDaughter = right.nativeSign ?? right;
@@ -4603,6 +4608,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     const immutable = rule.immutableDaughters && !observe && !stagedRules.has(rule);
     const known = immutable && joins.get(rule)!.deduction(left, right);
     if (known && completed.has(known)) return;
+    if (!admitsSealedPair(rule, left, right)) return;
     if (!admitDaughters(rule, left, right, acceptMother)) {
       // A pure exterior pass can also certify unrestricted intervals.
       // Record the earliest skipped end at each start before unifying.
