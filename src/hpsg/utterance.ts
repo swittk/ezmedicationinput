@@ -29,7 +29,7 @@ import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, ha
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { closedProcedureTimeFrame, selectedMaterialAdvice, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { closedProcedureTimeFrame, selectedMaterialAdvice, selectedWarningSite, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -26643,17 +26643,20 @@ function closedAuthoredAdministrationAdjunct(sign: HpsgSign): TextRange | undefi
       span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return span;
 }
 
-/** An independent caution has no placed medication, administration
- * time, or anatomical target for the dosage scheduler to bind. */
+/** A caution cannot borrow the dose's Site or Time. A Site already
+ * selected by the warning itself belongs to that warning, not to the dose. */
 function independentSafetyAdvice(action: AdviceFrame): boolean {
-  return action.force === AdviceForce.Warning &&
-    action.predicate.semanticClass !== "administration" &&
-    action.predicate.semanticClass !== "withhold-administration" &&
-    (action.polarity === AdvicePolarity.Negate && !action.modality ||
-      !action.polarity && (action.predicate.semanticClass === "avoidance" ||
-        !!action.modality && (action.predicate.semanticClass === "effect" || action.predicate.semanticClass === "course"))) &&
-    !action.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
-      arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Site);
+  if (action.force !== AdviceForce.Warning ||
+      action.predicate.semanticClass === "administration" ||
+      action.predicate.semanticClass === "withhold-administration" ||
+      !(action.polarity === AdvicePolarity.Negate && !action.modality ||
+        !action.polarity && (action.predicate.semanticClass === "avoidance" ||
+          !!action.modality && (action.predicate.semanticClass === "effect" || action.predicate.semanticClass === "course")))) return false;
+  for (const arg of action.args) {
+    if (arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time ||
+        arg.role === AdviceArgumentRole.Site && selectedWarningSite(action) !== arg) return false;
+  }
+  return true;
 }
 
 function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
