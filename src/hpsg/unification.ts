@@ -13094,7 +13094,9 @@ export function finalizeCombinedSynsem(
     // still licenses the cadence of its own signed occurrence.
     const measured = synsem.head.dose && signedActionAmount(synsem, owner, synsem.head.dose);
     const directive = synsem.valence.instructionDirectives?.find(d =>
-      d.frame === owner && !d.dependent && (d.activityForm !== "nonfinite" || measured || signedActivity(synsem, owner)));
+      d.frame === owner && (d.dependent
+        ? owner.polaritySource === "shared" && !!link && !link.implicit && !d.unresolvedCoordinationTail
+        : d.activityForm !== "nonfinite" || measured || signedActivity(synsem, owner)));
     if (link && !link.implicit && directive && link.sourceRange.end <= owner.span.start &&
         !owner.args.some(isCadenceArgument) && owner.args.every(arg => !!arg.span)) {
       // A selected implicit delimiter closes the clause, outside

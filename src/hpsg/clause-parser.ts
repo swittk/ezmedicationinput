@@ -832,6 +832,8 @@ function selectedAmountHead(sign: HpsgSign, context?: HpsgClauseContext): TextRa
   if (source && source.start >= head.end) return head;
 }
 
+const completedDependentAmounts = new WeakMap<HpsgClauseContext, Map<AdviceFrame, Set<AdviceArgument>>>();
+
 const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.selected-amount-daughter",
   daughterPorts: context => unificationDaughterPorts(context.deps, !!context.options?.routeMap),
@@ -858,8 +860,9 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
         !selectedDirectiveMethod(owner) &&
           owner.tokens.some(token => token.sourceStart < head.start || token.sourceEnd > head.end)) return [];
     let spans: Map<string, HpsgSign["span"]> | undefined;
+    const dependent = completedDependentAmounts.get(context)?.get(actions[0]);
     for (const argument of actions[0].args) {
-      if (!argument.span || argument.role !== AdviceArgumentRole.Amount &&
+      if (dependent?.has(argument) || !argument.span || argument.role !== AdviceArgumentRole.Amount &&
           !((argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
             !argument.coding && !argument.codings?.length && !argument.conceptId && !argument.relation)) continue;
       const span = tokenSpanForSource(context, argument.span);
@@ -14625,8 +14628,41 @@ function coverNativeDependentActions(context: HpsgClauseContext, starts: Lexical
           if (!body || !edge || hasOpenInstructionDirective(body.synsem) ||
               body.consumedTokenIndices.length !== body.span.end - body.span.start) continue;
           for (const index of sign.consumedTokenIndices) covered[index] = 1;
+          const actions = body.synsem.valence.instructionActions;
+          const selected = actions && selectedActionOccurrences(actions).current(edge.right);
+          if (selected?.polarity === AdvicePolarity.Negate)
+            recordDependentAmount(context, starts, sign, original.head, selected);
           break owner;
         }
+      }
+    }
+  }
+}
+
+/** A selected dependent source already carries this adjacent Amount.
+ * Do not launch a second selected request from the Method nested
+ * inside that source. Other readings and ordinary joins remain live. */
+function recordDependentAmount(context: HpsgClauseContext, starts: LexicalBoundaries, body: HpsgSign,
+  head: TextRange, signed: AdviceFrame): void {
+  const inside = tokenSpanForSource(context, head);
+  if (!inside || body.span.start >= inside.start || !context.tokens[inside.end]) return;
+  const amountStart = context.tokens[inside.end].sourceStart;
+  for (const amount of signed.args) {
+    if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity || amount.span?.start !== amountStart) continue;
+    for (const { sign } of starts[inside.start] ?? []) {
+      const actions = sign?.synsem.valence.instructionActions;
+      const method = actions?.[0];
+      if (!sign || sign.type !== "method-sign" || !sign.synsem.head.method || sign.span.end !== inside.end ||
+          !method || actions!.length !== 1 || method.predicate.lemma !== signed.predicate.lemma ||
+          method.span.start !== head.start || method.polarity || method.modality) continue;
+      for (const other of method.args) {
+        if (other.role !== AdviceArgumentRole.Amount || other.span?.start !== amountStart ||
+            other.span.end !== amount.span.end || !equalStructuredValues(other.quantity, amount.quantity)) continue;
+        let byAction = completedDependentAmounts.get(context);
+        if (!byAction) completedDependentAmounts.set(context, byAction = new Map());
+        let arguments_ = byAction.get(method);
+        if (!arguments_) byAction.set(method, arguments_ = new Set());
+        arguments_.add(other);
       }
     }
   }
