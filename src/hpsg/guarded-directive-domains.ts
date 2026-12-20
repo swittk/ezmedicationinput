@@ -3367,7 +3367,12 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         }
         // A day part can be one member of a broader withholding target.
         // Only the original positive Method's selected Time is discharged.
-        const dayPart = (pending.relation === AdviceRelation.In || pending.relation === AdviceRelation.On) &&
+        // An On event can close here only if the actual Time daughter
+        // spans this boundary. An intervening Site still needs its Method.
+        const dayPart = (pending.relation === AdviceRelation.In ||
+          pending.relation === AdviceRelation.On && context && endOfTime !== undefined &&
+          context.clinicalCache.lexicalCompanionTimeEnds?.get(sign.span.end)?.has(
+            exactSourceTokenIndex(context.tokens, "ends", endOfTime) + 1)) &&
           endOfTime === action.span.end &&
           method.headClass === "administration" && !head.schedule && !pending.quantity &&
           argumentEventTiming(pending);
