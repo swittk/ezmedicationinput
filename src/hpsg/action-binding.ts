@@ -30,6 +30,30 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 
+/** A procedure can close on its own clock, registered Event or selected object
+ * duration. Both chart receivers use the original frame, not its wording. */
+export function closedProcedureTimeFrame(action: AdviceFrame, options?: ParseOptions): boolean {
+  const range = action.span;
+  const def = frameActionDefinition(action, options);
+  if (!def?.procedural || def.definesDose || def.primaryAdministrationHead ||
+      action.predicate.semanticClass === "withhold-administration" || action.force !== AdviceForce.Sequence ||
+      action.polarity || action.modality || !action.args.length)
+    return false;
+  let localTime = false, duration = false;
+  for (let i = 0; i < action.args.length; i++) {
+    const arg = action.args[i];
+    if (!arg.span || arg.span.start < range.start || arg.span.end > range.end ||
+        arg.role === AdviceArgumentRole.Amount || arg.medicationReferenceI18n || arg.administrationSiteReference)
+      return false;
+    if (arg.role === AdviceArgumentRole.Duration && arg.quantity) duration = true;
+    else if (arg.role === AdviceArgumentRole.Time &&
+        (argumentEventTiming(arg) || isClockTimeArgument(arg) || arg.authoredPhrase && arg.normalized)) localTime = true;
+  }
+  // A complete object-duration procedure selects its own interval,
+  // just as it can select its own clock after an independent boundary.
+  return localTime || duration && def.argumentParser === "object-duration" && action.args[0].role === AdviceArgumentRole.Object;
+}
+
 /** A complete selected participant belongs to its own Action, not to the
  * medication's Amount. A selected local Time qualifies the same material
  * Action; time alone, an open nominal or a reference is not this proof. */

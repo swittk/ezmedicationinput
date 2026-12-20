@@ -29,7 +29,7 @@ import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, ha
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { selectedMaterialAdvice, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
+import { closedProcedureTimeFrame, selectedMaterialAdvice, localSignedMeasure, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { equalSynsemMeaning, NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -520,25 +520,10 @@ function closedLocalProcedureBody(sign: HpsgSign, context: HpsgClauseContext): b
   // A selected following condition still owns this Action. The prefix
   // cannot be promoted as independent advice while that scope is open.
   if (sign.span.end < context.limit && intrinsicConditionMarkerAt(context, sign.span.end)) return false;
-  const action = frames[0], range = action.span;
-  const def = frameActionDefinition(action, context.options);
-  if (!def?.procedural || def.definesDose || def.primaryAdministrationHead ||
-      action.predicate.semanticClass === "withhold-administration" || action.force !== AdviceForce.Sequence ||
-      action.polarity || action.modality || !action.args.length ||
-      range.start !== sign.tokens[0]?.sourceStart || range.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd)
-    return false;
-  let localClock = false;
-  for (let i = 0; i < action.args.length; i++) {
-    const arg = action.args[i];
-    if (!arg.span || arg.span.start < range.start || arg.span.end > range.end ||
-        arg.role === AdviceArgumentRole.Amount || arg.medicationReferenceI18n || arg.administrationSiteReference)
-      return false;
-    if (arg.role === AdviceArgumentRole.Time && (arg.authoredPhrase && arg.normalized || isClockTimeArgument(arg)))
-      localClock = true;
-  }
-  // A complete object-duration procedure selects its own interval,
-  // just as it can select its own clock after an independent boundary.
-  return localClock || def.argumentParser === "object-duration" && measuredObjectDuration(action);
+  const action = frames[0];
+  return action.span.start === sign.tokens[0]?.sourceStart &&
+    action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
+    closedProcedureTimeFrame(action, context.options);
 }
 
 /** A source-complete administration Method need not specify an Amount. Its

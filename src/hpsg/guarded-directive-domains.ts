@@ -29,7 +29,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint, pendi
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type BodySiteSpatialRelation, type FhirCoding, type ParseOptions, type RouteCode, type TextRange } from "../types";
-import { selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
+import { closedProcedureTimeFrame, selectedLexicalActionDefinition, nominalContainsSelectedAmount, selectedActionDoseArgument, ownsProcedureIndication, selectedArgumentHeads, selectedMaterialAdvice, inheritedOrderedEvents, selectedActionOccurrences, selectedActionOwnsMethod, lexicalMethodAmountOwner, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument, selectedMeasuredAmountNominal, selectedDoseObjectEnd, coveredDoseComplementEnd, selectsCompleteSite, typedMeasuredSiteArgument } from "./action-binding";
 
 
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
@@ -5883,7 +5883,17 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
       onlyProcedureFields(sign.synsem.head, []) && onlyProcedureFields(sign.synsem.cont, ["clauseKind"]) &&
       onlyProcedureFields(sign.synsem.valence, ["instructionActions", "instructionDirectives", "temporal"]) &&
       selectedDirectiveClosure(sign).closed) {
-    const frame = independentNominalDirective(sign.synsem, options, true);
+    let frame = independentNominalDirective(sign.synsem, options, true);
+    let selected: ProcedureSequenceConstraint | undefined;
+    if (!frame && context && sign.synsem.valence.instructionActions?.length === 1) {
+      const action = sign.synsem.valence.instructionActions[0];
+      // An already closed Time belongs to this procedure even when its
+      // other selected complement is a Site or Container, not an Object.
+      if (closedProcedureTimeFrame(action, options)) {
+        selected = procedureSequenceConstraint(context, sign, action);
+        if (selected) frame = action;
+      }
+    }
     if (frame?.args.length && sign.synsem.valence.instructionDirectives?.length === 1 &&
         frame.span.start === sign.tokens[0].sourceStart && frame.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
       // A sequence with its own nominal already has an original receiving equation.
@@ -5911,7 +5921,7 @@ function independentNominalOperand(sign: HpsgSign, options?: ParseOptions, conte
         const scalar = procedureCadenceState(retainIndependentAdvice(withDirectiveCoordination(scalarConstraint(sign.type,
           signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind, 1, owned, false,
           sign.tokens.length, false), "ancillary"), true), timed ? "bound" : manner ? "indicated" : "owner", slots);
-        const sequence = !asSequence && !temporal && procedureSequenceConstraint(context, sign, frame);
+        const sequence = !asSequence && !temporal && (selected ?? procedureSequenceConstraint(context, sign, frame));
         return sequence ? withSequenceMember(scalar, sequence) : scalar;
       }
     }
