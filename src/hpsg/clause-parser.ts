@@ -74,7 +74,7 @@ import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { independentActionPayload, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
+import { independentActionPayload, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -13128,6 +13128,12 @@ function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundar
   }
 }
 
+function sourceClosedProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  const frame = independentNominalDirective(sign.synsem, context.options, true);
+  return !!frame?.args.length && frame.span.start === context.tokens[sign.span.start].sourceStart &&
+    frame.span.end === context.tokens[sign.span.end - 1].sourceEnd && selectedDirectiveClosure(sign).closed;
+}
+
 /** Certify exact local source incidence without assuming any surrounding
  * section is closed. The caller decides which exterior dependencies can
  * remain on the current native boundary. */
@@ -13203,6 +13209,11 @@ function groundedSentenceRegion(
   }
   const measuredNominal = !anchored && proveSplitHead && requireIndependentSupport
     ? localMeasuredNominal(context, starts, start, end) : undefined;
+  if (!anchored && !measuredNominal && observeLocalProduct) {
+    for (const { sign } of starts[start] ?? []) {
+      if (sign && sign.span.end <= end && sourceClosedProcedure(sign, context)) { anchored = true; break; }
+    }
+  }
   if (!anchored && !measuredNominal) return false;
   for (let i = start; i < end; i++) {
     if (i > covered || requireIndependentSupport && i > witnessed) return false;
@@ -13261,6 +13272,12 @@ function groundedSentenceRegion(
       if (requireIndependentSupport && i <= witnessed && (timing?.dayOfWeek?.length || localDayPredicate)) localDay = true;
       covered = Math.max(covered, sign.span.end);
       if (!requireIndependentSupport) continue;
+      // An independent constituent is evidence only for its actual source.
+      // The completed local root must still close every member before folding.
+      if (observeLocalProduct && i <= witnessed && sourceClosedProcedure(sign, context)) {
+        witnessed = Math.max(witnessed, sign.span.end);
+        observeLocalProduct("coordination");
+      }
       // A registered daughter can attest to its actual original text.
       // Opaque evidence alone cannot rule out a reference or discourse
       // connector not yet attached to a different sentence.
@@ -13297,7 +13314,7 @@ function groundedSentenceRegion(
           }
         }
       }
-      if (hasLocalReference && i === witnessed && isCalendarGovernor(syntax)) {
+      if ((hasLocalReference || observeLocalProduct) && i === witnessed && isCalendarGovernor(syntax)) {
         let selected: HpsgSign | undefined, incompatible = false;
         // The original signed Calendar governor plus its actual Day may
         // witness this local interval. Do not select among distinct Days.
@@ -13661,7 +13678,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (kind === "scalar") scalar = true;
       else coordinated = true;
     }, signed)) return;
-    hasProduct ||=  coordinated || scalar;
+    hasProduct ||= coordinated || scalar;
     if (!signed && !coordinated) scalarEnds.set(start, end);
     hasSigned ||= !!signed;
     scopes.push({ start, end, link: cut, signed });
@@ -13690,22 +13707,45 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     if (utterance?.pending || sign.warnings?.length ||
         sign.synsem.nonlocal?.scopeRequirements?.length) return false;
     if (!utterance) {
-      if (scalarEnds.get(sign.span.start) !== sign.span.end) return false;
-      const h = sign.synsem.head, binding = h.dose?.actionBinding;
-      const frame = sign.synsem.valence.instructionActions?.[0];
-      return !!frame && sign.synsem.valence.instructionActions!.length === 1 &&
-        !frame.polarity && !frame.modality && h.method?.headClass === "administration" &&
-        selectedActionOwnsMethod(frame, h.method) && selectedDirectiveClosure(sign).closed &&
-        (binding && !binding.preparation && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(frame) &&
-          !!h.dose?.unit && !h.dose.defaulted && !h.dose.unresolvedAmount ||
-         !h.dose && hasSelectedQualifiedProduct(sign.synsem));
+      const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
+      const frames = valence.instructionActions;
+      if (!frames?.length || head.method?.headClass !== "administration") return false;
+      const owner = binding?.administration ?? binding?.frame;
+      const measuredDose = !!owner && !binding?.preparation && !!head.dose?.unit &&
+        !head.dose.defaulted && !head.dose.unresolvedAmount;
+      if (frames.length === 1) {
+        const frame = frames[0];
+        return scalarEnds.get(sign.span.start) === sign.span.end && !frame.polarity && !frame.modality &&
+          selectedActionOwnsMethod(frame, head.method) && selectedDirectiveClosure(sign).closed &&
+          (measuredDose && selectedActionOrigin(owner) === selectedActionOrigin(frame) ||
+            !head.dose && hasSelectedQualifiedProduct(sign.synsem));
+      }
+      if (!measuredDose) return false;
+      // Coordination can live on the original scalar sign rather than on an
+      // Utterance. Check its actual Action endpoints, not just the number of
+      // Actions. An OR, open reference or unselected adjunct is not this proof.
+      const links = valence.instructionCoordinations;
+      if (links?.length !== frames.length - 1 || valence.instructionReferences?.length ||
+          owner.polarity || owner.modality || !selectedActionOwnsMethod(owner, head.method)) return false;
+      let measured = 0;
+      for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i];
+        if (frame.polarity || frame.modality) return false;
+        if (selectedActionOrigin(frame) === selectedActionOrigin(owner)) measured++;
+        else if (!frame.args.length || !independentProcedureNominal(frame, context.options, true)) return false;
+        if (i && (links[i - 1].coordination !== "conjunction" ||
+            links[i - 1].left !== frames[i - 1] || links[i - 1].right !== frame)) return false;
+      }
+      return measured === 1 && selectedDirectiveClosure(sign).closed;
     }
     for (const member of utterance.members) {
-      if (member.synsem.nonlocal?.scopeRequirements?.length || member.choice) return false;
-      const measure = member.synsem.head.dose;
-      if (measure?.unit && !measure.defaulted && !measure.unresolvedAmount) continue;
+      if (member.choice || member.synsem.nonlocal?.scopeRequirements?.length) return false;
+      const dose = member.synsem.head.dose;
+      if (dose?.unit && !dose.defaulted && !dose.unresolvedAmount) continue;
+      if (!member.synsem.valence.instructionReferences?.length &&
+          independentNominalDirective(member.synsem, context.options, true)?.args.length) continue;
       const original = memberSigns.get(member);
-      if (!original || measure || !hasSelectedQualifiedProduct(member.synsem) ||
+      if (!original || dose || !hasSelectedQualifiedProduct(member.synsem) ||
           !selectedDirectiveClosure(original).closed) return false;
     }
     return true;
