@@ -26915,9 +26915,11 @@ function detachedAmountObservation(sign: HpsgSign, context?: HpsgClauseContext):
       (precedingSite ? ":site:" + precedingSite.start + ":" + precedingSite.end : "") };
 }
 
-/** The original signed Event retains both offsets and their shared calendar. */
+/** The native Event retains its independently selected positions. Its
+ * receiving interface observes the finite width already proved by Event. */
 interface SharedEventPositions extends HpsgActiveConstraint {
   readonly stage: "shared-event-positions";
+  readonly positions: number;
 }
 
 /** Its per-recipient Calendar readings remain on the original selected forest. */
@@ -29423,8 +29425,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // Each offset selects the same measured head through its own original
     // Event daughter. The packed observation transports cardinality, not
     // copies of all calendar/offset products or a second execution.
-    if (amount?.doseRange && state.members === 2)
-      return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:measured-positions" };
+    if (amount?.doseRange && state.members === right.positions)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: right.positions,
+        key: "closed-directive-pair:measured-positions:" + right.positions };
     if (state.members === 1 && (amount?.doseRange || signedTargetReceipt(left) !== undefined))
       return terminalDirectiveBound(2 * (end - start + context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart));
   }
@@ -31844,8 +31847,10 @@ export function utteranceCurrentQuery(
         return { stage: "closed-procedural-conjunct", action,
           key: "closed-procedural-conjunct:" + action.start + ":" + action.end };
       }
-      if (sign.synsem.cont.eventSyntax?.kind === "positions") {
-        return { stage: "shared-event-positions", key: "shared-event-positions" };
+      const eventPositions = sign.synsem.cont.eventSyntax;
+      if (eventPositions?.kind === "positions") {
+        const positions = eventPositions.modifiers.length;
+        return { stage: "shared-event-positions", positions, key: "shared-event-positions:" + positions };
       }
       const source = currentIndependentSource(sign);
       if (source) return source;

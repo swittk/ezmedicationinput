@@ -163,3 +163,37 @@ it("keeps measured Event positions and their course on a prohibition in either d
     }
   }
 });
+
+const distinctEventPositions = "15 minutes before breakfast and 20 minutes before lunch and 1 hour after dinner and 80 minutes after breakfast";
+
+it.each(["", " for 5 days"])("uses the registered position width, not twice or the daily count copied to each row (%j)", bound => {
+  const result = parseSig("Take 1 tablet 4 times daily " + distinctEventPositions + bound + ".");
+  expect(result.meta.leftoverText).toBeFalsy();
+  expect(result.warnings.some(warning => warning.includes(code))).toBe(false);
+  const day = { ...query, limit: 4, eventClock: { ACM: "08:00", ACD: "12:00", PCV: "19:00", PCM: "08:00" } };
+  for (const wire of [result.fhir, ...views(result)]) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+      row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset, row.schedule?.recurrence?.courseLength?.value]))
+      .toEqual([[1, 1, ["ACM"], 15, bound ? 5 : undefined], [1, 1, ["ACD"], 20, bound ? 5 : undefined],
+        [1, 1, ["PCV"], 60, bound ? 5 : undefined], [1, 1, ["PCM"], 80, bound ? 5 : undefined]]);
+    expect(nextDueDoses(wire, day)).toEqual(["2027-01-02T07:45:00+00:00", "2027-01-02T09:20:00+00:00",
+      "2027-01-02T11:40:00+00:00", "2027-01-02T20:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...day, dosage: wire }).totalUnits).toBe(4);
+  }
+});
+
+it("does not execute a smaller stated total against a wider measured Event conjunction", () => {
+  const result = parseSig("Take 1 tablet once daily " + distinctEventPositions + " for 5 days.");
+  expect(result.meta.leftoverText).toBeFalsy();
+  expect(result.warnings.filter(warning => warning.includes(code))).toHaveLength(1);
+  const day = { ...query, eventClock: { ACM: "08:00", ACD: "12:00", PCV: "19:00", PCM: "08:00" } };
+  for (const wire of [result.fhir, ...views(result)]) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, courseLength: { value: 5 } });
+    expect(new Set(rows[0].schedule?.recurrence?.anchors)).toEqual(new Set(["ACM", "ACD", "PCV", "PCM"]));
+    expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
+    expect(() => nextDueDoses(wire, day)).toThrowError(conflict);
+  }
+});
