@@ -94,3 +94,50 @@ it("does not reopen measured Event products across independently closed signed O
     expect(large[i] - medium[i], JSON.stringify(counts)).toBeLessThanOrEqual(2.2 * (medium[i] - small[i]) + 3);
   }
 }, 30_000);
+
+it("grows with actual local Time choices, not the product of their authored branches", () => {
+  const unrelated: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const id = "unrelated-time-choice-" + i;
+    unrelated[id] = { code: id, display: id, semanticClass: "observe", procedural: true,
+      definesDose: false, argumentParser: "object-duration", realizer: "object-duration" };
+  }
+  const counts: number[][] = [];
+  for (const width of [2, 4, 8]) {
+    const text: string[] = [];
+    for (let i = 0; i < width; i++) {
+      text.push("Wash hands before applying " + (i + 1) + " g to skin.");
+      text.push("Apply " + (i + 2) + " g to skin at 20:00 or before dinner.");
+    }
+    for (const options of [undefined, { instructionActionMap: unrelated }]) {
+      observations.length = 0;
+      const parsed = parseSig(text.join(" "), options);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      const rows = importCanonicalCourse(parsed.meta.canonical.course!).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(3 * width);
+      const groups = new Set<string>();
+      for (let i = 0; i < width; i++) {
+        const [action, clock, event] = rows.slice(3 * i, 3 * i + 3);
+        expect(action.syntax?.instructionGraph?.actions.map(frame => frame.predicate.lemma)).toEqual(["wash", "apply"]);
+        expect([action.amounts[0].quantity.value, clock.amounts[0].quantity.value, event.amounts[0].quantity.value])
+          .toEqual([i + 1, i + 2, i + 2]);
+        expect(event.choice?.groupId).toBe(clock.choice?.groupId);
+        expect(event.choice?.branchId).not.toBe(clock.choice?.branchId);
+        groups.add(event.choice!.groupId);
+      }
+      expect(groups.size).toBe(width);
+      let reads = 0, pairs = 0, edges = 0;
+      for (const stats of observations) {
+        reads += stats.requestActivationReads; pairs += stats.constructivePairs; edges += stats.edges;
+      }
+      const measures = [reads, pairs, edges];
+      if (!options) counts.push(measures);
+      else expect(measures).toEqual(counts[counts.length - 1]);
+    }
+  }
+  const [small, medium, large] = counts;
+  for (let i = 0; i < small.length; i++) {
+    expect(small[i]).toBeGreaterThan(0);
+    expect(large[i] - medium[i], JSON.stringify(counts)).toBeLessThanOrEqual(2.2 * (medium[i] - small[i]) + 3);
+  }
+}, 30_000);

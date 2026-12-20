@@ -25614,6 +25614,8 @@ interface UtteranceBoundTimeChoice {
   readonly events: TextRange;
   readonly link: TextRange;
   readonly course?: TextRange;
+  readonly outerPending?: HpsgUtterance["pending"];
+  readonly memberCount?: number;
 }
 interface UtteranceBoundTimeChoiceQuery extends HpsgActiveConstraint, UtteranceBoundTimeChoice {}
 
@@ -25621,7 +25623,8 @@ function boundTimeChoiceQuery(value: UtteranceBoundTimeChoice): UtteranceBoundTi
   return { ...value, key: "bound-time-choice:" + [
     value.dose.start, value.dose.end, value.firstTime.start, value.firstTime.end,
     value.events.start, value.events.end, value.link.start, value.link.end,
-    value.course?.start, value.course?.end
+    value.course?.start, value.course?.end, value.memberCount,
+    value.outerPending?.kind, value.outerPending?.sourceRange.start, value.outerPending?.sourceRange.end
   ].join(":") };
 }
 
@@ -30695,6 +30698,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const measured = input.stage === "bound-amount-owner" ? input.read : scalarAmountRead(input);
     if (measured?.bound && measured.doseRange && measured.directiveClosed && !measured.guarded && !measured.requiredSite)
       return { members: 1, undosed: false, local: measured, amount: true, pending: undefined };
+    if (input.stage === "bound-time-choice")
+      return { members: input.memberCount ?? 2, undosed: false, amount: true,
+        pending: input.outerPending, local: undefined };
     if (input.stage === "closed-directive-pair" && input.hasClosedUndosedMethod &&
         !input.trailingAlternative && !input.alternativeTail)
       return { members: input.memberCount ?? 2, undosed: true, amount: !!input.hasAmountSource,
@@ -30712,6 +30718,33 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const pendingKey = (pending: HpsgUtterance["pending"]) => pending
     ? ":" + pending.kind + ":" + Number(!!pending.implicit) + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end : "";
   const firstGroup = group(left), secondGroup = group(right);
+  if (right.stage === "bound-time-choice") {
+    const pending = state.pending;
+    const outer = (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
+      left.stage === "sequence-marker") && left.pending;
+    if (pending && outer && !pending.condition && !right.outerPending &&
+        (pending.kind === "independent" || pending.kind === "sequence") &&
+        equalStructuredValues(pending, outer) && pending.sourceRange.end <= right.dose.start &&
+        state.members === (right.memberCount ?? 2)) {
+      return boundTimeChoiceQuery({ ...right, outerPending: pending }) as P;
+    }
+    if (right.outerPending && firstGroup &&
+        equalStructuredValues(pending, firstGroup.pending) &&
+        state.members === firstGroup.members + (right.memberCount ?? 2) &&
+        right.outerPending.sourceRange.start === context.tokens[split].sourceStart)
+      return boundTimeChoiceQuery({ ...right, outerPending: pending, memberCount: state.members }) as P;
+  }
+  if (left.stage === "bound-time-choice" && equalStructuredValues(left.outerPending, state.pending)) {
+    const members = left.memberCount ?? 2;
+    if (!state.pending && state.members === members && right.stage === "implicit-delimiter" && end === context.limit)
+      return left;
+    const following = secondGroup?.pending;
+    if (following && !following.condition && (following.kind === "independent" || following.kind === "sequence") &&
+        (left.course ?? left.events).end <= following.sourceRange.start &&
+        following.sourceRange.start === context.tokens[split].sourceStart &&
+        state.members === members + (secondGroup?.members ?? 1))
+      return boundTimeChoiceQuery({ ...left, memberCount: state.members }) as P;
+  }
   // A preposed predicate already owned by this measured Action cannot
   // attach backwards through a previously closed recipient. The original
   // binary production still checks each member; preserve its count and
@@ -32308,7 +32341,8 @@ export function utteranceCurrentQuery(
             !state.pending && state.members > 1)
           return { ...state, featureBound: 2 * (end - start +
             context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart) };
-        if (query.stage === "bound-time-choice" && !state.pending && state.members === 2) return state;
+        if (query.stage === "bound-time-choice" && state.members === (query.memberCount ?? 2) &&
+            (query.outerPending ? equalStructuredValues(state.pending, query.outerPending) : !state.pending)) return state;
         if (query.stage === "open-measured-phase" && state.pending?.kind === "sequence" &&
             state.members === 1 && state.pending.sourceRange.start === query.link.start &&
             state.pending.sourceRange.end === query.link.end) return state;
