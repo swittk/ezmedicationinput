@@ -9228,7 +9228,8 @@ function hasSelectedCalendarRecipient(sign: HpsgSign): boolean {
   // medication target instead selects the entire administration.
   const actions = sign.synsem.valence.instructionActions;
   return selectedMedicationCalendarTarget(target, sign.synsem) ||
-    (measuredWeekdayPoint(target) || !!(target.clockWindow && target.dose && target.excludedWeekdays?.length &&
+    (!target.dose && !!target.when?.length && !!target.excludedWeekdays?.length ||
+      measuredWeekdayPoint(target) || !!(target.clockWindow && target.dose && target.excludedWeekdays?.length &&
       calendarDaughter(sign.synsem.valence.instructionWithholding, target.dose)?.clockWindowRange)) &&
     actions?.length === 1 && ownsCalendarTargets(sign.synsem, actions[0], targets);
 }

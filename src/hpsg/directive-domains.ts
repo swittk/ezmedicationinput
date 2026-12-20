@@ -1,6 +1,6 @@
 import { selectedActionOrigin } from "../action-origin";
 import { nativeSourceMeaning, foldPhaseRow, nativeSourceIdentity } from "./source-history";
-import type { NativeUnificationSource } from "./unification";
+import { selectsHoldCalendar, type NativeUnificationSource } from "./unification";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { completeClosedNativeProduct } from "./closed-native-product";
 import { orderedRightOperands } from "./selected-operands";
@@ -2073,6 +2073,18 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   // head, complete its local arguments and the transfer before exposing
   // those events to the directive. Both event positions remain live.
   const last = selected[selected.length - 1], receiver = selected[selected.length - 2];
+  // The selected withholding nominal can take its own leading delimiter
+  // before the governed weekday closes the same Action. Keep every
+  // interior span and every other incoming edge fenced.
+  const incoming = receiver.link?.span;
+  if (last.origin.predicate.semanticClass === "withhold-administration" &&
+      incoming?.end === last.start && incoming.start === receiver.end) {
+    for (const { sign } of starts[last.start] ?? []) {
+      if (!sign || sign.span.end >= last.end || !selectsHoldCalendar(sign) ||
+          selectedActionOrigin(sign.synsem.valence.instructionActions![0]) !== last.origin) continue;
+      if (lo[sign.span.end] === last.start) lo[sign.span.end] = incoming.start;
+    }
+  }
   function heldTransfer() {
     if (prefix || calendar || last.origin.predicate.semanticClass !== "withhold-administration" ||
         !receiver.choice || !receiver.origin.args.some(a => a.role === AdviceArgumentRole.Site) ||
@@ -2272,7 +2284,6 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     admitsStaged(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
       // The actual final directive can close its own registered delimiter
       // before an exterior Action joins it. Interior prefixes remain fenced.
-      const incoming = receiver.link?.span;
       const localTerminal = (start === last.start ||
         incoming?.start === start && incoming.end === last.start) &&
         last.link?.span.start === last.end && last.link.span.end === end && end === limit;
