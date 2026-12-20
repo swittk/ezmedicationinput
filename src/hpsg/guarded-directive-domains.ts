@@ -3805,7 +3805,14 @@ export function timeArgumentIdentity(args: readonly AdviceArgument[], start: num
         (values ? arg.relation !== AdviceRelation.On || arg.normalized !== values[i - start] :
           !arg.relation || arg.quantity || arg.relationAlternatives?.length ||
           arg.relation !== AdviceRelation.On && !argumentEventTiming(arg))) return;
-    identity += arg.span.start + "/" + arg.span.end + "/" + literalPortKey(arg.relation) + literalPortKey(arg.normalized);
+    // The lexical Action can keep the registered concept's display while the
+    // selected Event projects its FHIR timing. Their shared nominal, not
+    // either representation, identifies the Event. Clocks still require
+    // the actual clock value and never borrow a concept label.
+    const nominal = !values && arg.conceptId && !isClockTimeArgument(arg)
+      ? "event:" + literalPortKey(arg.conceptId) + literalPortKey(arg.coding?.system) + literalPortKey(arg.coding?.code)
+      : "value:" + literalPortKey(arg.normalized);
+    identity += arg.span.start + "/" + arg.span.end + "/" + literalPortKey(arg.relation) + nominal;
   }
   return identity;
 }
