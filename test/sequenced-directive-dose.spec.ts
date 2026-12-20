@@ -60,7 +60,9 @@ describe("a warning joined by a written conjunction", () => {
 
   it("does not strand the warning's own cadence", () => {
     const result = parseSig("Dissolve 1 sachet in water and do not drink twice daily");
-    expect(result.meta.leftoverText).toBe("and do not drink twice daily");
+    expect(result.meta.leftoverText).toBeUndefined();
+    expect(formatSig(result.fhir, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Dissolve 1 sachet in water. Do not drink twice daily.");
   });
 });
 
