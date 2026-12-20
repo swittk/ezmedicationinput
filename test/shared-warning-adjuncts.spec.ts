@@ -152,3 +152,37 @@ it("does not treat an indication-shaped suffix inside a declared complete Time a
     expect(row.asNeeded).toBeFalsy();
   }
 });
+
+it.each([
+  ["Do not crush or chew at bedtime if dizzy", "bedtime", "if", "if dizzy", "404640003"],
+  ["Do not crush or chew in the morning unless dizzy", "the morning", "unless", "unless dizzy", "404640003"],
+  ["ห้ามบด หรือ เคี้ยว หลังอาหารเย็น เมื่อปวด", "อาหารเย็น", "when", "เมื่อปวด", "22253000"]
+] as const)("keeps a complete Event before the actual shared prohibition guard in %s",
+  (text, time, kind, phrase, code) => {
+    for (const { row, actions } of warnings(text)) {
+      for (const action of actions) expect(action.args).toMatchObject([{ role: "time", text: time }]);
+      const links = row.syntax!.instructionGraph!.relations!;
+      expect(links.map(r => [r.kind, r.toActionIndex, r.text, r.condition?.coding?.code]))
+        .toEqual([[kind, 0, phrase, code], [kind, 1, phrase, code]]);
+      for (const link of links) expect(text.slice(link.span!.start, link.span!.end)).toBe(phrase);
+    }
+  });
+
+it("keeps a provider-defined guard with the timed warning, not the later scheduled dose", () => {
+  const text = "Do not crush or chew after dinner if vertiginous. Take 2 mL every morning";
+  const coding = { system: "urn:clinic", code: "fixture-vertigo" };
+  for (const { input, row, actions } of views(text, {
+    instructionConceptMap: { vertiginous: { role: AdviceArgumentRole.Condition, code: coding.code,
+      display: "Vertiginous", coding } }
+  })) {
+    expect(actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["crush", "negate"], ["chew", "negate"]]);
+    for (const action of actions) expect(action.args).toMatchObject([{ role: "time", relation: "after", text: "dinner" }]);
+    const links = row.syntax!.instructionGraph!.relations!;
+    expect(links.map(r => [r.kind, r.toActionIndex])).toEqual([["if", 0], ["if", 1]]);
+    for (const link of links) expect(link.condition).toMatchObject({ text: "vertiginous", coding });
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(nextDueDoses(input, query)).toHaveLength(4);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});
