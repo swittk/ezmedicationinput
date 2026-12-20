@@ -1,11 +1,11 @@
-import { argumentContainsAmountOccurrence, frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentContainsAmountOccurrence } from "../instruction-graph-ownership";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { normalizeTokenLower } from "./lexical-classes";
 import type { HpsgClauseContext } from "./rule-context";
 import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
-import { AdviceForce, type ParseOptions, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, selectedRelativeClockChoice } from "./action-binding";
+import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
+import { selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, selectedRelativeClockChoice } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import type { HpsgSign, HpsgSynsem, HpsgInstructionRelationMarker } from "./signature";
@@ -165,27 +165,50 @@ export function closedLocalSiteQualifier(sign: HpsgSign): boolean {
 
 /** Check the original Event/Action owners; a local procedure remains
  * independent across an authored delimiter, not a medication or scope donor. */
-export function closedIndependentProcedure(sign: HpsgSign, options?: ParseOptions, independent?: HpsgClauseContext, offset = 0): boolean {
+export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgClauseContext, offset = 0): boolean {
   const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
   if (frames && frames.length > 1) {
     const links = valence.instructionCoordinations, directives = valence.instructionDirectives;
-    const coordinated = sign.construction?.operation === "coordinate-actions" ||
+    // A fronted predicate is local only when the original Scope proves every
+    // selected Action is its target; otherwise it cannot close a boundary.
+    const predicate = sign.construction?.operation === "scope" && cont.scopeClosed && cont.scopedAdministrations?.length === 1
+      ? cont.scopedAdministrations[0].condition : undefined;
+    const scoped = predicate?.frames?.length === frames.length && predicate.sourceStart === sign.tokens[offset]?.sourceStart &&
+      predicate.sourceEnd <= frames[0].span.start && predicate.targetStart === frames[0].span.start &&
+      predicate.targetEnd === frames[frames.length - 1].span.end &&
+      frames.every((frame, i) => predicate.frames![i] === frame);
+    const coordinated = scoped || sign.construction?.operation === "coordinate-actions" ||
       offset && sign.construction?.kind === "head-marker" && sign.construction.rightType === "coordination-phrase";
     if (!coordinated || !links || links.length + 1 !== frames.length ||
         head.dose || head.schedule || cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
-        valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+        valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length && !scoped ||
         valence.instructionReferences?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
         !directives || directives.length !== frames.length || !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
     const positions = new Map<AdviceFrame, number>(), withMaterial = new Set<AdviceFrame>();
     for (const event of cont.eventSelections ?? []) {
       if (!event.owner || event.representation !== "instruction" || event.timing || event.condition) continue;
-      for (const argument of event.arguments ?? []) if (argument.relation === AdviceRelation.With &&
-          (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+      for (const argument of event.arguments ?? []) if ((argument.relation === AdviceRelation.With &&
+          (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) ||
+          scoped && argument.role === AdviceArgumentRole.Activity &&
+            (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After)) &&
           event.owner.args.indexOf(argument) >= 0) withMaterial.add(event.owner);
     }
     for (let k = 0; k < frames.length; k++) {
-      const frame = frames[k], directive = directives[k], def = frameActionDefinition(frame, options);
-      if (!withMaterial.has(frame) || !def?.procedural || def.primaryAdministrationHead ||
+      const frame = frames[k], directive = directives[k], def = selectedLexicalActionDefinition(frame);
+      // The scoped frame itself can own a lexical Substance without a
+      // separate Event sign. A timed Event may refer to this same guard.
+      let ownsLocal = withMaterial.has(frame);
+      if (scoped) for (const argument of frame.args) {
+        if (!argument.span || argument.span.start < frame.span.start || argument.span.end > frame.span.end ||
+            argument.medicationReferenceI18n || argument.administrationSiteReference) return false;
+        if (argument.relation === AdviceRelation.With && (argument.role === AdviceArgumentRole.Material ||
+            argument.role === AdviceArgumentRole.Substance) || argument.role === AdviceArgumentRole.Activity &&
+            (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After)) ownsLocal = true;
+      }
+      // Some procedural verbs also name an administration method. The
+      // registered head may do both; this scoped reading selected only the
+      // original instruction directives, with no Dose or administration Method.
+      if (!ownsLocal || !def?.procedural || def.primaryAdministrationHead && (!scoped || head.method?.headClass === "administration") ||
           directive.frame !== frame || directive.activityForm === "nonfinite" || frame.force !== AdviceForce.Sequence ||
           frame.polarity || frame.modality || k && frames[k - 1].span.end > frame.span.start) return false;
       positions.set(frame, k);
@@ -198,7 +221,7 @@ export function closedIndependentProcedure(sign: HpsgSign, options?: ParseOption
           used.has(link.left)) return false;
       used.add(link.left);
     }
-    return frames[0].span.start === sign.tokens[offset]?.sourceStart &&
+    return (scoped || frames[0].span.start === sign.tokens[offset]?.sourceStart) &&
       frames[frames.length - 1].span.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
   }
   const localAmount = head.dose?.actionBinding;
@@ -230,7 +253,7 @@ export function closedIndependentProcedure(sign: HpsgSign, options?: ParseOption
   if (!head.dose && activity && material) return true;
   if (!material || valence.instructionReferences?.length ||
       sign.synsem.nonlocal?.scopeRequirements?.length || hasOpenInstructionDirective(sign.synsem)) return false;
-  const definition = frameActionDefinition(frame, options);
+  const definition = selectedLexicalActionDefinition(frame);
   if (!definition?.procedural || definition.primaryAdministrationHead) return false;
   // A measured substance is an argument of this closed procedure, not
   // an outstanding medication Amount. Its original local Site stays put.

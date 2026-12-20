@@ -259,9 +259,8 @@ export function prepareInstructionCandidates(context: HpsgClauseContext): Action
       action.definition.administrationMethod && frame.force === AdviceForce.Sequence &&
       !frame.polarity && !frame.modality && frame.args.length === 1 &&
       frame.args[0].role === AdviceArgumentRole.Substance ? frame.args[0] : undefined;
-    registerActionLexicalValence(frame, action.dose, localDuration, nominal,
-      action.attachmentClass === "administration" && action.definition?.administrationMethod?.code
-        ? action.definition : undefined);
+    registerActionLexicalValence(frame, action.dose, localDuration, nominal, action.definition,
+      action.attachmentClass === "administration" && !!action.definition?.administrationMethod?.code);
   }
   state.registered = true;
   return state.selection;

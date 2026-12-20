@@ -298,11 +298,11 @@ function procedureEventView(sem: HpsgSynsem): HpsgSynsem {
 /** An ordered cover leaves local source spans intact. Only the certified
  * exterior prefix receives the authored link splits. */
 export function sealOrderedPrefix(limit: number, localEnd: Int32Array,
-  splits: readonly (readonly number[] | undefined)[], prefix?: Uint8Array) {
+  splits: readonly (readonly number[] | undefined)[], prefix?: Uint8Array, origin = 0) {
   const admits = (start: number, end: number) => end <= localEnd[start] ||
-    start === 0 && (!prefix || !!prefix[end]);
-  return Object.assign(admits, { sealed: { admits, end: (start: number) => start === 0 ? limit : localEnd[start],
-    splits: (start: number, end: number) => start === 0 ? splits[end] : undefined } });
+    start === origin && (!prefix || !!prefix[end]);
+  return Object.assign(admits, { sealed: { admits, end: (start: number) => start === origin ? limit : localEnd[start],
+    splits: (start: number, end: number) => start === origin ? splits[end] : undefined } });
 }
 
 /** A complete native dependency cover for ordered local proof columns.

@@ -5624,7 +5624,10 @@ export function composeScopePredicateConstraint(
   const safety = (!leftPredicate || fronted) && declaredSingleSafetyTarget(target);
   const advice = independentAdviceOperand(target) || safety;
   const measuredAdvice = !!target.localMeasuredAdviceTarget && !!predicate.marked && !!predicate.occurrenceAdvice;
-  const procedure = localProcedureScopeTarget(target) || measuredAdvice;
+  // The original scope selects the closed positive Action(s). It does not
+  // turn their occurrence predicate into a medication-level PRN.
+  const frontedProcedure = fronted && target.kind === "scalar-unification" && independentPositiveConjunct(target);
+  const procedure = frontedProcedure || localProcedureScopeTarget(target) || measuredAdvice;
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
@@ -5633,7 +5636,7 @@ export function composeScopePredicateConstraint(
   const nominalNeed = !leftPredicate && (!predicate.clinical || predicate.localPredicate) && !predicate.marked && !predicate.leadingDelimiter &&
     target.kind === "scalar-unification" && target.members === 1 && target.independentAdvice &&
     (target.procedureCadence === "owner" || target.procedureCadence === "bound");
-  if (advice && !nominalNeed && !safety && !predicate.executable && !(fronted && target.followUp) &&
+  if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !(fronted && target.followUp) &&
       !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
   if (target.warningPredicateTarget && !predicate.executable) return;
   if (!nominalNeed && (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable)) return;
@@ -5722,8 +5725,9 @@ export function composeGuardedScalarConstraint(
     right.independentAdvice && !left.members && scalar.members === right.members);
   const exactAdvice = retainIndependentAdvice(original,
     independent && !((left.traits | right.traits) & SIGN_TRAIT_BITS.dose));
-  return guardedScalarDescriptor(scalar.members === 1 &&
-    (left.localProcedureScope && !right.members || right.localProcedureScope && !left.members)
+  return guardedScalarDescriptor(
+    (left.localProcedureScope && !right.members && scalar.members === left.members ||
+     right.localProcedureScope && !left.members && scalar.members === right.members)
     ? retainLocalProcedureScope(exactAdvice) : exactAdvice);
 }
 
@@ -6063,7 +6067,7 @@ function closedActionEventRow(action: AdviceFrame, event: HpsgEventSelection,
  * typed native obligation; it is never admitted as an unknown wildcard. */
 /** A closed, selected local material argument leaves the same procedure
  * Activity port open whether its original Method is retained or implicit. */
-export function selectedMaterialActivityAnchor(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
+export function selectedMaterialActivityAnchor(sign: HpsgSign): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const owner = valence.instructionActions?.[0], event = cont.eventSelections?.[0];
   if (!owner || !event || event.owner !== owner || event.arguments?.length !== 1 ||
@@ -6086,14 +6090,14 @@ export function selectedMaterialActivityAnchor(sign: HpsgSign, options?: ParseOp
   const anchor = { ...value, localProcedureAnchor: true as const, key, countFreeKey: key };
   // The original, fully closed Action is already eligible as an independent
   // operand. Its local Activity port is additional, not exclusive.
-  return closedIndependentProcedure(sign, options)
+  return closedIndependentProcedure(sign)
     ? retainIndependentAdvice(withDirectiveCoordination(anchor, "ancillary"), true) : anchor;
 }
 
 export function independentActionConstraint(sign: HpsgSign, options?: ParseOptions): IndependentActionConstraint | undefined {
   const source = independentActionSource(sign, "source");
   if (!source || source.members !== 1 || !source.amountFree || source.incoming || source.terminal) return source;
-  const anchor = selectedMaterialActivityAnchor(sign, options);
+  const anchor = selectedMaterialActivityAnchor(sign);
   if (!anchor) return source;
   const key = source.key + "|" + anchor.key;
   return { ...source, key, countFreeKey: key, activityAnchor: anchor };
@@ -6564,7 +6568,7 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
   if (boundary) return boundary;
   const source = independentActionConstraint(sign, options);
   if (source) return source;
-  const anchor = selectedMaterialActivityAnchor(sign, options);
+  const anchor = selectedMaterialActivityAnchor(sign);
   if (anchor) return anchor;
   const marker = implicitThenConstraint(sign);
   if (marker) return marker;
@@ -7687,7 +7691,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
  * redundant by the original scope and conjunction roles is absent. */
 export function scopedLocalCoverage(context: HpsgClauseContext,
   starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[],
-  production: HpsgRestrictedProduction<HpsgClauseContext>) {
+  production: HpsgRestrictedProduction<HpsgClauseContext>, origin = 0): ReturnType<typeof sealOrderedPrefix> | undefined {
   const { limit } = context;
   type Term = ReturnType<typeof production.classify>;
   type Candidate = { active: NonNullable<Term>; end: number };
@@ -7719,7 +7723,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
   let material: boolean | undefined;
   let operator: "conjunction" | "disjunction" | "sequence" | undefined;
   let prefix: NonNullable<Term> | undefined, separator: Candidate | undefined;
-  let start = 0;
+  let start = origin;
   while (start < limit) {
     const predicates: Candidate[] = [];
     let guardEnd = -1;
@@ -7729,7 +7733,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
       predicates.push(candidate);
     }
     const localMaterial = !predicates.length;
-    if (material !== undefined && localMaterial !== material) return;
+    if (origin && !localMaterial || material !== undefined && localMaterial !== material) return;
     material = localMaterial;
     const boundary = !localMaterial
       ? unique(guardEnd, t => (t as PredicateBoundaryConstraint).kind === "predicate-boundary") : undefined;
@@ -7771,12 +7775,13 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
       // operations can actually carry. A lexical Method on a local Action
       // must not turn that prefix into a medication administration.
       const boundary = cells[cells.length - 1].end;
-      const marked = production.compose(context, prefix, separator.active, 0, boundary, start, true);
-      const joined = marked && production.compose(context, marked, closed, 0, start, end, true);
+      const marked = production.compose(context, prefix, separator.active, origin, boundary, start, true);
+      const joined = marked && production.compose(context, marked, closed, origin, start, end, true);
       if (!complete || !joined || scalar(joined).directiveCoordination !== "coordinated" ||
           !scalar(joined).independentAdvice || scalar(joined).scopeOwner) return;
       prefix = joined;
     } else prefix = closed;
+    let frontedScope = false;
     if (boundary) for (const predicate of predicates) {
       const marked = production.compose(context, predicate.active, boundary.active, start, guardEnd, boundary.end, true);
       if (!marked) continue;
@@ -7785,8 +7790,32 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
       if (scope && !(scope as ScalarScopeConstraint & { localProcedureScope?: true }).localProcedureScope)
         return;
       local ||= !!scope;
+      if (scope && (marked as ScopePredicateConstraint).clinical && (marked as ScopePredicateConstraint).localPredicate) frontedScope = true;
     }
     if (!local) return;
+    if (!start && frontedScope && boundary && end < limit && scalar(closed).independentAdvice &&
+        unique(end, t => !!actionOperator(t as IndependentActionInput))) {
+      // Keep both original derivations: scope a completed group, or attach
+      // the next selected directive to a guarded prefix. Only the *inside*
+      // of the unguarded group uses its existing local proof. Nothing here
+      // decides which predicate, frame or operator is selected.
+      for (let p = start; p < stop; p++)
+        for (const { sign } of starts[p] ?? []) if (!sign || sign.span.end > stop || sign.warnings?.length ||
+            sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      const inside = scopedLocalCoverage(context, starts, production, stop);
+      if (inside) {
+        const admits = (from: number, to: number) => from < stop || inside(from, to);
+        const outerSplits: Array<readonly number[] | undefined> = [];
+        for (let to = end + 1; to <= limit; to++) {
+          const splits = inside.sealed.splits(stop, to);
+          if (splits) outerSplits[to] = [stop, ...splits];
+        }
+        return Object.assign(admits, { sealed: { admits,
+          end: (from: number) => from < stop ? limit : inside.sealed.end(from),
+          splits: (from: number, to: number) => from < stop ? outerSplits[to] : inside.sealed.splits(from, to)
+        } });
+      }
+    }
     let linkEnd = end;
     if (end < limit) {
       const link = unique(end, t => {
@@ -7833,5 +7862,5 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     const nextEnd = cells[i + 1]?.end ?? linkEnd;
     for (let p = end; p < linkEnd; p++) ends[p] = nextEnd;
   }
-  return sealOrderedPrefix(limit, ends, splits);
+  return sealOrderedPrefix(limit, ends, splits, undefined, origin);
 }

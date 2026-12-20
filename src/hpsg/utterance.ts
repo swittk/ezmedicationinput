@@ -300,7 +300,7 @@ function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"],
   if (scheduledNominalAction(sign) ||
       (link.kind === "independent" && link.implicit || link.kind === "sequence") &&
         (closedSelectedProcedureSite(sign) && !sign.synsem.valence.site?.nominalRange ||
-          prior !== AdviceRelation.Before && prior !== AdviceRelation.After && closedIndependentProcedure(sign, context.options) ||
+          prior !== AdviceRelation.Before && prior !== AdviceRelation.After && closedIndependentProcedure(sign) ||
           closedLocalSiteQualifier(sign) ||
           closedElapsedProcedureStep(sign, context))) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
@@ -526,13 +526,13 @@ function boundedMaterialActivity(sign: HpsgSign): boolean {
     action.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.conceptId === "medication-administration") &&
     closed(sign) && selectedDirectiveClosure(sign).closed;
 }
-function closedMaterialProcedure(sign: HpsgSign, options?: ParseOptions): boolean {
+function closedMaterialProcedure(sign: HpsgSign): boolean {
   const { head, valence } = sign.synsem;
   return boundedMaterialActivity(sign) || !head.dose && !!head.method?.procedureHead && valence.instructionDirectives?.length === 1 &&
-    valence.instructionDirectives[0].activityForm !== "nonfinite" && closedIndependentProcedure(sign, options);
+    valence.instructionDirectives[0].activityForm !== "nonfinite" && closedIndependentProcedure(sign);
 }
 function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context.options, context) ||
+  if (indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context) ||
       closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
@@ -2213,7 +2213,7 @@ function locallyOwnedScopedAdvice(sign: HpsgSign): boolean {
 function closedRecipientAdvice(sign: HpsgSign, offset = 0, slot = AdjunctSlot.Independent, context?: HpsgClauseContext): boolean {
   // A leading delimiter is not part of the Action span or a new scope owner.
   if (slot === AdjunctSlot.Independent && !sign.synsem.head.dose &&
-      closedIndependentProcedure(sign, context?.options, context, offset)) return true;
+      closedIndependentProcedure(sign, context, offset)) return true;
   const { head, valence, cont, nonlocal } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || !onlyDefinedFields(head, []) ||
       !onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
@@ -2538,7 +2538,7 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
   if (!selectedClauseAdjunct(left, right, context) || independentClosedWarningBody(left, right, context)) return false;
   // The delimiter can attach this procedure to a measured recipient. Its
   // independently closed Action is still a valid next procedure or phase.
-  if (closedIndependentProcedure(right, context.options, context)) return false;
+  if (closedIndependentProcedure(right, context)) return false;
   // A complete local Day+Time is also a potential coordinated position.
   // Its earlier measured recipient decides whether it coalesces. Keep
   // the ordinary adjunct reading live, but do not discard the clause.
@@ -11996,7 +11996,7 @@ function fuseReferencedMembers(
   // ordinary daughter unifier must retain that administration's actual owner.
   const preparedSign = !dose && link.kind === "sequence" && !link.condition && !link.phaseBoundary && memberSigns.get(left);
   const localProcedure = preparedSign && !a.head.schedule && !a.valence.relativeInterval &&
-    closedIndependentProcedure(preparedSign, context.options)
+    closedIndependentProcedure(preparedSign)
       ? a.valence.instructionActions?.[0] : undefined;
   const preparationOwner = preparedAction ?? localProcedure;
   // A second measured Action across a closed sentence has its own dose.
@@ -16132,7 +16132,7 @@ function join(
   // Bind a local preparation to its independently measured consumer
   // before a shared adjunct makes the preparation a second recipient.
   const localProcedureStart = !administered && connective.kind === "sequence" &&
-    !connective.condition && closedIndependentProcedure(left, context.options);
+    !connective.condition && closedIndependentProcedure(left);
   if ((administered || localProcedureStart) && occurrence && next.synsem.head.method &&
       !prior.synsem.head.method && !prior.synsem.head.schedule &&
       prior.synsem.valence.instructionActions?.length && !connective.condition &&
@@ -16803,7 +16803,7 @@ function join(
     scheduledNominalAction(procedureOperand);
   const closedProcedure = independentAction || !connective.condition &&
     (connective.kind === "independent" && connective.implicit &&
-      closedIndependentProcedure(procedureOperand, context.options) ||
+      closedIndependentProcedure(procedureOperand) ||
      connective.kind === "coordination" && !connective.implicit && coordinatedDurationProcedure(procedureOperand, context.options));
   const timedLocalProcedure = procedureInPhase && !connective.implicit &&
     successor.synsem.valence.instructionActions?.length === 1 &&
@@ -20501,8 +20501,8 @@ function markedApplicationDaughters(context: HpsgClauseContext, left: HpsgSign, 
  * body, including locally coordinated Actions, as its own member. */
 function sequencedProcedureOperand(sign: HpsgSign,
   selectedRelation?: HpsgInstructionRelationMarker, options?: ParseOptions): boolean {
-  if (selectedRelation ? closedMaterialProcedure(sign, options) :
-      closedIndependentProcedure(sign, options) || closedLiteralInstructionOperand(sign) || guardedInstruction(sign)) return true;
+  if (selectedRelation ? closedMaterialProcedure(sign) :
+      closedIndependentProcedure(sign) || closedLiteralInstructionOperand(sign) || guardedInstruction(sign)) return true;
   const s = sign.synsem, actions = s.valence.instructionActions, site = s.valence.site;
   if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
       s.cont.utterance || s.cont.condition || s.cont.guard || s.cont.clinicalAdjunct ||
@@ -21126,7 +21126,7 @@ function utteranceRightRoles(context: HpsgClauseContext, sign: HpsgSign, marked:
   const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
   const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
   if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
-  if (closedMaterialProcedure(sign, context.options))
+  if (closedMaterialProcedure(sign))
     return recipient | delimiter | UtteranceRole.Following | UtteranceRole.AfterPhrase | acceptedUtteranceLinks(sign, false, context);
   if (postposedAuthoredText(sign, context)) return recipient | delimiter | UtteranceRole.AfterPhrase | UtteranceRole.Following;
   if (openTemporalGovernor(sign)) return recipient | delimiter;
@@ -25251,8 +25251,13 @@ const closedDirectivePorts = daughterRoleMask<ScalarUnificationConstraint | Guar
 /** The selected Action or its Method cannot be a medication recipient while
  * its original construction carries only independent, unmeasured directives. */
 function independentProcedureCoordination(source: ScalarUnificationConstraint | GuardedScalarConstraint): "closed" | "open" | undefined {
-  if (source.kind !== "scalar-unification" || !source.independentAdvice || source.directiveScope ||
-      source.traits & SIGN_TRAIT_BITS.dose) return;
+  if (!source.independentAdvice || source.directiveScope || source.traits & SIGN_TRAIT_BITS.dose) return;
+  if (source.kind === "guarded-scalar") {
+    if (!source.localProcedureScope || source.members < 2) return;
+    if (source.type === "conditional-instruction-phrase") return "closed";
+    if (source.type === "head-marker-phrase") return "open";
+    return;
+  }
   if (source.sourceOperation === "coordinate-actions" && source.directiveCoordination === "coordinated") return "closed";
   if (source.type === "head-marker-phrase" && source.directiveCoordination === "marked-ancillary") return "open";
 }
@@ -26228,7 +26233,7 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (closedScopedAdvice(sign))
     return terminalScopedProcedure(2 * sign.tokens.length + 4);
-  if (head.dose && closedIndependentProcedure(sign, context?.options)) {
+  if (head.dose && closedIndependentProcedure(sign)) {
     const bound = terminalDirectiveBound(2 * sign.tokens.length + 4);
     return { ...bound, positiveProcedure: true, key: bound.key + ":procedure" };
   }
@@ -30849,7 +30854,11 @@ function closedProcedureScopeReceipt(
       (source.procedureCadence === "indicated" && right.source.procedureCadence === "manner" ||
        source.procedureCadence === "bound" && (right.source.procedureCadence === "count" || right.source.procedureCadence === "operand"))) return source;
   if (source?.kind === "guarded-scalar" && source.localProcedureScope &&
-      (left.stage === "scope-predicate" && left.source.marked && right.stage === "terminal-directive-observation" ||
+      (left.stage === "scalar-source" && independentProcedureCoordination(source) === "open" &&
+        left.source.localProcedureScope && (right.stage === "alternative-marker" || right.stage === "conjunction-marker") ||
+     left.stage === "scope-predicate" &&
+        (left.source.marked && right.stage === "terminal-directive-observation" ||
+         left.source.localPredicate && right.stage === "scalar-source" && independentProcedureCoordination(right.source) === "closed") ||
        source.procedureCadence && left.stage === "terminal-directive-observation" && right.stage === "scope-predicate")) return source;
 }
 
@@ -32145,7 +32154,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       dependentManner: dependentUtteranceManner(sign, context) ? true : undefined,
       administration: isAdministration, postposedText: postposedText ? true : undefined,
       independentInstructionHost: !isAdministration && independentInstructionBody(sign, context) ? true : undefined,
-      postposedMaterialAdjunct: closedMaterialProcedure(sign, context.options) || undefined,
+      postposedMaterialAdjunct: closedMaterialProcedure(sign) || undefined,
       durationBoundRate: durationBoundRateOwner(sign)?.span,
       frontedCommand: frontedCommandOperand(sign),
       juxtaposition: juxtapositionOperand(sign) ||
@@ -32793,7 +32802,7 @@ export function utterancePhraseRule(
     const pendingBody = pending?.kind === "sequence" && !pending.condition && bareProcedurePredecessor(left) &&
       right.synsem.cont.utterance?.members.length === 1 ? memberSigns.get(right.synsem.cont.utterance.members[0]) : undefined;
     if (pending && (administration(left) || leadingProcedureOperand(left, pending, context) ||
-        pendingBody && closedMaterialProcedure(pendingBody, context.options))) {
+        pendingBody && closedMaterialProcedure(pendingBody))) {
       const grounded = groundedGuardJoin(left, right, context);
       if (grounded) return makeMother(left, right, grounded, context, this.id, acceptMother, true);
       if (pending.implicit && pending.kind === "independent" && !pending.condition &&
@@ -32820,7 +32829,7 @@ export function utterancePhraseRule(
       const mother = selected && makeMother(left, right, selected, context, this.id, acceptMother);
       if (mother) return mother;
     }
-    if (administration(left) && !left.synsem.cont.utterance && closedMaterialProcedure(right, context.options)) {
+    if (administration(left) && !left.synsem.cont.utterance && closedMaterialProcedure(right)) {
       const scope = composeSharedAdjunct(left, right, context);
       if (scope && closed(scope) && scope.synsem.head.dose === left.synsem.head.dose &&
           scope.synsem.head.schedule === left.synsem.head.schedule) {

@@ -394,15 +394,22 @@ export function intrinsicActionDirective(frame: AdviceFrame): HpsgInstructionDir
 
 const actionLexicalValences = new WeakMap<AdviceFrame, {
   dose?: HpsgDoseFeature; localDuration?: AdviceArgument; nominal?: AdviceArgument;
-  method?: MedicationInstructionActionDefinition }>();
+  definition?: MedicationInstructionActionDefinition; administrationMethod?: boolean }>();
 
 /** These are intrinsic argument licenses of a lexical head. They assign no
  * scope to neighboring candidates or to any unselected source interval. */
 export function registerActionLexicalValence(
   frame: AdviceFrame, dose?: HpsgDoseFeature, localDuration?: AdviceArgument, nominal?: AdviceArgument,
-  method?: MedicationInstructionActionDefinition
+  definition?: MedicationInstructionActionDefinition, administrationMethod?: boolean
 ): void {
-  actionLexicalValences.set(frame, { dose, localDuration, nominal, method });
+  actionLexicalValences.set(frame, { dose, localDuration, nominal, definition, administrationMethod });
+}
+
+/** The selected lexical head, including a caller's private definition. An
+ * indexed daughter reads this same occurrence without reconstructing a
+ * vocabulary from surface strings or requiring a separate parser context. */
+export function selectedLexicalActionDefinition(frame: AdviceFrame): MedicationInstructionActionDefinition | undefined {
+  return actionLexicalValences.get(selectedActionOrigin(frame))?.definition;
 }
 
 /** A quantified Event can be bounded without a For governor.
@@ -2781,7 +2788,8 @@ export function selectOwnedRouteMethod(synsem: HpsgSynsem): HpsgSynsem {
       route.attachmentClass === "procedure" || route.productFormKey || route.sourceRanges ||
       route.code !== site.routeHint || !actions || actions.indexOf(site.actionOwner) < 0) return synsem;
   const owner = site.actionOwner, source = route.sourceRange, locus = site.range;
-  const definition = actionLexicalValences.get(selectedActionOrigin(owner))?.method;
+  const lexical = actionLexicalValences.get(selectedActionOrigin(owner));
+  const definition = lexical?.administrationMethod && lexical.definition;
   const directive = intrinsicActionDirective(owner);
   if (!definition || !directive || owner.force !== AdviceForce.Sequence || owner.modality || owner.polarity ||
       directive.head.end > source.start || source.end > owner.span.end ||

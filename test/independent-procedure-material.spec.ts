@@ -201,3 +201,44 @@ it("attaches a procedure choice with AND without turning the drug into an altern
     expect(edges?.[1].actionEndpoints).toEqual({ leftActionIndex: 0, rightActionIndex: 1 });
   }
 });
+
+it.each([
+  ["If irritation occurs, rinse the mouth after use and wash the face after use. Take 2 capsules daily",
+   ["rinse", "wash"], [["mouth", "use"], ["face", "use"]], ["conjunction"]],
+  ["If irritation occurs, zindle with clinic nectar or rinse with milk. Take 2 capsules daily",
+   ["clinic-zindle", "rinse"], [["clinic nectar"], ["milk"]], ["disjunction"]],
+  ["ถ้าระคายเคือง ล้างด้วยน้ำ หรือ บ้วนปากด้วยนม; กินยา 2 เม็ด",
+   ["rinse", "rinse_mouth"], [["water"], ["milk"]], ["disjunction"]],
+  ["If irritation occurs, clean with water or rinse with milk and clean with water. Take 2 capsules daily",
+   ["clean", "rinse", "clean"], [["water"], ["milk"], ["water"]], ["disjunction", "conjunction"]]
+] as const)("keeps the shared condition on exactly its procedural targets: %s", (text, actions, args, links) => {
+  for (const view of views(text)) {
+    const [procedure, drug, ...extra] = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+    expect(extra).toHaveLength(0);
+    expect(procedure.amounts ?? []).toHaveLength(0);
+    const graph = procedure.syntax!.instructionGraph!;
+    expect(graph.actions.map(a => a.predicate.lemma)).toEqual(actions);
+    expect(graph.actions.map(a => a.args.map(v => v.normalized))).toEqual(args);
+    expect(graph.connectorSpans?.map(edge => edge.coordination)).toEqual(links);
+    expect(graph.relations?.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex))
+      .toEqual(actions.map((_, i) => i));
+    expect(graph.opaqueSpans ?? []).toHaveLength(0);
+    expect(drug.amounts?.[0].quantity?.value).toBe(2);
+    expect(drug.syntax?.instructionGraph?.relations ?? []).toHaveLength(0);
+  }
+});
+
+it("retains every condition endpoint and mixed link in a longer procedural choice", () => {
+  const n = 8, verbs = Array.from({ length: n }, (_, i) => i % 2 ? "rinse" : "clean");
+  const links = verbs.slice(1).map((_, i) => i % 2 ? "conjunction" : "disjunction");
+  const text = "If irritation occurs, " + verbs.map((v, i) => (i ? (i % 2 ? " or " : " and ") : "") +
+    v + (v === "clean" ? " with water" : " with milk")).join("");
+  for (const view of views(text)) {
+    const [procedure] = importCanonicalCourse(view).stages[0].administrations;
+    const graph = procedure.syntax!.instructionGraph!;
+    expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(verbs);
+    expect(graph.relations?.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex)).toEqual(verbs.map((_, i) => i));
+    expect(graph.connectorSpans?.map(edge => edge.coordination)).toEqual(links);
+    expect(nextDueDoses(view, query)).toEqual([]);
+  }
+});
