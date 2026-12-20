@@ -2759,10 +2759,13 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const followingCoordination = additionalDose ? "conjunction" : token.original === "," && following
       ? coordinationConnectorKind(normalizeTokenLower(following))
       : "unknown";
-    // A discourse contrast introducing an adjustment belongs to that
-    // boundary. The adjustment itself must still select its Amount or Time.
+    // A comma and discourse contrast before a procedure with its own object form
+    // one boundary. The Action still selects its own object and scope.
     const contrast = following && ACTION_DISCOURSE_CONNECTORS.has(normalizeTokenLower(following)) &&
-      phaseAdjustmentAt(context.tokens, start + 2, context.limit);
+      (phaseAdjustmentAt(context.tokens, start + 2, context.limit) ||
+        token.original === "," && start + 2 < context.limit &&
+        selectedActionValenceAt(context, context.tokens[start + 2].sourceStart)?.frame.args.some(
+          argument => argument.role === AdviceArgumentRole.Object && argument.conceptId));
     const followingSequence = following && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(following));
     const tokens = additionalDose
       ? tokensAvailable(context, start, additionalDose.end - start)
