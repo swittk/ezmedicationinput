@@ -3398,6 +3398,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   function supplies(owner: HpsgSign, start: number, stop: number,
     rule: HpsgProductionIdentity): boolean {
     const member = cells[owner.span.start], selected = completeSingle?.selectedAmount;
+    // An adjacent Amount can still receive a shared predicate across
+    // phases. Its individual operand does not prove the partition.
+    if (partition && owner.span.end === start) return false;
     if (!member?.owner || openArgument(member) || member.daughters[0] !== owner || owner.span.end > start ||
         !selected || !sameRegisteredDaughterProduction(selected, rule)) return false;
     // The original Method owns this precise selected Amount, adjacent or
@@ -4567,6 +4570,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
    * marker still selects its own full tail; all outside attachments compete. */
   function fixedOperandSpan(prefix: HpsgSign) {
     if (!closed || competing || mixed || partition || attachments || patientActivities || locatedActivities) return;
+    // A leading Time before an unheaded Amount can complete the
+    // earlier coordination. Its left boundary is still open.
+    if (!final.owner && final.daughters[0]?.synsem.head.schedule) return;
     return (start: number, stop: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
       if (stop > end || start < begin || start === begin && stop === end ||
           core >= 0 && start >= core || cells[start]?.activityOperand ||
