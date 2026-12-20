@@ -4651,7 +4651,11 @@ function scopedProcedureJoin(a: IndependentActionInput, b: IndependentActionInpu
   const markedFirst = a.kind === "guarded-scalar" && a.localProcedureScope && a.outgoingScopedProcedureLink && !a.scopedProcedureLink;
   const markedLast = b.kind === "guarded-scalar" && b.localProcedureScope && b.scopedProcedureLink && !b.outgoingScopedProcedureLink;
   const measured = markedFirst ? b : markedLast ? a : undefined;
+  // A bare Method inside an Activity cannot by itself supply a medication
+  // alternative to the guarded Action. Keep the OR on the two actual scopes.
+  const marker = markedFirst ? a : markedLast ? b : undefined;
   if (measured?.kind === "scalar-unification" && positiveAdministrationRecipient(measured) &&
+      !(marker?.kind === "guarded-scalar" && marker.siteCoordinator === "disjunction" && measured.type === "method-sign") &&
       (a.kind === "guarded-scalar" || a.kind === "scalar-unification") &&
       (b.kind === "guarded-scalar" || b.kind === "scalar-unification")) {
     const mark = SIGN_TRAIT_BITS["marked-action"];
@@ -5746,11 +5750,21 @@ function localProcedureRecipient(value: ScalarUnificationConstraint): ScalarUnif
  * A condition can select that same complete Action with its whole arguments;
  * there is no requirement that its complement be a bare nominal. */
 function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
-  if (!unmeasuredProcedureRecipient(sign, context)) return;
-  // The selected Material already supplies native Action and Activity
-  // ports. Preserve its conjunction unless a local predicate follows.
-  if (selectedMaterialActivityAnchor(sign) &&
-      !(context && sign.span.end < context.limit && intrinsicConditionMarkerAt(context, sign.span.end))) return;
+  if (!context || !unmeasuredProcedureRecipient(sign, context)) return;
+  // Offer the predicate recipient only at an actual condition boundary.
+  // An unguarded Action keeps its original coordination and Activity ports.
+  const { start, end } = sign.span;
+  if (!context.clinicalCache.conditionLookahead?.get(end)?.length) {
+    if (selectedMaterialActivityAnchor(sign)) return;
+    // A selected ordered prefix can receive its predicate on the whole
+    // sequence. Its first Action ends at the actual local delimiter.
+    const ordered = context.clinicalCache.explicitPhaseSequence && context.tokens[end]?.kind === LexKind.Separator;
+    if (!ordered) {
+      if (!start) return;
+      const boundary = context.tokens[start - 1].kind === LexKind.Separator ? start - 1 : start;
+      if (!conditionalDirectiveBoundaryAt(context, boundary)) return;
+    }
+  }
   const { head, cont } = sign.synsem;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
