@@ -25720,9 +25720,9 @@ function repeatPhaseObservation(context: HpsgClauseContext, active: HpsgActiveCo
   if (state?.kind === "utterance" && !state.pending && state.members === 2 &&
       left.stage === "measured-repeat" && attachedMeasuredMember(left.source) &&
       right.stage === "pending-scalars" && right.marker.stage === "alternative-marker" &&
-      !right.marker.pending.implicit && !right.marker.pending.condition && right.measured &&
-      right.marker.pending.sourceRange.start === context.tokens[split].sourceStart &&
-      right.marker.pending.sourceRange.end <= context.tokens[right.measured.start].sourceStart)
+      right.measured && !right.innerAlternative && right.marker.receiving?.marker.coordination === "disjunction" &&
+      !right.marker.receiving.marker.implicit && right.marker.receiving.marker.sourceRange?.start === context.tokens[split].sourceStart &&
+      right.marker.receiving.marker.sourceRange.end <= context.tokens[right.measured.start].sourceStart)
     return { stage: "closed-directive-pair" as const, hasAmountSource: true as const, key: "closed-directive-pair:amount" };
   if (state?.kind === "utterance" && !state.pending && state.members === 2 &&
       left.stage === "measured-repeat" && attachedMeasuredMember(left.source) &&
