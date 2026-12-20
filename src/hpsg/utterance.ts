@@ -17530,7 +17530,10 @@ function join(
       return phaseSequence(projection.completed, members, links, predecessor, target);
     }
   }
-  const leftMembers = editLeft();
+  // The ordinary link only reads earlier selected members. If it did
+  // not change their last recipient, copy those cells once into the
+  // resulting utterance, not first into an untouched working prefix.
+  let leftMembers = finalLeft !== a.members[predecessorIndex] ? editLeft() : edited ?? a.members;
   let continuedAlternative: HpsgUtteranceAdjunct | undefined;
   if (a.adjuncts) {
     const lastIdx = a.members.length - 1;
@@ -17551,8 +17554,10 @@ function join(
     rightMembers[0] = makeBranchMember(rightMembers[0], false, predecessor.choice.groupId, predecessor.choice.branchId);
   }
   if (connective.kind === "alternative") {
+    const branchMembers = editLeft();
+    leftMembers = branchMembers;
     const dates = !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
-      dateAlternativeDomain(leftMembers, rightMembers, connective.sourceRange, context);
+      dateAlternativeDomain(branchMembers, rightMembers, connective.sourceRange, context);
     let first = dates ? dates.first : !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
       followsImmediate(a, rightMembers[0]) ? predecessorIndex : 0;
     // An alternative selecting just the current administration's Time
@@ -17596,11 +17601,12 @@ function join(
     const leftBranch = "branch-" + (condition?.antecedent?.targetStart ?? a.members[first].sourceRange.start);
     const rightBranch = "branch-" + successor.sourceRange.start;
     const flattenLeft = flatLeft || Boolean(continuedAlternative);
-    for (let index = first; index < leftMembers.length; index++) {
-      if (condition && !ownsAntecedent(leftMembers[index], condition) ||
-          !condition && continuedAlternative && leftMembers[index].choice?.groupId !== groupId) continue;
+    for (let index = first; index < branchMembers.length; index++) {
+      const member = branchMembers[index];
+      if (condition && !ownsAntecedent(member, condition) ||
+          !condition && continuedAlternative && member.choice?.groupId !== groupId) continue;
       if (!concurrentWithholding)
-        leftMembers[index] = makeBranchMember(leftMembers[index], flattenLeft, groupId, leftBranch);
+        branchMembers[index] = makeBranchMember(member, flattenLeft, groupId, leftBranch);
     }
     const end = condition ? alternateDomainEnd(b) : dates ? dates.last : b.members.length - 1;
     const flattenRight = b.kind === "alternative";
