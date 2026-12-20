@@ -2064,7 +2064,10 @@ function standaloneStep(sign: HpsgSign): boolean {
       cont.utterance) return false;
   const owner = actions[0];
   return owner.force === AdviceForce.Sequence && !owner.polarity && !owner.modality &&
-    FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) &&
+    (FOLLOWING_STEP_CLASSES.has(owner.predicate.semanticClass!) ||
+      // A preparation whose manner closes it ("shake well") is as complete.
+      owner.predicate.semanticClass === "prepare" && owner.args.length > 0 &&
+        owner.args.every(arg => arg.role === AdviceArgumentRole.Manner)) &&
     // A bare beverage keeps its own material construction.
     (owner.predicate.semanticClass !== "ingest" || boundedMaterialActivity(sign) ||
       owner.args.some(arg => arg.role === AdviceArgumentRole.Manner)) &&
@@ -2354,8 +2357,12 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // A complete ingestion or washing instruction can also close after a comma.
   const ownStep = (slot === AdjunctSlot.Independent || slot === AdjunctSlot.Conjunction ||
     right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "ingest" ||
-    right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "cleanse") &&
-    standaloneStep(right) && (implicit ||
+    right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "cleanse" ||
+    right.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "prepare") &&
+    standaloneStep(right) &&
+    // A sentence boundary does not yet materialize a following preparation.
+    (slot !== AdjunctSlot.Independent || right.synsem.valence.instructionActions![0].predicate.semanticClass !== "prepare") &&
+    (implicit ||
     right.synsem.valence.instructionActions![0].predicate.semanticClass !== "cleanse");
   const ownWarning = standaloneWarning(right) || ownStep;
   const modalAdvice = standaloneHandlingAdvice(right);
