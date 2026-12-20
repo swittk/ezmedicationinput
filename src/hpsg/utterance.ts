@@ -6112,6 +6112,20 @@ function incomingLinks(links: readonly HpsgUtteranceLink[]): Map<number, HpsgUtt
   return incoming;
 }
 
+/** A Route supplied by a particular anatomical daughter is not an
+ * independent donor for a different Site with an incompatible route. */
+function siteRouteConflict(recipient: HpsgSynsem, donor: HpsgSynsem): boolean {
+  const next = recipient.valence.site, site = donor.valence.site, route = donor.head.route;
+  if (!next?.range || !next.routeHint || !site?.range || !route?.sourceRange ||
+      route.code !== site.routeHint || route.code === next.routeHint ||
+      route.sourceRange.start > site.range.start || route.sourceRange.end !== site.range.end ||
+      next.range.start < site.range.end && site.range.start < next.range.end) return false;
+  // An independently stated Route is not merely the prior Site's hint.
+  for (const source of route.sourceRanges ?? [])
+    if (source.start !== route.sourceRange.start || source.end !== route.sourceRange.end) return false;
+  return true;
+}
+
 /** An elliptical head remains licensed as its actual complements compose. */
 function administrationHeadCompatible(
   target: HpsgSynsem, source: HpsgSynsem,
@@ -6126,7 +6140,7 @@ function administrationHeadCompatible(
       target.head.route.code === (method?.defaultRoute ?? RouteCode["Intravenous route"]));
   // Sequence licenses ordering, not argument sharing. The same selected
   // Method/Amount constraint used by the native mother owns head ellipsis.
-  return routeCompatible && (!targetRate || sourceRate) &&
+  return routeCompatible && !siteRouteConflict(target, source) && (!targetRate || sourceRate) &&
     (!source.head.method || Boolean(method && method.headClass !== "procedure"));
 }
 /** The same actual donated head must agree with a later selected complement.
@@ -6156,7 +6170,7 @@ function selectInheritedHeadAtAdjunction(
   const selectedRoute = scopeSelectedRoute(source.head.route, selectedMethod, source.valence.site,
     source.valence.instructionActions, synsem.head.dose ?? source.head.dose);
   const localRoute = synsem.head.route === prior.head.route && synsem.head.route === source.head.route &&
-    (!selectedRoute || selectedRoute.attachmentClass === "procedure");
+    (!selectedRoute || selectedRoute.attachmentClass === "procedure" || siteRouteConflict(synsem, source));
   return { ...synsem, head: { ...synsem.head, method: undefined,
     ...(localRoute ? { route: undefined } : {}) },
     valence: donatedSite ? { ...synsem.valence, site: undefined } : synsem.valence };
@@ -6195,8 +6209,8 @@ function inheritHead(
   const method = selectedMethodScopePair(source.head.method, source.head.dose, targetSynsem.head.dose,
     source.valence.instructionActions);
   const headCompatible = administrationHeadCompatible(targetSynsem, source, method);
-  const route = headCompatible ? source.head.route : scopeSelectedRoute(source.head.route, method,
-    source.valence.site, source.valence.instructionActions, amount);
+  const route = headCompatible ? source.head.route : siteRouteConflict(targetSynsem, source) ? undefined :
+    scopeSelectedRoute(source.head.route, method, source.valence.site, source.valence.instructionActions, amount);
   const synsem: HpsgSynsem = Object.assign({}, targetSynsem, {
     head: Object.assign({}, targetSynsem.head, {
       method: headCompatible ? method : undefined,
