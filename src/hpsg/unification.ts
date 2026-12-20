@@ -3781,7 +3781,8 @@ export function scopeInstructionCondition(
     adjunct = {
       condition: predicateDaughter.clinicalCondition,
       ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: predicateDaughter.calendarDayCondition } : {}),
-      localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.administration", kind: "condition", ranges: [range] }]
+      localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.administration", kind: "condition",
+        ...conditionEvidenceSource(range, predicateDaughter.predicate) }]
     };
   }
   const supportComposition = adjunct && target.valence.instructionSupports?.length

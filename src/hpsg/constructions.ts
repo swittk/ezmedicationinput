@@ -1856,7 +1856,7 @@ function guardPredicateConstituent(
           return delimiter !== undefined && from <= delimiter && delimiter < to ||
             ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(token)) &&
               Boolean(actionMatchAt(members, index + 1, context.options));
-        })) return undefined;
+        }) && guardFinalPredicateScope(guard.expression, context.lexicon, context.options) !== "condition") return undefined;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
         isNegativeAdministrationAbility(members, context.options)) guard.licensesBareIf = true;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate") {
@@ -2654,6 +2654,11 @@ function simpleDirectiveEnd(context: HpsgClauseContext, at: number): number | un
   if (last < limit && tokens[last].sourceEnd === frame.span.end) return last + 1;
 }
 
+function canExtendRegisteredPredicate(prefix: string, options?: ParseOptions): boolean {
+  return !!registeredConceptSurfaceState(prefix, options) || hasSymptomPrefix(prefix, options?.symptomMap) ||
+    hasSymptomPrefix(prefix, options?.prnReasonMap);
+}
+
 function followingFrontedCondition(context: HpsgClauseContext, head: IntrinsicConditionMarker, at: number): boolean {
   const { tokens, limit, options } = context;
   const start = simpleDirectiveEnd(context, at);
@@ -2662,8 +2667,7 @@ function followingFrontedCondition(context: HpsgClauseContext, head: IntrinsicCo
   if (marker?.relation !== AdviceRelation.If || marker.lexical?.marker !== "if") return false;
   // A registered condition may itself name an action and an object.
   const prefix = context.state.input.slice(head.markerEnd, tokens[start - 1].sourceEnd).trim();
-  if (registeredConceptSurfaceState(prefix, options) || hasSymptomPrefix(prefix, options?.symptomMap) ||
-      hasSymptomPrefix(prefix, options?.prnReasonMap)) return false;
+  if (canExtendRegisteredPredicate(prefix, options)) return false;
   for (let i = start + 1; i < limit; i++) {
     const token = tokens[i];
     if (token.sourceStart < marker.markerEnd) continue;
@@ -2722,6 +2726,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   const boundaryAt = (at: number) => conditionalDirectiveBoundaryAt(context, at);
   let independentMaxima: IndependentMaximumBounds | undefined;
   let signedConsequentEnd: number | undefined, measuredConsequentEnd: number | undefined;
+  let sequenceAt: number | undefined, sequenceComplete = false;
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
@@ -2820,6 +2825,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
     const delimiter = conditionDelimiterSourceStart(token);
     if (delimiter !== undefined) ends.add(delimiter);
+    if (!sequenceComplete && cursor > start + 1 && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(token))) sequenceAt = cursor;
     const action = actionMatchAt(context.tokens, cursor, context.options, false, undefined, false, true, context.limit, boundaryAt);
     if (action && token.sourceStart > markerEnd) {
       const consequent = selectedConsequentPrefixAt(context.tokens, cursor, markerEnd, context.options);
@@ -2878,6 +2884,26 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
           }
         }
         if (boundary > start) ends.add(context.tokens[boundary - 1].sourceEnd);
+        // An overt sequence before the consequent's fronted material can also
+        // close this predicate. The ordinary Action daughter still resolves
+        // which reading consumes that material; directly adjacent sequencers
+        // retain their existing consequent-marker ownership.
+        let registeredContinuation = false;
+        if (sequenceAt !== undefined) {
+          if (sequenceAt + 1 < boundary) ends.add(context.tokens[sequenceAt - 1].sourceEnd);
+          // A selected independent finite dose closes this sequence. Do not
+          // manufacture opaque endings across later independent doses. A
+          // registered predicate can name that very Action, so preserve it.
+          const last = context.tokens[context.limit - 1].sourceEnd;
+          const peer = finiteGuardAdministration(context, context.tokens, cursor, context.limit, last, last);
+          if (peer?.category === "finite-administration") {
+            const amount = peer.amount.tokens;
+            const prefix = context.state.input.slice(markerEnd, amount[amount.length - 1].sourceEnd).trim();
+            registeredContinuation = canExtendRegisteredPredicate(prefix, context.options);
+            sequenceComplete = !registeredContinuation;
+          }
+          sequenceAt = undefined;
+        }
         // A finite independent measured Action is not an unresolved
         // predicate alternative. Keep longer independently typed
         // predicates; only opaque readings need this ownership boundary.
@@ -2892,7 +2918,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
         // predicate and independent Action daughters; do not turn that Action
         // into an unknown Boolean state. Subject/modal and nonfinite readings
         // retain their existing predicate authority.
-        if (consequent.explicitConsequent || punctuated && coordinated && consequent.start === cursor) break;
+        if (!registeredContinuation && (consequent.explicitConsequent || punctuated && coordinated && consequent.start === cursor)) break;
       }
     }
     if (cursor === context.limit - 1) ends.add(token.sourceEnd);
