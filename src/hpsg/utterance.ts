@@ -24267,7 +24267,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
   start: number, split: number, end: number, rightLocalDelimiter = false): ScalarReceivingRead | undefined {
-  if (!context || source.preparationBinding && source.members !== 1) return;
+  if (!context || source.preparationBinding && source.members !== 1 &&
+      !(source.calendarExclusion && measuredPreparationRecipient(source))) return;
   if (rightLocalDelimiter && source.type === "head-marker-phrase" && !source.members &&
       left?.kind === "scalar-modifier" && !left.coordinationMarker && source.schedule)
     return scalarModifierReceivingAt(context, left, start, end);
@@ -26446,7 +26447,8 @@ function amountUnitCannotOwnSite(context: HpsgClauseContext, active: HpsgActiveC
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
-      (source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+      (source.kind === "scalar-unification" && (source.positionedTime || source.calendarExclusion) &&
+        measuredPreparationRecipient(source) || source.precedingProcedure || !!source.signedAlternative || !(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
           (source.calendarHold === "attached" || source.calendarHold === "direct-attached" || source.treatmentInterruption?.state === "bound" || !(source.traits & SIGN_TRAIT_BITS.site) ||
             source.kind === "guarded-scalar" && source.members === 1 && !!(source.traits & SIGN_TRAIT_BITS.dose) &&
@@ -26522,8 +26524,10 @@ function measuredMaterialReceiving(context: HpsgClauseContext, source: ScalarUni
 function completedPreparationReceiving(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
   amount: TextRange, role: AdviceArgumentRole | undefined, start: number, end: number,
   time?: ScalarModifierReceivingRead): ScalarAdministrationReceivingRead | undefined {
-  if (!source.preparationBinding || source.members !== 1 || source.pendingStart !== undefined ||
-      source.pendingEnd !== undefined || source.prn || source.schedule !== !!time || source.route || source.cycle) return;
+  const consumed = time && measuredPreparationRecipient(source);
+  if (!source.preparationBinding || !consumed && (source.members !== 1 || source.route) ||
+      source.pendingStart !== undefined || source.pendingEnd !== undefined || source.prn ||
+      source.schedule !== !!time || source.cycle) return;
   return scalarAdministrationReceiving(context, {
     kind: "scalar-administration", key: "", bound: true, completedPreparation: time ? undefined : role ? "participant" : "site",
     doseRange: amount, directiveClosed: true, guarded: false,
@@ -27067,6 +27071,21 @@ function markedPreparationReceiving(context: HpsgClauseContext, active: HpsgActi
       left.receiving?.kind !== "scalar-administration" || !left.receiving.bound ||
       right.stage !== "conjunction-marker" || !right.receiving?.marker.sourceRange) return;
   return markedBoundModifier(left.receiving, right.receiving.marker, start, context.tokens[split - 1].sourceEnd);
+}
+
+/** Carry the original Amount and the consuming Method's open Time
+ * through their registered transfer. Only the selected adjunct can close it. */
+function pendingPreparedTime(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
+  const prepared = active as PreparedTransferConstraint | undefined;
+  if (prepared?.kind !== "prepared-transfer" || prepared.stage !== "administration" ||
+      left.stage !== "scalar-source" || left.receiving?.kind !== "marked-bound-modifier" ||
+      right.stage !== "scalar-source" || right.receiving?.kind !== "scalar-administration") return;
+  const amount = left.receiving.body.doseRange, time = right.receiving.requiredTime;
+  if (!amount || !time || amount.end > time.start || prepared.pendingEnd !== time.end ||
+      right.receiving.requiredSite || right.receiving.guarded || right.receiving.doseRange) return;
+  const source = preparedScalarUnificationConstraint(prepared);
+  if (source && measuredPreparationRecipient(source)) return { source, pendingPreparation: { amount, time } };
 }
 
 /** An admitted preparation/lexical consumer can still have its original
@@ -31427,6 +31446,9 @@ export function utteranceCurrentQuery(
         // other bracketings and source leftovers must stay available.
         return undefined;
       }
+      const prepared = pendingPreparedTime(active, left, right);
+      if (prepared) return scalarSourceQuery(prepared.source, scalarProcedureFields(prepared.source, 0),
+        undefined, undefined, prepared.pendingPreparation);
       if (isOpenPreparedTransferObservation(active, left, right)) return undefined;
       if (producer !== independentActions) return null;
       const anchor = materialActivityAnchor(active);
@@ -31685,6 +31707,8 @@ export function utteranceCurrentQuery(
       const carriedPredicate = producer === independentActions
         ? carriedScopePredicateObservation(active as ScopePredicateConstraint, left, right) : undefined;
       if (carriedPredicate) return { ...carriedPredicate, source: active as ScopePredicateConstraint };
+      const prepared = producer === independentActions && pendingPreparedTime(active, left, right);
+      if (prepared) return { stage: "scalar-source", ...prepared, memberRead: { fields: scalarProcedureFields(prepared.source, 0) } };
       if (producer === independentActions && isOpenPreparedTransferObservation(active, left, right)) return undefined;
       const anchor = producer === independentActions ? materialActivityAnchor(active) : undefined;
       if (anchor) return { stage: "scalar-source", source: anchor,

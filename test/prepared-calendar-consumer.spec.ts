@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse,
+import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse, RouteCode,
   nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const schedule = " in the morning and at bedtime on Monday and Wednesday. ";
@@ -113,6 +113,33 @@ it("projects one Time per prepared alternative and keeps the conditional hold on
           held ? [] : ["2027-01-04T" + ["08", "14", "22"][i] + ":00:00+00:00"]);
         expect(calculateTotalUnits({ ...selected, dosage: input }).totalUnits).toBe(held ? 0 : 7);
       }
+    }
+  }
+});
+
+it.each(["", " 5 mL"])("keeps the selected consumer's local times and amount in sipx%s", amount => {
+  const parsed = parseSig("Dissolve 1 tablet in water and sipx" + amount +
+    " in the morning except on Mondays and at bedtime except on Wednesdays for 7 days.", {
+    instructionActionMap: { sipx: {
+      code: "sipx", display: "Sipx", semanticClass: "ingest", procedural: false,
+      acceptsAmount: true, definesDose: true, verbRouteHint: RouteCode["Oral route"],
+      administrationMethod: { system: "urn:local", code: "sipx", display: "Sipx" }
+    } }
+  });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    structuredClone(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual(amount ? [1, 5, 5] : [1, 1]);
+    const timed = rows.slice(-2);
+    expect(timed.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+    expect(timed.map(row => row.excludedWeekdays)).toEqual([["mon"], ["wed"]]);
+    for (const row of timed)
+      expect(row.amounts?.[0]?.quantity?.unit).toBe(amount ? "mL" : "tab");
+    if (!amount) {
+      for (const row of timed)
+        expect(row.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["dissolve", "sipx"]);
+      expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(12);
     }
   }
 });

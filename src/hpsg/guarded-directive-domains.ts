@@ -4780,7 +4780,8 @@ function composeScalarConstraintFields(
     if (!left.schedule || left.calendarExclusion || operation !== "unify" ||
         selected.construction.headSide === "right") return;
     if (right.calendarExclusion === "position" || left.positionedTime && !left.boundedRecurrence) {
-      if (left.members !== 1 || !left.scopeOwner || !(left.traits & SIGN_TRAIT_BITS.dose) ||
+      if (left.members !== 1 && !measuredPreparationRecipient(left) ||
+          !left.scopeOwner || !(left.traits & SIGN_TRAIT_BITS.dose) ||
           left.pendingEnd !== undefined && left.pendingEnd !== sourceEnd) return;
     }
   }
@@ -5303,7 +5304,7 @@ function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedS
 
 /** The scalar unifier retains the exact prepared Amount and its selected
  * consuming Method as two Actions but one administration. */
-export function measuredPreparationRecipient(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+export function measuredPreparationRecipient(value: ScalarConstraintFields): boolean {
   const required = SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"];
   return value.preparationBinding && value.members === 2 && value.scopeOwner && !value.directiveScope &&
     (value.traits & required) === required;
