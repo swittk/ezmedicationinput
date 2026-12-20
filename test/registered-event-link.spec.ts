@@ -53,3 +53,21 @@ it("does not absorb a separate choice or apply another administration's bedtime"
     }
   }
 });
+
+it("retains a qualified lunch as provisional timing without scheduling its lexical prefix", () => {
+  const source = "Take 1 tablet every day 30 minutes before lunch with yogurt";
+  const parsed = parseSig(source, { instructionConceptMap: {
+    "lunch with yogurt": { code: "clinic-lunch", display: "lunch with yogurt", role: AdviceArgumentRole.MealState }
+  } });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity.value).toBe(1);
+    expect(members[0].schedule).toBeUndefined();
+    expect(members[0].provisionalSchedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(course.instruction).toBe(source);
+    expect(nextDueDoses(input, timing)).toEqual([]);
+  }
+});

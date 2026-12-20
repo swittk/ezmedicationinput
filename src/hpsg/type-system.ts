@@ -764,6 +764,7 @@ const NATIVE_HPSG_TYPES: HpsgTypeDefinition[] = [
     END: { valueType: "number", required: true }, EVENT: { valueType: "string" }, ACTIVITY: { valueType: "json" },
     EVENT_PHASE: { valueType: "string" },
     MODIFIED_MEAL_STATE: { valueType: "boolean" },
+    QUALIFIED_EVENT_HEAD: { valueType: "boolean" },
     ADJUNCTS: { valueType: "event-head-list" }, LOCATIONS: { valueType: "json" },
     ACTION: { valueType: "selected-action-feature" }, ACTION_SYNSEM: { valueType: "synsem" },
     ADMINISTRATION_RANGE: { valueType: "json" },

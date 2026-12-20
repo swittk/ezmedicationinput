@@ -235,7 +235,7 @@ type CompleteCoordMarkerFields = AssertNoMissingFields<
 >;
 type CompleteEventNominalFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventNominal,
-    "start" | "end" | "kind" | "event" | "lead" | "argument" | "temporalActivity" | "eventPhase" | "modifiedMealState" | "specificity" |
+    "start" | "end" | "kind" | "event" | "lead" | "argument" | "temporalActivity" | "eventPhase" | "modifiedMealState" | "qualifiedEventHead" | "specificity" |
     "adjuncts" | "locations" | "action" | "actionSynsem" | "administrationRange" | "siteValence">
 >;
 type CompleteEventComplementFields = AssertNoMissingFields<
@@ -432,6 +432,7 @@ const K_COMPLEMENT = hashKey("complement"), K_CONTINUATION = hashKey("continuati
 const K_LEAD = hashKey("lead"), K_TEMP_ACT = hashKey("temporalActivity"), K_SPECIFICITY = hashKey("specificity");
 const K_EVENT_PHASE = hashKey("eventPhase");
 const K_MODIFIED_MEAL_STATE = hashKey("modifiedMealState");
+const K_QUALIFIED_EVENT_HEAD = hashKey("qualifiedEventHead");
 const K_LOCATIONS = hashKey("locations"), K_ACTION_SYNSEM = hashKey("actionSynsem"), K_SITE_VALENCE = hashKey("siteValence");
 const K_ADMINISTRATION_RANGE = hashKey("administrationRange");
 const K_RECURRING = hashKey("recurring"), K_CADENCE = hashKey("cadence");
@@ -896,6 +897,7 @@ function equalEventNominal(a: HpsgEventNominal, b: HpsgEventNominal): boolean {
   if (a === b) return true;
   if (a.start !== b.start || a.end !== b.end || a.kind !== b.kind || a.lead !== b.lead ||
       a.modifiedMealState !== b.modifiedMealState ||
+      a.qualifiedEventHead !== b.qualifiedEventHead ||
       a.specificity !== b.specificity || a.siteValence !== b.siteValence || a.eventPhase !== b.eventPhase) return false;
   if (a.temporalActivity !== b.temporalActivity) {
     if (!a.temporalActivity || !b.temporalActivity ||
@@ -2332,6 +2334,7 @@ export class NativeRelationAdmissionHash {
     let count = 5;
     if (n.event !== undefined) { hash = (hash + Math.imul(K_EVENT ^ hashStructuredValue(n.event, this.values), 0x01000193)) >>> 0; count++; }
     if (n.modifiedMealState !== undefined) { hash = (hash + Math.imul(K_MODIFIED_MEAL_STATE ^ hashBool(n.modifiedMealState), 0x01000193)) >>> 0; count++; }
+    if (n.qualifiedEventHead !== undefined) { hash = (hash + Math.imul(K_QUALIFIED_EVENT_HEAD ^ hashBool(n.qualifiedEventHead), 0x01000193)) >>> 0; count++; }
     if (n.eventPhase !== undefined) { hash = (hash + Math.imul(K_EVENT_PHASE ^ hashStr(n.eventPhase), 0x01000193)) >>> 0; count++; }
     if (n.argument !== undefined) { hash = (hash + Math.imul(K_ARGUMENT ^ this.hashAdviceArgument(n.argument), 0x01000193)) >>> 0; count++; }
     if (n.temporalActivity !== undefined) {

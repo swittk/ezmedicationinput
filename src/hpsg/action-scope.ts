@@ -2616,7 +2616,7 @@ export function procedureAdministrationConjunction(target: HpsgSynsem, frames: r
 
 function registeredQualitativeMeal({ nominal }: HpsgEventComplement): boolean {
   return nominal.kind === "qualified-meal" && nominal.argument?.role === AdviceArgumentRole.MealState &&
-    !!nominal.argument.conceptId && !nominal.event && !nominal.modifiedMealState;
+    !!nominal.argument.conceptId && !nominal.event && !nominal.modifiedMealState && !nominal.qualifiedEventHead;
 }
 
 function completeAdvicePosition(daughter: HpsgEventComplement): boolean {
@@ -2633,13 +2633,18 @@ export function qualifiedMealAlternative(event: HpsgEventSelection): boolean {
       event.representation !== "instruction" || event.timing || event.condition || event.initialActivity ||
       event.instruction?.attachment !== "administration" || event.instruction.coding ||
       event.instruction.text !== event.sourceText || event.daughters.length < 2) return false;
-  let meal = false;
+  let meal = false, coded = false, independent = false;
   for (const daughter of event.daughters) {
     if (!completeAdvicePosition(daughter)) return false;
-    if (registeredQualitativeMeal(daughter)) meal = true;
-    else if (!daughter.nominal.event) return false;
+    if (registeredQualitativeMeal(daughter)) {
+      meal = true;
+      if (daughter.nominal.argument?.coding) coded = true;
+    } else if (!daughter.nominal.event) return false;
+    else if (!daughter.bare) independent = true;
   }
-  return meal;
+  // A separately governed Event can form its own branch opposite a
+  // coded meal. An elliptical nominal still shares the meal governor.
+  return meal && !(coded && independent);
 }
 
 /** An unresolved Event keeps its actual temporal daughters and governing Action.

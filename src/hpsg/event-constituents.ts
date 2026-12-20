@@ -63,6 +63,8 @@ export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {
   /** The noun is a MealState, but the complete modified phrase has no registered meaning. */
   modifiedMealState?: true;
+  /** The selected meal qualifies a shorter lexical Event at the same head. */
+  qualifiedEventHead?: true;
   start: number;
   end: number;
   kind: "qualified-meal" | "event" | "substance" | "material" | "activity" | "opaque";
@@ -371,10 +373,11 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   const result: HpsgEventNominal[] = [];
   const lead = normalizeTokenLower(context.tokens[start]);
   const qualified = qualifiedMealStateNominalAt(context.tokens, start, context.options, context.state.input);
-  if (qualified && available(context, start, qualified.end))
-    result.push({ start, end: qualified.end, kind: "qualified-meal", lead,
+  const meal: HpsgEventNominal | undefined = qualified && available(context, start, qualified.end)
+    ? { start, end: qualified.end, kind: "qualified-meal", lead,
       argument: { ...qualified.argument, text: source(context, start, qualified.end) },
-      specificity: nominalSpecificity(context, start, qualified.end, 3) });
+      specificity: nominalSpecificity(context, start, qualified.end, 3) } : undefined;
+  if (meal) result.push(meal);
   let event = eventTimingExpressionAt(context.tokens, start, context.state.consumed, context.limit);
   // A shared meal / dose noun needs a temporal governor for its meal reading.
   // Bare dose slots retain their target interpretation in instructions and guards.
@@ -392,6 +395,7 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   if (event && available(context, start, start + event.length)) {
     const argument = nominalArgument(context, start, start + event.length);
     localTime = event.timing === EventTiming.Immediate && preposedProcedureTime(context, start, argument?.conceptId);
+    if (!localTime && meal && start + event.length < meal.end) meal.qualifiedEventHead = true;
     if (!localTime)
       result.push({ start, end: start + event.length, kind: "event", event, lead, argument, specificity: 2 });
   }
