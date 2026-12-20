@@ -13052,16 +13052,17 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
       } else {
         // The same closed instruction can also be posted with a leading
         // delimiter. It supplies no dependency across this edge.
-        if (!sentence || sign.type !== "instruction-sign" ||
+        if (sign.type !== "instruction-sign" ||
             sign.consumedTokenIndices.length !== sign.span.end - i) return;
         let repeated = false;
-        for (const { sign: body } of starts[i + 1] ?? []) {
+        if (sentence) for (const { sign: body } of starts[i + 1] ?? []) {
           if (body?.type !== sign.type || body.span.end !== sign.span.end ||
               body.consumedTokenIndices.length !== body.span.end - i - 1 ||
               !equalStructuredValues(body.synsem, sign.synsem)) continue;
           repeated = true;
           break;
         }
+        if (!repeated && keepClosedDependents) repeated = repeatedLocalDirective(context, starts, sign, i + 1);
         if (!repeated) return;
       }
     }
@@ -13257,22 +13258,61 @@ function localMeasuredNominal(context: HpsgClauseContext, starts: LexicalBoundar
   }
 }
 
-/** An original finite procedure can close on its exact local Site, whether terminal
- * or followed by another constituent. Keep conflicting source readings open. */
+/** An independently selected local argument can complete a clause
+ * prefix. Certify the original published target, not a lexical prefix
+ * that still owes its selected Site or Time. */
 function closedLocalProcedurePrefix(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
   let selected: HpsgSign | undefined;
   for (const { sign: lexical } of starts[start] ?? []) {
     if (!lexical || lexical.type !== "instruction-sign" || lexical.span.end >= end ||
         lexical.synsem.valence.instructionActions?.length !== 1) continue;
-    for (const { sign: site } of starts[lexical.span.end] ?? []) {
-      if (!site || site.span.end > end || !site.synsem.valence.site?.coding) continue;
-      const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, site);
-      if (!closed || !closedProcedure(context, closed) || !selectedDirectiveClosure(closed).closed) continue;
+    const action = lexical.synsem.valence.instructionActions[0];
+    const scalar = action.span.end > lexical.tokens[lexical.tokens.length - 1].sourceEnd && !lexical.synsem.head.dose
+      ? scalarScopeConstraint(lexical, context.options, context) : undefined;
+    const timeIdentity = scalar?.kind === "scalar-unification" &&
+      scalar.pendingProcedureAdjunctEnd === action.span.end && scalar.localTimeIdentity;
+    for (const { sign: argument } of starts[lexical.span.end] ?? []) {
+      if (!argument || argument.span.end > end) continue;
+      const site = !!argument.synsem.valence.site?.coding;
+      const time = !site && timeIdentity && !argument.warnings?.length &&
+        argument.tokens[argument.tokens.length - 1].sourceEnd === action.span.end &&
+        scalarUnificationConstraint(argument, context)?.localTimeIdentity === timeIdentity;
+      if (!site && !time) continue;
+      const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, lexical, argument);
+      if (!closed || !selectedDirectiveClosure(closed).closed) continue;
+      if (time) {
+        const frame = closed.synsem.valence.instructionActions?.[0];
+        if (!frame || closed.synsem.valence.instructionActions?.length !== 1 ||
+            selectedActionOrigin(frame) !== selectedActionOrigin(action) || frame.span.end !== action.span.end) continue;
+      } else if (!closedProcedure(context, closed)) continue;
       if (selected && !equalStructuredValues(selected.synsem, closed.synsem)) return;
       selected = closed;
     }
   }
   return selected;
+}
+
+/** A lexical wording row can include the preceding separator even when
+ * its original Action begins after it. Certify the same selected Action
+ * through its registered local argument rather than treating the lexical
+ * wording row as an independent cross-sentence dependency. */
+function repeatedLocalDirective(context: HpsgClauseContext, starts: LexicalBoundaries, marked: HpsgSign, start: number): boolean {
+  const { head, valence, cont, nonlocal } = marked.synsem;
+  const action = valence.instructionActions?.[0], row = valence.instructions?.[0];
+  if (valence.instructionActions?.length !== 1 || !action || valence.instructions?.length !== 1 ||
+      row?.wordingIntent !== "selected-action-or-source" || row.attachment !== "independent" ||
+      row.text !== action.sourceText || row.frames?.length !== 1 || row.frames[0] !== action ||
+      action.span.start !== context.tokens[start].sourceStart || action.span.end !== marked.tokens[marked.tokens.length - 1].sourceEnd ||
+      !onlyPresentFields(head, []) || !onlyPresentFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
+      !onlyPresentFields(cont, ["clauseKind"]) || nonlocal || marked.warnings?.length ||
+      !selectedDirectiveClosure(marked).closed) return false;
+  const local = closedLocalProcedurePrefix(context, starts, start, marked.span.end);
+  const owner = local?.synsem.valence.instructionActions?.[0];
+  return !!local && local.span.end === marked.span.end && !!owner &&
+    selectedActionOrigin(owner) === selectedActionOrigin(action) &&
+    equalStructuredValues(owner, action) && local.synsem.cont.clauseKind === cont.clauseKind &&
+    equalStructuredValues(local.synsem.head, head) &&
+    equalStructuredValues(local.synsem.valence.instructionDirectives, valence.instructionDirectives);
 }
 
 interface LocalMeasuredEventWitness {

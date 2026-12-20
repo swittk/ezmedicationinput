@@ -511,3 +511,54 @@ it("does not cross-multiply independent measured instructions and closed modal a
   expect(extended.attempted).toEqual(four.attempted);
   expect(extended.retained).toEqual(four.retained);
 }, 30000);
+
+it.each([
+  { kind: "counseling", separator: "." }, { kind: "mixed", separator: "." }, { kind: "mixed", separator: ";" }
+] as const)("keeps every closed postposed $kind sentence with $separator without expanding the chart", ({ kind, separator }) => {
+  const run = (n: number, options?: ParseOptions) => {
+    const parts: string[] = [];
+    for (let i = 0; i < n; i++) {
+      if (kind === "mixed") parts.push("Take " + (i + 1) + (i ? " tablets" : " tablet") + " daily");
+      parts.push(i % 2 ? "Should take before dinner twice daily when dizzy" : "Should take with food daily if nausea");
+    }
+    const observed = observeStrategyWork(() => parseSig(parts.join(separator + " ") + ".", options));
+    const parsed = observed.result;
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      const { fhir } = projectCanonicalCourse(course);
+      const width = kind === "mixed" ? 2 : 1;
+      expect(rows).toHaveLength(n * width);
+      for (let i = 0; i < n; i++) {
+        if (width === 2) {
+          expect(fhir[i * width].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: i + 1, unit: "tab" });
+          expect(fhir[i * width].timing?.repeat?.frequency).toBe(1);
+          expect(rows[i * width].syntax?.instructionGraph?.relations?.some(edge => edge.kind === "if" || edge.kind === "when"))
+            .not.toBe(true);
+        }
+        const at = i * width + width - 1, expected = i % 2 ? ["CV", "BID"] : ["C", "QD"];
+        expect(fhir[at].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+        expect(fhir[at].timing).toBeUndefined();
+        const graph = rows[at].syntax?.instructionGraph;
+        expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: i % 2 ? "when" : "if",
+          condition: expect.objectContaining({ text: i % 2 ? "dizzy" : "nausea" }) }));
+        expect(graph?.actions[0]?.args).toEqual(expect.arrayContaining(expected.map(normalized =>
+          expect.objectContaining({ role: AdviceArgumentRole.Time, normalized }))));
+      }
+    }
+    return observed;
+  };
+  const pair = run(2), four = run(4), eight = run(8);
+  expect(Math.abs((eight.totalAttempted - four.totalAttempted) - 2 * (four.totalAttempted - pair.totalAttempted)))
+    .toBeLessThanOrEqual(pair.totalAttempted);
+  const original = getMedicationInstructionAction("take")!, unused: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const name = "unreferencedclinicoperation" + i;
+    unused[name] = { ...original, code: name, aliases: [name] };
+  }
+  const extended = run(4, { instructionActionMap: unused });
+  expect(extended.attempted).toEqual(four.attempted);
+  expect(extended.retained).toEqual(four.retained);
+}, 30000);
