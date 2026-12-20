@@ -571,6 +571,10 @@ function closedMaterialProcedure(sign: HpsgSign): boolean {
     valence.instructionDirectives[0].activityForm !== "nonfinite" && closedIndependentProcedure(sign);
 }
 export function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  // Terminal punctuation can close the source extent without becoming a
+  // new clinical daughter. The original body still owns an unchanged SYNSEM.
+  const body = terminalInstructionBodies.get(sign);
+  if (body?.synsem === sign.synsem) sign = body;
   if (independentDirectiveSentence(sign, context) || indicatedLimit(sign) || independentWarningAdvice(sign) || closedIndependentProcedure(sign, context) ||
       closedLiteralInstructionOperand(sign) || closedLocalProcedureBody(sign, context) || signedSentenceOperand(sign, context)) return true;
   if (sign.type !== "method-sign") return false;
@@ -21156,8 +21160,9 @@ function scopeOperand(sign: HpsgSign): boolean {
     !!cont.scopedAdministrations?.length || !!head.schedule || !!pendingConditionalTarget(sign.synsem);
 }
 export function terminalDelimiter(sign: HpsgSign): boolean {
-  return sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
-    sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit));
+  // Use exactly the registered implicit link accepted by native composition.
+  // A sentence delimiter need not introduce an action-level Then.
+  return utteranceLink(sign)?.implicit === true;
 }
 
 /** A Then needs endpoints on both sides of its marker. When the

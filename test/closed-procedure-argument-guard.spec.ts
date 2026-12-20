@@ -74,3 +74,25 @@ it.each([
     }
   }
 });
+
+it.each(["", ".", "!", ";"])("keeps a final ordered instruction's own recipients through its terminal marker %s", punctuation => {
+  const input = "Take 1 tablet daily. Rinse the mouth with clean water; then rinse the mouth with saline if flagstone" + punctuation;
+  const result = parseSig(input, { symptomMap: {
+    marker: { text: "stone", aliases: ["flagstone"], coding: { system: "urn:test:condition", code: "stone" } }
+  } });
+  expect(result.meta.leftoverText).toBeUndefined();
+  for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)]) {
+    const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].amounts?.[0].quantity?.value).toBe(1);
+    expect(rows[0].asNeeded).toBeFalsy();
+    const graph = rows[1].syntax?.instructionGraph;
+    expect(graph?.actions.map(a => [a.predicate.lemma, a.args[a.args.length - 1].text])).toEqual([
+      ["rinse", "clean water"], ["rinse", "saline"]
+    ]);
+    expect(graph?.relations?.map(edge => [edge.kind, edge.toActionIndex, edge.condition?.coding?.code])).toEqual([
+      ["then", 1, undefined], ["if", 1, "stone"]
+    ]);
+    expect(rows[1].amounts).toBeUndefined();
+  }
+});
