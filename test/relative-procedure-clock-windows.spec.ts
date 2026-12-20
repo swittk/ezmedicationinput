@@ -462,3 +462,29 @@ it("leaves a medication choice outside the preceding procedure", () => {
     expect(rows[1].choice!.branchId).not.toBe(rows[2].choice!.branchId);
   }
 });
+
+it.each([
+  "Wash hands daily at 07:00 or 17:00. Take 1 tablet at noon.",
+  "Take 1 tablet at noon. Wash hands daily at 07:00 or 17:00.",
+  "ล้างแผลวันละครั้งเวลา07:00หรือ17:00. กิน 1 เม็ดตอนเที่ยง"
+])("keeps the noon tablet outside both daily procedure appointments in %s", text => {
+  for (const input of views(text)) {
+    const course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(3);
+    const choices = members.filter(member => member.choice);
+    expect(choices).toHaveLength(2);
+    expect(choices[0].choice!.groupId).toBe(choices[1].choice!.groupId);
+    expect(choices[0].choice!.branchId).not.toBe(choices[1].choice!.branchId);
+    const tablet = members.find(member => !member.choice)!;
+    expect(tablet.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(tablet.schedule?.recurrence?.anchors).toEqual(["NOON"]);
+    for (const [index, member] of choices.entries()) {
+      expect(member.amounts?.length ?? 0).toBe(0);
+      const choice = member.choice!;
+      const due = nextDueDoses(input, { from: start, orderedAt: start, timeZone: "UTC", limit: 2,
+        alternativeChoices: { [choice.groupId]: choice.branchId } });
+      expect(due.map(value => value.slice(11, 16))).toEqual(index ? ["12:00", "17:00"] : ["07:00", "12:00"]);
+    }
+  }
+});

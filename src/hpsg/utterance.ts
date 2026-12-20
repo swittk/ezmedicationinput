@@ -23642,7 +23642,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.requiredCourse ? "|open-course:" + read.requiredCourse.start + ":" + read.requiredCourse.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
-    (!read.bound && (!read.unmeasured || read.clockNominal) && read.clockRange
+    (!read.bound && read.clockRange
       ? "|clock:" + read.clockRange.start + ":" + read.clockRange.end : "") +
     positionCadenceKey(positionCadenceSource(read)) +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
@@ -24838,6 +24838,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       if (overlap && !(overlap === ScalarModifierDimension.Time && joined)) return;
       const eventRange = joined ? { start: first.start, end: last.end } : event ?? previous;
       const cadence = local.selectedCadenceRange ?? prior.boundCadence;
+      // A separate recurrence can precede a local Clock choice. Both
+      // Site + Time and Method + Time carry the same actual Clock.
+      const clock = recipient?.clockRange ?? modifier?.timeFrontier?.clock;
+      const clockRange = site && cadence && clock && !link && !stillOpenCourse &&
+        site.end <= cadence.start && cadence.end <= clock.start &&
+        clock.end === context.tokens[end - 1].sourceEnd ? clock : undefined;
       const leftRole = UtteranceRole.Pending | UtteranceRole.TreatmentIndex | UtteranceRole.Juxtaposition |
         UtteranceRole.Terminal | UtteranceRole.Following;
       const rightRole = 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning;
@@ -24848,7 +24854,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         right: literalOwner ? acceptsMarker : rightRole,
         selectedSiteRange: site, requiredSite: undefined, requiredTime: undefined, requiredCourse: stillOpenCourse,
         directiveClosed: !stillOpenCourse, boundCourse: selectedCourse ?? prior.boundCourse,
-        dimensions: prior.dimensions | local.dimensions, boundCadence: cadence, ownedEventRange: eventRange,
+        dimensions: prior.dimensions | local.dimensions, boundCadence: cadence, ownedEventRange: eventRange, clockRange,
         hasClock: prior.hasClock || !!local.hasClock, timed: prior.timed || !!modifier?.timed,
         constraints: { administration: !literalOwner, closedLiteralInstruction: literalOwner ? true : undefined,
           juxtaposition: Boolean(site && cadence && site.end <= cadence.start),
@@ -29854,12 +29860,17 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   // Keep both clock branches of one unmeasured Method together across
   // the original independent sentence boundary, in either order.
   if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
-      left.receiving?.kind === "scalar-administration" && left.receiving.constraints.pendingClockChoiceEnd &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.unmeasured &&
       left.receiving.clockRange && right.stage === "pending-time") {
     const tail = right.body.receiving, link = right.marker.receiving?.marker;
     const clock = tail?.kind === "scalar-modifier" && !tail.route && !tail.procedureSchedule &&
       tail.dimensions === ScalarModifierDimension.Time && tail.timeFrontier?.clock;
-    if (clock && clock.end === left.receiving.requiredTime?.end && link?.coordination === "disjunction" &&
+    const owner = left.receiving;
+    const selected = owner.constraints.pendingClockChoiceEnd !== undefined
+      ? clock && clock.end === owner.requiredTime?.end
+      : owner.directiveClosed && owner.selectedSiteRange && owner.boundCadence &&
+        owner.dimensions === (ScalarModifierDimension.Cadence | ScalarModifierDimension.Time);
+    if (clock && selected && link?.coordination === "disjunction" &&
         nativeCombinationStrategies.scheduledPositionRelation.run(left.receiving.clockRange, clock, link)?.kind === "choose")
       return { stage: "closed-directive-pair", localClockChoice: true, key: "closed-directive-pair:clock-choice" };
   }
