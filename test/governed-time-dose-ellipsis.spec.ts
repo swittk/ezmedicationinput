@@ -103,8 +103,17 @@ it.each([
         expect(action?.args.find(argument => argument.role === "time")?.coding?.code).toBe("BID");
       }
     } else if (laterAction === "call") {
-      expect(rows[2].syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["call"]);
-      expect(rows[2].amounts ?? []).toEqual([]);
+      expect(rows).toHaveLength(2);
+      for (const row of rows) expect(row.asNeeded).toBeFalsy();
+      expect(rows[0].syntax?.instructionGraph?.actions ?? []).toEqual([]);
+      expect(rows[1].syntax?.instructionGraph).toMatchObject({
+        actions: [{ predicate: { lemma: "call" } }],
+        relations: [{ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } }]
+      });
+      expect(nextDueDosesDetailed(wire, query).map(row => row.time)).toEqual([
+        "2027-01-02T12:00:00+00:00", "2027-01-02T21:30:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage: wire })).toMatchObject({ totalUnits: 3, unit: "tab" });
     }
   }
 });

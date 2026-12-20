@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
 describe("the selected procedural condition ends before the consequent", () => {
   it.each([
@@ -64,10 +64,14 @@ describe("a marker with several lexical readings still selects one real conseque
       expect(p.meta.leftoverText).toBeFalsy();
       for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
         const rows = importCanonicalCourse(structuredClone(wire)).stages.flatMap(s => s.administrations);
-        expect(rows).toHaveLength(3);
+        const measured = before === "Take 1 tablet daily";
+        expect(rows).toHaveLength(measured ? 2 : 3);
         for (const row of rows) expect(row.asNeeded).toBeFalsy();
-        const [prior, contact, next] = rows;
-        if (before === "Take 1 tablet daily") {
+        const prior = rows[0], contact = measured ? prior : rows[1], next = rows[rows.length - 1];
+        if (measured) {
+          const day = "2026-10-21T00:00:00Z";
+          expect(calculateTotalUnits({ dosage: wire, orderedAt: day, from: day, timeZone: "UTC",
+            durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 5, unit: "tab" });
           expect(prior.amounts?.[0].quantity?.value).toBe(1);
           expect(prior.schedule?.recurrence?.frequency).toBe(1);
         } else {
