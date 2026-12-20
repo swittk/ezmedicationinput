@@ -1538,8 +1538,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly calendarExclusion?: true | "position";
   readonly courseQualifier?: true;
   readonly boundedRecurrence?: true;
-  /** A leading Then or a sentence delimiter selecting a guarded, Amount-free Action. */
-  readonly sequencedDirective?: "explicit" | "guarded" | "guarded-coordination";
+  /** Direction of the registered sequence marker on the selected Amount-free Action. */
+  readonly sequencedDirective?: "explicit" | "guarded" | "guarded-coordination" | "trailing";
   readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
   /** A complete registered clock interval, including an explicitly unresolved one. */
@@ -6659,6 +6659,16 @@ export function timedFollowUp(value: IndependentActionInput): boolean {
     value.pendingEnd === undefined && value.pendingStart === undefined;
 }
 
+/** A closed unmeasured Action can take an authored sequence marker. It
+ * does not license an unmarked next administration just by being complete. */
+export function procedureSequenceHead(value: IndependentActionInput): value is ScalarUnificationConstraint | GuardedScalarConstraint {
+  return (value.kind === "scalar-unification" || value.kind === "guarded-scalar" && value.localProcedureScope === true) &&
+    value.members === 1 && !value.preparationBinding &&
+    value.pendingStart === undefined && value.pendingEnd === undefined && value.pendingProcedureAdjunctEnd === undefined &&
+    !value.directiveScope && !(value.traits & (SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.dose)) &&
+    (independentAdviceOperand(value) || independentScopeOperand(value));
+}
+
 function retainProceduralAdministration(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = value.key + "|preceding-procedure";
   return { ...value, precedingProcedure: true, key, countFreeKey: key };
@@ -7815,8 +7825,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (state.repeatSlots) return repeatRoles(state, state.repeatSlots);
         if (state.scopedProcedureLink) return { left: state.outgoingScopedProcedureLink ? 0 : DirectiveMarkerFromRight,
           right: DirectiveConjunctLeft | (!state.outgoingScopedProcedureLink ? 32 : 0) };
+        if (state.kind === "guarded-scalar" && state.localProcedureScope && state.sequencedDirective === "trailing")
+          return { left: MeasuredSuccessor, right: 0 };
         if (state.kind === "guarded-scalar" && state.localProcedureScope)
-          return { left: scalar | DirectiveConjunctLeft | DirectiveMarkerFromLeft | (state.procedureCadence ? SignedTimeScopeRole : 0) |
+          return { left: (procedureSequenceHead(state) ? SequenceMarker : 0) | scalar | DirectiveConjunctLeft | DirectiveMarkerFromLeft | (state.procedureCadence ? SignedTimeScopeRole : 0) |
             (receivesTimedProcedureActivity(state) ? LocalProcedureActivityRole : 0), right: scalar | DirectiveMarkerFromLeft };
         if (state.treatmentInterruption) return { left: 0, right: state.treatmentInterruption.state === "local" ? RepeatMarker :
           state.treatmentInterruption.state !== "bound" ? ScheduledDirectiveRecipient : 0 };
@@ -7863,8 +7875,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const temporalHead = state.kind === "scalar-unification" && state.schedule && !state.members &&
           !state.directiveScope && state.type === "schedule-sign" &&
           !(state.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked));
-        const appointment = timedFollowUp(state) ? MeasuredSuccessor |
-          (state.traits & SIGN_TRAIT_BITS.marked ? 0 : SequenceMarker) : 0;
+        const appointment = state.sequencedDirective === "trailing" ? MeasuredSuccessor : timedFollowUp(state) ? MeasuredSuccessor |
+          (state.traits & SIGN_TRAIT_BITS.marked ? 0 : SequenceMarker) : procedureSequenceHead(state) ? SequenceMarker : 0;
         // A marked independent Action admits a scalar host on its left;
         // a measured host already advertises ordinary scalar unification.
         const markedAdvice = state.directiveCoordination === "marked-ancillary" && (state.independentAdvice || state.followUp);
@@ -7876,7 +7888,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             (activityGovernor ? GovernedActivityRole : 0) |
             (state.kind === "scalar-unification" && state.postposedLocalProcedureScopeTarget ? NativeScopeRole : 0) | scalar | sparse.left | (state.localProcedureAnchor || receivesTimedProcedureActivity(state) || receivesSignedProcedureActivity(state) ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose || unscheduledRepeatAnchor(state) ? RepeatAnchor : 0) | ((state.members === 1 || !state.members && state.scopeOwner) && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? ScheduledDirectiveRecipient : 0) | (pendingTime || state.procedureCadence === "owner" || state.procedureCadence === "indicated" || state.procedureCadence === "bound" && (state.independentAdvice || state.followUp) || signedAfterRoute ? SignedTimeScopeRole : 0) | signedRoute |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: signedClock | (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
+          right: signedClock | (state.signedAlternative === "connector" ? DirectiveMarkerFromLeft : 0) | (state.positionedWithholdTarget && !state.measuredWithholdTarget ? SignedTimeScopeRole : 0) | (markedSafetyOperand(state) || guardedSequel ? SequenceMarker : 0) | (state.sequencedDirective && state.sequencedDirective !== "trailing" ? ScheduledDirectiveRecipient | RepeatModifier : 0) | (markedAdvice ? 32 : 0) | scalar | sparse.right | (closedSignedConsequent(state) || guardedSequel || state.calendarHold === "direct-target" ? ScheduledDirectiveRecipient : 0) | (state.kind === "scalar-unification" && (receivesSharedSignedClock(state) || receivesProhibitionModifier(state) &&
             !((state.measuredProhibition ?? 0) & ProhibitionSlot.Time)) ? SignedTimeScopeRole : 0) | (independentMeasuredRecipient(state) ? MeasuredSuccessor : 0) | (state.administrationMeasure === "local" || boundProcedureAdvice(state) ? LocalMeasureDelimiter : 0) | (state.signedAlternative === "connector" ? SignedAlternativeMarkerRole :
             state.kind === "scalar-unification" && signedAlternativePeer(state) ? SignedAlternativePeerRole : 0) |
             (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" || state.repeatModifier || state.repeatNominal ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft :
@@ -8078,7 +8090,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const key = body.key + "|sequenced-directive:" + sequencedDirective;
         return retainRegisteredFollowUp({ ...body, sequencedDirective, key, countFreeKey: key }, !!b.followUp);
       }
-      if (a.kind === "scalar-unification" && (b.kind === "scalar-unification" && b.sequencedDirective ||
+      if (a.kind === "scalar-unification" && (b.kind === "scalar-unification" && b.sequencedDirective && b.sequencedDirective !== "trailing" ||
           b.kind === "guarded-scalar" && guardedSequenceAdvice(b))) {
         // A course endpoint still needs its dose. It cannot host a sequenced
         // instruction before that measured recipient has selected it.
@@ -8201,7 +8213,18 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const localSite = composeLocalSiteCoordination(a, b);
       if (localSite) return localSite;
       const leftSequence = sequenceInput(a), rightSequence = sequenceInput(b);
-      const appointment = a.kind === "scalar-unification" && timedFollowUp(a) ? a : undefined;
+      const appointment = (a.kind === "scalar-unification" || a.kind === "guarded-scalar") &&
+        (timedFollowUp(a) || a.sequencedDirective === "trailing") ? a : undefined;
+      if (rightSequence?.kind === "procedure-sequence-marker" && !rightSequence.implicit &&
+          rightSequence.relation === AdviceRelation.Then && procedureSequenceHead(a)) {
+        const schema = selectSchema(a.traits, rightSequence.traits);
+        if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "left") return;
+        const marked = scalarConstraint(schema, a.traits | SIGN_TRAIT_BITS.marked, false, false, false, false,
+          a.clause, a.members, a.owned + rightSequence.owned, false, end - start, false);
+        const retained = a.kind === "guarded-scalar" ? guardedScalarDescriptor(retainLocalProcedureScope(marked)) : marked;
+        const key = retained.key + "|sequenced-directive:trailing";
+        return { ...retained, sequencedDirective: "trailing", key, countFreeKey: key };
+      }
       if (appointment && rightSequence?.kind === "procedure-sequence-marker" && rightSequence.implicit &&
           rightSequence.relation === AdviceRelation.Then && !(appointment.traits & SIGN_TRAIT_BITS.marked)) {
         const schema = selectSchema(appointment.traits, rightSequence.traits, undefined, undefined, false);

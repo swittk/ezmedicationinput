@@ -25,7 +25,7 @@ import type { ProcedureAtomConstraint, ProcedureMethodConstraint } from "./proce
 import { completedProcedureScope, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
+import { inheritsLocalProcedureScope, independentScopeOperand, timedFollowUp, procedureSequenceHead, hasSelectedQualifiedProduct, markedScheduleObservation, RepeatFields, guardedSequenceAdvice, directCourseResultRange, closedLiteralActionObject, closedInstructionEvent, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, measuredFollowUpAction, materialActivityAnchor, selectedMaterialActivityAnchor, measuredPreparationRecipient, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarAuthoredEvent, scalarScopeConstraint, ownsPredicateNumericOperand, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, localCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -25963,7 +25963,7 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       adjunct: false, terminal: false, independentLimit: true, acceptsMarker: UtteranceRole.ImplicitIndependent, frontedPendingRight: UtteranceRole.BeforeIndependent },
     nativeRoles: { left: UtteranceRole.BeforeIndependent, right: UtteranceRole.ImplicitIndependent } };
   if (source.repeatSlots || source.elapsedClosed) return projectIndependentActions(context, source, start);
-  if ((source.precedingProcedure || timedFollowUp(source)) && source.type === "head-marker-phrase")
+  if ((source.precedingProcedure || timedFollowUp(source) || source.sequencedDirective === "trailing") && source.type === "head-marker-phrase")
     return { key: "foreign-marked-procedure-administration:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
@@ -26602,7 +26602,7 @@ function markedCalendarSource(source: ScalarUnificationConstraint | GuardedScala
 function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const source = scalarProcedureSource(active);
-  if (!source?.sequencedDirective || right.stage !== "scalar-source") return;
+  if (!source?.sequencedDirective || source.sequencedDirective === "trailing" || right.stage !== "scalar-source") return;
   if (source.sequencedDirective !== "explicit")
     return (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter" || left.stage === "sequence-marker") &&
       guardedSequenceAdvice(right.source) ? source : undefined;
@@ -31773,6 +31773,13 @@ function selectedProcedureAdministration(context: HpsgClauseContext, active: Hps
   if (source?.kind === "scalar-unification" && source.precedingProcedure && source.type === "head-marker-phrase" &&
       left.stage === "scalar-source" && left.source.precedingProcedure &&
       (right.stage === "alternative-marker" || right.stage === "conjunction-marker" || right.stage === "sequence-marker")) return source;
+  if ((source?.kind === "scalar-unification" || source?.kind === "guarded-scalar") && source.type === "head-marker-phrase" &&
+      source.sequencedDirective === "trailing" && right.stage === "sequence-marker" &&
+      (left.stage === "terminal-directive-observation" ||
+       left.stage === "scalar-source" && procedureSequenceHead(left.source))) return source;
+  if (source?.kind === "scalar-unification" && source.precedingProcedure &&
+      left.stage === "scalar-source" && left.source.sequencedDirective === "trailing" &&
+      right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose) return source;
   if (source?.kind === "scalar-unification" && left.stage === "scalar-source" && timedFollowUp(left.source) &&
       (source.type === "head-marker-phrase" && timedFollowUp(source) && right.stage === "implicit-then-marker" ||
        source.precedingProcedure && right.stage === "scalar-source" && right.source.traits & SIGN_TRAIT_BITS.dose))

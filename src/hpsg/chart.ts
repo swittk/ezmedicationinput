@@ -943,6 +943,14 @@ function groundsCoordinatedDaughters(sign: HpsgSign, other: HpsgSign): boolean {
 
 function openSelection(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
+  // A procedure plus its overt trailing relation is a daughter waiting
+  // for the second endpoint, not a longer completed clinical fragment.
+  // Implicit sentence delimiters can still terminate the first member.
+  if (sign.type === "head-marker-phrase" && valence.instructionActions?.length && cont.instructionRelationMarkers) {
+    const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    for (const marker of cont.instructionRelationMarkers)
+      if (!marker.implicit && marker.sourceRange.end === end) return true;
+  }
   // A relative interval still selecting an administration is a modifier,
   // not an independent order, even if it has combined with another Time.
   if (valence.relativeInterval && !head.dose && !head.method && !cont.utterance &&

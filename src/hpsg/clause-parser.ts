@@ -13033,19 +13033,52 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
 ): HpsgSign[] | undefined {
   const { limit, tokens } = context, marks: HpsgSign[] = [];
   const stop = includeTerminal ? limit : limit - 1;
+  const ordered = includeClosedSequence && context.clinicalCache.explicitPhaseSequence;
+  const successors = ordered ? context.clinicalCache.argumentSuccessors : undefined;
+  let previousMeasured: AdviceFrame | undefined;
   for (let i = 1; i < stop; i++) {
     const token = tokens[i];
-    if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1) continue;
+    if (ordered) for (const { sign } of starts[i - 1] ?? []) {
+      const binding = sign?.synsem.head.dose?.actionBinding;
+      if (binding) previousMeasured = selectedActionOrigin(binding.administration ?? binding.frame);
+    }
+    if (token.kind !== LexKind.Separator || token.sourceEnd !== token.sourceStart + 1) {
+      // A selected complement already proved its independent successor.
+      // Between two distinct measured heads the overt linker is a phase
+      // boundary even without punctuation. A single dose has no such cut.
+      const expected = successors?.get(i - 1)?.origin;
+      if (expected && previousMeasured && expected !== previousMeasured) {
+        const sequence = alignedSequenceLink(starts, i);
+        if (sequence && sequence.span.end < limit && !sequence.synsem.cont.instructionRelationMarkers![0].implicit &&
+            selectedMeasuredAction(starts, sequence) === expected) {
+          marks.push(sequence);
+          previousMeasured = undefined;
+          i = sequence.span.end - 1;
+        }
+      }
+      continue;
+    }
     const sentence = isSentenceBoundaryChar(context.state.input, token.sourceStart);
     const row = starts[i];
     if (typeof includeClosedSequence === "function") {
       const sequence = alignedSequenceLink(starts, i);
       if (sequence && sequence.span.end > i + 1 && sequence.span.end < limit &&
-          !sequence.synsem.cont.instructionRelationMarkers![0].implicit &&
-          includeClosedSequence(marks[marks.length - 1], sequence)) {
-        marks.push(sequence);
-        i = sequence.span.end - 1;
-        continue;
+          !sequence.synsem.cont.instructionRelationMarkers![0].implicit) {
+        const expected = previousMeasured && successors?.get(i - 1)?.origin;
+        if (includeClosedSequence(marks[marks.length - 1], sequence) ||
+            expected && expected !== previousMeasured && selectedMeasuredAction(starts, sequence) === expected) {
+          marks.push(sequence);
+          previousMeasured = undefined;
+          i = sequence.span.end - 1;
+          continue;
+        }
+        // A locally governed procedure can be the preceding daughter of
+        // the first measured action. Its comma belongs to the overt marker,
+        // not to an independent implicit sentence.
+        if (!previousMeasured && selectedMeasuredAction(starts, sequence)) {
+          i = sequence.span.end - 1;
+          continue;
+        }
       }
     }
     if (!sentence && (!includeClosedSequence || !hardConditionDelimiter(token) ||
@@ -13077,8 +13110,10 @@ function authoredSentenceDelimiters(context: HpsgClauseContext, starts: LexicalB
       }
     }
     if (!link) return;
-    if (dependentEnd === undefined) marks.push(link);
-    else if (dependentEnd < limit && !isSentenceBoundaryChar(context.state.input, tokens[dependentEnd].sourceStart))
+    if (dependentEnd === undefined) {
+      marks.push(link);
+      previousMeasured = undefined;
+    } else if (dependentEnd < limit && !isSentenceBoundaryChar(context.state.input, tokens[dependentEnd].sourceStart))
       return;
   }
   return marks.length ? marks : undefined;
@@ -15374,7 +15409,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       }
       const closure = selectedDirectiveClosure(sign);
       if (!closure.closed) return false;
-      let measured = 0, selectedFollowUps: Set<AdviceFrame> | undefined;
+      let measured = 0, selectedPeers: Set<AdviceFrame> | undefined;
       const primary = selectedActionOrigin(owner);
       for (let i = 0; i < frames.length; i++) {
         const frame = frames[i], origin = selectedActionOrigin(frame);
@@ -15384,14 +15419,24 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
             !independentProcedureNominal(frame, context.options, true))) {
           // The same original local product can contain an already selected
           // follow-up. It need not also be a free nominal or owe an AND.
-          if (!selectedFollowUps) {
-            selectedFollowUps = new Set();
+          if (!selectedPeers) {
+            selectedPeers = new Set();
+            // The registered Then edge can run from an earlier procedure
+            // into this dose. Its actual action references and source span,
+            // not a guessed instruction class, establish that dependency.
+            for (const edge of sign.synsem.cont.instructionRelations ?? []) {
+              if (edge.kind !== AdviceRelation.Then || !edge.from.action || !edge.to.action ||
+                  selectedActionOrigin(edge.to.action) !== primary) continue;
+              const from = selectedActionOrigin(edge.from.action);
+              if (from.span.end <= edge.sourceRange.start && edge.sourceRange.end <= primary.span.start)
+                selectedPeers.add(from);
+            }
             for (const head of closure.heads) {
               const action = selectedActionOrigin(head.frame);
-              if (action.span.start >= primary.span.end && isFollowUpAction(head.frame)) selectedFollowUps.add(action);
+              if (action.span.start >= primary.span.end && isFollowUpAction(head.frame)) selectedPeers.add(action);
             }
           }
-          if (!selectedFollowUps.has(origin)) return false;
+          if (!selectedPeers.has(origin)) return false;
         }
         if (i && links?.length && (links[i - 1].coordination !== "conjunction" ||
             links[i - 1].left !== frames[i - 1] || links[i - 1].right !== frame)) return false;
