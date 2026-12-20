@@ -5738,8 +5738,8 @@ export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly localPredicate: boolean;
   readonly conditionalIndication?: true;
   readonly explicitNeed?: true;
-  /** A registered condition on an Action, distinct from its competing PRN reading. */
-  readonly codedCondition?: true;
+  /** A coded or composite condition on an Action, distinct from its competing PRN reading. */
+  readonly structuredCondition?: true;
   readonly clinical?: true;
   /** The existing lexical guard declares an executable clinical predicate. */
   readonly executable?: true;
@@ -5793,15 +5793,16 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const traits = signTraits(sign), sourceWidth = sign.tokens.length;
-  const codedCondition = clinical && "coding" in predicate.predicate && !!predicate.predicate.coding;
+  const structuredCondition = clinical && ("operator" in predicate.predicate ||
+    "coding" in predicate.predicate && !!predicate.predicate.coding);
   const medicationOccurrence = isMedicationOccurrenceCondition(predicate.predicate);
   const occurrenceAdvice = clinical && !executable && medicationOccurrence;
   const localPredicate = sign.tokens[0].sourceStart <= predicate.sourceStart &&
     predicate.sourceStart < sign.tokens[sign.tokens.length - 1].sourceEnd;
   const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable),
-    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional), Number(!!predicate.prnReading?.authoredNeed), Number(codedCondition)].join("|");
+    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional), Number(!!predicate.prnReading?.authoredNeed), Number(structuredCondition)].join("|");
   return { kind: "scope-predicate", localPredicate, conditionalIndication: predicate.prnReading?.conditional ? true : undefined,
-    codedCondition: codedCondition ? true : undefined,
+    structuredCondition: structuredCondition ? true : undefined,
     explicitNeed: predicate.prnReading?.authoredNeed ? true : undefined, clinical: clinical ? true : undefined,
     executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined,
     medicationOccurrence: medicationOccurrence ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
@@ -6355,7 +6356,7 @@ export function composeScopePredicateConstraint(
   // away from the preceding medication's already typed predicate.
   // A registered local predicate selects this existing unmeasured member. It
   // does not turn its local cadence into an administration-level guard.
-  const localSuffix = sentenceInitial && !leftPredicate && !predicate.marked && predicate.clinical && predicate.localPredicate;
+  const localSuffix = (sentenceInitial || !target.followUp) && !leftPredicate && !predicate.marked && predicate.clinical && predicate.localPredicate;
   const nominalNeed = !predicate.leadingDelimiter &&
     (leftPredicate ? predicate.clinical && (predicate.marked || fronted) && predicate.localPredicate :
       !predicate.marked && (!predicate.clinical || predicate.localPredicate)) &&
@@ -6366,7 +6367,7 @@ export function composeScopePredicateConstraint(
   // command. A delimiter after the predicate alone also separates a
   // complete indicated dose from an independent follow-up.
   const localFollowUp = target.followUp && (fronted || localAntecedent &&
-    (predicate.type === "conditional-sign" || predicate.codedCondition && !predicate.marked) ||
+    (predicate.type === "conditional-sign" || predicate.structuredCondition && !predicate.marked) ||
     !leftPredicate && predicate.clinical && predicate.localPredicate && !predicate.marked && !predicate.leadingDelimiter &&
     target.kind === "scalar-unification" && target.members === 1 && target.procedureCadence === "owner" &&
     !target.schedule && !target.prn && !target.signedNegative);

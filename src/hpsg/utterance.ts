@@ -2272,8 +2272,14 @@ export function scopedAdviceAttachment(sign: HpsgSign, context?: HpsgClauseConte
   if (independent) return "independent";
   // The predicate targets the advice, not the medication. Sentence punctuation
   // alone does not make the call a separately executable administration.
-  if (scope.sourceEnd <= scope.targetStart ||
-      context && independentDirectiveStarts.get(context)?.get(sign.span.start)?.sentence === false) return "recipient";
+  const boundaries = context && independentDirectiveStarts.get(context);
+  const boundary = boundaries?.get(sign.span.start);
+  // Adjacent guarded commands and observations have independent owners.
+  // Preserve the recipient of a timed follow-up.
+  if (boundary?.sentence && (boundary.followsProcedure ||
+      boundaries?.get(sign.span.end + 1)?.predicate && !actions.some(action => action.args.some(arg =>
+        arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration)))) return;
+  if (scope.sourceEnd <= scope.targetStart || boundary?.sentence === false) return "recipient";
 }
 
 /** Standalone advice must not open a recipient/clock search. Its own
@@ -21055,7 +21061,7 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
 /** Owning the final delimiter does not license this scoped Action as a
  * free adjunct of an unrelated administration. */
 function terminalDelimiterOperand(sign: HpsgSign): boolean {
-  return closedTerminalInstruction(sign) || closedScopedInstruction(sign);
+  return closedTerminalInstruction(sign) || sign.span.start === 0 && closedScopedInstruction(sign);
 }
 /** The selected terminal delimiter closes the last authored constituent's source. */
 function closeTerminalSource(
@@ -21426,7 +21432,7 @@ function postposedTextCandidate(sign: HpsgSign): boolean {
 const closedAuthoredSource = new WeakMap<HpsgClauseContext, {
   signs: WeakSet<HpsgSign>; endings: Map<number, HpsgSign | null>;
 }>();
-type DirectiveBoundary = { sentence: boolean; predicate: boolean };
+type DirectiveBoundary = { sentence: boolean; predicate: boolean; followsProcedure: boolean };
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, DirectiveBoundary>>();
 /** A single original separator can carry a registered independent Then even
  * when it is a scope delimiter rather than sentence-ending punctuation. */
@@ -21450,6 +21456,7 @@ export function certifyAuthoredText(
 ): void {
   let sawCandidate = false;
   let independent: Map<number, DirectiveBoundary> | undefined;
+  let previousStart = 0;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     const sentence = isSentenceBoundaryChar(token.original, 0);
@@ -21466,7 +21473,11 @@ export function certifyAuthoredText(
             predicate = true;
             break;
           }
-          independent.set(sign.span.end, { sentence, predicate });
+          const followsProcedure = predicate && !!starts[previousStart]?.some(({ sign }) =>
+            sign?.synsem.valence.instructionCondition ||
+            sign?.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "observe"));
+          independent.set(sign.span.end, { sentence, predicate, followsProcedure });
+          if (sentence) previousStart = sign.span.end;
         }
       }
     }
