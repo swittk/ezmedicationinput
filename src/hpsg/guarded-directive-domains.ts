@@ -4,7 +4,7 @@ import { getDoseQuantityUnit } from "../maps";
 import { unresolvedAuthoredTime } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
-import { conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
+import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
 import { literalPortKey } from "./port-key";
 import { isSelectedProductPurpose, selectedActionOrigin } from "../action-origin";
 import { isClockTimeArgument, isWeekdayTimeArgument } from "../action-complements";
@@ -1508,6 +1508,8 @@ function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): bool
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** The plain target can receive a new marker; a leading one still needs its left operand. */
   readonly scopeCoordination?: "target" | "leading";
+  /** A sourced medication limit may have an indication but no selected Amount. */
+  readonly unmeasuredLimit?: true;
   readonly closedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly attachedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly eventTail?: EventTail;
@@ -3424,6 +3426,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
     const key = connector.key + "|alternative";
     return { ...connector, repeatAlternative: true, key, countFreeKey: key };
   }
+  if (!head.dose && !head.method && !result.members && !result.prn && medicationLimit(head.schedule))
+    result = withUnmeasuredLimit(result);
   const timed = head.schedule?.when?.some(event => event === EventTiming.Immediate) ? immediateSource(result) : result;
   if (sign.type === "schedule-sign" && head.schedule && !clinical && (context?.clinicalCache.immediateSuccessors || context?.clinicalCache.localRepeatHeads)) {
     const schedule = head.schedule;
@@ -5148,6 +5152,9 @@ function composeScalarConstraintFields(
         !!left.localClockIdentity !== !!right.localClockIdentity)
       result = withLocalClockIdentity(result, (left.localClockIdentity ?? right.localClockIdentity)!);
   }
+  if ((left.unmeasuredLimit || right.unmeasuredLimit) && !members && result.schedule && !result.prn &&
+      !(traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS["administration-head"] | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS.marker)))
+    result = withUnmeasuredLimit(result);
   if (left.immediate || right.immediate) {
     result = immediateSource(result);
     if (members && right.immediate && right.traits & SIGN_TRAIT_BITS.marked)
@@ -5179,6 +5186,7 @@ export function composeScalarUnificationConstraint(
 export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly kind: "scope-predicate";
   readonly localPredicate: boolean;
+  readonly conditionalIndication?: true;
   readonly clinical?: true;
   /** The existing lexical guard declares an executable clinical predicate. */
   readonly executable?: true;
@@ -5205,6 +5213,10 @@ export interface GuardedScalarConstraint extends Omit<ScalarUnificationConstrain
 
 export type ScalarScopeConstraint =
   ScalarUnificationConstraint | ScopePredicateConstraint | GuardedScalarConstraint;
+
+function withUnmeasuredLimit(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  return { ...value, unmeasuredLimit: true, key: value.key + "|indicated-limit", countFreeKey: value.countFreeKey + "|indicated-limit" };
+}
 
 function measuredClinicalScalar(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
   const key = value.key + "|measured-clinical";
@@ -5233,8 +5245,8 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   const localPredicate = sign.tokens[0].sourceStart <= predicate.sourceStart &&
     predicate.sourceStart < sign.tokens[sign.tokens.length - 1].sourceEnd;
   const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable),
-    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate)].join("|");
-  return { kind: "scope-predicate", localPredicate, clinical: clinical ? true : undefined,
+    Number(occurrenceAdvice), Number(medicationOccurrence), Number(localPredicate), Number(!!predicate.prnReading?.conditional)].join("|");
+  return { kind: "scope-predicate", localPredicate, conditionalIndication: predicate.prnReading?.conditional ? true : undefined, clinical: clinical ? true : undefined,
     executable: executable ? true : undefined, occurrenceAdvice: occurrenceAdvice ? true : undefined,
     medicationOccurrence: medicationOccurrence ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
     owned, key, countFreeKey: key };
@@ -5581,7 +5593,7 @@ export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   const scopePredicate = value.kind === "scope-predicate";
   return {
     scopePredicate,
-    scopeTarget: value.kind !== "scope-predicate" && (signedConjunct(value) && value.directiveCoordination !== "marked-target" ||
+    scopeTarget: value.kind !== "scope-predicate" && (value.unmeasuredLimit || signedConjunct(value) && value.directiveCoordination !== "marked-target" ||
       independentAdviceOperand(value) || declaredSingleSafetyTarget(value) ||
       localProcedureScopeTarget(value) || value.scopeOwner && !value.preparationBinding &&
       !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) &&
@@ -5622,6 +5634,7 @@ export function composeScopePredicateConstraint(
   const roles = scalarScopeReceivingRoles(target);
   // The preparation does not acquire generalized guard scope. Only the
   // following nonclinical indication can qualify its closed recipient.
+  if (target.unmeasuredLimit && !predicate.conditionalIndication) return;
   if (!roles.scopeTarget && !(roles.preparedNeedTarget && !leftPredicate && !predicate.clinical &&
       !predicate.executable && !predicate.marked && !predicate.leadingDelimiter)) return;
   const directive = target.directiveScope === "target";
@@ -7633,6 +7646,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (rightScalar.kind === "scalar-unification" && rightScalar.localProcedureActivity === "open" &&
             leftScalar.kind === "scalar-unification" && leftScalar.traits & SIGN_TRAIT_BITS.site &&
             !(leftScalar.traits & SIGN_TRAIT_BITS.dose) && context.clinicalCache.signedCoordinationIncoming?.has(start)) return;
+        const condition = leftScalar.kind === "scope-predicate" ? leftScalar :
+          rightScalar.kind === "scope-predicate" ? rightScalar : undefined;
+        if (condition && (leftScalar.kind !== "scope-predicate" && leftScalar.unmeasuredLimit ||
+            rightScalar.kind !== "scope-predicate" && rightScalar.unmeasuredLimit) &&
+            !initialConditionTarget(leftScalar === condition ? start : _split, leftScalar === condition ? _split : start,
+              !!condition.conditionalIndication, context.tokens)) return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd,
           leftScalar.kind === "scope-predicate" && (start === 0 || afterSentenceBoundary(context, start)));

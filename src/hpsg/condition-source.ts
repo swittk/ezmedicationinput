@@ -55,6 +55,16 @@ export function medicationLimit(schedule: HpsgSign["synsem"]["head"]["schedule"]
     (schedule.countMax !== undefined || !!schedule.occurrenceCap || !!schedule.maxDosePerPeriod?.length);
 }
 
+/** Scope of an implicit medication recipient cannot cross the preceding command. */
+export function initialConditionTarget(start: number, targetStart: number, conditional: boolean,
+  sourceTokens?: HpsgSign["tokens"]): boolean {
+  const before = sourceTokens?.[start - 1], precedingUnit = sourceTokens?.[start - 2];
+  return start === 0 || targetStart === 0 ||
+    start < targetStart && conditional && !!before &&
+    hardConditionDelimiter(before) && !(before.original === "." && precedingUnit && sourceTokens &&
+      (precedingUnit.clockSuffixLength === 2 || precedingUnit.dottedCanonical || dottedDoseUnitAt(sourceTokens, start - 2)));
+}
+
 export function hardConditionDelimiter(token: HpsgSign["tokens"][number]): boolean {
   return /^[;.!?]$/u.test(token.original);
 }

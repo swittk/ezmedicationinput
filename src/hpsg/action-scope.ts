@@ -4,7 +4,7 @@ import type { HpsgUnificationContext, NativeUnificationSource } from "./unificat
 import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList } from "./source-history";
 import type { ProcedureSequenceSource } from "./procedure-sequence-source";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
-import { medicationLimit, conditionCanCloseMarker, markerPrecedesPredicate, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
+import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, markerPrecedesPredicate, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
 export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
@@ -3078,11 +3078,7 @@ export function selectedInstructionCondition(
   // abbreviation still allows the first head to take a postfix PRN.
   const { dose: nominal, method } = targetSign.synsem.head;
   const start = conditionSign.span.start;
-  const before = sourceTokens?.[start - 1], precedingUnit = sourceTokens?.[start - 2];
-  const initial = start === 0 || targetSign.span.start === 0 ||
-    start < targetSign.span.start && !!daughter.prnReading?.conditional && !!before &&
-    hardConditionDelimiter(before) && !(before.original === "." && precedingUnit && sourceTokens &&
-      (precedingUnit.clockSuffixLength === 2 || precedingUnit.dottedCanonical || dottedDoseUnitAt(sourceTokens, start - 2)));
+  const initial = initialConditionTarget(start, targetSign.span.start, !!daughter.prnReading?.conditional, sourceTokens);
   if (initial && nominal?.occurrenceMaximum && !nominal.actionBinding && !method) return undefined;
   let firstMember: HpsgSign["tokens"][number] | undefined, lastMember: HpsgSign["tokens"][number] | undefined;
   let suffixClockStart = -Infinity, tokenIndex = 0;
