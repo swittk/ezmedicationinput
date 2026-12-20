@@ -5762,7 +5762,7 @@ function originalProcedureRecipient(sign: HpsgSign, context?: HpsgClauseContext)
     // A delimited procedure owns its quantified material. Keep this
     // attachment available without opening another medication Amount.
     const material = start > 0 && context.tokens[start - 1].kind === LexKind.Separator &&
-      valence.instructionActions?.[0]?.args.some(arg => arg.quantity &&
+      sign.synsem.valence.instructionActions?.[0]?.args.some(arg => arg.quantity &&
         (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material));
     if (!ordered && !material) {
       if (!start) return;
