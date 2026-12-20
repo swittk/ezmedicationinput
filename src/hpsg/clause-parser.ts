@@ -153,7 +153,7 @@ import {
   sourceClosedProcedure, independentWarnings, closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
   beginsIndependentDirective, closedSignedSentenceMember, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, authoredTextEndingAt, implicitSequenceDelimiter,
-  selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, coursePositionOwner, scopedAdviceAttachment,
+  selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -607,7 +607,7 @@ function buildGrammar(context: HpsgClauseContext): ClauseGrammar {
   // Event daughters belong to this clause and its resolved vocabulary.
   if (canPlanNativeUnification(context.deps))
     context.clinicalCache.eventDaughters = { words: [] };
-  const variants = candidates.hasMarkedCourseReceiver ? MARKED_COURSE_GRAMMARS : PLAIN_COURSE_GRAMMARS;
+  const variants = candidates.hasCourseEventReceiver ? COURSE_RECEIVER_GRAMMARS : PLAIN_COURSE_GRAMMARS;
   const base = candidates.governedElapsedNominals ? variants[1] : candidates.hasDurationNominal ? variants[2] : variants[0];
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&
       !context.options?.enableMealDashSyntax) {
@@ -14607,7 +14607,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
       if (sign.span.end === end) return admit(sign, eventArgument);
       for (const { sign: predicate } of starts[sign.span.end] ?? []) {
         if (!predicate || predicate.span.end !== end || !selectedCourseConditionDaughters(context, sign, predicate)) continue;
-        const closed = registeredNativeDaughter(UNIFY_ADJACENT, context, sign, predicate);
+        const closed = registeredNativeDaughter(positionedCourseOperand(sign) ? COURSE_EVENT_UNIFY : UNIFY_ADJACENT, context, sign, predicate);
         if (closed && !admit(closed, eventArgument)) return false;
       }
       return true;
@@ -15204,8 +15204,21 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
         const expected = continued.observation;
         if (owner.head.dose?.actionBinding && owner.head.dose === result.head.dose) {
           if (expected.kind === "course") {
-            for (const selected of result.valence.temporal?.durations ?? [])
-              if (selected.sourceRange.start === expected.duration.start && selected.sourceRange.end === expected.duration.end) return made;
+            const positions = continued.source.synsem.cont.eventSyntax?.kind === "positions";
+            // Only the actual administration receiver can prove every
+            // positioned member inherited this dose and the exact Course.
+            const selected = positions && members?.length ? members : [{ synsem: result }];
+            for (const member of selected) {
+              if (member.synsem.head.dose !== owner.head.dose) return;
+              let received = false;
+              for (const duration of member.synsem.valence.temporal?.durations ?? [])
+                if (duration.sourceRange.start === expected.duration.start && duration.sourceRange.end === expected.duration.end) {
+                  received = true;
+                  break;
+                }
+              if (!received) return;
+            }
+            return made;
           } else {
             const { predicate, owner: actionOwner } = expected;
             function hasGuard(synsem: HpsgSynsem): boolean {
@@ -21500,18 +21513,31 @@ function companionFollows(context: HpsgClauseContext, next: number): boolean {
   return false;
 }
 
-function openMarkedCourseReceiver(sign: HpsgSign): boolean {
+function openCourseEventReceiver(sign: HpsgSign): boolean {
   return !!sign.synsem.valence.instructionDirectives?.[0]?.pendingEvent && !!coursePositionOwner(sign);
 }
-
-const MARKED_COURSE_EVENT_PORT = {
-  left: openMarkedCourseReceiver,
-  right: markedCourseEventOperand,
+function courseEventArgument(sign: HpsgSign): boolean {
+  return sign.synsem.cont.eventSyntax?.kind === "positions" || markedCourseEventOperand(sign);
+}
+const COURSE_EVENT_PORT = {
+  left: openCourseEventReceiver,
+  right: courseEventArgument,
   source(value: object, left: boolean) {
-    // This equation consumes the actual lexical Course or the actual
-    // registered Event/marker mother, not a projected history.
+    // Select the actual lexical Course and original Event or marked Event.
     const sign = nativeProcedureSign(value as NativeUnificationSource);
-    return !!sign && (left ? openMarkedCourseReceiver(sign) : markedCourseEventOperand(sign));
+    return !!sign && (left ? openCourseEventReceiver(sign) : courseEventArgument(sign));
+  }
+};
+
+function courseConditionPredicate(sign: HpsgSign): boolean {
+  return !!sign.synsem.valence.instructionCondition?.predicate;
+}
+const COURSE_CONDITION_PORT = {
+  left: positionedCourseOperand,
+  right: courseConditionPredicate,
+  source(value: object, left: boolean) {
+    const sign = nativeProcedureSign(value as NativeUnificationSource);
+    return !!sign && (left ? positionedCourseOperand(sign) : courseConditionPredicate(sign));
   }
 };
 
@@ -22021,8 +22047,25 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     }
   }],
   combine(context, left, right, acceptMother) {
-    if (markedCourseEventOperand(right) && selectedCourseEventDaughters(context, left, right))
-      right = { ...right, type: "head-marker-phrase", fs: { ...right.fs, type: "head-marker-phrase" } };
+    const positionedCourse = right.synsem.cont.eventSyntax;
+    const markedCourse = markedCourseEventOperand(right);
+    const selectsCourse = (markedCourse || positionedCourse?.kind === "positions") &&
+      selectedCourseEventDaughters(context, left, right);
+    const positions = selectsCourse && positionedCourse?.kind === "positions" ? positionedCourse : undefined;
+    if (selectsCourse) {
+      const type = markedCourse ? "head-marker-phrase" : right.type, synsem = positions?.shared ?? right.synsem;
+      right = { ...right, type, synsem, fs: { ...right.fs, type,
+        features: { ...right.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+    }
+    // A condition receives the same full semantic Event as Course, not
+    // each already available executable position as its own consequent.
+    if (left.synsem.cont.eventSyntax?.kind === "positions" && selectedCourseConditionDaughters(context, left, right)) {
+      const event = left.synsem.cont.eventSelections?.[0];
+      if (!event) return;
+      const synsem: HpsgSynsem = { ...left.synsem, cont: { ...left.synsem.cont,
+        eventSyntax: { kind: "phrase", selection: event } } };
+      left = { ...left, synsem, fs: { ...left.fs, features: { ...left.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+    }
     const repeatIndication = markedRepeatIndication(right);
     if (repeatIndication)
       right = { ...right, type: repeatIndication, construction: undefined,
@@ -22035,14 +22078,17 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         crossesGuardedAction(context, left, right)) return undefined;
     return combineAdjacentNativeOperands(context, left, right, acceptMother,
       (completeSourceLimit, temporal, projectClosedProgram) => combineSigns(left, right, context.deps,
-        "hpsg.phrase.unify-adjacent", acceptMother, completeSourceLimit, temporal, undefined, projectClosedProgram));
+        "hpsg.phrase.unify-adjacent", acceptMother, completeSourceLimit, temporal, undefined, positions ? value => {
+          const selected = projectClosedProgram?.(value) ?? value;
+          return { ...selected, cont: { ...selected.cont, eventSyntax: positions } };
+        } : projectClosedProgram));
   }
 };
-const MARKED_COURSE_UNIFY: HpsgNativePhraseRule<HpsgClauseContext> = {
-  ...UNIFY_ADJACENT, daughterKeys: [...UNIFY_ADJACENT.daughterKeys!, MARKED_COURSE_EVENT_PORT]
+const COURSE_EVENT_UNIFY: HpsgNativePhraseRule<HpsgClauseContext> = {
+  ...UNIFY_ADJACENT, daughterKeys: [...UNIFY_ADJACENT.daughterKeys!, COURSE_EVENT_PORT, COURSE_CONDITION_PORT]
 };
 function courseEventReceiver(right: HpsgSign): HpsgNativePhraseRule<HpsgClauseContext> {
-  return markedCourseEventOperand(right) ? MARKED_COURSE_UNIFY : UNIFY_ADJACENT;
+  return courseEventArgument(right) ? COURSE_EVENT_UNIFY : UNIFY_ADJACENT;
 }
 
 export const UTTERANCE_RULE = { ...utterancePhraseRule(UNIFY_ADJACENT.restricted), outside: outsideBindings };
@@ -22054,16 +22100,16 @@ const PHRASE_RULES: ClauseGrammar["phraseRules"] = [MARKED_ADJUNCT_RULE, UTTERAN
 const BASE_LEXICON = [CONDITION_RULE, ...BOUND_LEXICAL_RULES];
 
 // The Duration nominal requires its actual signed head on either reading.
-// A disconnected marked receiving port costs no postings in the ordinary chart.
-function clauseGrammars(marked: boolean): readonly [ClauseGrammar, ClauseGrammar, ClauseGrammar] {
+// A structural Event receiving port costs no postings without its declared Source.
+function clauseGrammars(courseEvent: boolean): readonly [ClauseGrammar, ClauseGrammar, ClauseGrammar] {
   function grammar(admit?: (sign: HpsgSign | NativeUnificationSource) => boolean): ClauseGrammar {
-    if (!admit && !marked) return { lexicalRules: BASE_LEXICON, phraseRules: PHRASE_RULES };
+    if (!admit && !courseEvent) return { lexicalRules: BASE_LEXICON, phraseRules: PHRASE_RULES };
     const general = admit ? (sign: HpsgSign | NativeUnificationSource) =>
       sign.type !== "procedure-duration-sign" && admit(sign) : unifyAdjacentDaughter;
     const daughterKeys: NonNullable<typeof UNIFY_ADJACENT.daughterKeys>[number][] = [
       { left: general, right: general, source: (operand: object) => general(operand as NativeUnificationSource) }
     ];
-    if (marked) daughterKeys.push(MARKED_COURSE_EVENT_PORT);
+    if (courseEvent) daughterKeys.push(COURSE_EVENT_PORT, COURSE_CONDITION_PORT);
     const phraseRules = PHRASE_RULES.slice();
     phraseRules[PHRASE_RULES.indexOf(UNIFY_ADJACENT)] = { ...UNIFY_ADJACENT, daughterKeys };
     if (admit) phraseRules.push(PROCEDURE_DURATION_RULE);
@@ -22072,9 +22118,9 @@ function clauseGrammars(marked: boolean): readonly [ClauseGrammar, ClauseGrammar
   return [grammar(), grammar(generalConstructionDaughter), grammar(unifyAdjacentDaughter)];
 }
 const PLAIN_COURSE_GRAMMARS = clauseGrammars(false);
-const MARKED_COURSE_GRAMMARS = clauseGrammars(true);
+const COURSE_RECEIVER_GRAMMARS = clauseGrammars(true);
 const NATIVE_PHRASE_FAMILIES = new Set<HpsgGrammar<HpsgClauseContext>["phraseRules"]>(
-  [...PLAIN_COURSE_GRAMMARS, ...MARKED_COURSE_GRAMMARS].map(grammar => grammar.phraseRules)
+  [...PLAIN_COURSE_GRAMMARS, ...COURSE_RECEIVER_GRAMMARS].map(grammar => grammar.phraseRules)
 );
 
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {

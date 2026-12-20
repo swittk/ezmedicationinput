@@ -1,5 +1,7 @@
 import { equalStructuredValues } from "../stable-structure";
 import { nativeCombinationStrategies } from "./native-combination-registry";
+import { NativePacking } from "./native-relation-admission";
+import { equalFeatureGraphs } from "./type-system";
 import type { HpsgSign } from "./signature";
 
 export interface ClosedNativeScope {
@@ -94,6 +96,17 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   const winners: HpsgSign[] = [];
   const terminalTails = new Map<HpsgSign, HpsgSign>();
   let open: { index: number; choices: HpsgSign[] } | undefined;
+  let packing: NativePacking | undefined;
+  function sameDeduction(a: HpsgSign, b: HpsgSign): boolean {
+    if (a === b) return true;
+    if (a.score !== b.score || a.span.start !== b.span.start || a.span.end !== b.span.end ||
+        !(packing ??= new NativePacking()).sameSign(a, b)) return false;
+    const { fs: aGraph, ...aRead } = a, { fs: bGraph, ...bRead } = b;
+    // Lazy FS views may have different objects for the same typed graph.
+    // Their actual reentrancies still have to match, as does every
+    // observable source and evidence feature of the original deduction.
+    return equalFeatureGraphs(aGraph, bGraph) && equalStructuredValues(aRead, bRead);
+  }
   for (let i = 0; i < scopes.length; i++) {
     const scope = scopes[i], terminal = i === scopes.length - 1;
     const choices: HpsgSign[] = [];
@@ -116,9 +129,7 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
       // actual chart witness; a second vote for the identical proof is not
       // ambiguity. Equal meaning alone is insufficient: distinct evidence,
       // source ownership, construction or rank must still compete.
-      if (!seenProof && sign && scope.proof && (sign === scope.proof ||
-          sign.span.end === scope.proof.span.end && sign.synsem === scope.proof.synsem &&
-          equalStructuredValues(sign, scope.proof))) seenProof = true;
+      if (!seenProof && sign && scope.proof && sameDeduction(sign, scope.proof)) seenProof = true;
       consider(sign);
     }
     // Register the actual local deduction alongside every chart alternative.

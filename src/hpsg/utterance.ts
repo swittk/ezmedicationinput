@@ -2315,6 +2315,9 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
   if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
+  if (implicit && adjacent && coordination && !right.synsem.valence.instructionActions?.length &&
+      right.synsem.cont.eventSyntax?.kind === "positions")
+    return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.postposed-schedule-adjunct" };
   const negative = negativeAdjunct(right) && !separateInstructionWarning(right) || measuredProhibition(right);
   // A complete shared prohibition with a bound Time remains an
   // adjunct across an overt conjunction, including after terminal
@@ -2384,7 +2387,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // daughter on the existing administration before a later phase can join.
   const namedCycle = schedule && Boolean(right.synsem.head.schedule?.cycleDayConstraint?.cycleConcept);
   const calendar = schedule && Boolean(right.synsem.head.schedule?.calendarEvents?.length) || namedCycle || exclusion;
-  const course = continuationCourseAdjunct(right) || context && selectedDetachedCourse(right, context);
+  const detachedCourse = context && selectedDetachedCourse(right, context);
+  const course = continuationCourseAdjunct(right) || detachedCourse;
   // An already closed administration instruction selects its local delimiter
   // without supplying a numeric limit or another administration Amount.
   const rows = right.synsem.valence.instructions;
@@ -2438,7 +2442,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     completeIndication(right);
   if (!(!coordination ||
         (conditional || localSafety || clock || temporal || indication || limit || (calendarTarget || namedCycle || course || instruction || exclusion || support) && implicit)) ||
-      !negative && !localSafety && !withholding && !calendarTarget && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
+      !negative && !localSafety && !withholding && !calendarTarget && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support ||
+      !detachedCourse && !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
@@ -2472,7 +2477,8 @@ function markedAdjunctDaughterRelation(context: HpsgClauseContext): HpsgDaughter
     right(sign) {
       // The punctuated alternative and a Method with Manner can be open.
       // Every other reading requires the complete selected operand.
-      if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign) && !localMannerAdvice(sign)) return 0;
+      if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign) && !localMannerAdvice(sign) &&
+          sign.synsem.cont.eventSyntax?.kind !== "positions") return 0;
       let slots = 0;
       const independent = selectedAdjunctOperand(sign, AdjunctSlot.Independent, true, context);
       if (independent) {
@@ -17870,6 +17876,10 @@ function courseHeadIsExposed(context: HpsgClauseContext, frame: AdviceFrame): bo
 /** This target and actual predicate participate in the ordinary selected
  * Condition operation. The Course remains unavailable to the Utterance
  * until the local predicate is discharged. */
+export function positionedCourseOperand(sign: HpsgSign): boolean {
+  return sign.synsem.cont.eventSyntax?.kind === "positions" && !!courseContinuationOperand(sign);
+}
+
 export function selectedCourseConditionDaughters(context: HpsgClauseContext,
   target: HpsgSign, predicate: HpsgSign): boolean {
   if (target.span.end !== predicate.span.start || !predicate.synsem.valence.instructionCondition?.predicate ||
@@ -17901,22 +17911,29 @@ export function coursePositionOwner(sign: HpsgSign): AdviceFrame | undefined {
     return courseContinuationDuration(frame, true) ? frame : undefined;
 }
 
+function courseEventSelection(sign: HpsgSign): HpsgEventSelection | undefined {
+  const syntax = sign.synsem.cont.eventSyntax;
+  const events = sign.synsem.cont.eventSelections ??
+    (syntax?.kind === "positions" ? syntax.shared.cont.eventSelections : undefined);
+  return events?.length === 1 ? events[0] : undefined;
+}
+
 /** A registered soft delimiter belongs to the selected Event, not to
  * a new regimen phase. Its original marked scope and token stay intact. */
 export function markedCourseEventOperand(sign: HpsgSign): boolean {
-  const marker = sign.construction, events = sign.synsem.cont.eventSelections;
+  const marker = sign.construction, event = courseEventSelection(sign);
   return sign.type === "utterance-adjunct-phrase" && marker?.kind === "head-marker" &&
     marker.operation === "scope" && marker.headSide === "right" && marker.leftType === "connector-sign" &&
-    sign.tokens[0]?.original === "," && events?.length === 1 && events[0].start === sign.span.start + 1 &&
-    events[0].end === sign.span.end && !events[0].owner;
+    sign.tokens[0]?.original === "," && event?.start === sign.span.start + 1 &&
+    event.end === sign.span.end && !event.owner;
 }
 
 export function selectedCourseEventDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
-  const frame = coursePositionOwner(left), events = right.synsem.cont.eventSelections;
-  if (!frame || events?.length !== 1 || events[0].owner || events[0].end !== right.span.end) return false;
-  if (events[0].start !== right.span.start &&
+  const frame = coursePositionOwner(left), event = courseEventSelection(right);
+  if (!frame || !event || event.owner || event.end !== right.span.end) return false;
+  if (event.start !== right.span.start &&
       (!intrinsicActionDirective(selectedActionOrigin(frame))?.pendingEvent || !markedCourseEventOperand(right))) return false;
-  if (!positionedCourse(frame, events[0], right) || !courseHeadIsExposed(context, frame)) return false;
+  if (!positionedCourse(frame, event, right) || !courseHeadIsExposed(context, frame)) return false;
   if (!intrinsicConditionMarkerAt(context, right.span.end)) return true;
   // A complete actual predicate must be available to receive the locally
   // composed Course. Do not lift bare Time out of an unfinished guard.
@@ -17932,7 +17949,14 @@ function selectedDetachedCourseArgument(sign: HpsgSign, context: HpsgClauseConte
       s.valence.instructionConditionAntecedents?.length || intrinsicConditionMarkerAt(context, sign.span.end)) return;
   const argument = courseContinuationOperand(sign);
   const marker = selectedLeadingImplicitThen(sign);
-  if (!argument || !closed(sign, false, undefined, marker)) return;
+  if (!argument) return;
+  const positions = s.cont.eventSyntax;
+  const localEvent = positions?.kind === "positions" && s.cont.eventSelections?.[0];
+  // The exact closed local Event is already selected by Course. Its
+  // separated positions still need the external medication recipient.
+  const local = localEvent ? memberWithSynsem(sign, { ...s, cont: { ...s.cont,
+    eventSyntax: { kind: "phrase", selection: localEvent } } }) : sign;
+  if (!closed(local, false, undefined, marker)) return;
   const selected = selectedDirectiveClosure(sign), frame = s.valence.instructionActions![0];
   if (selected.closed && selected.heads.length === 1 &&
       selectedActionOrigin(selected.heads[0].frame) === selectedActionOrigin(frame) &&
@@ -17954,7 +17978,7 @@ function courseContinuationAdjunct(sign: HpsgSign, context: HpsgClauseContext): 
   if (!schedule) return undefined;
   const synsem: HpsgSynsem = { ...s,
     ...(selectedMarker ? { cont: { ...s.cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } } : {}),
-    head: { ...s.head, schedule: { ...s.head.schedule, ...schedule,
+    head: { ...s.head, schedule: { ...(s.cont.eventSyntax?.kind === "positions" ? {} : s.head.schedule), ...schedule,
       sourceRanges: [argument.span, ...(s.head.schedule?.sourceRanges ?? [])] } },
     valence: { ...s.valence, temporal: { ...s.valence.temporal, durations: [{
       kind: "duration", sourceRange: argument.span,
@@ -33009,9 +33033,10 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       if (a ? negativeAdjunct(a) : ac?.measuredProhibition) return make(undefined, undefined, 1, undefined);
       if (ac?.administration) {
         const cadence = left.selectedPositionCadence;
-        const size = a ? displacedEventArity(a.synsem.head.schedule, a.synsem.valence.temporal, shared) :
-          cadence === "each" ? 2 : cadence ? statedDisplacedEventArity(cadence, true, shared) : undefined;
-        if (size) return make(undefined, undefined, size, undefined);
+        const disposition = a ? displacedEventArity(a.synsem.head.schedule, a.synsem.valence.temporal, shared) :
+          cadence === "each" ? "positions" : cadence ? statedDisplacedEventArity(cadence, true, shared) : undefined;
+        if (disposition)
+          return make(undefined, undefined, disposition === "review" ? 1 : b.synsem.cont.eventSyntax.modifiers.length, undefined);
       } else if (a && ac?.terminalBody) {
         return make(undefined, undefined, 1, undefined);
       }
@@ -33247,28 +33272,47 @@ function displacedEventConflict(sign: HpsgSign, adjunct: HpsgSynsem): boolean {
 /** Count conflict retains one reviewable administration. Matching positions
  * retain the two original displacements; an incompatible period cannot unify. */
 function statedDisplacedEventArity(cadence: HpsgScheduleFeature, independent: boolean,
-  shared: HpsgSynsem): 1 | 2 | undefined {
+  shared: HpsgSynsem): "review" | "positions" | undefined {
   const events = shared.head.schedule?.when;
-  if (independent && dailyEventCountConflict(cadence, cadence.timingCode, events)) return 1;
+  if (independent && dailyEventCountConflict(cadence, cadence.timingCode, events)) return "review";
   if (cadence.frequency !== undefined && (cadence.frequency !== events?.length ||
       cadence.period !== 1 || cadence.periodUnit !== FhirPeriodUnit.Day ||
       cadence.frequencyMax !== undefined || cadence.periodMax !== undefined || cadence.frequencyWithinDay)) return;
-  return 2;
+  return "positions";
 }
 
 function displacedEventArity(cadence: HpsgScheduleFeature | undefined,
-  temporal: HpsgSynsem["valence"]["temporal"], shared: HpsgSynsem): 1 | 2 | undefined {
-  return !cadence || dailyCountFromPositions(cadence, temporal) ? 2 :
+  temporal: HpsgSynsem["valence"]["temporal"], shared: HpsgSynsem): "review" | "positions" | undefined {
+  return !cadence || dailyCountFromPositions(cadence, temporal) ? "positions" :
     statedDisplacedEventArity(cadence, !!temporal?.independentFrequency, shared);
 }
 
 /** Two displaced Time positions select the same Amount and calendar.
  * Each adjunct must bind independently to its actual administration. */
 function sharedEventPositions(
-  left: HpsgSign, right: HpsgSign, context: HpsgClauseContext
+  left: HpsgSign, right: HpsgSign, context: HpsgClauseContext, course?: HpsgSign
 ): HpsgUtterance | undefined {
   const syntax = right.synsem.cont.eventSyntax;
   if (syntax?.kind !== "positions" || left.synsem.cont.utterance) return;
+  const courseAction = course?.synsem.valence.instructionActions?.[0];
+  // The complete grouped Event already discharged the Action's original
+  // source-wide demand. Each now-scoped position retains its own Event;
+  // do not reopen the whole coordination on every one of its daughters.
+  const directives = course?.synsem.valence.instructionDirectives;
+  const selectedDirective = directives?.length === 1 ? directives[0] : undefined;
+  const closedDirectives = selectedDirective?.pendingEvent
+    ? [{ ...selectedDirective, pendingEvent: undefined }] : directives;
+  function selectPosition(modifier: HpsgSynsem): HpsgSynsem {
+    if (!courseAction || !course) return modifier;
+    const { head, valence, cont } = course.synsem;
+    const event = modifier.cont.eventSelections?.[0];
+    const events = event && [{ ...event, owner: courseAction }];
+    return { ...course.synsem,
+      head: { ...head, schedule: { ...modifier.head.schedule, ...head.schedule } },
+      valence: { ...valence, instructionDirectives: closedDirectives,
+        temporal: { ...valence.temporal, ...modifier.valence.temporal } },
+      cont: { ...cont, eventSyntax: modifier.cont.eventSyntax, eventSelections: events } };
+  }
   // The complete prohibition governs both of its temporal dependents.
   // Neither the displacement nor its anchor opens a positive regimen.
   if (negativeAdjunct(left)) {
@@ -33284,10 +33328,10 @@ function sharedEventPositions(
   if (!range || !left.synsem.head.dose || cadence && hasAnchors({ ...cadence, dayOfWeek: undefined })) return;
   // A proven explicit count conflict retains all required Event anchors
   // together for review. Neither displacement applies to the other slot.
-  const size = displacedEventArity(cadence, left.synsem.valence.temporal, syntax.shared);
-  if (!size) return;
-  if (size === 1) {
-    const selected = combineSigns(left, memberWithSynsem(right, syntax.shared), context.deps,
+  const disposition = displacedEventArity(cadence, left.synsem.valence.temporal, syntax.shared);
+  if (!disposition) return;
+  if (disposition === "review") {
+    const selected = combineSigns(left, memberWithSynsem(right, selectPosition(syntax.shared)), context.deps,
       "hpsg.cx.utterance.displaced-event-conflict");
     return selected && closed(selected) && displacedEventConflict(selected, selected.synsem)
       ? utterance(selected) : undefined;
@@ -33295,18 +33339,22 @@ function sharedEventPositions(
   const group = `administration-${range.start}-${range.end}`;
   const members: HpsgUtteranceMember[] = [];
   for (const modifier of syntax.modifiers) {
-    const position = combineSigns(left, memberWithSynsem(right, modifier), context.deps,
+    const position = combineSigns(left, memberWithSynsem(right, selectPosition(modifier)), context.deps,
       "hpsg.cx.utterance.measured-event-position");
     if (!position || !closed(position) || !position.synsem.head.schedule?.when?.length) return;
     const selected = member(position), { head } = selected.synsem;
     const local = cadence?.frequency === undefined ? selected : changedMember(selected, {
       ...selected.synsem, head: { ...head, schedule: { ...head.schedule, frequency: head.schedule!.when!.length, timingCode: undefined } }
     });
-    members.push(withGroup(local, group));
+    const grouped = withGroup(local, group);
+    if (cadence?.frequency !== undefined) grouped.positionCadence = cadence;
+    members.push(grouped);
   }
-  return composeUtteranceDaughters({ kind: "coordination", members, links: [
-    { kind: "coordination", from: 0, to: 1, sourceRange: syntax.link }
-  ] }, context, left.span.start === 0 && right.span.end === context.limit);
+  const links: HpsgUtteranceLink[] = [];
+  for (let i = 0; i < syntax.links.length; i++)
+    links.push({ kind: "coordination", from: i, to: i + 1, sourceRange: syntax.links[i] });
+  return composeUtteranceDaughters({ kind: "coordination", members, links },
+    context, left.span.start === 0 && right.span.end === context.limit);
 }
 
 /** A selected continuation course after a measured administration attaches
@@ -33459,7 +33507,8 @@ export function utterancePhraseRule(
     if (right.synsem.valence.site?.treatmentLocus && detachedVerbalTreatmentSite(left, right)) return undefined;
     if (exclusivelyAdjunct(context, left, right)) return undefined;
     const alternatives = preparedDayAlternatives(left, right, context) ?? frontedClockAlternatives(left, right, context) ??
-      sharedEventPositions(left, right, context);
+      sharedEventPositions(left, right, context, right.synsem.cont.eventSyntax?.kind === "positions" ?
+        courseContinuationAdjunct(right, context) : undefined);
     if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
     const continuation = continuationCourseJoin(left, right, context, acceptMother, this.id);
     if (continuation) return continuation;

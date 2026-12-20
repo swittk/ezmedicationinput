@@ -7,7 +7,7 @@ import { orderedIntervals } from "./closed-native-product";
 import type { EventOffsetQuantity } from "./event-lexicon";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgUtterance, HpsgUtteranceAdjunct } from "./utterance-model";
-import type { HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { atClauseEnd, type ClinicalMemberInput, ownsAccompaniment, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
 
 import { selectedActionOccurrences, selectedActionOwnsMethod, sourceEventMatches, sourceHasActionOrigin } from "./action-binding";
@@ -163,7 +163,8 @@ function referencedActions(root: HpsgSynsem) {
   return starts;
 }
 
-function realizes(context: HpsgClauseContext, dep: SignedMemberDependency, actual: ActualMeaning, timePosition?: number): boolean {
+function realizes(context: HpsgClauseContext, dep: SignedMemberDependency, actual: ActualMeaning,
+  timePosition?: number, positionCadence?: HpsgScheduleFeature): boolean {
   if ("producing" in actual) {
     if (actual.nativeSign) return realizes(context, dep, actual.nativeSign.synsem, timePosition);
     if ("semantic" in actual) return realizes(context, dep, actual.semantic, timePosition);
@@ -217,7 +218,14 @@ function realizes(context: HpsgClauseContext, dep: SignedMemberDependency, actua
       if (!ok) return false;
       continue;
     }
-    if (realizesClinicalDaughter(context, d.synsem, actual, input.owner, true, false,
+    const schedule = d === input.time && positionCadence && synsem?.head.schedule;
+    // A native position group already selected the authored total. Test
+    // the original cadence against that shared receipt, not one member's
+    // necessarily smaller occurrence count. Other features remain local.
+    const selected = schedule && synsem ? { ...synsem, head: { ...synsem.head, schedule: {
+      ...schedule, frequency: positionCadence!.frequency, timingCode: positionCadence!.timingCode
+    } } } : actual;
+    if (realizesClinicalDaughter(context, d.synsem, selected, input.owner, true, false,
         input.calendarList ? "dayOfWeek" : undefined, d === input.time ? timePosition : undefined)) continue;
     if (ownsAccompaniment(context, input, d, actual)) continue;
     const event = d === input.time && d.synsem.cont.eventSelections?.[0];
@@ -1422,7 +1430,8 @@ export function signedMemberFactors(context: HpsgClauseContext,
       }
       const member = u?.members[m];
       let ok = !!member && member.sourceRange.start <= start && member.sourceRange.end >= end &&
-        (realizes(context, dep, member.synsem) || !!u && realizesClockList(context, dep, u, m, start, end));
+        (realizes(context, dep, member.synsem, undefined, member.positionCadence) ||
+          !!u && realizesClockList(context, dep, u, m, start, end));
       if (ok && dep.input.antecedent && member) {
         // The two local schedules must still select the same actual
         // Amount and Action, including the original argument bindings.

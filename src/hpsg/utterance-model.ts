@@ -1,6 +1,6 @@
 import type { CanonicalChoice } from "../canonical/course";
 import type { AdviceArgument, AdviceFrame, CanonicalScheduleExpr, EventTiming, TextRange } from "../types";
-import type { HpsgDoseFeature, HpsgInstructionConditionDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
+import type { HpsgDoseFeature, HpsgInstructionConditionDaughter, HpsgSign, HpsgScheduleFeature, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 
 /** Retain the same source and branch identity when a calendar or guard
@@ -19,6 +19,9 @@ export interface HpsgUtteranceMember {
   authored?: false;
   /** Coordinated Time complements governed by one actual Amount daughter. */
   administrationGroup?: string;
+  /** This selected cadence constrains the whole native position group.
+   * Executable member schedules each carry only their own occurrences. */
+  positionCadence?: HpsgScheduleFeature;
   allowance?: CanonicalScheduleExpr["sharedCount"];
   /** Authored clause daughters of one selected timing coordination. */
   daughters?: readonly HpsgUtteranceMember[];

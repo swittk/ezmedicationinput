@@ -124,7 +124,7 @@ type CompleteUtteranceFields = AssertNoMissingFields<
 >;
 type CompleteUtteranceMemberFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtteranceMember,
-    "synsem" | "sourceRange" | "phase" | "authored" | "administrationGroup" | "allowance" |
+    "synsem" | "sourceRange" | "phase" | "authored" | "administrationGroup" | "positionCadence" | "allowance" |
     "daughters" | "daughterLinks" | "choice">
 >;
 type CompleteUtteranceLinkFields = AssertNoMissingFields<
@@ -313,6 +313,7 @@ const K_MEAL_PATTERN = hashKey("mealPattern"), K_MEMBERS = hashKey("members"), K
 const K_ADJUNCTS = hashKey("adjuncts"), K_PENDING = hashKey("pending");
 const K_SYNSEM = hashKey("synsem"), K_PHASE = hashKey("phase"), K_AUTHORED = hashKey("authored");
 const K_ADMIN_GROUP = hashKey("administrationGroup"), K_ALLOWANCE = hashKey("allowance");
+const K_POSITION_CADENCE = hashKey("positionCadence");
 const K_DAUGHTERS = hashKey("daughters"), K_DAUGHTER_LINKS = hashKey("daughterLinks"), K_CHOICE = hashKey("choice");
 const K_PHASE_BOUNDARY = hashKey("phaseBoundary"), K_CADENCE_DONOR = hashKey("cadenceDonor");
 const K_REPLACED_POSITION = hashKey("replacedPosition");
@@ -1315,7 +1316,7 @@ function equalUtteranceMember(a: HpsgUtteranceMember, b: HpsgUtteranceMember): b
   if (a.phase !== b.phase || a.authored !== b.authored ||
       a.administrationGroup !== b.administrationGroup ||
       a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end) return false;
-  if (!equalSynsemMeaning(a.synsem, b.synsem)) return false;
+  if (!equalSynsemMeaning(a.synsem, b.synsem) || !equalScheduleFeature(a.positionCadence, b.positionCadence)) return false;
   if (a.allowance !== b.allowance && !equalStructuredValues(a.allowance, b.allowance)) return false;
   if (a.choice !== b.choice && !equalStructuredValues(a.choice, b.choice)) return false;
   if (!equalPhaseList(a.daughters, b.daughters, equalUtteranceMember)) return false;
@@ -2821,6 +2822,10 @@ export class NativeRelationAdmissionHash {
         let cnt = 3;
         if (m.authored !== undefined) { h = (h + Math.imul(K_AUTHORED ^ hashBool(m.authored), 0x01000193)) >>> 0; cnt++; }
         if (m.administrationGroup !== undefined) { h = (h + Math.imul(K_ADMIN_GROUP ^ hashStr(m.administrationGroup), 0x01000193)) >>> 0; cnt++; }
+        if (m.positionCadence !== undefined) {
+          h = (h + Math.imul(K_POSITION_CADENCE ^ this.hashScheduleFeature(m.positionCadence), 0x01000193)) >>> 0;
+          cnt++;
+        }
         if (m.allowance !== undefined) { h = (h + Math.imul(K_ALLOWANCE ^ hashStructuredValue(m.allowance, this.values), 0x01000193)) >>> 0; cnt++; }
         if (m.daughters !== undefined) { h = (h + Math.imul(K_DAUGHTERS ^ this.hashUtteranceMemberList(m.daughters), 0x01000193)) >>> 0; cnt++; }
         if (m.daughterLinks !== undefined) { h = (h + Math.imul(K_DAUGHTER_LINKS ^ this.hashUtteranceLinkList(m.daughterLinks), 0x01000193)) >>> 0; cnt++; }

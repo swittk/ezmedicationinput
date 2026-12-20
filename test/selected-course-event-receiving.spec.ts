@@ -242,8 +242,9 @@ it.each([displaced, markedDisplaced])(
   } finally { spy.mockRestore(); }
 });
 
-it.each([displaced, markedDisplaced])(
+it.each([displaced, markedDisplaced, displaced.replace(" or ", " and ")])(
   "keeps a resolved displaced Event under its authored conditional Course, not the standing dose: %s", source => {
+  const timing = source.slice(source.indexOf("30 minutes"), -1);
   const result = parseSig(source.slice(0, -1) + " if dizzy.");
   expect(result.meta.leftoverText).toBeFalsy();
   for (const wire of wires(result)) {
@@ -257,10 +258,10 @@ it.each([displaced, markedDisplaced])(
     const graph = rows[0].syntax?.instructionGraph;
     expect(graph?.actions[0].args).toEqual(expect.arrayContaining([
       expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 5, unit: "d" } }),
-      expect.objectContaining({ role: AdviceArgumentRole.Time, text: "30 minutes before breakfast or 1 hour after dinner" })
+      expect.objectContaining({ role: AdviceArgumentRole.Time, text: timing })
     ]));
     expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } }]);
-    expect(formatSig(wire, "long", { locale: "en" })).toContain("30 minutes before breakfast or 1 hour after dinner if dizzy");
+    expect(formatSig(wire, "long", { locale: "en" })).toContain(timing + " if dizzy");
   }
 });
 
@@ -276,3 +277,83 @@ it.each([", then ", ". "])("does not borrow the later explicit recipient across 
     ]);
   }
 });
+
+const distinctPositions = "Take 1 tablet twice daily. Continue for 5 days 30 minutes before breakfast and 1 hour after dinner.";
+
+it.each([
+  [distinctPositions, undefined],
+  [distinctPositions.replace("5 days ", "5 days, "), undefined],
+  ["รับประทาน 1 เม็ดวันละ 2 ครั้ง. กินต่อเนื่อง 5 วัน 30 นาทีก่อนอาหารเช้าและ 1 ชั่วโมงหลังอาหารเย็น", undefined],
+  ["Take 1 tablet twice daily. Persist this medication for 5 days 30 minutes before wardbell and 1 hour after restbell.", {
+    instructionActionMap: { persist: { code: "continue-treatment", display: "Continue treatment",
+      semanticClass: "course", procedural: true, argumentParser: "result", realizer: "result" } },
+    instructionConceptMap: {
+      wardbell: { code: "PROVIDER_BREAKFAST", display: "Clinic bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Breakfast },
+      restbell: { code: "PROVIDER_DINNER", display: "Rest bell", role: AdviceArgumentRole.Time, eventTiming: EventTiming.Dinner }
+    }
+  } satisfies ParseOptions]
+])("selects each measured conjunct once without duplicating the total cadence: %s", (source, options) => {
+  const parsed = parseSig(source, options);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+      row.schedule?.recurrence?.courseLength?.value, row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset, row.choice]))
+      .toEqual([[1, 1, 5, ["ACM"], 30, undefined], [1, 1, 5, ["PCV"], 60, undefined]]);
+    expect(nextDueDosesDetailed(wire, { ...query, limit: 4, eventClock: { ACM: "08:00", PCV: "20:00" } }).map(d => d.time))
+      .toEqual(["2027-01-01T07:30:00+00:00", "2027-01-01T21:00:00+00:00", "2027-01-02T07:30:00+00:00", "2027-01-02T21:00:00+00:00"]);
+  }
+});
+
+it("retains each original total on its own positions across two independently measured Courses", () => {
+  const parsed = parseSig(distinctPositions + " Take 2 capsules twice daily. Continue for 8 days 10 minutes before lunch and 15 minutes after breakfast.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.amounts?.[0].quantity.value, row.schedule?.recurrence?.frequency,
+      row.schedule?.recurrence?.courseLength?.value, row.schedule?.recurrence?.anchors, row.schedule?.recurrence?.offset]))
+      .toEqual([[1, 1, 5, ["ACM"], 30], [1, 1, 5, ["PCV"], 60], [2, 1, 8, ["ACD"], 10], [2, 1, 8, ["PCM"], 15]]);
+  }
+});
+
+it("presents an actual count contradiction for review rather than scheduling either measured displacement", () => {
+  const parsed = parseSig(distinctPositions.replace("twice daily", "once daily"));
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.warnings.some(warning => warning.includes("frequency-clock-count-conflict"))).toBe(true);
+  for (const wire of wires(parsed)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["ACM", "PCV"], courseLength: { value: 5 } });
+    expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
+    expect(() => nextDueDosesDetailed(wire, { ...query, eventClock: { ACM: "08:00", PCV: "20:00" } }))
+      .toThrowError(expect.objectContaining({ code: "frequency-clock-count-conflict" }));
+  }
+});
+
+it("keeps actual combination counts constant as the typed position vector grows", () => {
+  const options: ParseOptions = { instructionActionMap: {} };
+  for (let i = 0; i < 128; i++)
+    options.instructionActionMap!["other-course-action-" + i] = {
+      code: "other-" + i, display: "Unused", semanticClass: "prepare", procedural: true
+    };
+  const terms = ["15 minutes before breakfast", "20 minutes before lunch", "1 hour after dinner", "80 minutes after breakfast",
+    "15 minutes before bedtime", "50 minutes before dinner", "40 minutes after lunch", "90 minutes after dinner"];
+  const offsets = [15, 20, 60, 80, 15, 50, 40, 90];
+  let count: number[] | undefined;
+  for (const width of [2, 4, 8]) for (const registered of [undefined, options]) {
+    observations.length = 0;
+    const parsed = parseSig("Take 1 tablet " + width + " times daily. Continue for 5 days " + terms.slice(0, width).join(" and ") + ".", registered);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const rows = importCanonicalCourse(parsed.meta.canonical.course!).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => [row.schedule?.recurrence?.frequency, row.schedule?.recurrence?.offset, row.choice]))
+      .toEqual(offsets.slice(0, width).map(offset => [1, offset, undefined]));
+    const next = [0, 0];
+    for (const observed of observations) {
+      next[0] += observed.constructivePairs;
+      next[1] += observed.requestActivationReads;
+    }
+    expect(next[0]).toBeGreaterThan(0);
+    if (count) expect(next).toEqual(count);
+    else count = next;
+  }
+}, 30000);
