@@ -4921,9 +4921,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     (!duration || durationIndex !== undefined && durationIndex >= targetEnd) && !c.conditionalTail
       ? relationHasGrammarFeature(c.relation, "timeComplement")
         ? timeArgumentFromParts(parts, relIndex + 1, targetEnd, input, true, options, true) ??
+          // A governor can select both a Time and a companion. If no actual
+          // Time was found, leave an unregistered companion as authored text.
           argumentFromParts(parts, relIndex + 1, targetEnd, input,
-            location ? AdviceArgumentRole.Site : AdviceArgumentRole.Time, options,
-            permitsCriterion ? AdviceArgumentRole.Result : undefined)
+            location ? AdviceArgumentRole.Site :
+              relationHasGrammarFeature(c.relation, "accompanimentComplement") ? undefined : AdviceArgumentRole.Time,
+            options, permitsCriterion ? AdviceArgumentRole.Result : undefined)
         // A temporal event nominal remains an Activity; it never becomes an
         // executable clock or steals its governor's preceding object.
         : relationHasSemanticClass(c.relation, "temporal") &&
