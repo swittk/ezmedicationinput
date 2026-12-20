@@ -4,6 +4,7 @@ import { emptyNegativeWithholding } from "./withholding-source";
 import { unmeasuredProcedureRecipient, closedIndependentProcedure, closedOperand } from "./operand-closure";
 import { getDoseQuantityUnit } from "../maps";
 import { unresolvedAuthoredTime } from "./schedule-recurrence";
+import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
 import { ProhibitionSlot } from "./signature";
 import { initialConditionTarget, medicationLimit, conditionCanCloseMarker, plainScopeTarget } from "./condition-source";
@@ -2811,7 +2812,14 @@ function unmeasuredMethodMannerPort(sign: HpsgSign, context?: HpsgClauseContext)
   const actions = valence.instructionActions;
   if (head.dose || head.schedule || method?.headClass !== "administration" ||
       !method.procedureHead && (!method.verb || method.doseReference) || !method.sourceRange || actions?.length !== 1) return;
-  const frame = actions[0], arg = frame.args.length === 1 ? frame.args[0] : sign.span.start ? mannerBeforeSelectedSite(frame) : undefined;
+  const frame = actions[0], arg = frame.args.length === 1 ? frame.args[0] : mannerBeforeSelectedSite(frame);
+  // An initial Method can close its selected Manner and Site before a
+  // separator. A contiguous following cadence belongs to the application.
+  if (arg && frame.args.length > 1 && !sign.span.start) {
+    if (!context) return;
+    const end = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", frame.span.end, sign.span.end);
+    if (end >= context.limit || context.tokens[end].kind !== LexKind.Separator) return;
+  }
   const span = arg?.span;
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
       !arg || !span || arg.role !== AdviceArgumentRole.Manner || frame.args.length === 1 && span.end !== frame.span.end ||
