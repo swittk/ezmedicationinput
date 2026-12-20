@@ -5,8 +5,8 @@ import { registeredNativeDaughter } from "./daughter-relation";
 import { joinIndependentOperands } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
 import { selectHpsgConstruction } from "./constructions";
-import { eventDaughterRelation, fixedMealOperand, lexicalEventComplement, localPositionBoundary } from "./event-constituents";
-import { unboundConjunctiveClockPositions } from "./action-scope";
+import { eventDaughterRelation, eventNominalValence, fixedMealOperand, lexicalEventComplement, localPositionBoundary, type HpsgEventNominal } from "./event-constituents";
+import { adjacentProhibitionStart, unboundConjunctiveClockPositions } from "./action-scope";
 import type { scalarEventAt as scalarEventLookup } from "./utterance";
 import type { ForestSpanAdmission } from "./constraint-forest";
 import { scalarUnificationConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint } from "./guarded-directive-domains";
@@ -256,15 +256,18 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
       // Only a complete original schedule may remain outside the selected
       // argument. A relative, restriction or another unclosed source can
       // still depend on the final operand rather than the whole list.
-      let clock = false;
+      let clock = false, open = false;
       for (const { sign } of rows[at] ?? []) {
         if (sign && lexicalCompanionTime(sign) && context.tokens[sign.span.end - 1].sourceEnd === islandEnd) clock = true;
         else if (eventRule && sign?.type === "event-complement-phrase" &&
             context.tokens[sign.span.end - 1].sourceEnd === islandEnd &&
             closedPlainEvent(scalarEventAt, context, rows, at, sign.span.end, "terminal")?.term === sign) adjunct = sign;
-        else if (sign?.type !== "event-head-sign") return;
+        else if (sign?.type !== "event-head-sign") {
+          if (!sign || !eventRule || adjacentProhibitionStart(sign) === undefined) return;
+          open = true;
+        }
       }
-      if (!clock && !adjunct) return;
+      if (!clock && !adjunct || clock && open) return;
       break;
     }
     const marker = link?.synsem.cont.coordinationMarker;
@@ -403,7 +406,8 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
   const localPosition = mode === "position";
   const allowUnowned = mode === "terminal";
   const row = rows[at];
-  if (!row || row.length < 2 || !localPosition && row.length !== 2) return;
+  if (!row || row.length < 2 || !mode && row.length !== 2) return;
+  let prefixes: Set<HpsgEventNominal> | undefined;
   let head: HpsgSign | undefined, term: HpsgSign | undefined, noun: HpsgSign | undefined;
   for (const {sign} of row) {
     if (!sign) return;
@@ -412,6 +416,14 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
     else if (syntax?.kind === "phrase" && syntax.selection.kind === "complement" &&
         (syntax.selection.representation === "schedule" || allowUnowned && syntax.selection.representation === "instruction") &&
         syntax.selection.daughters.length === 1 && syntax.selection.timing?.arguments.length === 1 && !term) term = sign;
+    else if (allowUnowned && syntax?.kind === "phrase" && adjacentProhibitionStart(sign) !== undefined &&
+        syntax.selection.daughters.length === 1 && sign.span.end < hi && !sign.warnings?.length &&
+        !sign.selectedScheduleDaughters?.length && only(sign.synsem.head) && only(sign.synsem.valence) &&
+        only(sign.synsem.cont, "eventSyntax") && (!sign.synsem.nonlocal || only(sign.synsem.nonlocal))) {
+      const nominal = syntax.selection.daughters[0].nominal;
+      if (nominal.end !== sign.span.end || prefixes?.has(nominal)) return;
+      (prefixes ??= new Set()).add(nominal);
+    }
     else if (!localPosition || sign.type !== "instruction-sign" && sign.type !== "connector-sign") return;
   }
   if (!head || !term || head.span.end >= term.span.end) return;
@@ -436,9 +448,35 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
           event.daughters[0].nominalRelation) !== relation.kind) return;
   }
   const operand = event.daughters[0].nominal, compound = localPosition && fixedMealOperand(context, operand);
+  const syntaxHead = head.synsem.cont.eventSyntax;
+  if (syntaxHead?.kind !== "head") return;
+  // A partial lexical Event can remain open on a registered multiword noun.
+  // Check every interior lexical port; a real Action or a composable pair
+  // leaves this source in the full native chart. A pure, still-open prefix
+  // cannot modify preceding Sites: its actual target is a *following* Action.
+  const interior = allowUnowned && event.representation === "instruction" && head.span.end + 1 < term.span.end
+    ? eventDaughterRelation(context) : undefined;
   for (let i = at + 1; i < term.span.end; i++) for (const {sign} of rows[i] ?? []) {
     if (!sign) return;
     const syntax = sign.synsem.cont.eventSyntax;
+    if (interior) {
+      const s = sign.synsem;
+      if (i < head.span.end || sign.span.end > term.span.end || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+          !only(s.head) || !only(s.valence) || !only(s.cont, "eventSyntax") || s.nonlocal && !only(s.nonlocal)) return;
+      if (syntax?.kind === "nominal") {
+        if (syntax.nominal.action || syntax.nominal.actionSynsem) return;
+        if (i === head.span.end && sign.span.end === term.span.end) {
+          if (noun) return;
+          noun = sign;
+        } else if (i === head.span.end) {
+          const receipt = eventNominalValence(syntaxHead.heads, syntax.nominal);
+          if (receipt === "complement" || receipt === "condition" && !prefixes?.delete(syntax.nominal)) return;
+        }
+      } else if (syntax?.kind !== "modifier" || syntax.article) return;
+      if (sign.span.end < term.span.end) for (const { sign: right } of rows[sign.span.end] ?? [])
+        if (!right || interior.admits(interior.left(sign), interior.right(right))) return;
+      continue;
+    }
     if (i === head.span.end && sign.span.end === term.span.end) {
       if (syntax?.kind === "nominal" && !noun) { noun = sign; continue; }
       // A stock nominal can also supply an ungoverned schedule. The existing
@@ -464,7 +502,7 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
         !valence.temporal || !only(valence.temporal, "eventAnchors") || anchors?.length !== 1 || anchors[0].event !== part ||
         !only(cont, "clauseKind")) return;
   }
-  if (!noun || lexicalEventComplement(context, head, noun) !== term ||
+  if (prefixes?.size || !noun || lexicalEventComplement(context, head, noun) !== term ||
       context.clinicalCache.eventDaughters?.observations?.has(term)) return;
   return { head, term, noun };
 }

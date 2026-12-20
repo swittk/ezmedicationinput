@@ -1490,6 +1490,19 @@ function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean
         nominal.argument?.role === AdviceArgumentRole.Time;
   return true;
 }
+/** The native head's necessary nominal valence: only a still-open opaque
+ * predicate can be selected without the ordinary governed noun features. */
+export function eventNominalValence(heads: readonly HpsgEventHead[], nominal: HpsgEventNominal): "condition" | "complement" | undefined {
+  const head = heads[0];
+  if (heads.length === 1 && (head.relation === "before" || head.relation === "after") &&
+    !head.quantity && !head.recurring && !head.cadence && !head.unresolved &&
+    nominal.kind === "opaque" && !nominal.argument && !nominal.adjuncts?.length &&
+    !nominal.action && !nominal.actionSynsem && !nominal.locations?.length &&
+    !nominal.siteValence && !nominal.administrationRange) return "condition";
+  for (const governor of heads) if (!acceptsNominal(governor, nominal)) return;
+  return "complement";
+}
+
 function asComplements(value: HpsgEventSyntax): readonly HpsgEventComplement[] | undefined {
   if (value.kind === "phrase") return value.selection.daughters;
   if (value.kind === "nominal") return [{
@@ -3583,12 +3596,8 @@ function deduceEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   }
   if (l.kind === "head" && r.kind === "nominal") {
     const head = l.heads[0];
-    const openCondition = l.heads.length === 1 && (head.relation === "before" || head.relation === "after") &&
-      !head.quantity && !head.recurring && !head.cadence && !head.unresolved &&
-      r.nominal.kind === "opaque" && !r.nominal.argument && !r.nominal.adjuncts?.length &&
-      !r.nominal.action && !r.nominal.actionSynsem && !r.nominal.locations?.length &&
-      !r.nominal.siteValence && !r.nominal.administrationRange;
-    if (!openCondition && !l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
+    const valence = eventNominalValence(l.heads, r.nominal);
+    if (!valence) return;
     if (l.heads.length === 1 && head.relation === "with" && splitsFixedMeal(context, r.nominal)) return undefined;
     // A registered headed nominal (for example AFTER + the first dose)
     // already has a lexical owner. Its separate material adjunct must not
@@ -3603,7 +3612,7 @@ function deduceEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
     }));
     const selected = selection(context, left.span.start, right.span.end, daughters,
       l.heads.length > 1 ? "relation-coordination" : "complement", l.coordination);
-    if (openCondition) selected.representation = "condition";
+    if (valence === "condition") selected.representation = "condition";
     return eventMother(context, left, l.heads.length > 1
       ? "event-coordination-phrase" : "event-complement-phrase", { kind: "phrase", selection: selected });
   }

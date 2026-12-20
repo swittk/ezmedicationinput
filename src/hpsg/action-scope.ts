@@ -2464,6 +2464,13 @@ function isSafetyScopeTarget(frame: AdviceFrame): boolean {
     intrinsicActionDirective(frame)?.safetyScopeTarget === true;
 }
 
+/** An unresolved Event predicate can take only an explicit prohibition at
+ * its following token boundary. No Action to its left can satisfy that port. */
+export function adjacentProhibitionStart(sign: HpsgConditionInput): number | undefined {
+  const event = sign.synsem.cont.eventSyntax;
+  return event?.kind === "phrase" && event.selection.representation === "condition" ? sign.span.end : undefined;
+}
+
 /** A closed fronted Activity and its actual following procedural head form a
  * condition. The original event and action remain the construction daughters. */
 export function selectedActivityCondition(
@@ -2473,7 +2480,7 @@ export function selectedActivityCondition(
   const syntax = eventSign.synsem.cont.eventSyntax;
   if (syntax?.kind !== "phrase" || syntax.selection.daughters.length !== 1) return undefined;
   const event = syntax.selection, daughter = event.daughters[0];
-  const open = event.representation === "condition";
+  const following = adjacentProhibitionStart(eventSign), open = following !== undefined;
   if ((!daughter.nominal.temporalActivity && !open) || daughter.quantity ||
       (daughter.relation !== "before" && daughter.relation !== "after")) return undefined;
   const actions = targetSign.synsem.valence.instructionActions;
@@ -2492,7 +2499,7 @@ export function selectedActivityCondition(
     return frame.span.start === first.sourceStart && frame.span.end <= last.sourceEnd &&
       directive?.explicit && directive.head.start > frame.span.start &&
       (!open || frame.polarity === AdvicePolarity.Negate && !directive.dependent &&
-        eventSign.span.end === targetSign.span.start);
+        following === targetSign.span.start);
   });
   if (!owner) return undefined;
   const scope = selectedActionScope(event.source, actions, targetSign.synsem.head.dose,

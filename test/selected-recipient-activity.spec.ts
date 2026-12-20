@@ -54,11 +54,11 @@ it("keeps a shared Activity on a real anatomical disjunction without manufacturi
 });
 
 
-it("keeps every ordered alternative when one registered external Activity times a shared dose", () => {
+it.each(["roundbell", "station round", "ward station round", "clinic patrol"])("keeps every ordered alternative when registered Activity %s times a shared dose", name => {
   const sites = ["left arm", "right knee", "left foot", "right arm", "left knee", "right foot", "left arm", "right knee"];
   const text = sites.map(site => "to skin on " + site).join(" or ");
-  const parsed = parseSig("Apply 1 g " + text + " before roundbell.", { instructionConceptMap: {
-    roundbell: {code: "round", display: "ward round", role: AdviceArgumentRole.Activity,
+  const parsed = parseSig("Apply 1 g " + text + " before " + name + ".", { instructionConceptMap: {
+    [name]: {code: "round", display: "ward round", role: AdviceArgumentRole.Activity,
       coding: {system: "urn:clinic", code: "visit-round"}}
   } });
   expect(parsed.meta.leftoverText).toBeUndefined();
@@ -86,6 +86,18 @@ it("keeps different measured alternatives and attaches the external Activity onl
     expect(rows.map(row => [row.amounts[0].quantity?.value, row.siteSpatialRelation?.targetText,
       row.schedule?.recurrence?.activityTiming?.map(t => t.activity?.coding?.code) ?? []])).toEqual([
       [1, "left arm", []], [2, "right knee", ["129002005"]]
+    ]);
+  }
+});
+
+
+it("keeps two independently measured recipients and their distinct registered temporal references", () => {
+  const source = "Apply 1 g to skin on left arm before station round OR apply 2 g to skin on right knee after bathing.";
+  for (const wire of publications(source, provider)) {
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => [r.amounts[0].quantity?.value, r.siteSpatialRelation?.targetText,
+      r.schedule?.recurrence?.activityTiming?.map(a => [a.relation, a.activity?.coding?.code])])).toEqual([
+      [1, "left arm", [["before", "visit-round"]]], [2, "right knee", [["after", "129002005"]]]
     ]);
   }
 });
