@@ -46,3 +46,24 @@ it("does not detach a condition from an otherwise complete follow-up prefix", ()
     expect(rows[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
   }
 });
+
+it.each([
+  [",", "call the clinic", "call", "if"],
+  [";", "notify your doctor", "notify", "unless"]
+])("keeps the condition after %s on %s without conditioning the tablet", (delimiter, tail, lemma, relation) => {
+  const parsed = parseSig(`Take 1 tablet at 09:00${delimiter} ${tail} ${relation} dizzy.`);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+    const copy = JSON.parse(JSON.stringify(wire)) as typeof wire;
+    const rows = importCanonicalCourse(copy).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual([lemma]);
+    expect(graph.relations?.filter(item => item.kind === "if" || item.kind === "unless"))
+      .toMatchObject([{ kind: relation, toActionIndex: 0, condition: { coding: { code: "404640003" } } }]);
+    const from = "2027-01-01T00:00:00Z";
+    const due = nextDueDosesDetailed(copy, { from, orderedAt: from, timeZone: "UTC", limit: 1 });
+    expect(due.map(item => [item.time.slice(11, 16), item.administration.amounts?.[0].quantity?.value]))
+      .toEqual([["09:00", 1]]);
+  }
+});

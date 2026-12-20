@@ -1535,7 +1535,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly courseQualifier?: true;
   readonly boundedRecurrence?: true;
   /** A leading Then or a sentence delimiter selecting a guarded, Amount-free Action. */
-  readonly sequencedDirective?: "explicit" | "guarded";
+  readonly sequencedDirective?: "explicit" | "guarded" | "coordinated";
   readonly administrationMeasure?: "local" | "marked";
   readonly positionedTime?: true;
   /** A complete registered clock interval, including an explicitly unresolved one. */
@@ -6099,7 +6099,11 @@ export function composeScopePredicateConstraint(
     target.kind === "scalar-unification" && target.members === 1 &&
     (target.independentAdvice || isolatedTarget && leftPredicate && target.followUp) &&
     (target.procedureCadence === "owner" || target.procedureCadence === "bound");
-  if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !(fronted && target.followUp) &&
+  const localFollowUp = target.followUp && (fronted ||
+    !leftPredicate && predicate.clinical && predicate.localPredicate && !predicate.marked && !predicate.leadingDelimiter &&
+    target.kind === "scalar-unification" && target.members === 1 && target.procedureCadence === "owner" &&
+    !target.schedule && !target.prn && !target.signedNegative);
+  if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !localFollowUp &&
       !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
   if (target.warningPredicateTarget && !predicate.executable) return;
   if (!nominalNeed && (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable)) return;
@@ -7810,7 +7814,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "right") return;
         const body = scalarConstraint(mark.motherType, b.traits | SIGN_TRAIT_BITS.marked, false, false,
           false, false, b.clause, b.members, measureDelimiter.owned + b.owned, false, end - start, false);
-        const sequencedDirective = measureDelimiter.implicit ? "guarded" as const : "explicit" as const;
+        const sequencedDirective = !measureDelimiter.implicit ? "explicit" as const :
+          measureDelimiter.coordinates && b.followUp ? "coordinated" as const : "guarded" as const;
         const key = body.key + "|sequenced-directive:" + sequencedDirective;
         return { ...body, sequencedDirective, key, countFreeKey: key };
       }
@@ -7824,13 +7829,18 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           (!(slots & RepeatFields.Cadence) || slots & RepeatFields.Need);
         const interval = a.members === 1 && slots && (counted || slots & RepeatFields.ClosedInterval) &&
           !(slots & (RepeatFields.Marked | RepeatFields.Attached)) ? slots : undefined;
-        const standing = b.sequencedDirective === "guarded" && a.schedule && !a.directiveScope;
+        const standing = b.sequencedDirective !== "explicit" && a.schedule && !a.directiveScope;
         if (interval || (a.boundedRecurrence || standing) && boundedRecurrenceBody(a)) {
-          const schema = selectSchema(a.traits, b.traits);
-          if (schema?.construction.kind !== "procedure-sequence" || schema.construction.operation !== "unify") return;
+          // Only an actual coordinated Action restores the marker bit
+          // omitted from scalar traits. Preserve the selected operation
+          // through execution, including when both readings carry Then.
+          const coordinated = b.sequencedDirective === "coordinated";
+          const schema = selectSchema(a.traits, coordinated ? b.traits | SIGN_TRAIT_BITS["marked-action"] : b.traits);
+          if (schema?.construction.kind !== (coordinated ? "coordination" : "procedure-sequence") ||
+              schema.construction.operation !== (coordinated ? "coordinate-actions" : "unify")) return;
           // A lexical Repeat can close its own sequel before the originating
           // Dose supplies its Amount. The contrasting measured phrase owns it already.
-          const phrase = scalarConstraint(schema.motherType, interval ? a.traits | b.traits : a.traits,
+          const phrase = scalarConstraint(schema, interval ? a.traits | b.traits : a.traits,
             a.route, a.schedule, a.prn, a.cycle, a.clause, a.members + b.members, a.owned + b.owned,
             !interval, a.sourceWidth + b.sourceWidth, false);
           return interval ? repeatState(phrase, interval) : phrase;

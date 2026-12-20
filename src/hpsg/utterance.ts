@@ -26370,7 +26370,7 @@ function sequencedDirectiveSource(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
   const source = scalarProcedureSource(active);
   if (!source?.sequencedDirective || right.stage !== "scalar-source") return;
-  if (source.sequencedDirective === "guarded")
+  if (source.sequencedDirective !== "explicit")
     return (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
       guardedSequenceAdvice(right.source) ? source : undefined;
   return left.stage === "sequence-marker" && !left.pending.implicit && right.source.declaredSafetyScope ? source : undefined;
