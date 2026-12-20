@@ -1032,6 +1032,11 @@
     "*",
     "total"
   ],
+  "presentationMultiplierTokens": [
+    "x",
+    "*",
+    "×"
+  ],
   "countConnectorWords": [
     "a",
     "an",

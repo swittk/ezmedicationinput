@@ -450,6 +450,8 @@ export const COMPACT_LIST_SEPARATORS = setOf(source.compactListSeparators);
 export const ALTERNATE_INTERVAL_QUANTITIES = setOf(source.alternateIntervalQuantities);
 export const EVERY_INTERVAL_TOKENS_DATA = setOf(source.everyIntervalTokens);
 export const COUNT_MARKER_TOKENS_DATA = setOf(source.countMarkerTokens);
+/** Multipliers between an administered count and a product strength. */
+export const PRESENTATION_MULTIPLIER_TOKENS = setOf(source.presentationMultiplierTokens);
 export const COUNT_CONNECTOR_WORDS_DATA = setOf(source.countConnectorWords);
 /** Restrictive supplemental-quantity modifiers shared by dose and action NPs. */
 export const SUPPLEMENTAL_DOSE_MODIFIERS = new Set(

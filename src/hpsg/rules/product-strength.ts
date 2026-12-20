@@ -2,7 +2,7 @@ import { actionMatchAt } from "../../instruction-action-parser";
 import { signFeatureStructure } from "../feature-structure";
 import { getDoseUnitKind } from "../../unit-lexicon";
 import { getUnitCategory } from "../../utils/units";
-import { attachedNumberUnitAt } from "../lexical-classes";
+import { attachedNumberUnitAt, normalizeTokenLower, PRESENTATION_MULTIPLIER_TOKENS } from "../lexical-classes";
 import { productStrength } from "../lexical-classes.json";
 import { directDoseUnitAfter, doseNumberValue, dottedDoseUnitAt, clinicalMassTerm, normalizeClinicalDoseUnit, quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgClauseContext } from "../rule-context";
@@ -88,6 +88,11 @@ export function countedStrengthPresentation(
 ): HpsgSign | undefined {
   if (first + 1 >= context.limit || !(typeof count === "number" ? count > 0 :
       count.low !== undefined && count.low > 0 && count.high !== undefined && count.high >= count.low)) return;
+  const multiplier = context.tokens[first];
+  if (PRESENTATION_MULTIPLIER_TOKENS.has(normalizeTokenLower(multiplier))) {
+    if (first + 2 >= context.limit || !quantityTokenAvailable(context, first)) return;
+    first++;
+  }
   const next = context.tokens[first];
   if (!next || !/^[.0-9]/u.test(next.sourceText ?? next.original)) return;
   const end = strengthEnd(context, first, false);
