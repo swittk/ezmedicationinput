@@ -540,6 +540,15 @@ function independentInstructionOperand(sign: HpsgSign, context: HpsgClauseContex
     !cont.clinicalAdjunct && !cont.eventSelections?.length &&
     selectedActionOwnsMethod(action, method) && closed(sign);
 }
+function measuredSiteBefore(owner: AdviceFrame, range: TextRange): TextRange | undefined {
+  let precedingSite: TextRange | undefined;
+  for (const arg of owner.args) {
+    if (!typedMeasuredSiteArgument(arg) || !arg.span || arg.span.end > range.start) continue;
+    if (precedingSite) { precedingSite = undefined; break; }
+    precedingSite = arg.span;
+  }
+  return precedingSite;
+}
 function administration(sign: HpsgSign | NativeUnificationSource): boolean {
   const s = nativeSourceMeaning(sign);
   if ("producing" in s || !administrationDaughter(s)) return false;
@@ -547,9 +556,11 @@ function administration(sign: HpsgSign | NativeUnificationSource): boolean {
   const { head, valence } = s;
   // A Method can select its Amount before the intervening complement arrives.
   // This daughter ends at the Amount; it is not yet a completed member.
-  // A gap in a later adjunct is not a gap in the selected dose.
+  // A selected Site has its own binding equation and remains available
+  // on the original Action even before its Site daughter joins.
   if (head.method && head.dose?.actionBinding && sign.tokens.length < sign.span.end - sign.span.start &&
-      sourceLast(sign.tokens)?.sourceEnd === head.dose.actionBinding.argument.span?.end) return false;
+      head.dose.actionBinding.argument.span && sourceLast(sign.tokens)?.sourceEnd === head.dose.actionBinding.argument.span.end &&
+      !measuredSiteBefore(head.dose.actionBinding.frame, head.dose.actionBinding.argument.span)) return false;
   if (head.method && valence.instructionActions?.some(frame =>
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
@@ -26273,12 +26284,7 @@ function detachedAmountObservation(sign: HpsgSign, context?: HpsgClauseContext):
   const owner = binding.administration ?? binding.frame;
   const ownerRange = owner.span;
   const objectEnd = measuredNominal ? undefined : selectedDoseObjectEnd(owner, binding.argument);
-  let precedingSite: TextRange | undefined;
-  if (!measuredNominal && objectEnd === undefined) for (const arg of owner.args) {
-    if (!typedMeasuredSiteArgument(arg) || !arg.span || arg.span.end > range.start) continue;
-    if (precedingSite) { precedingSite = undefined; break; }
-    precedingSite = arg.span;
-  }
+  const precedingSite = measuredNominal || objectEnd !== undefined ? undefined : measuredSiteBefore(owner, range);
   const priorComplementEnd = objectEnd ?? (measuredNominal || precedingSite ? undefined :
     coveredDoseComplementEnd(owner, binding.argument, context?.tokens[sign.span.start - 1]?.sourceEnd));
   return { stage: "detached-amount", doseRange: range, literalAmount: value, priorComplementEnd, precedingSite,
