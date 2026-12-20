@@ -1516,7 +1516,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly attachedInstructionAdjunct?: "event" | "purpose" | "note";
   readonly eventTail?: EventTail;
-  readonly nestedAdministration?: { readonly bound?: true; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
+  readonly nestedAdministration?: { readonly bound?: true; readonly measured: boolean; readonly source: TextRange; readonly actions: number; readonly schedule: boolean };
   readonly governedActivity?: { readonly stage: "operand" | "selected"; readonly actions: number };
   readonly localArgument?: LocalArgumentPort;
   readonly materialValence?: MaterialValencePort & { readonly amount: TextRange };
@@ -3714,7 +3714,10 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
   const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
     0, owned, true, sign.tokens.length, false);
   const key = scalar.key + "|local-procedure-activity:" + event.daughters.length;
-  return { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" };
+  const activity = { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const };
+  // One Event can be both procedure-local and a reference to another
+  // source Action. Receiving the first role must not hide the second.
+  return nominal.actionSynsem ? nestedAdministrationOperand(sign, activity) ?? activity : activity;
 }
 
 /** A selected Event whose instruction row is still governed by its
@@ -5651,23 +5654,26 @@ export function closedInstructionEvent(sign: HpsgSign): HpsgEventSelection | und
   return event;
 }
 
-function nestedAdministrationOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+function nestedAdministrationOperand(sign: HpsgSign, existing?: ScalarUnificationConstraint): ScalarUnificationConstraint | undefined {
   const event = closedInstructionEvent(sign);
   if (!event || event.kind !== "complement" || event.daughters.length !== 1) return;
   const daughter = event.daughters[0], nominal = daughter.nominal, inner = nominal.actionSynsem;
-  const dose = inner?.head.dose;
-  if (!inner || !dose || dose.defaulted || dose.attachmentClass === "procedure" ||
-      (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) ||
-      daughter.quantity || daughter.timing || daughter.unresolved ||
-      !nominal.administrationRange && (!nominal.action || !dose.actionBinding || dose.actionBinding.preparation)) return;
-  const owned = scalarSourceOwned(sign);
+  if (!inner || (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) ||
+      daughter.quantity || daughter.timing || daughter.unresolved) return;
+  const dose = inner.head.dose, action = nominal.action, site = inner.valence.site;
+  if (dose) {
+    if (dose.defaulted || dose.attachmentClass === "procedure" ||
+        !nominal.administrationRange && (!action || !dose.actionBinding || dose.actionBinding.preparation)) return;
+  } else if (!action || !site?.actionOwner || selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
+      !inner.head.method || !selectedActionOwnsMethod(action, inner.head.method) || !selectsCompleteSite(action, site)) return;
+  const owned = existing?.owned ?? scalarSourceOwned(sign);
   if (owned === undefined) return;
-  const value = closedInstructionOperand(sign) ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+  const value = existing ?? closedInstructionOperand(sign) ?? scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     sign.synsem.cont.clauseKind, 0, owned, true, sign.tokens.length, false);
   const actions = nominal.action ? 1 : 0, schedule = !!inner.head.schedule;
   const key = value.key + "|nested-administration:" + event.source.start + ":" + event.source.end +
-    ":" + actions + ":" + Number(schedule);
-  return { ...value, nestedAdministration: { source: event.source, actions, schedule }, key, countFreeKey: key };
+    ":" + actions + ":" + Number(schedule) + ":" + Number(!!dose);
+  return { ...value, nestedAdministration: { source: event.source, actions, schedule, measured: !!dose }, key, countFreeKey: key };
 }
 
 export function ownsAdministrationNote(sign: HpsgSign, context?: HpsgClauseContext): boolean {
@@ -7953,7 +7959,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
         if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
             selected.construction.headSide !== "left") return;
-        const value = scalarConstraint(selected, a.traits | SIGN_TRAIT_BITS.dose,
+        // Carry the original activity receipt as well: an explicit Then can
+        // still introduce its own Action rather than bind this nested one.
+        const activity = a.kind === "scalar-unification" && b.localProcedureActivity === "open"
+          ? composeScalarConstraintFields(a, b, context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd, true) : undefined;
+        const value = activity ?? scalarConstraint(selected, nested.measured ? a.traits | SIGN_TRAIT_BITS.dose : a.traits,
           false, nested.schedule, false, false, "administration", a.members + nested.actions, a.owned + b.owned,
           true, end - start, false);
         const key = value.key + "|nested-administration-bound:" + nested.source.start + ":" + nested.source.end;
