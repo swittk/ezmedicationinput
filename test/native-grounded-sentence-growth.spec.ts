@@ -497,3 +497,66 @@ it("folds measured conjunctions with independently authored shared advice withou
     expect(large - medium, metrics[i]).toBeLessThanOrEqual(2 * (medium - small) + 3);
   }
 }, 30_000);
+
+it("does not revisit scalar interior spans across a proved measured alternative", () => {
+  const unrelated: NonNullable<ParseOptions["instructionActionMap"]> = {};
+  for (let i = 0; i < 128; i++) {
+    const id = "unrelated-calendar-choice-action-" + i;
+    unrelated[id] = { code: id, display: id, semanticClass: "observe", procedural: true,
+      definesDose: false, argumentParser: "object-duration", realizer: "object-duration" };
+  }
+  const baseline: number[][] = [];
+  for (const [expanded, instructionActionMap] of [undefined, unrelated].entries()) {
+    let depth = 0;
+    for (const width of [1, 2, 4, 8]) {
+      const clauses = ["Take 6 tablets at 05:00."];
+      for (let i = 0; i < width; i++) {
+        clauses.push(i % 2 ? "At 09:00, do not rub or rinse." : "At 08:00, do not crush or chew.",
+          "Take " + (i * 2 + 1) + " tablets at 20:00 on Wednesdays or take " +
+          (i * 2 + 2) + " tablets at 21:00 on Mondays.");
+      }
+      observations.length = 0;
+      const parsed = parseSig(clauses.join(" "), instructionActionMap ? { instructionActionMap } : undefined);
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      let edges = 0, pairs = 0, receives = 0;
+      for (const stats of observations) {
+        edges += stats.edges;
+        pairs += stats.constructivePairs;
+        receives += stats.receiverRowPairs;
+      }
+      // The parent need not build all cross-branch scalar variants: it
+      // receives actual original branches without discarding alternatives.
+      expect(pairs).toBeLessThan(65 * width);
+      if (expanded) expect([edges, pairs, receives]).toEqual(baseline[depth]);
+      else baseline.push([edges, pairs, receives]);
+      depth++;
+      for (const projection of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+        const rows = importCanonicalCourse(JSON.parse(JSON.stringify(projection))).stages.flatMap(stage => stage.administrations);
+        expect(rows).toHaveLength(2 * width + 1);
+        expect(rows[0].schedule?.recurrence?.clocks).toEqual(["05:00:00"]);
+        expect(rows[0].choice).toBeUndefined();
+        const groups = new Set<string>();
+        for (let i = 0; i < width; i++) {
+          const left = rows[i * 2 + 1], right = rows[i * 2 + 2];
+          expect(left.amounts?.[0].quantity.value).toBe(i * 2 + 1);
+          expect(right.amounts?.[0].quantity.value).toBe(i * 2 + 2);
+          expect(left.schedule?.recurrence?.dayOfWeek).toEqual(["wed"]);
+          expect(right.schedule?.recurrence?.dayOfWeek).toEqual(["mon"]);
+          expect(left.choice!.groupId).toBe(right.choice!.groupId);
+          expect(left.choice!.branchId).not.toBe(right.choice!.branchId);
+          groups.add(left.choice!.groupId);
+          for (const row of [left, right]) {
+            const warnings = row.syntax?.instructionGraph?.actions;
+            expect(warnings?.map(action => [action.predicate.lemma, action.polarity,
+              action.args.filter(arg => arg.role === "time").map(arg => arg.normalized)])).toEqual(
+              (i % 2 ? ["rub", "rinse"] : ["crush", "chew"]).map(verb => [verb, "negate", [i % 2 ? "09:00:00" : "08:00:00"]])
+            );
+          }
+        }
+        expect(groups.size).toBe(width);
+      }
+    }
+  }
+  for (let i = 0; i < baseline[0].length; i++)
+    expect(baseline[3][i] - baseline[2][i]).toBeLessThanOrEqual(2 * (baseline[2][i] - baseline[1][i]) + 3);
+}, 30_000);

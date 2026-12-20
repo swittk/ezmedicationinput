@@ -14429,6 +14429,7 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
     return found;
   }
+  let choiceBounds: { interior: Int32Array; frontier: Int32Array; closed: Uint8Array } | undefined;
   const adjustments = new Map<number, LocalAdjustmentGround>();
   const last = starts[context.limit - 1]?.[0]?.sign;
   const terminal = last && terminalDelimiter(last) ? last : undefined;
@@ -14488,6 +14489,20 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     const measuredChoice = !coordinate && !signed && !positionChoice && !adjustment && start < end
       ? localMeasuredChoiceWitness(context, starts, start, end) : undefined;
     const timeChoice: LocalChoiceWitness | undefined = positionChoice ?? measuredChoice;
+    if (measuredChoice) {
+      // The native OR has already composed its complete authored terms
+      // without transferring a local qualifier between them. Only the
+      // original branch starts and overt markers expose exterior ports.
+      // Keep all competing readings inside each branch.
+      const { interior, frontier, closed } = choiceBounds ??= { interior: new Int32Array(context.limit),
+        frontier: new Int32Array(context.limit), closed: new Uint8Array(context.limit + 1) };
+      for (const arm of measuredChoice.arms) {
+        interior.fill(arm.end, arm.start + 1, arm.end);
+        frontier[arm.start] = arm.end;
+        closed[arm.end] = 1;
+      }
+      for (const marker of measuredChoice.armMarkers) frontier[marker.span.start] = marker.span.end;
+    }
     let scalar = false, coordinated = !!adjustment || !!measuredChoice, measured: LocalMeasuredEventWitness | undefined;
     let differentEvent = false, selectedTime: LocalTimeWitness | undefined;
     // A coordinator has its own pending scope (including punctuation plus OR).
@@ -14783,14 +14798,22 @@ function groundedSentenceProductDomains(context: HpsgClauseContext, starts: Lexi
     }
     return retainedEvents === (localScope ? Number(!!localEvent) : localEvents.size);
   };
+  function withinLocalOperand(start: number, end: number) {
+    if (end > ends[start]) return false;
+    if (!choiceBounds) return true;
+    const interior = choiceBounds.interior[start], frontier = choiceBounds.frontier[start];
+    // The original marker receives the completed right operand, not
+    // every incomplete local extension on the way to that operand.
+    return (!interior || end <= interior) && (!frontier || end <= frontier || !!choiceBounds.closed[end]);
+  }
   const domain = {
     acceptsLocalSelectedRequests: true as const,
     memberEnds: ends,
     localOperandSpans: scopes,
     refinesLocalRoot: refinesLocalTemporalOwner,
-    unrestricted(start: number, end: number) { return end <= ends[start]; },
-    admits(start: number, end: number) { return !local || end <= ends[start]; },
-    admitsStaged(start: number, end: number) { return !local || end <= ends[start]; },
+    unrestricted: withinLocalOperand,
+    admits(start: number, end: number) { return !local || withinLocalOperand(start, end); },
+    admitsStaged(start: number, end: number) { return !local || withinLocalOperand(start, end); },
     owns(sign: HpsgSign) {
       const value = sign.synsem.cont.utterance;
       if (adjustedPhases.size && (!value || !realizesAdjustmentGround(value, adjustedPhases, localWarnings))) return false;
@@ -15267,10 +15290,12 @@ function witnessedMeasuredChoice(context: HpsgClauseContext, starts: LexicalBoun
  * and native OR as a larger association cut. The whole selected choice is
  * a local sentence daughter without turning it into one measured head. */
 function localMeasuredChoiceWitness(context: HpsgClauseContext, starts: LexicalBoundaries,
-  start: number, end: number): LocalChoiceWitness | undefined {
+  start: number, end: number): (LocalChoiceWitness & { arms: readonly HpsgSign["span"][]; armMarkers: readonly HpsgSign[] }) | undefined {
   const run = measuredAlternativeWitnesses(context, starts, start, end, 1);
   if (!run || run.operands.length !== run.marks.length + 1) return;
   const { marks, branches } = run;
+  const arms: HpsgSign["span"][] = [];
+  for (const operand of run.operands) arms.push(operand.span);
   const proof = joinIndependentOperands(run.operands, (left, to, right) => joinMeasuredChoice(context, left, marks[to - 1], right));
   if (!proof || proof.span.start !== start || proof.span.end !== end) return;
   const markers = new Map<number, LocalChoiceMarker>();
@@ -15278,7 +15303,7 @@ function localMeasuredChoiceWitness(context: HpsgClauseContext, starts: LexicalB
     const range = marks[i].synsem.cont.coordinationMarker!.sourceRange!;
     markers.set(range.start, { end: range.end, left: branches[i], right: branches[i + 1] });
   }
-  return { markers, proof };
+  return { markers, proof, arms, armMarkers: marks };
 }
 
 /** A registered Then crossing a hard delimiter joins an already authored
