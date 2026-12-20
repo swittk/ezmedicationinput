@@ -172,3 +172,38 @@ it("does not lend a later dosage's recurrence across its independently authored 
     expect(second.predicate).toBeUndefined();
   }
 });
+
+it.each([true, false])("resolves each real measured Amount and separate optional guard (modal warnings first: %s)", warningsFirst => {
+  const take = ["If SBP > 160 may take 1 tablet before dinner twice daily.",
+    "If DBP > 100 should take 2 tablets after breakfast once daily."];
+  const omit = ["If rash could withhold the dose.", "If nausea may withhold the dose."];
+  const source = take.map((dose, i) => warningsFirst ? omit[i] + " " + dose : dose + " " + omit[i]).join(" ");
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const raw of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(raw)));
+    const { fhir } = projectCanonicalCourse(course), measured = fhir.filter(row => row.doseAndRate?.length);
+    expect(measured).toHaveLength(2);
+    for (const [i, [when, frequency]] of [["ACV", 2], ["PCM", 1]].entries()) {
+      expect(measured[i]).toMatchObject({ doseAndRate: [{ doseQuantity: { value: i + 1, unit: "tab" } }],
+        timing: { repeat: { when: [when], frequency } } });
+    }
+    const members = course.stages.flatMap(stage => stage.administrations);
+    const measuredMembers = members.filter(member => member.amounts?.length);
+    expect(measuredMembers.map(member => member.predicate)).toMatchObject([
+      { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
+      { kind: "measurement", name: "dbp", operation: "gt", value: 100 }
+    ]);
+    const warnings = members.flatMap(member => member.syntax?.instructionGraph ?? [])
+      .filter(graph => graph.actions.some(action => action.predicate.lemma === "withhold-administration"));
+    expect(warnings).toHaveLength(2);
+    for (const [i, [text, modality]] of [["rash", AdviceModality.Could], ["nausea", AdviceModality.May]].entries()) {
+      const graph = warnings[i], toActionIndex = graph.actions.findIndex(action => action.predicate.lemma === "withhold-administration");
+      expect(graph.actions[toActionIndex].modality).toBe(modality);
+      expect(graph.relations).toContainEqual(expect.objectContaining({
+        kind: "if", toActionIndex, condition: expect.objectContaining({ text })
+      }));
+    }
+  }
+});

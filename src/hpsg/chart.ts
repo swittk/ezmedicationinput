@@ -129,6 +129,8 @@ interface LocalChartDomains {
   memberEnds?: Int32Array;
   /** Exact locally closed operands of the original staged production. */
   localOperandSpans?: readonly { start: number; end: number }[];
+  /** The original local operand reader retains every enclosed selected request. */
+  acceptsLocalSelectedRequests?: true;
   /** A product may need the ordered native daughters of a winning
    * sign. Index only this pass, by the actual realized mother. */
   retainDaughters?(sign: HpsgSign, left: HpsgSign, right: HpsgSign): void;
@@ -5238,8 +5240,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // so widening or withdrawal exposes its original posting again.
       const supplies = validating && (supplied || !factors?.dependencies.length) && sections?.provisional?.supplies;
       let requestsConnected = !requestedDaughters.size;
+      let requestsEnclosed = false;
       if (!requestsConnected && staged && (!sections || sections.unrestricted)) {
         requestsConnected = true;
+        requestsEnclosed = pendingProduct && !!sections?.acceptsLocalSelectedRequests && !!sections.localOperandSpans;
         requests: for (const [start, bucket] of requestedDaughters) {
           for (const entry of bucket.entries) {
             const head = entry.owner.current.sign;
@@ -5249,12 +5253,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
             // interval with no left or right seed cannot discharge a request
             // or compete with the local product. Its posting remains live.
             if (!byStart[start] || !byEnd[entry.end]) continue;
-            if (!head || !staged.prefix[head.span.start] || !staged.suffix[head.span.end] ||
-                !staged.prefix[start] || !staged.suffix[entry.end] ||
-                sections && !coveredRequest(sections, entry, head)) {
-              requestsConnected = false;
-              break requests;
-            }
+            const exterior = head && staged.prefix[head.span.start] && staged.suffix[head.span.end] &&
+              staged.prefix[start] && staged.suffix[entry.end];
+            const enclosed = head && (!sections || (exterior || requestsEnclosed) && coveredRequest(sections, entry, head));
+            if (!exterior || !enclosed) requestsConnected = false;
+            if (!enclosed) requestsEnclosed = false;
+            if (!requestsConnected && !requestsEnclosed) break requests;
           }
         }
       }
@@ -5313,8 +5317,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           external = coverage.blocked();
         }
       }
+      // An enclosed selected request can belong to a genuine local
+      // alternative without giving its partial head a global exterior
+      // path. Keep the posting live: the original local reader still
+      // resolves that alternative before the product can compete.
+      const productReady = !external || requestsEnclosed;
       let productOperands: ProductInventory = byStart;
-      if (!releasedProduct && !external && stagedRules.size && sections?.completeProduct && sections.localOperandSpans) {
+      if (!releasedProduct && productReady && stagedRules.size && sections?.completeProduct && sections.localOperandSpans) {
         const rows: (Pick<LiveDaughter, "sign">[] | undefined)[] = byStart.slice();
         const copied = new Set<number>();
         selectBest(sections, false, undefined, limit, undefined, forest => {
@@ -5329,7 +5338,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         });
         productOperands = rows;
       }
-      const alternatives = !releasedProduct && sections?.completeProduct && !external &&
+      const alternatives = !releasedProduct && sections?.completeProduct && productReady &&
         sections.completeProduct(productOperands, uniqueIndependentMaximum,
           (roots, end, marker, start) => selectBest(sections, true, roots, end, marker, undefined, start).best);
       // Alternative roots from a closed product retain their ordered
